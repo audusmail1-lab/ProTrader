@@ -21,3 +21,6 @@ pywebpush==2.5.0
 py-vapid==1.9.4
 http-ece==1.2.1
 cryptography==50.0.1
+
+# cTrader account discovery: pinned Spotware schemas.
+protobuf==6.33.6

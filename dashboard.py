@@ -91,6 +91,9 @@ if os.environ.get("PROTRADER_LOCAL_PREVIEW") != "1":
 import accounts as _accounts
 app.include_router(_accounts.router)
 
+import ctrader_link as _ctrader_link
+_ctrader_link.install(app, _accounts.user_from_request, _ctrader_link.Config.read(os.environ))
+
 # Oracle remains private unless explicit account entitlements are configured.
 import oracle_api as _oracle_api
 app.include_router(_oracle_api.router)
