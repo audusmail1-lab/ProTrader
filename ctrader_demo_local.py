@@ -117,9 +117,16 @@ def main():
             if len(raw)+len(part)>256:
                 raise HTTPException(413,headers=HEADERS)
             raw.extend(part)
-        val=parse_qs(raw.decode("ascii",errors="ignore"),max_num_fields=1).get("code",[""])
-        if len(val)!=1 or not hmac.compare_digest(val[0],unlock):
-            raise HTTPException(403,headers=HEADERS)
+        try:
+            values = parse_qs(raw.decode("ascii"), max_num_fields=8, errors="strict").get("code", [])
+        except (UnicodeError, ValueError):
+            values = []
+        value = values[0].strip() if len(values) == 1 else ""
+        if not value or not value.isascii() or not hmac.compare_digest(value,unlock):
+            return HTMLResponse(view_html('<h1>Preview code not accepted</h1>'
+                '<p>Copy only the letters and numbers after the colon in Terminal. '
+                'Keep any hyphens or underscores, and omit the label and URL.</p>'
+                '<a class="action" href="/">Try again</a>'),403,headers=HEADERS)
         opened=True
         result=RedirectResponse(PAGE,303,headers=HEADERS)
         result.set_cookie("pt_session",cookie,httponly=True,secure=True,samesite="lax",max_age=7200)
