@@ -72,3 +72,25 @@ Run: `python -m unittest discover -s tests -p 'test_ctrader*.py' -v`.
 
 Spotware specs: [messages](https://help.ctrader.com/open-api/messages/) and
 [model messages](https://help.ctrader.com/open-api/model-messages/).
+
+### Dedicated local launcher
+
+`ctrader_demo_local.py` can run the account connection plus order panel without
+starting the main terminal or MT5. Use the approved localhost callback and
+a verified localhost certificate. Open the exact local URL shown, and keep the
+one-time browser unlock code, Client ID, and Client secret out of chat.
+
+1. Run `python ctrader_demo_local.py link --state ./private-pilot --cert <cert> --key <key>`.
+   In the private Chrome flow, grant view-only access only to the known demo
+   account, then click it to verify selection. Stop the local process without
+   using Disconnect yet so the launcher can read the verified demo account ID.
+2. Run `python ctrader_demo_local.py pilot --state ./private-pilot --cert <cert> --key <key> --symbol EURUSD --fee-reserve-usd <verified-amount> --news-week-clear`
+   only after the chosen instrument and fee reserve have been verified and the
+   operator has cleared the News Week gate. The pilot uses a different encrypted
+   database and the exact verified demo account ID from the first step. In
+   Spotware, select only the demo account when granting trade access.
+3. After the test, use Disconnect and revoke the test consent in cTrader ID.
+   Disconnect only deletes the local grant, and cannot cancel a dispatched order.
+   The view-only store may retain its earlier encrypted grant; on cleanup, run
+   the link preview again and Disconnect there as well without touching the
+   pilot order audit. The branch is not for sharing, deployment, or live use.
