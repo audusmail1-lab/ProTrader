@@ -1,0 +1,282 @@
+"""Single-account demo preview: deliberately separate from production execution."""
+import asyncio
+import hashlib
+import html
+import json
+import re
+import secrets
+import time
+from dataclasses import asdict
+from decimal import Decimal
+from urllib.parse import parse_qs
+
+from fastapi import HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from ctrader_demo_risk import Blocked, ID, Intent
+from ctrader_demo_wire import DemoBroker
+
+ORDERS = "/broker-connections/ctrader/demo-orders"
+DB_SCHEMA = """
+CREATE TABLE IF NOT EXISTS demo_baselines(
+ account TEXT NOT NULL, day TEXT NOT NULL, equity TEXT NOT NULL, PRIMARY KEY (account,day)
+);
+CREATE TABLE IF NOT EXISTS demo_orders(
+ id TEXT PRIMARY KEY, account TEXT NOT NULL, session TEXT NOT NULL, body TEXT NOT NULL,
+ plan TEXT NOT NULL, created REAL NOT NULL, state TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_unresolved_demo_order ON demo_orders(account)
+ WHERE state IN ('checking','dispatching','verify_required');
+CREATE TABLE IF NOT EXISTS demo_order_audit(
+ seq INTEGER PRIMARY KEY, at REAL NOT NULL, intent TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL
+);"""
+DONE = {"blocked","filled","rejected","verify_required"}
+
+
+class OrderStore:
+    def __init__(self, store):
+        self.store=store
+        with store.db() as db:
+            db.executescript(DB_SCHEMA)
+
+    @staticmethod
+    def _audit(db, key, state, detail=""):
+        db.execute("INSERT INTO demo_order_audit(at,intent,action,detail) VALUES(?,?,?,?)",
+                   (time.time(),key,state,str(detail)[:250]))
+
+    def audit(self,key,state,detail=""):
+        with self.store.db() as db:
+            self._audit(db,key,state,detail)
+
+    def baseline(self,account,day,equity,no_deals):
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT equity FROM demo_baselines WHERE account=? AND day=?",(str(account),day)).fetchone()
+            if row:
+                return Decimal(row["equity"])
+            if not no_deals:
+                raise Blocked("No verified start-of-day baseline. Use a flat demo account before its first order of the UTC day.")
+            db.execute("INSERT INTO demo_baselines VALUES(?,?,?)",(str(account),day,str(equity)))
+            return equity
+
+    def review(self,account,session,key,intent,plan):
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM demo_orders WHERE account=? AND state IN ('dispatching','verify_required','checking')",
+                          (account,)).fetchone():
+                raise Blocked("An earlier order has not been reconciled. Check the broker; do not retry.")
+            db.execute("UPDATE demo_orders SET state='blocked' WHERE account=? AND state='review'",(account,))
+            db.execute("INSERT INTO demo_orders VALUES(?,?,?,?,?,?,?)",
+                       (key,account,session,json.dumps(asdict(intent),default=str),json.dumps(plan),
+                        time.time(),"review"))
+            self._audit(db,key,"review",plan["risk_usd"])
+
+    def get(self, key, account, session):
+        with self.store.db() as db:
+            return db.execute("SELECT * FROM demo_orders WHERE id=? AND account=? AND session=?",
+                              (key,account,session)).fetchone()
+
+    def claim(self, key, account, session):
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT * FROM demo_orders WHERE id=? AND account=? AND session=?",
+                           (key,account,session)).fetchone()
+            if not row:
+                raise Blocked("This order review is not yours.")
+            if row["state"]!="review":
+                self._audit(db,key,"duplicate_suppressed",row["state"])
+                return None
+            if time.time()-row["created"]>90:
+                db.execute("UPDATE demo_orders SET state='blocked' WHERE id=?",(key,))
+                self._audit(db,key,"blocked","Review expired")
+                return None
+            if db.execute("SELECT 1 FROM demo_orders WHERE account=? AND state IN ('dispatching','verify_required','checking')",
+                          (account,)).fetchone():
+                raise Blocked("An earlier order has not been reconciled. Check the broker; do not retry.")
+            db.execute("UPDATE demo_orders SET state='checking' WHERE id=?",(key,))
+            self._audit(db,key,"checked","Risk and authorization are checked again before dispatch.")
+            return row
+
+    def fence(self,key,account,uid,encrypted):
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT selected,encrypted,expires FROM grants WHERE uid=?",(uid,)).fetchone()
+            if (not row or row["selected"]!=account or row["encrypted"]!=encrypted or row["expires"]<=time.time()):
+                raise Blocked("Demo consent changed. No order was sent.")
+            result=db.execute("UPDATE demo_orders SET state='dispatching' WHERE id=? AND state='checking'",(key,))
+            if result.rowcount!=1:
+                raise Blocked("This order has already been processed.")
+            self._audit(db,key,"dispatching","Request identity reserved before writing to the broker.")
+
+    def finish(self,key,desired):
+        assert desired in DONE
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT state FROM demo_orders WHERE id=?",(key,)).fetchone()
+            prior=row["state"]
+            if prior not in ("checking","dispatching"):
+                return prior
+            outcome=desired if (prior=="dispatching" or desired=="blocked") else "blocked"
+            if prior=="dispatching" and desired=="blocked":
+                outcome="verify_required"
+            db.execute("UPDATE demo_orders SET state=? WHERE id=?",(outcome,key))
+            self._audit(db,key,outcome)
+            return outcome
+
+
+def install_orders(app,cfg,link_store,identity,mutate,view_html,headers):
+    if not cfg.pilot_account:
+        return
+    state=OrderStore(link_store)
+    broker=DemoBroker(cfg,state)
+    serial=asyncio.Lock()
+    previous=0.0
+    form_headers={**headers,"Referrer-Policy":"same-origin"}
+    account=str(cfg.pilot_account)
+
+    def owner(req,post=False):
+        uid,session=(mutate if post else identity)(req)
+        if uid!=cfg.pilot_user:
+            raise HTTPException(404,headers=headers)
+        return uid,session
+
+    def render(body, status=200):
+        return HTMLResponse(view_html('<span class="pill">DEMO ONLY · NO REAL MONEY</span>'+body),
+                            status_code=status,headers=form_headers)
+
+    def error(msg):
+        return render('<h1>Order not sent</h1><p>'+html.escape(msg)+'</p><a href="'+ORDERS+'">Back to order review</a>',409)
+
+    def go(key):
+        return RedirectResponse(ORDERS+"?intent="+key,303,headers=headers)
+
+    async def fields(req):
+        if req.headers.get("content-type","").split(";")[0]!="application/x-www-form-urlencoded":
+            raise Blocked("Use the preview order form.")
+        chunks=[]
+        remaining=1024
+        async for chunk in req.stream():
+            remaining-=len(chunk)
+            if remaining<0:
+                raise Blocked("Order input is too large.")
+            chunks.append(chunk)
+        try:
+            p=parse_qs(b"".join(chunks).decode("ascii"),keep_blank_values=True,
+                        strict_parsing=True,max_num_fields=4,errors="strict")
+        except (ValueError,UnicodeError):
+            raise Blocked("Invalid order form.") from None
+        if any(len(v)!=1 for v in p.values()):
+            raise Blocked("Duplicate order input.")
+        return {k:v[0] for k,v in p.items()}
+
+    def access(uid):
+        if (link_store.view(uid)["selected"]!=account):
+            raise Blocked("Link the approved demo account before reviewing an order.")
+        grant=link_store.selection_grant(uid,account)
+        if not grant:
+            raise Blocked("Your demo authorization expired. Reconnect first.")
+        return grant
+
+    def rate():
+        nonlocal previous
+        now=time.monotonic()
+        if now-previous<2:
+            raise Blocked("Wait briefly before another review or confirmation.")
+        previous=now
+
+    @app.get(ORDERS,include_in_schema=False)
+    def display(req:Request):
+        _,session=owner(req)
+        key=req.query_params.get("intent","")
+        row=state.get(key,account,session) if ID.fullmatch(key) else None
+        if row:
+            s=row["state"]
+            if s=="review":
+                plan=json.loads(row["plan"])
+                direction=json.loads(row["body"])["direction"]
+                return render(f'<h1>Confirm demo order</h1><p>{direction.upper()} {html.escape(cfg.pilot_symbol)} · '
+                              f'{plan["volume"]/100:g} units · estimated risk reserve ${html.escape(plan["risk_usd"])}.</p>'
+                              f'<p>Stop distance {plan["relative_stop"]/100000:g} · target distance '
+                              f'{plan["relative_target"]/100000:g} in price units. The server checks price, risk and margin again.</p>'
+                              f'<form method="post" action="{ORDERS}/send"><input type="hidden" name="intent" value="{key}">'
+                              '<button>Send one demo order</button></form>'
+                              f'<a href="{ORDERS}">Cancel</a>')
+            msgs={"filled":"Broker confirmed a demo fill with stop loss and take profit.",
+                  "rejected":"Broker rejected the demo order.",
+                  "blocked":"The order was not sent. A fresh, eligible review is required.",
+                  "checking":"An order is being checked. Do not submit again.",
+                  "dispatching":"Broker result is pending. Check cTrader; do not retry.",
+                  "verify_required":"Broker outcome needs verification. Check cTrader; new orders are blocked."}
+            return render(f'<h1>Demo order status</h1><p>{msgs[s]}</p><a href="{ORDERS}">Back to review</a>')
+        return render(f'<h1>Review demo order</h1><p>{html.escape(cfg.pilot_symbol)} only. Enter distances in price units. '
+                      'The server calculates position size.</p>'
+                      f'<form method="post" action="{ORDERS}/review">'
+                      '<label>Direction <select name="direction"><option value="buy">Buy</option><option value="sell">Sell</option></select></label>'
+                      '<p><label>Stop distance <input name="stop" inputmode="decimal" required></label></p>'
+                      '<p><label>Target distance <input name="target" inputmode="decimal" required></label></p>'
+                      f'<p><label>Risk % (cap {cfg.risk_ceiling}) <input name="risk" inputmode="decimal" required></label></p>'
+                      '<button>Review demo order</button></form><a href="/broker-connections/ctrader">Broker connection</a>')
+
+    @app.post(ORDERS+"/review",include_in_schema=False)
+    async def review(req:Request):
+        uid,session=owner(req,True)
+        key=secrets.token_hex(16)
+        state.audit(key,"review_requested")
+        async with serial:
+            try:
+                rate()
+                intent=Intent.parse(await fields(req),cfg.risk_ceiling)
+                _,token=access(uid)
+                plan=await broker.review(token,intent)
+                state.review(account,session,key,intent,plan)
+                return go(key)
+            except Blocked as exc:
+                state.audit(key,"blocked",str(exc))
+                return error(str(exc))
+            except Exception:
+                state.audit(key,"blocked","Broker data could not be verified.")
+                return error("Broker data could not be verified.")
+
+    @app.post(ORDERS+"/send",include_in_schema=False)
+    async def send(req:Request):
+        uid,session=owner(req,True)
+        try:
+            form=await fields(req)
+            if set(form)!={"intent"} or not ID.fullmatch(form["intent"]):
+                raise Blocked("A valid reviewed order is required.")
+            key=form["intent"]
+        except Blocked as exc:
+            state.audit("invalid","send_blocked")
+            return error(str(exc))
+        async with serial:
+            try:
+                state.audit(key,"send_requested")
+                if not (row:=state.claim(key,account,session)):
+                    return go(key)
+                rate()
+                encrypted,token=access(uid)
+                intent=Intent.parse(json.loads(row["body"]),cfg.risk_ceiling)
+                plan=json.loads(row["plan"])
+                def fence():
+                    if time.time()-row["created"]>90:
+                        raise Blocked("Review expired before dispatch.")
+                    state.fence(key,account,uid,encrypted)
+                status=await broker.dispatch(token,intent,plan,key,fence)
+                state.finish(key,status)
+            except Blocked as exc:
+                current=state.get(key,account,session)
+                if current and current["state"] in ("checking","dispatching"):
+                    state.finish(key,"blocked")
+                state.audit(key,"send_blocked",str(exc))
+                if not current or current["state"]!="dispatching":
+                    return error(str(exc))
+            except asyncio.CancelledError:
+                state.finish(key,"verify_required")
+                raise
+            except Exception:
+                current=state.get(key,account,session)
+                if current and current["state"] in ("checking","dispatching"):
+                    state.finish(key,"verify_required")
+                else:
+                    return error("The order status could not be confirmed. Check cTrader before retrying.")
+            return go(key)

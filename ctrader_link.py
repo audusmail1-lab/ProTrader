@@ -1,4 +1,4 @@
-"""Phase 2: account linking only. No order handlers or live broker endpoint."""
+"""cTrader account linking and opt-in isolated demo pilot. No live endpoint."""
 import asyncio
 import hashlib
 import html
@@ -10,8 +10,9 @@ import struct
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import requests
 from cryptography.fernet import Fernet
@@ -28,6 +29,7 @@ HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
            "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}
 
+FORM_HEADERS = {**HEADERS, "Referrer-Policy": "same-origin"}
 
 def digest(s):
     return hashlib.sha256(s.encode()).hexdigest()
@@ -45,6 +47,12 @@ class Config:
     mock: bool
     client_id: str = ""
     client_secret: str = field(default="", repr=False)
+    pilot_account: int = 0
+    pilot_user: str = ""
+    pilot_symbol: str = ""
+    risk_ceiling: Decimal = Decimal("1")
+    fee_reserve: Decimal = Decimal("0")
+    news_week: bool = True
 
     @classmethod
     def read(cls, env):
@@ -63,9 +71,24 @@ class Config:
         elif uri.scheme != "https" or env.get("CTRADER_CALLBACK_LOGS_REDACTED") != "1":
             raise ValueError("Real demo linking needs HTTPS and a reviewed no-query-log deployment")
         origin = f"{uri.scheme}://{uri.netloc}"
+        pilot = {}
+        if env.get("CTRADER_DEMO_ORDERS") == "1":
+            from ctrader_demo_risk import number
+            if (mode != "spotware-demo" or uri.hostname not in {"localhost","127.0.0.1","::1"}
+                    or env.get("PROTRADER_LOCAL_PREVIEW") != "1"):
+                raise ValueError("Order pilot is restricted to an isolated loopback preview")
+            pilot = dict(pilot_account=int(env["CTRADER_DEMO_ACCOUNT_ID"]),
+                         pilot_user=env["CTRADER_DEMO_USER_ID"].strip(),
+                         pilot_symbol=env["CTRADER_DEMO_SYMBOL"],
+                         risk_ceiling=number(env.get("CTRADER_DEMO_RISK_PCT","0.5")),
+                         fee_reserve=number(env["CTRADER_DEMO_FEE_RESERVE_USD"]),
+                         news_week=env.get("CTRADER_DEMO_NEWS_WEEK")!="clear")
+            if (not 0<pilot["pilot_account"]<2**63 or not pilot["pilot_user"] or
+                    pilot["pilot_symbol"] not in {"EURUSD","XAUUSD"} or pilot["risk_ceiling"]>1):
+                raise ValueError("Invalid demo pilot scope")
         return cls(origin, env["CTRADER_LINK_DB_PATH"], env["CTRADER_TOKEN_KEY"].encode(),
                    mode == "mock", env["CTRADER_CLIENT_ID"] if mode != "mock" else "",
-                   env["CTRADER_CLIENT_SECRET"] if mode != "mock" else "")
+                   env["CTRADER_CLIENT_SECRET"] if mode != "mock" else "", **pilot)
 
 
 class Store:
@@ -163,7 +186,7 @@ class Spotware:
         c = self.cfg
         return "https://id.ctrader.com/my/settings/openapi/grantingaccess/?" + urlencode({
             "client_id": c.client_id, "redirect_uri": c.origin + CALLBACK,
-            "scope": "accounts", "state": state, "product": "web"})
+            "scope": "trading" if c.pilot_account else "accounts", "state": state, "product": "web"})
 
     def exchange(self, code):
         c = self.cfg
@@ -187,7 +210,7 @@ class Spotware:
             ProtoOAApplicationAuthRes, ProtoOAGetAccountListByAccessTokenReq,
             ProtoOAGetAccountListByAccessTokenRes,
         )
-        ctx = ssl.create_default_context()
+        ctx = ssl.create_default_context(cafile=requests.certs.where())
         c = self.cfg
         async with asyncio.timeout(9):  # Short, bounded Phase 2 discovery, not an execution connection.
             reader, writer = await asyncio.open_connection(DEMO_HOST, 5035, ssl=ctx)
@@ -216,9 +239,15 @@ class Spotware:
                               ProtoOAApplicationAuthRes)
                 result = await request(ProtoOAGetAccountListByAccessTokenReq(accessToken=access),
                                        ProtoOAGetAccountListByAccessTokenRes)
-                from ctrader_proto.OpenApiModelMessages_pb2 import SCOPE_VIEW
-                if not result.HasField("permissionScope") or result.permissionScope != SCOPE_VIEW:
-                    raise ValueError("Broker did not return a read-only grant")
+                from ctrader_proto.OpenApiModelMessages_pb2 import SCOPE_VIEW, SCOPE_TRADE
+                expected = SCOPE_TRADE if c.pilot_account else SCOPE_VIEW
+                if not result.HasField("permissionScope") or result.permissionScope != expected:
+                    raise ValueError("Unexpected broker permission")
+                if c.pilot_account:
+                    candidates=list(result.ctidTraderAccount)
+                    if (len(candidates)!=1 or not candidates[0].HasField("isLive") or candidates[0].isLive
+                            or candidates[0].ctidTraderAccountId!=c.pilot_account):
+                        raise ValueError("Only the approved, single demo account can be authorized")
                 if account is not None:
                     if not any(a.HasField("isLive") and not a.isLive and str(a.ctidTraderAccountId) == account
                                for a in result.ctidTraderAccount):
@@ -273,7 +302,11 @@ def install(app, user_from_request, cfg):
             raise HTTPException(401, "Sign in to PROTrader first", headers=HEADERS)
         if req.headers.get("host", "").lower() != urlsplit(cfg.origin).netloc.lower():
             raise HTTPException(403, "Unexpected host", headers=HEADERS)
-        return str(u["id"]), digest(session)
+        uid = str(u["id"])
+        if cfg.pilot_account and (uid!=cfg.pilot_user or not req.client
+                                   or req.client.host not in {"127.0.0.1","::1"}):
+            raise HTTPException(404, headers=HEADERS)
+        return uid, digest(session)
 
     def mutate(req):
         uid, session = identity(req)
@@ -298,18 +331,37 @@ def install(app, user_from_request, cfg):
                 ('<p>No eligible demo accounts were returned.</p>' if data["connected"] else ''))
         return HTMLResponse(view_html(
             f'<span class="pill">{"MOCK PREVIEW" if cfg.mock else "DEMO ONLY"}</span>'
-            '<h1>Connect cTrader</h1><p>Link a demo account in your own name. This preview cannot send orders.</p>'
+            '<h1>Connect cTrader</h1>' +
+            ('<p>Only the approved demo account can trade. Do not grant access to any live account.</p>'
+             if cfg.pilot_account else
+             '<p>Link a demo account in your own name. This preview cannot send orders.</p>') +
             f'<p role="status">{html.escape(notice)}</p><form method="post" action="{API}/connect">'
             f'<button>{("Reconnect" if data["connected"] else "Connect demo account")}</button></form>'
-            f'{form}<form method="post" action="{API}/disconnect"><button class="quiet">Disconnect</button></form>'
-            '<a href="/">Back to PROTrader</a>'), headers=HEADERS)
+            f'{form}<form method="post" action="{API}/disconnect"><button class="quiet">Disconnect</button></form>' +
+            ('<a href="/broker-connections/ctrader/demo-orders">Review a demo order</a><p></p>'
+             if cfg.pilot_account else '') + '<a href="/">Back to PROTrader</a>'), headers=FORM_HEADERS)
 
     @app.post(API + "/connect", include_in_schema=False)
     def connect(req: Request):
         uid, session = mutate(req)
         state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         store.start(uid, session, state, nonce)
-        res = redirect(provider.start_url(state))
+        dest = provider.start_url(state)
+        if cfg.mock:
+            res = redirect(dest)
+        else:
+            u=urlsplit(dest)
+            q=parse_qs(u.query)
+            if (u.scheme!="https" or u.netloc!="id.ctrader.com" or u.fragment
+                    or u.path!="/my/settings/openapi/grantingaccess/"
+                    or q.get("redirect_uri")!=[cfg.origin+CALLBACK]
+                    or q.get("scope")!=["trading" if cfg.pilot_account else "accounts"]):
+                raise HTTPException(502, "Unexpected authorization destination", headers=HEADERS)
+            label=("DEMO ONLY · TRADING REQUEST" if cfg.pilot_account else "DEMO ONLY · VIEW-ONLY REQUEST")
+            res=HTMLResponse(view_html(f'<span class="pill">{label}</span><h1>Continue to cTrader</h1>'
+                   '<p>Select only your authorized demo account in cTrader. Do not choose any live account.</p>'
+                   f'<a class="action" rel="noreferrer" href="{html.escape(dest,quote=True)}">Open cTrader consent</a>'),
+                    headers=HEADERS)
         res.set_cookie(ATTEMPT_COOKIE, nonce, max_age=300, path=CALLBACK, httponly=True,
                        secure=cfg.origin.startswith("https://"), samesite="lax")
         return res
@@ -374,6 +426,10 @@ def install(app, user_from_request, cfg):
         res = redirect(PAGE + "?status=disconnected")
         res.delete_cookie(ATTEMPT_COOKIE, path=CALLBACK)
         return res
+
+    if cfg.pilot_account:
+        from ctrader_demo_orders import install_orders
+        install_orders(app,cfg,store,identity,mutate,view_html,HEADERS)
 
     if cfg.mock:
         @app.get(API + "/mock/consent", include_in_schema=False)
