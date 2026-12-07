@@ -53,6 +53,9 @@ class Config:
     risk_ceiling: Decimal = Decimal("1")
     fee_reserve: Decimal = Decimal("0")
     news_week: bool = True
+    btc_demo_once_until: int = 0  # local operator only; never read from deployment env
+    btc_fill_smoke: bool = False
+    btc_once_authorization: str = ""  # isolated local launcher only
 
     @classmethod
     def read(cls, env):
@@ -73,7 +76,7 @@ class Config:
         origin = f"{uri.scheme}://{uri.netloc}"
         pilot = {}
         if env.get("CTRADER_DEMO_ORDERS") == "1":
-            from ctrader_demo_risk import number
+            from ctrader_demo_risk import ARIA_PROFILES, number
             if (mode != "spotware-demo" or uri.hostname not in {"localhost","127.0.0.1","::1"}
                     or env.get("PROTRADER_LOCAL_PREVIEW") != "1"):
                 raise ValueError("Order pilot is restricted to an isolated loopback preview")
@@ -84,7 +87,7 @@ class Config:
                          fee_reserve=number(env["CTRADER_DEMO_FEE_RESERVE_USD"]),
                          news_week=env.get("CTRADER_DEMO_NEWS_WEEK")!="clear")
             if (not 0<pilot["pilot_account"]<2**63 or not pilot["pilot_user"] or
-                    pilot["pilot_symbol"] not in {"EURUSD","XAUUSD"} or pilot["risk_ceiling"]>1):
+                    pilot["pilot_symbol"] not in ARIA_PROFILES or pilot["risk_ceiling"]>1):
                 raise ValueError("Invalid demo pilot scope")
         return cls(origin, env["CTRADER_LINK_DB_PATH"], env["CTRADER_TOKEN_KEY"].encode(),
                    mode == "mock", env["CTRADER_CLIENT_ID"] if mode != "mock" else "",

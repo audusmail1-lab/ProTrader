@@ -2538,6 +2538,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
           <!-- the rules, as a coach: where the risk is and one-tap ways to fit -->
           <div class="ot-coach" id="otCoach" style="display:none"></div>
 
+          <!-- CTRADER_DEMO_WORKSPACE_TICKET -->
           <button class="ot-submit buy" id="otSubmit" onclick="OT.submit()">Buy Market</button>
           <div class="ot-status" id="otStatus"></div>
 
@@ -2716,6 +2717,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
       <span class="acct-opt-h"><span>Paper account</span><span class="acct-opt-tag" id="acctTagDemo"></span></span>
       <span class="acct-opt-b">Practice with <b>$<span id="depDemoBal">10,000.00</span></b> of paper money at live prices. Nothing real is sent.</span>
     </button>
+    <!-- CTRADER_DEMO_WORKSPACE_ACCOUNT -->
     <button class="acct-opt live" id="acctOptLive" onclick="chooseAccount('live')">
       <span class="acct-opt-h"><span>Trade live on my MT5</span><span class="acct-opt-tag" id="acctTagLive"></span></span>
       <span class="acct-opt-b" id="acctLiveTxt">Send trades to your own Deriv MT5 account through the PROTrader Bridge. Every order asks you to confirm first.</span>
@@ -10643,6 +10645,7 @@ const LIVE_STORE_KEY = 'protrader.mt5bridge.v1';
    sign-in with the owner role (read from the account's saved copy first, so
    this works before the ACCOUNT module has started). */
 function mt5Allowed() {
+  if (document.documentElement.dataset.brokerDemoPreview === '1') return false;
   try {
     if (localStorage.getItem('protrader.sentinelKey')) return true;
     const m = JSON.parse(localStorage.getItem('protrader.account.v1') || '{}');

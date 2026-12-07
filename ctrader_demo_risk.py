@@ -9,6 +9,12 @@ DAILY_LIMIT = D(".03")
 COMBINED_LIMIT = D(".02")
 MAX_LOTS = D(".10")
 TICKS = D(100000)
+# Explicit only: map the cTrader symbol to the existing Sentinel review slice.
+ARIA_PROFILES = {
+    "EURUSD": ("frxEURUSD", "M15", 15),
+    "XAUUSD": ("frxXAUUSD", "M15", 15),
+    "BTCUSD": ("cryBTCUSD", "H1", 60),
+}
 ID = re.compile(r"[A-Fa-f0-9]{32}\Z")
 
 

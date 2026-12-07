@@ -27,10 +27,18 @@ CREATE TABLE IF NOT EXISTS demo_orders(
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_unresolved_demo_order ON demo_orders(account)
  WHERE state IN ('checking','dispatching','verify_required');
+CREATE TABLE IF NOT EXISTS demo_test_approvals(
+ approval TEXT PRIMARY KEY, account TEXT NOT NULL, predecessor TEXT NOT NULL,
+ expires INTEGER NOT NULL, used_by TEXT UNIQUE
+);
+CREATE TABLE IF NOT EXISTS demo_broker_refs(
+ intent TEXT PRIMARY KEY, account TEXT NOT NULL, broker_order_id INTEGER NOT NULL, UNIQUE(account,broker_order_id)
+);
 CREATE TABLE IF NOT EXISTS demo_order_audit(
  seq INTEGER PRIMARY KEY, at REAL NOT NULL, intent TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL
 );"""
 DONE = {"blocked","filled","rejected","verify_required"}
+UNRESOLVED = "An earlier order has not been reconciled. Check cTrader order and deal history; do not retry."
 
 
 class OrderStore:
@@ -64,12 +72,69 @@ class OrderStore:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM demo_orders WHERE account=? AND state IN ('dispatching','verify_required','checking')",
                           (account,)).fetchone():
-                raise Blocked("An earlier order has not been reconciled. Check the broker; do not retry.")
+                raise Blocked(UNRESOLVED)
             db.execute("UPDATE demo_orders SET state='blocked' WHERE account=? AND state='review'",(account,))
             db.execute("INSERT INTO demo_orders VALUES(?,?,?,?,?,?,?)",
                        (key,account,session,json.dumps(asdict(intent),default=str),json.dumps(plan),
                         time.time(),"review"))
             self._audit(db,key,"review",plan["risk_usd"])
+
+    def has_unresolved(self, account):
+        with self.store.db() as db:
+            return db.execute(
+                "SELECT 1 FROM demo_orders WHERE account=? AND state IN ('checking','dispatching','verify_required')",
+                (account,),
+            ).fetchone() is not None
+
+    def pending_dispatch(self,account):
+        with self.store.db() as db:
+            return db.execute("""SELECT o.*, a.at AS dispatched, b.broker_order_id
+                         FROM demo_orders o JOIN demo_order_audit a ON a.intent=o.id
+                         LEFT JOIN demo_broker_refs b ON b.intent=o.id AND b.account=o.account
+                         WHERE o.account=? AND o.state IN ('dispatching','verify_required')
+                         AND a.action='dispatching' LIMIT 1""",(account,)).fetchone()
+
+    def remember_broker_order(self,key,account,broker_id):
+        if type(broker_id) is not int or not 0<broker_id<2**63:
+            return False
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM demo_orders WHERE id=? AND account=? AND state='dispatching'",
+                              (key,account)).fetchone():
+                return False
+            seen=db.execute("SELECT account,broker_order_id FROM demo_broker_refs WHERE intent=?",(key,)).fetchone()
+            if seen:
+                return (seen["account"],seen["broker_order_id"])==(account,broker_id)
+            added=db.execute("INSERT OR IGNORE INTO demo_broker_refs VALUES(?,?,?)",(key,account,broker_id))
+            if added.rowcount!=1:
+                return False
+            self._audit(db,key,"broker_id_saved","Matched the broker response to the dispatched intent.")
+            return True
+
+    def last_recovered(self,account):
+        with self.store.db() as db:
+            row=db.execute("""SELECT o.state FROM demo_order_audit a
+                           JOIN demo_orders o ON o.id=a.intent
+                           WHERE o.account=? AND a.action='broker_reconciled'
+                           ORDER BY a.seq DESC LIMIT 1""",(account,)).fetchone()
+            return row["state"] if row else None
+
+    def confirm_recovered(self,key,account,uid,encrypted,result):
+        if result not in ("filled","filled_closed"):
+            return False
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT selected,encrypted,expires FROM grants WHERE uid=?",(uid,)).fetchone()
+            if (not row or row["selected"]!=account or row["encrypted"]!=encrypted or row["expires"]<=time.time()):
+                return False
+            changed=db.execute("""UPDATE demo_orders SET state=? WHERE id=? AND account=?
+                        AND state IN ('dispatching','verify_required') AND EXISTS
+                        (SELECT 1 FROM demo_order_audit WHERE intent=? AND action='dispatching')""",
+                        (result,key,account,key))
+            if changed.rowcount!=1:
+                return False
+            self._audit(db,key,"broker_reconciled",result)
+            return True
 
     def get(self, key, account, session):
         with self.store.db() as db:
@@ -92,17 +157,68 @@ class OrderStore:
                 return None
             if db.execute("SELECT 1 FROM demo_orders WHERE account=? AND state IN ('dispatching','verify_required','checking')",
                           (account,)).fetchone():
-                raise Blocked("An earlier order has not been reconciled. Check the broker; do not retry.")
+                raise Blocked(UNRESOLVED)
             db.execute("UPDATE demo_orders SET state='checking' WHERE id=?",(key,))
             self._audit(db,key,"checked","Risk and authorization are checked again before dispatch.")
             return row
 
-    def fence(self,key,account,uid,encrypted):
+    @staticmethod
+    def _one_time_used(db, account):
+        return db.execute("""SELECT 1 FROM demo_order_audit a
+             JOIN demo_orders o ON o.id=a.intent
+             WHERE o.account=? AND a.action='dispatching' LIMIT 1""",(account,)).fetchone() is not None
+
+    def one_time_used(self, account):
+        with self.store.db() as db:
+            return self._one_time_used(db,account)
+
+    def approve_successor_demo(self,authorization,account,predecessor,expires):
+        if not ID.fullmatch(authorization) or not ID.fullmatch(predecessor) or not time.time()<expires<=time.time()+7200:
+            return False
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            previous=db.execute("""SELECT o.state FROM demo_orders o
+                JOIN demo_broker_refs b ON b.intent=o.id AND b.account=o.account
+                WHERE o.id=? AND o.account=?""",(predecessor,account)).fetchone()
+            latest=db.execute("""SELECT a.intent FROM demo_order_audit a
+                JOIN demo_orders o ON o.id=a.intent WHERE a.action='dispatching' AND o.account=?
+                ORDER BY a.seq DESC LIMIT 1""",(account,)).fetchone()
+            if not previous or previous["state"]!="filled_closed" or not latest or latest["intent"]!=predecessor:
+                return False
+            added=db.execute("INSERT OR IGNORE INTO demo_test_approvals VALUES(?,?,?,?,NULL)",
+                             (authorization,account,predecessor,expires))
+            if added.rowcount!=1:
+                return False
+            self._audit(db,predecessor,"successor_demo_approved","Separate one-use approval for one protected BTC demo.")
+            return True
+
+    @staticmethod
+    def _approval_available(db,authorization,account,expires):
+        return db.execute("""SELECT 1 FROM demo_test_approvals g
+             WHERE g.approval=? AND g.account=? AND g.expires=? AND g.expires>?
+             AND g.used_by IS NULL AND g.predecessor=(
+                 SELECT a.intent FROM demo_order_audit a
+                 JOIN demo_orders o ON o.id=a.intent WHERE o.account=g.account AND a.action='dispatching'
+                 ORDER BY a.seq DESC LIMIT 1)""",(authorization,account,expires,time.time())).fetchone() is not None
+
+    def one_time_available(self,account,expires,authorization=""):
+        with self.store.db() as db:
+            return (self._approval_available(db,authorization,account,expires)
+                    if authorization else time.time()<expires and not self._one_time_used(db,account))
+
+    def fence(self,key,account,uid,encrypted,*,once_until=0,authorization=""):
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             row=db.execute("SELECT selected,encrypted,expires FROM grants WHERE uid=?",(uid,)).fetchone()
             if (not row or row["selected"]!=account or row["encrypted"]!=encrypted or row["expires"]<=time.time()):
                 raise Blocked("Demo consent changed. No order was sent.")
+            if authorization:
+                if not self._approval_available(db,authorization,account,once_until):
+                    raise Blocked("The one-time BTCUSD demo clearance is expired or already used.")
+                db.execute("UPDATE demo_test_approvals SET used_by=? WHERE approval=? AND account=?",
+                           (key,authorization,account))
+            elif once_until and (time.time()>=once_until or self._one_time_used(db,account)):
+                raise Blocked("The one-time BTCUSD demo clearance is expired or already used.")
             result=db.execute("UPDATE demo_orders SET state='dispatching' WHERE id=? AND state='checking'",(key,))
             if result.rowcount!=1:
                 raise Blocked("This order has already been processed.")
@@ -141,7 +257,10 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers):
         return uid,session
 
     def render(body, status=200):
-        return HTMLResponse(view_html('<span class="pill">DEMO ONLY · NO REAL MONEY</span>'+body),
+        banner=('<p>One-time BTCUSD fill test: strategy checks are skipped. Broker and risk protections stay on.</p>'
+                if cfg.btc_fill_smoke else "")
+        return HTMLResponse(view_html('<span class="pill">DEMO ONLY · NO REAL MONEY</span>'+banner+body
+                            +'<p><a href="/workspace-preview">Back to workspace preview</a></p>'),
                             status_code=status,headers=form_headers)
 
     def error(msg):
@@ -184,6 +303,12 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers):
             raise Blocked("Wait briefly before another review or confirmation.")
         previous=now
 
+    reconcile_button=(f'<form method="post" action="{ORDERS}/reconcile">'
+                      '<p><label>Broker order ID (optional lookup only) <input name="broker_hint" maxlength="22"></label></p>'
+                      '<button name="check" value="1">Check broker result</button></form>')
+    open_text="Broker confirmed a demo fill with stop loss and take profit."
+    closed_text="Broker confirmed the demo fill and full close. Historical protection was not reverified."
+
     @app.get(ORDERS,include_in_schema=False)
     def display(req:Request):
         _,session=owner(req)
@@ -201,14 +326,25 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers):
                               f'<form method="post" action="{ORDERS}/send"><input type="hidden" name="intent" value="{key}">'
                               '<button>Send one demo order</button></form>'
                               f'<a href="{ORDERS}">Cancel</a>')
-            msgs={"filled":"Broker confirmed a demo fill with stop loss and take profit.",
+            msgs={"filled":open_text,
+                  "filled_closed":closed_text,
                   "rejected":"Broker rejected the demo order.",
                   "blocked":"The order was not sent. A fresh, eligible review is required.",
                   "checking":"An order is being checked. Do not submit again.",
                   "dispatching":"Broker result is pending. Check cTrader; do not retry.",
                   "verify_required":"Broker outcome needs verification. Check cTrader; new orders are blocked."}
-            return render(f'<h1>Demo order status</h1><p>{msgs[s]}</p><a href="{ORDERS}">Back to review</a>')
-        return render(f'<h1>Review demo order</h1><p>{html.escape(cfg.pilot_symbol)} only. Enter distances in price units. '
+            return render(f'<h1>Demo order status</h1><p>{msgs[s]}</p>'
+                          +(reconcile_button if s in ("dispatching","verify_required") else "")
+                          +f'<a href="{ORDERS}">Back to review</a>')
+        if state.has_unresolved(account):
+            return render('<h1>Demo orders paused</h1><p>'+UNRESOLVED+'</p>'
+                          '<p>No open positions does not prove the order never filled.</p>'
+                          +(reconcile_button if state.pending_dispatch(account) else "")
+                          +'<a href="/broker-connections/ctrader">Broker connection</a>',409)
+        recent=state.last_recovered(account)
+        previous_result=(f'<p>Last recovered demo order: {open_text if recent=="filled" else closed_text}</p>'
+                         if recent in ("filled","filled_closed") else "")
+        return render(previous_result+f'<h1>Review demo order</h1><p>{html.escape(cfg.pilot_symbol)} only. Enter distances in price units. '
                       'The server calculates position size.</p>'
                       f'<form method="post" action="{ORDERS}/review">'
                       '<label>Direction <select name="direction"><option value="buy">Buy</option><option value="sell">Sell</option></select></label>'
@@ -225,6 +361,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers):
         async with serial:
             try:
                 rate()
+                if state.has_unresolved(account):
+                    raise Blocked(UNRESOLVED)
                 intent=Intent.parse(await fields(req),cfg.risk_ceiling)
                 _,token=access(uid)
                 plan=await broker.review(token,intent)
@@ -236,6 +374,39 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers):
             except Exception:
                 state.audit(key,"blocked","Broker data could not be verified.")
                 return error("Broker data could not be verified.")
+
+    @app.post(ORDERS+"/reconcile",include_in_schema=False)
+    async def reconcile(req:Request):
+        uid,_=owner(req,True)
+        async with serial:
+            try:
+                rate()
+                form=await fields(req)
+                hint=form.pop("broker_hint","").strip().upper().removeprefix("OID")
+                if form!={"check":"1"} or (hint and (not re.fullmatch(r"[0-9]{1,19}",hint) or not 0<int(hint)<2**63)):
+                    raise Blocked("Use the broker result button and a valid broker order ID.")
+                row=state.pending_dispatch(account)
+                if row is None:
+                    raise Blocked("There is no dispatched demo order awaiting verification.")
+                encrypted,token=access(uid)
+                # A later decrease in the risk cap must not prevent reading an earlier fill.
+                intent=Intent.parse(json.loads(row["body"]),Decimal(1))
+                plan=json.loads(row["plan"])
+                reason=[]
+                result=await broker.reconcile(token,intent,plan,row["id"],row["dispatched"],reason.append,
+                                              trusted_id=row["broker_order_id"],lookup_hint=int(hint) if hint else None)
+                if not state.confirm_recovered(row["id"],account,uid,encrypted,result):
+                    detail=reason[0] if reason else "No conclusive, currently authorized broker evidence."
+                    state.audit(row["id"],"reconcile_pending",detail)
+                    raise Blocked(f"{detail} Do not retry the order.")
+                msg=open_text if result=="filled" else closed_text
+                return render(f'<h1>Demo order reconciled</h1><p>{msg}</p><a href="{ORDERS}">Back to review</a>')
+            except Blocked as exc:
+                return render('<h1>Broker result not verified</h1><p>'+html.escape(str(exc))+'</p>'
+                              +f'<a href="{ORDERS}">Back to demo orders</a>',409)
+            except Exception:
+                return render('<h1>Broker result not verified</h1><p>Broker history is unavailable. Do not retry.</p>'
+                              +f'<a href="{ORDERS}">Back to demo orders</a>',409)
 
     @app.post(ORDERS+"/send",include_in_schema=False)
     async def send(req:Request):
@@ -260,8 +431,10 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers):
                 def fence():
                     if time.time()-row["created"]>90:
                         raise Blocked("Review expired before dispatch.")
-                    state.fence(key,account,uid,encrypted)
-                status=await broker.dispatch(token,intent,plan,key,fence)
+                    state.fence(key,account,uid,encrypted,once_until=cfg.btc_demo_once_until,
+                                authorization=cfg.btc_once_authorization)
+                status=await broker.dispatch(token,intent,plan,key,fence,
+                                             lambda broker_id: state.remember_broker_order(key,account,broker_id))
                 state.finish(key,status)
             except Blocked as exc:
                 current=state.get(key,account,session)

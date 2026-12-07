@@ -4,6 +4,7 @@ First run 'link'; select the independently known demo account with view scope.
 Stop that process and run 'pilot' using the same private state directory.
 """
 import argparse
+from dataclasses import replace
 import getpass
 import hmac
 import os
@@ -11,12 +12,15 @@ from pathlib import Path
 import secrets
 import stat
 import sys
+import time
 
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ctrader_link import CALLBACK, HEADERS, FORM_HEADERS, PAGE, Config, Store, install, view_html
+
+from ctrader_demo_risk import ARIA_PROFILES, ID
 
 HOST="localhost:8443"
 ORIGIN="https://"+HOST
@@ -29,11 +33,21 @@ def main():
     parser.add_argument("--state",type=Path,required=True,help="Private persistent directory for this pilot only")
     parser.add_argument("--cert",type=Path,required=True)
     parser.add_argument("--key",type=Path,required=True)
-    parser.add_argument("--symbol",choices=("EURUSD","XAUUSD"))
+    parser.add_argument("--symbol",choices=tuple(ARIA_PROFILES))
     parser.add_argument("--fee-reserve-usd")
     parser.add_argument("--risk-pct",default="0.5")
     parser.add_argument("--news-week-clear",action="store_true")
+    parser.add_argument("--btc-demo-once-until", type=int, default=0, help="Local BTC demo authorization expiry (UTC epoch seconds)")
+    parser.add_argument("--btc-fill-smoke", action="store_true", help="One protected, local BTC demo fill without strategy gating")
+    parser.add_argument("--btc-once-authorization",default="",help="Previously recorded local test approval")
     args=parser.parse_args()
+    if args.btc_once_authorization and (not args.btc_fill_smoke or not ID.fullmatch(args.btc_once_authorization)):
+        parser.error("An isolated BTC fill-test authorization is required.")
+    if args.btc_fill_smoke and not args.btc_demo_once_until:
+        parser.error("The smoke test requires an expiring one-time demo authorization.")
+    if args.btc_demo_once_until and (args.mode != "pilot" or args.symbol != "BTCUSD"
+            or args.news_week_clear or not time.time() < args.btc_demo_once_until <= time.time()+7200):
+        parser.error("One-time clearance requires the isolated BTCUSD demo pilot and expires within two hours.")
     if not sys.stdin.isatty():
         parser.error("Start this command in your own interactive Terminal.")
     os.umask(0o077)
@@ -65,7 +79,11 @@ def main():
         if not (args.state/"view.sqlite").exists():
             parser.error("Link and select the demo account with view-only scope first.")
         link=Store(Config.read(base))
-        selected=link.view(USER)["selected"]
+        view=link.view(USER)
+        selected=view["selected"]
+        if args.btc_demo_once_until and not any(a["id"]==selected and
+                a["display"]=="7609" and a["name"]=="Deriv" for a in view["accounts"]):
+            parser.error("One-time clearance is only for the verified Deriv demo account ending 7609.")
         if not selected:
             parser.error("A currently verified view-only demo selection is required first.")
         base.update(CTRADER_DEMO_ORDERS="1",CTRADER_DEMO_USER_ID=USER,
@@ -81,6 +99,9 @@ def main():
             parser.error("Invalid credential format.")
         base[env]=val
     cfg=Config.read(base)
+    if args.btc_demo_once_until:
+        cfg=replace(cfg,btc_demo_once_until=args.btc_demo_once_until,btc_fill_smoke=args.btc_fill_smoke,
+                    btc_once_authorization=args.btc_once_authorization)
     del base,key
     app=FastAPI(openapi_url=None,docs_url=None,redoc_url=None)
     cookie=secrets.token_urlsafe(42)
@@ -117,15 +138,39 @@ def main():
             if len(raw)+len(part)>256:
                 raise HTTPException(413,headers=HEADERS)
             raw.extend(part)
-        val=parse_qs(raw.decode("ascii",errors="ignore"),max_num_fields=1).get("code",[""])
-        if len(val)!=1 or not hmac.compare_digest(val[0],unlock):
-            raise HTTPException(403,headers=HEADERS)
+        try:
+            values = parse_qs(raw.decode("ascii"), max_num_fields=8, errors="strict").get("code", [])
+        except (UnicodeError, ValueError):
+            values = []
+        value = values[0].strip() if len(values) == 1 else ""
+        if not value or not value.isascii() or not hmac.compare_digest(value,unlock):
+            return HTMLResponse(view_html('<h1>Preview code not accepted</h1>'
+                '<p>Copy only the letters and numbers after the colon in Terminal. '
+                'Keep any hyphens or underscores, and omit the label and URL.</p>'
+                '<a class="action" href="/">Try again</a>'),403,headers=HEADERS)
         opened=True
         result=RedirectResponse(PAGE,303,headers=HEADERS)
         result.set_cookie("pt_session",cookie,httponly=True,secure=True,samesite="lax",max_age=7200)
         return result
 
     install(app,user,cfg)
+    if cfg.pilot_account:
+        from ctrader_pilot_panels import CATALOG, LIVE_PREVIEW, install_pilot_panels
+        from ctrader_workspace_preview import WORKSPACE, install_workspace_preview
+        preview_store=Store(cfg)
+        install_pilot_panels(app,user,cfg,preview_store)
+        install_workspace_preview(app,user,cfg,preview_store)
+        # These local-only links are not installed in the deployed app.
+        @app.get("/pilot-preview")
+        def pilot_preview(req: Request):
+            if not user(req):
+                return RedirectResponse("/",303,headers=HEADERS)
+            return HTMLResponse(view_html('<span class="pill">PRIVATE LOCAL PREVIEW</span>'
+                   '<h1>cTrader pilot previews</h1>'
+                   f'<p><a href="{WORKSPACE}">Open PROTrader workspace preview</a></p>'
+                   f'<p><a href="{CATALOG}">Search Deriv demo instruments</a></p>'
+                   f'<p><a href="{LIVE_PREVIEW}">Owner live controls mockup</a></p>'
+                   f'<p><a href="{PAGE}">Broker connection</a></p>'),headers=HEADERS)
     import uvicorn
     print(f"Open {ORIGIN}/ in your browser. One-time preview code: {unlock}",flush=True)
     uvicorn.run(app,host="127.0.0.1",port=8443,proxy_headers=False,access_log=False,

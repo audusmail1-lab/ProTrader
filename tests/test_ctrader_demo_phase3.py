@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 import ctrader_link as link
 from ctrader_demo_risk import Blocked, Intent, Snapshot, size
 from ctrader_demo_orders import OrderStore, ORDERS
-from ctrader_demo_wire import DemoBroker, Wire, verified_fill
+from ctrader_demo_wire import DemoBroker, Wire, aria_profile, check_symbol_rules, pilot_volume_cap, protection_minimums, verified_fill
 from ctrader_proto import OpenApiMessages_pb2 as p, OpenApiModelMessages_pb2 as m, OpenApiCommonMessages_pb2 as c
 
 ORIGIN="https://localhost:8443"
@@ -46,6 +46,78 @@ class RiskTests(unittest.TestCase):
         s=replace(SNAP,equity=D(9702))
         with self.assertRaises(Blocked):
             size(BUY,s)
+
+class BTCProfileTests(unittest.TestCase):
+    def test_profile_uses_existing_sentinel_one_hour_slice(self):
+        self.assertEqual(aria_profile("BTCUSD"), ("cryBTCUSD", m.H1, 3600000))
+        self.assertEqual(aria_profile("EURUSD"), ("frxEURUSD", m.M15, 900000))
+        with self.assertRaises(Blocked):
+            aria_profile("ETHUSD")
+
+    def test_symbol_gate_diagnoses_without_relaxing_rules(self):
+        spec=m.ProtoOASymbol(symbolId=101,digits=3,pipPosition=3,
+                            scheduleTimeZone="UTC",tradingMode=m.ENABLED,
+                            distanceSetIn=m.SYMBOL_DISTANCE_IN_POINTS)
+        spec.schedule.add(startSecond=0,endSecond=86400)
+        check_symbol_rules(spec,"buy")
+        for changes, message in (
+            ({"digits":6},"price precision"),
+            ({"scheduleTimeZone":""},"session schedule"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(Blocked,message):
+                changed=m.ProtoOASymbol(); changed.CopyFrom(spec)
+                for field,val in changes.items():
+                    setattr(changed,field,val)
+                check_symbol_rules(changed,"buy")
+
+    def test_percentage_protection_rounds_up_on_conservative_quote(self):
+        spec=m.ProtoOASymbol(symbolId=101,digits=3,pipPosition=3,
+                             distanceSetIn=m.SYMBOL_DISTANCE_IN_PERCENTAGE,
+                             slDistance=4,tpDistance=4)
+        bid,ask=D("46583.994"),D("46604.036")
+        self.assertEqual(protection_minimums("BTCUSD",spec,bid,ask),(D("18.642"),D("18.642")))
+        self.assertEqual(protection_minimums("BTCUSD",spec,bid,D("50000")),(D("20.001"),D("20.001")))
+        with self.assertRaises(Blocked):
+            protection_minimums("XAUUSD",spec,bid,ask)
+        with self.assertRaises(Blocked):
+            protection_minimums("BTCUSD",spec,ask,bid)
+        spec.slDistance=5
+        with self.assertRaises(Blocked):
+            protection_minimums("BTCUSD",spec,bid,ask)
+        spec.ClearField("slDistance")
+        with self.assertRaises(Blocked):
+            protection_minimums("BTCUSD",spec,bid,ask)
+        spec.distanceSetIn=m.SYMBOL_DISTANCE_IN_POINTS
+        spec.slDistance=20
+        self.assertEqual(protection_minimums("XAUUSD",spec,bid,ask),(D("0.020"),D("0.004")))
+        with self.assertRaises(Blocked):
+            protection_minimums("BTCUSD",spec,bid,ask)
+
+    def test_contract_minimum_and_metadata_fail_closed(self):
+        spec=m.ProtoOASymbol(symbolId=101,digits=3,pipPosition=3,
+                            lotSize=100,minVolume=1,maxVolume=2000,stepVolume=1)
+        self.assertEqual(pilot_volume_cap("BTCUSD",spec),1)
+        for attr,val in (("lotSize",1000),("minVolume",2),("stepVolume",0),
+                         ("preciseTradingCommissionRate",1),("preciseMinCommission",1)):
+            with self.subTest(field=attr), self.assertRaises(Blocked):
+                changed=m.ProtoOASymbol(); changed.CopyFrom(spec); setattr(changed,attr,val)
+                pilot_volume_cap("BTCUSD",changed)
+
+    def test_btc_preview_uses_minimum_and_still_requires_aria_and_spread_limit(self):
+        snapshot=replace(SNAP,bid=D("45960.000"),ask=D("45979.000"),digits=3,
+                         min_volume=1,max_volume=1,step_volume=1,lot_size=100,
+                         stop_min=D(0),target_min=D(0))
+        intent=Intent("buy",D(100),D(150),D(".5"))
+        plan=size(intent,snapshot)
+        self.assertEqual(plan["volume"],1)
+        self.assertEqual(plan["relative_stop"],10_000_000)
+        self.assertEqual(plan["risk_usd"],"2.20")
+        for s in (replace(snapshot,aria_ready=False),
+                  replace(snapshot,ask=D("46000")),
+                  replace(snapshot,equity=D(100),start_equity=D(100))):
+            with self.assertRaises(Blocked):
+                size(intent,s)
+
 
 class OrderTests(unittest.TestCase):
     def setUp(self):
@@ -79,7 +151,7 @@ class OrderTests(unittest.TestCase):
         self.assertIn("Confirm demo order",self.web.get(ORDERS+"?intent="+key).text)
         calls=[]
         async def fake_dispatch(_broker,
-                      token,intent,quote,order_id,fence):
+                      token,intent,quote,order_id,fence,remember_order):
             self.assertEqual(token,GRANT["access"])
             self.assertEqual(intent,BUY)
             self.assertGreater(quote["relative_stop"],0)
@@ -94,9 +166,54 @@ class OrderTests(unittest.TestCase):
                 self.assertIn("Broker confirmed a demo fill",response.text)
         self.assertEqual(calls,[key])
 
+    def test_workspace_entry_does_not_dispatch_until_explicit_demo_confirmation(self):
+        from ctrader_workspace_preview import WORKSPACE, install_workspace_preview
+        install_workspace_preview(self.web.app,lambda req:{"id":req.headers.get("x-test-user","owner")},
+                                  self.cfg,self.store)
+        with patch.object(DemoBroker,"dispatch",return_value="filled") as send:
+            page=self.web.get(WORKSPACE)
+            self.assertEqual(page.status_code,200)
+            self.assertIn('id="ctWorkspaceTicket"',page.text)
+            self.assertIn(f'<a href="{ORDERS}" id="ctWorkspaceTicket"',page.text)
+            self.assertIn("Paper account",page.text)
+            self.assertIn('data-broker-demo-preview="1"',page.text)
+            self.assertEqual(self.web.get(WORKSPACE,headers={"x-test-user":"other"}).status_code,404)
+            self.assertEqual(self.web.get("/static/sw.js").status_code,404)
+            self.assertEqual(self.web.get("/vendor/lightweight-charts.standalone.production.js").status_code,200)
+            self.assertEqual(self.web.get(ORDERS).status_code,200)
+            key=self.get_review()
+            self.assertIn("Confirm demo order",self.web.get(ORDERS+"?intent="+key).text)
+            send.assert_not_called()
+
+        async def simulated_dispatch(_broker,token,intent,quote,order_id,fence,save_broker_id):
+            fence()
+            self.assertEqual(order_id,key)
+            self.assertTrue(save_broker_id(12345))
+            return "filled"
+        with patch.object(DemoBroker,"dispatch",new=simulated_dispatch), patch(
+                "ctrader_demo_orders.time.monotonic",return_value=10**12):
+            self.assertIn("Broker confirmed a demo fill",
+                          self.web.post(ORDERS+"/send",data={"intent":key}).text)
+        with self.store.db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM demo_broker_refs").fetchone()[0],1)
+
+    def test_workspace_requires_active_demo_and_private_local_host(self):
+        from ctrader_workspace_preview import WORKSPACE, install_workspace_preview
+        self.store.disconnect("owner")
+        install_workspace_preview(self.web.app,lambda req:{"id":"owner"}, self.cfg,self.store)
+        data=self.web.get(WORKSPACE)
+        self.assertIn("Connect cTrader Demo",data.text)
+        self.assertNotIn(f'<a href="{ORDERS}" id="ctWorkspaceTicket"',data.text)
+        self.assertEqual(self.web.get(WORKSPACE,headers={"Host":"app.protraderacademy.company"}).status_code,404)
+        prod=FastAPI()
+        install_workspace_preview(prod,lambda req:{"id":"owner"},
+                                  replace(self.cfg,origin="https://app.protraderacademy.company"),self.store)
+        with TestClient(prod) as web:
+            self.assertEqual(web.get(WORKSPACE).status_code,404)
+
     def test_timeout_locks_next_order(self):
         key=self.get_review()
-        async def timeout(_broker,token,intent,quote,order_id,fence):
+        async def timeout(_broker,token,intent,quote,order_id,fence,remember_order):
             fence()
             raise TimeoutError
         with patch.object(DemoBroker,"dispatch",new=timeout), patch("ctrader_demo_orders.time.monotonic",return_value=10**12):
@@ -104,6 +221,53 @@ class OrderTests(unittest.TestCase):
         self.assertIn("Broker outcome needs verification",response.text)
         with self.assertRaises(Blocked):
             self.order_store.review("101","x","b"*32,BUY,size(BUY,SNAP))
+
+    def test_fresh_session_shows_pending_and_refuses_another_review_without_broker(self):
+        key=self.get_review()
+        async def disconnect(_broker,token,intent,quote,order_id,fence,remember_order):
+            fence()
+            raise ConnectionError
+        with patch.object(DemoBroker,"dispatch",new=disconnect), patch("ctrader_demo_orders.time.monotonic",return_value=10**12):
+            self.assertIn("Broker outcome needs verification",
+                          self.web.post(ORDERS+"/send",data={"intent":key}).text)
+        self.web.cookies.set("pt_session","another-fixture-session")
+        page=self.web.get(ORDERS)
+        self.assertEqual(page.status_code,409)
+        self.assertIn("Demo orders paused",page.text)
+        self.assertIn("order and deal history",page.text)
+        self.assertNotIn('action="'+ORDERS+'/review"',page.text)
+        self.assertIn("Check broker result",page.text)
+        self.assertNotIn(key,page.text)
+        self.assertEqual(self.web.get(ORDERS,headers={"x-test-user":"other"}).status_code,404)
+        with patch.object(DemoBroker,"review") as review, patch("ctrader_demo_orders.time.monotonic",return_value=2*10**12):
+            response=self.web.post(ORDERS+"/review",data=FORM)
+            self.assertEqual(response.status_code,409)
+            self.assertIn("earlier order has not been reconciled",response.text)
+            review.assert_not_called()
+
+    def test_read_only_reconciliation_works_after_browser_restart_without_resending(self):
+        key=self.get_review()
+        async def timeout(_broker,token,intent,quote,order_id,fence,remember_order):
+            fence()
+            return "verify_required"
+        with patch.object(DemoBroker,"dispatch",new=timeout), patch("ctrader_demo_orders.time.monotonic",return_value=10**12):
+            self.assertIn("Check broker result",self.web.post(ORDERS+"/send",data={"intent":key}).text)
+        self.web.cookies.set("pt_session","fresh-browser")
+        with patch.object(DemoBroker,"dispatch") as send, patch.object(DemoBroker,"reconcile",side_effect=[None,"filled"]) as read, patch(
+                "ctrader_demo_orders.time.monotonic",return_value=2*10**12) as clock:
+            self.assertEqual(self.web.post(ORDERS+"/reconcile",data={"check":"1"},headers={"origin":"https://evil.invalid"}).status_code,403)
+            pending=self.web.post(ORDERS+"/reconcile",data={"check":"1"})
+            self.assertEqual(pending.status_code,409)
+            self.assertTrue(self.order_store.has_unresolved("101"))
+            clock.return_value=3*10**12
+            result=self.web.post(ORDERS+"/reconcile",data={"check":"1"})
+            self.assertIn("Broker confirmed a demo fill with stop loss and take profit",result.text)
+            self.assertEqual(read.await_count,2)
+            send.assert_not_called()
+        self.assertFalse(self.order_store.has_unresolved("101"))
+        self.assertIn("Last recovered demo order:",self.web.get(ORDERS).text)
+        self.assertTrue(self.order_store.one_time_used("101"))
+        self.assertEqual(self.order_store.get(key,"101",link.digest("fixture-session"))["state"],"filled")
 
     def test_fail_before_socket_write_if_consent_revoked(self):
         key=self.get_review()
@@ -113,6 +277,61 @@ class OrderTests(unittest.TestCase):
         with self.assertRaises(Blocked):
             self.order_store.fence(key,"101","owner",encrypted)
         self.assertEqual(self.order_store.finish(key,"blocked"),"blocked")
+
+    def test_one_time_news_clearance_expires_and_never_sends_twice(self):
+        plan=size(BUY,SNAP)
+        key="a"*32
+        def claim(key):
+            self.order_store.review("101","session",key,BUY,plan)
+            self.assertIsNotNone(self.order_store.claim(key,"101","session"))
+        encrypted,_=self.store.selection_grant("owner","101")
+        claim(key)
+        with self.assertRaisesRegex(Blocked,"expired or already used"):
+            self.order_store.fence(key,"101","owner",encrypted,once_until=int(time.time())-1)
+        self.assertFalse(self.order_store.one_time_used("101"))
+        self.order_store.fence(key,"101","owner",encrypted,once_until=int(time.time())+60)
+        self.order_store.finish(key,"rejected")
+        restarted=OrderStore(link.Store(self.cfg))
+        self.assertTrue(restarted.one_time_used("101"))
+        key="b"*32
+        claim(key)
+        with self.assertRaisesRegex(Blocked,"expired or already used"):
+            restarted.fence(key,"101","owner",encrypted,once_until=int(time.time())+60)
+
+    def test_separate_approval_allows_one_successor_without_deleting_old_audit(self):
+        plan=size(BUY,SNAP)
+        first,second,approval="a"*32,"b"*32,"d"*32
+        expiry=int(time.time())+60
+        encrypted,_=self.store.selection_grant("owner","101")
+        db=self.order_store
+        db.review("101","session",first,BUY,plan)
+        db.claim(first,"101","session")
+        db.fence(first,"101","owner",encrypted)
+        self.assertTrue(db.remember_broker_order(first,"101",100))
+        self.assertFalse(db.approve_successor_demo(approval,"101",first,expiry))
+        db.finish(first,"verify_required")
+        self.assertTrue(db.confirm_recovered(first,"101","owner",encrypted,"filled_closed"))
+        self.assertTrue(db.approve_successor_demo(approval,"101",first,expiry))
+        self.assertFalse(db.one_time_available("102",expiry,approval))
+        self.assertFalse(db.one_time_available("101",expiry))
+        self.assertTrue(db.one_time_available("101",expiry,approval))
+        db.review("101","session",second,BUY,plan)
+        db.claim(second,"101","session")
+        db.fence(second,"101","owner",encrypted,once_until=expiry,authorization=approval)
+        self.assertFalse(OrderStore(self.store).one_time_available("101",expiry,approval))
+        self.assertEqual(db.get(first,"101","session")["state"],"filled_closed")
+
+    def test_fill_smoke_only_accepts_fixed_ticket_with_single_use_window(self):
+        from ctrader_demo_wire import broker_fill_smoke
+        cfg=replace(self.cfg, pilot_symbol="BTCUSD", news_week=True, btc_fill_smoke=True)
+        ticket=Intent("buy",D(100),D(150),D(".5"))
+        self.assertTrue(broker_fill_smoke(cfg,ticket,True))
+        self.assertFalse(broker_fill_smoke(replace(cfg,btc_fill_smoke=False),ticket,True))
+        for candidate,plan,active in ((cfg,ticket,False),(replace(cfg,pilot_symbol="EURUSD"),ticket,True),
+                (replace(cfg,news_week=False),ticket,True),(cfg,replace(ticket,direction="sell"),True),
+                (cfg,replace(ticket,stop=D(0)),True)):
+            with self.assertRaises(Blocked):
+                broker_fill_smoke(candidate,plan,active)
 
     def test_host_origin_and_user_guards(self):
         self.assertEqual(self.web.get(ORDERS,headers={"x-test-user":"other"}).status_code,404)

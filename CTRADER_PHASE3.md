@@ -17,9 +17,10 @@ new and currently has fixture coverage only.
   deselect **every live account** before proceeding. Do not approve a broader
   provider grant even though this app refuses to use it.
 - Only the fixed demo host is used, with certificate validation. The preview
-  supports one exact broker symbol per run, EURUSD or XAUUSD, with USD quote and
+  supports one exact broker symbol per run: EURUSD, XAUUSD or BTCUSD, with USD quote and
   deposit assets, a flat unencumbered hedged account, and no existing orders.
-  The 0.10-lot ceiling is an additional pilot limit. No retry after an uncertain
+  The 0.10-lot ceiling is an additional pilot limit. BTCUSD is restricted to
+  0.01 BTC and uses the existing cryBTCUSD 1-hour ARIA profile. No retry after an uncertain
   send. Verify in the broker terminal if the pilot reports an unknown outcome;
   leave the pilot stopped until an operator reconciles it (Phase 4).
 - Configure a vetted round-trip commission reserve for the chosen pilot symbol.
@@ -53,7 +54,16 @@ test, `CTRADER_DEMO_USER_ID`, `CTRADER_DEMO_ACCOUNT_ID`, `CTRADER_DEMO_SYMBOL`,
 `CTRADER_DEMO_FEE_RESERVE_USD` (vetted positive fixed reserve for this pilot).
 `CTRADER_DEMO_NEWS_WEEK=clear` is required before the pilot will send.
 Use an isolated SQLite file on a private filesystem with a persistent path.
-Do not delete the audit database to clear an uncertain order.
+Do not delete the audit database to clear an uncertain order. The pilot
+keeps uncertain orders locked across browser sessions and process restarts.
+A flat broker snapshot is not proof of no execution: match the client order
+ID in broker order history, then match opening and closing deals. Use **Check broker result** for read-only recovery. It durably saves a broker
+order ID from a correlated response before classifying the fill, and uses
+that ID for a direct read after restart. For older records, an exact client
+reference is still required; an operator's broker ID only narrows the search.
+Recovery also verifies the opening deal and position. It only
+resolves a conclusive fully protected open fill, or a fill with a matched full
+closing deal; flat or incomplete snapshots keep the pilot paused.
 
 ## Acceptance still required
 
@@ -94,3 +104,21 @@ one-time browser unlock code, Client ID, and Client secret out of chat.
    The view-only store may retain its earlier encrypted grant; on cleanup, run
    the link preview again and Disconnect there as well without touching the
    pilot order audit. The branch is not for sharing, deployment, or live use.
+
+
+## Workspace-to-broker acceptance (private preview)
+
+- Open `/pilot-preview` and choose **Open PROTrader workspace preview**.
+- The actual workspace shell offers **cTrader Demo** in Trading account and
+  beside the existing paper ticket. It opens the dedicated broker demo ticket;
+  it does not change Paper or MT5 routing. MT5 is unavailable in this preview.
+- Confirm the single demo account in the connection screen. Use one authorized
+  BTCUSD ticket, review the server-sized order and attached SL/TP, then send
+  exactly once. Check the broker outcome and compare the matching account, order,
+  size and protections in cTrader. The account must be flat and eligible;
+  no test exception may be reused across orders.
+- This workspace integration is local-only. The production host has no approved
+  cTrader callback or execution endpoint today. For hosted acceptance, first
+  review a separate private HTTPS deployment, its exact registered OAuth
+  callback, owner-only access, durable audit and separate secret storage.
+  Do not open production to users or enable real accounts on the preview.
