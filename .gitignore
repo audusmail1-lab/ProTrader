@@ -6,8 +6,11 @@ __pycache__/
 .server.pid
 retracement_data.db
 
-# local tooling
-.claude/
+# local tooling (the agent harness in .claude/skills and .claude/lessons is shared;
+# everything else under .claude/, such as settings.local.json, stays local)
+.claude/*
+!.claude/skills/
+!.claude/lessons/
 .DS_Store
 
 # packaged mac launcher (rebuild locally, don't version)
