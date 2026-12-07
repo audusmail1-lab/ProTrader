@@ -81,6 +81,9 @@ class Config:
     hosted_preview: bool = False
     hosted_smoke_until: int = 0
     hosted_smoke_approval: str = ""
+    hosted_chart_until: int = 0
+    hosted_chart_approval: str = ""
+    hosted_chart_ticket: tuple = ()
 
     @classmethod
     def read(cls, env, *, allow_hosted_preview=False):
@@ -332,6 +335,12 @@ class Mock(Spotware):
 def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0):
     if cfg is None:
         return
+    if cfg.hosted_chart_approval and (not cfg.hosted_preview or cfg.production or cfg.live_execution
+            or cfg.chart_review_only or not cfg.chart_limit or cfg.pilot_symbol!="BTCUSD"
+            or cfg.hosted_chart_until!=hosted_once_until or not cfg.news_week or not cfg.hosted_chart_ticket
+            or cfg.hosted_smoke_until or cfg.btc_demo_once_until or cfg.btc_fill_smoke
+            or not re.fullmatch(r"Sentinel_[0-9a-f]{32}", cfg.hosted_chart_approval)):
+        raise ValueError("Chart test requires its separate protected demo approval")
     if cfg.chart_review_only and (not cfg.hosted_preview or cfg.production or cfg.live_execution
             or not cfg.chart_limit or hosted_once_until or cfg.hosted_smoke_until or cfg.btc_demo_once_until
             or cfg.btc_fill_smoke):

@@ -15,6 +15,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ctrader_demo_orders import OrderStore
+from ctrader_demo_risk import ChartIntent
 from ctrader_link import CALLBACK, Config, FORM_HEADERS, HEADERS, Store, install, view_html
 from ctrader_workspace_preview import WORKSPACE, install_workspace_preview
 
@@ -142,11 +143,29 @@ def create_app(env, state_dir, *, require_mount=True):
     # The fixed deadline only enables one attempt, not a strategy or risk exception.
     chart_review = env.get("CTRADER_HOSTED_CHART_REVIEW") == "1"
     until = 0 if chart_review else hosted_send_deadline(env,time.time())
+    capp = "" if chart_review else env.get("CTRADER_HOSTED_CHART_TEST_APPROVAL","")
     if chart_review:
         cfg=replace(cfg,chart_limit=True,chart_review_only=True)
     preview_store = Store(cfg)
+    if capp and until:
+        parts=env["CTRADER_HOSTED_CHART_TICKET"].split(":")
+        if len(parts)!=4 or not cfg.news_week:
+            raise ValueError("Use a single fixed protected limit ticket for the approved demo")
+        direction,entry,stop,target=parts
+        view=preview_store.view(cfg.pilot_user)
+        if (view["selected"]!=str(cfg.pilot_account) or len(view["accounts"])!=1
+                or (view["accounts"][0]["id"],view["accounts"][0]["name"],view["accounts"][0]["display"])
+                   !=(str(cfg.pilot_account),"Deriv","7609")):
+            raise ValueError("Chart test requires the linked, exact Deriv demo")
+        intent=ChartIntent.parse(dict(direction=direction,chart_entry=entry,chart_stop=stop,
+                                      chart_target=target,kind="limit",risk="0.5"),cfg.risk_ceiling)
+        ticket=(intent.direction,intent.risk,intent.chart_entry,intent.chart_stop,intent.chart_target)
+        cfg=replace(cfg,chart_limit=True,hosted_chart_until=until,hosted_chart_approval=capp,hosted_chart_ticket=ticket)
+        OrderStore(preview_store).arm_chart_test(str(cfg.pilot_account),capp,until,ticket,50987633)
     approval = env.get("CTRADER_HOSTED_SMOKE_APPROVAL","")
     if approval and until:
+        if capp:
+            raise ValueError("Do not combine chart and market smoke approvals")
         view = preview_store.view(cfg.pilot_user)
         accounts = view["accounts"]
         if (not cfg.news_week or not re.fullmatch(r"Sentinel_[0-9a-f]{32}",approval)

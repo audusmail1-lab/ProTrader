@@ -117,6 +117,55 @@ class HostedPreviewTests(TestCase):
         r=c.post("/api/brokers/ctrader/connect",headers={"origin": "https://other.test"})
         self.assertEqual(r.status_code,403)
 
+    def test_hosted_chart_send_is_fixed_and_consumed_at_dispatch(self):
+        from ctrader_demo_orders import OrderStore
+        cfg=Config.read(self.config,allow_hosted_preview=True)
+        store=Store(cfg)
+        orders=OrderStore(store)
+        store.start("hosted-owner","s","state","nonce")
+        self.assertTrue(store.claim("hosted-owner","s","state","nonce"))
+        self.assertTrue(store.finish("hosted-owner","state",
+             {"access":"fixture-demo","expires_at":int(time.time())+600},
+             [{"id":"147","name":"Deriv","display":"7609"}]))
+        encrypted,_=store.selection_grant("hosted-owner","147")
+        self.assertTrue(store.select("hosted-owner","147",encrypted))
+        prior="a"*32
+        with store.db() as db:
+            db.execute("INSERT INTO demo_orders VALUES(?,?,?,?,?,?,?)",
+                       (prior,"147","old","{}","{}",time.time(),"filled"))
+            db.execute("INSERT INTO demo_broker_refs VALUES(?,?,?)",(prior,"147",50987633))
+            orders._audit(db,prior,"dispatching","Fixture verified market predecessor")
+        self.config.update(CTRADER_HOSTED_CHART_TEST_APPROVAL="Sentinel_"+"b"*32,
+                           CTRADER_HOSTED_CHART_TICKET="buy:47000:46900:47150",
+                           CTRADER_HOSTED_ONE_SEND_UNTIL=str(int(time.time())+600))
+        c=self.client(); self.login(c)
+        self.assertIn("Use cTrader Demo on chart",c.get("/workspace-preview").text)
+        form={"kind":"limit","direction":"buy","symbol":"BTCUSD","chart_entry":"47000",
+              "chart_stop":"46900","chart_target":"47150","risk":"0.5"}
+        plan=dict(entry="47000",volume=1,relative_stop=10000000,relative_target=15000000,risk_usd="1")
+        calls=[]
+        async def dispatch(_b,t,i,p,k,fence,save):
+            fence()
+            self.assertTrue(save(1234))
+            calls.append(k)
+            return "working"
+        with patch("ctrader_demo_orders.DemoBroker.review",return_value=plan), \
+             patch("ctrader_demo_orders.DemoBroker.dispatch",new=dispatch), \
+             patch("ctrader_demo_orders.time.monotonic",side_effect=lambda:time.time_ns()/1e5):
+            mismatch=c.post(ORDERS+"/review-preset",data={**form,"chart_stop":"46910"},headers={"origin":ORIGIN})
+            self.assertEqual(mismatch.status_code,409)
+            r=c.post(ORDERS+"/review-preset",data=form,headers={"origin":ORIGIN},follow_redirects=False)
+            self.assertEqual(r.status_code,303,r.text)
+            url=r.headers["location"]
+            key=url.split("=")[-1]
+            self.assertIn("Send one demo order",c.get(url).text)
+            self.assertIn("working, not filled",c.post(ORDERS+"/send",data={"intent":key},headers={"origin":ORIGIN}).text)
+            self.assertEqual(c.post(ORDERS+"/send",data={"intent":key},headers={"origin":ORIGIN}).status_code,409)
+        self.assertEqual(calls,[key])
+        self.assertFalse(orders.chart_test_available("147",self.config["CTRADER_HOSTED_CHART_TEST_APPROVAL"]))
+        c2=self.client(); self.login(c2)
+        self.assertNotIn("Send one demo order",c2.get(ORDERS).text)
+
     def test_hosted_chart_review_does_not_reuse_existing_send_approval(self):
         self.config.update(CTRADER_HOSTED_CHART_REVIEW="1",
                            CTRADER_HOSTED_ONE_SEND_UNTIL=str(int(time.time())+600),

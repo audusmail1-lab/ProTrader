@@ -14,7 +14,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from ctrader_demo_risk import Blocked, ChartIntent, ID, Intent, stored_intent
-from ctrader_demo_wire import DemoBroker
+from ctrader_demo_wire import DemoBroker, chart_smoke
 
 ORDERS = "/broker-connections/ctrader/demo-orders"
 LIVE_ORDERS = "/broker-connections/ctrader/live-trading/orders"
@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS demo_broker_refs(
 );
 CREATE TABLE IF NOT EXISTS live_owner_gate(
  account TEXT PRIMARY KEY, session TEXT NOT NULL, until REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS hosted_chart_approval(
+ account TEXT PRIMARY KEY, approval TEXT NOT NULL, prior TEXT NOT NULL, expires INTEGER NOT NULL,
+ ticket TEXT NOT NULL, used_by TEXT);
 CREATE TABLE IF NOT EXISTS demo_order_audit(
  seq INTEGER PRIMARY KEY, at REAL NOT NULL, intent TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL
 );"""
@@ -218,6 +221,40 @@ class OrderStore:
             return (self._approval_available(db,authorization,account,expires)
                     if authorization else time.time()<expires and not self._one_time_used(db,account))
 
+    @staticmethod
+    def _chart_test_available(db,account,approval):
+        return db.execute("""SELECT 1 FROM hosted_chart_approval g
+             WHERE g.account=? AND g.approval=? AND g.expires>? AND g.used_by IS NULL AND g.prior=(
+               SELECT a.intent FROM demo_order_audit a JOIN demo_orders o ON o.id=a.intent
+                WHERE o.account=g.account AND a.action='dispatching' ORDER BY a.seq DESC LIMIT 1)""",
+             (account,approval,time.time())).fetchone() is not None
+
+    def chart_test_available(self,account,approval):
+        with self.store.db() as db:
+            return self._chart_test_available(db,account,approval)
+
+    def arm_chart_test(self,account,approval,expires,ticket,prior_broker_id):
+        if not re.fullmatch(r"Sentinel_[0-9a-f]{32}",approval) or not time.time()<expires<=time.time()+7200:
+            raise ValueError("Invalid chart test approval")
+        ticket_spec=json.dumps(ticket,default=str,separators=(",",":"))
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            prior=db.execute("""SELECT o.id,o.state,b.broker_order_id FROM demo_order_audit a
+             JOIN demo_orders o ON o.id=a.intent JOIN demo_broker_refs b ON b.intent=o.id
+             WHERE o.account=? AND a.action='dispatching' ORDER BY a.seq DESC LIMIT 1""",(account,)).fetchone()
+            existing=db.execute("SELECT approval,expires,ticket FROM hosted_chart_approval WHERE account=?",
+                                (account,)).fetchone()
+            if existing:
+                if tuple(existing)!=(approval,expires,ticket_spec):
+                    raise ValueError("Cannot reset or alter the existing hosted chart approval")
+                return
+            if (not prior or prior["state"] not in ("filled","filled_closed") or
+                    prior["broker_order_id"]!=prior_broker_id):
+                raise ValueError("Requires the verified previous hosted demo fill")
+            db.execute("INSERT INTO hosted_chart_approval VALUES(?,?,?,?,?,NULL)",
+                       (account,approval,prior["id"],expires,ticket_spec))
+            self._audit(db,prior["id"],"hosted_chart_test_authorized",approval)
+
     def live_enabled(self, account, session):
         with self.store.db() as db:
             return self._live_enabled(db,account,session)
@@ -236,7 +273,7 @@ class OrderStore:
                 db.execute("DELETE FROM live_owner_gate WHERE account=?",(account,))
             self._audit(db,"live_gate","live_acknowledged" if enabled else "live_paused")
 
-    def fence(self,key,account,uid,encrypted,*,once_until=0,authorization="",hosted_approval="",live_session=None):
+    def fence(self,key,account,uid,encrypted,*,once_until=0,authorization="",hosted_approval="",live_session=None,chart_approval=""):
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             row=db.execute("SELECT selected,encrypted,expires FROM grants WHERE uid=?",(uid,)).fetchone()
@@ -245,7 +282,13 @@ class OrderStore:
             if live_session is not None and (not self._live_enabled(db,account,live_session)
                                              or self._one_time_used(db,account)):
                 raise Blocked("Live trading is paused or the first-order allowance has been used.")
-            if authorization:
+            if chart_approval:
+                if not self._chart_test_available(db,account,chart_approval):
+                    raise Blocked("The hosted chart test is already used or expired.")
+                db.execute("UPDATE hosted_chart_approval SET used_by=? WHERE account=? AND approval=?",
+                           (key,account,chart_approval))
+                self._audit(db,key,"hosted_chart_strategy_exception",chart_approval)
+            elif authorization:
                 if not self._approval_available(db,authorization,account,once_until):
                     raise Blocked("The one-time BTCUSD demo clearance is expired or already used.")
                 db.execute("UPDATE demo_test_approvals SET used_by=? WHERE approval=? AND account=?",
@@ -285,6 +328,7 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
     chart_previous=0.0
     form_headers={**headers,"Referrer-Policy":"same-origin"}
     hosted_smoke=bool(getattr(cfg,"hosted_smoke_until",0))
+    chart_approval=cfg.hosted_chart_approval
     account=str(cfg.pilot_account)
     live = bool(cfg.live_execution)
     orders_path = LIVE_ORDERS if live else ORDERS
@@ -295,6 +339,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
     def send_available(session=""):
         if cfg.chart_review_only:
             return False
+        if chart_approval:
+            return bool(allow_send() and state.chart_test_available(account,chart_approval))
         if live:
             return bool(allow_send() and state.live_enabled(account,session) and not state.one_time_used(account))
         return allow_send is None or (allow_send() and (cfg.production or state.one_time_available(account,hosted_once_until)))
@@ -308,7 +354,9 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
     def render(body, status=200):
         banner=('<p>One-time BTCUSD fill test: strategy checks are skipped. Broker and risk protections stay on.</p>'
                 if cfg.btc_fill_smoke or hosted_smoke else "")
-        if cfg.chart_review_only:
+        if chart_approval:
+            banner = "<p>One approved BTCUSD demo limit test only. Broker and loss protections stay on.</p>"
+        elif cfg.chart_review_only:
             banner = "<p>Chart rehearsal only. Strategy gates are not evaluated for this review, and sending is disabled.</p>"
         elif live:
             banner = "<p>Real orders can lose money. This pilot permits at most one send.</p>"
@@ -516,6 +564,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                     intent=ChartIntent.parse(ticket,cfg.risk_ceiling)
                 else:
                     intent=Intent.parse(await fields(req),cfg.risk_ceiling)
+                if chart_approval:
+                    chart_smoke(cfg,intent,send_available(session))
                 _,token=access(uid)
                 plan=await broker.review(token,intent)
                 state.review(account,session,key,intent,plan)
@@ -586,6 +636,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                 rate()
                 encrypted,token=access(uid)
                 intent=stored_intent(json.loads(row["body"]),cfg.risk_ceiling)
+                if chart_approval:
+                    chart_smoke(cfg,intent,send_available(session))
                 if isinstance(intent,ChartIntent) and not cfg.chart_limit:
                     raise Blocked("Chart order sending is disabled.")
                 plan=json.loads(row["plan"])
@@ -599,7 +651,7 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                     state.fence(key,account,uid,encrypted,once_until=hosted_once_until or cfg.btc_demo_once_until,
                                 authorization=cfg.btc_once_authorization,
                                 hosted_approval=getattr(cfg,"hosted_smoke_approval",""),
-                                live_session=session if live else None)
+                                live_session=session if live else None,chart_approval=chart_approval)
                 status=await broker.dispatch(token,intent,plan,key,fence,
                                              lambda broker_id: state.remember_broker_order(key,account,broker_id))
                 state.finish(key,status)

@@ -91,6 +91,17 @@ def broker_fill_smoke(cfg, intent, once_active):
     return True
 
 
+def chart_smoke(cfg,intent,available):
+    if not getattr(cfg,"hosted_chart_approval",""):
+        return False
+    if (not available or not isinstance(intent,ChartIntent) or not cfg.hosted_preview
+            or cfg.live_execution or cfg.pilot_symbol!="BTCUSD" or not cfg.news_week
+            or (intent.direction,intent.risk,intent.chart_entry,intent.chart_stop,intent.chart_target)
+                !=cfg.hosted_chart_ticket):
+        raise Blocked("This approval is for the one specified BTCUSD demo limit ticket only.")
+    return True
+
+
 def deadline_ms():
     return time.time_ns() // 1_000_000
 
@@ -438,7 +449,9 @@ class DemoBroker:
         test_until = getattr(self.cfg,"hosted_smoke_until",0) or self.cfg.btc_demo_once_until
         once_active = (self.cfg.pilot_symbol=="BTCUSD" and time.time()<test_until
                        and self.store.one_time_available(str(a),test_until,self.cfg.btc_once_authorization))
-        smoke = broker_fill_smoke(self.cfg,intent,once_active)
+        capproval=getattr(self.cfg,"hosted_chart_approval","")
+        cactive=bool(capproval and self.store.chart_test_available(str(a),capproval))
+        smoke = broker_fill_smoke(self.cfg,intent,once_active) or chart_smoke(self.cfg,intent,cactive)
         verdict = None
         if not (smoke or review_only):
             aria_key, period, duration_ms = aria_profile(self.cfg.pilot_symbol)
@@ -474,7 +487,7 @@ class DemoBroker:
         bid,ask,quote_ts=await w.quote(sid)
         stop_min,target_min=protection_minimums(self.cfg.pilot_symbol,s,bid,ask)
         if self.cfg.news_week is not False and not review_only:
-            if not once_active:
+            if not (once_active or cactive):
                 raise Blocked("The broker protection check passed; News Week clearance is still required.")
             # The limited pilot exception never changes the News Week value given to ARIA.
             # OrderStore.fence enforces expiry and single use at the write boundary.
