@@ -94,7 +94,7 @@ def check_conversation(page):
     reqs = say(page, "Hello.")
     a = last_ai(page)
     assert a and a["text"].startswith("[mock] Hello!") and "not sure what to do" not in a["text"], a
-    assert reqs[0]["model"] == "gemini-3.1-flash-lite" and "gemini-3.1-flash-lite" in a["model"]
+    assert reqs[0]["model"] == "gemini-3.5-flash-lite" and "gemini-3.5-flash-lite" in a["model"]
     assert any("Hello!" in s for s in page.evaluate("window.__said")), "the reply is spoken"
     assert page.evaluate("VOICE.log.filter(x => x.ai).length") == 1, "one bubble per answer"
     print("ok  hello: natural reply from the AI path, lightweight model, spoken, one bubble")
@@ -104,7 +104,7 @@ def check_pine(page):
     code = "//@version=6\nstrategy('EMA RSI', overlay=true)\nema200 = ta.ema(close, 200)\nif close > ema200 and ta.crossover(ta.rsi(close, 14), 50)\n    strategy.entry('L', strategy.long)"
     M.script.append({"parts": [{"text": "[mock] Here is the strategy:\n```pine\n" + code + "\n```\nIt has not been compiled."}]})
     reqs = say(page, "Create a Pine Script strategy using a 200 EMA trend filter and RSI confirmation")
-    assert reqs[0]["model"] == "gemini-3.8-flash" and reqs[0]["thinking"] == "medium" and reqs[0]["max_out"] == aria_ai.CFG.max_out_code
+    assert reqs[0]["model"] == "gemini-4-hydrogen" and reqs[0]["thinking"] == "medium" and reqs[0]["max_out"] == aria_ai.CFG.max_out_code
     box = page.evaluate("(() => { const b = [...document.querySelectorAll('#vxLog .ai-code')].pop(); return b && { code: b.querySelector('code').innerText, note: b.querySelector('.ai-code-n') && b.querySelector('.ai-code-n').innerText }; })()")
     assert box and box["code"] == code and "Not compiled" in box["note"], box
     spoken = " ".join(page.evaluate("window.__said"))
@@ -133,7 +133,7 @@ def check_context(page):
 
 def check_analysis(page):
     reqs = say(page, "Analyze the last 20 candles")
-    assert reqs[0]["model"] == "gemini-3.8-flash" and reqs[0]["thinking"] == "low"
+    assert reqs[0]["model"] == "gemini-4-hydrogen" and reqs[0]["thinking"] == "low"
     ctx = ctx_of(reqs[0])
     drawn = page.evaluate("COPILOT.ours().length")
     assert drawn > 0 and len(ctx.get("justDrawn") or []) == min(drawn, 12), (drawn, ctx.get("justDrawn"))
@@ -200,7 +200,7 @@ def check_memory(page):
     texts = [p.get("text", "") for c in c3 for p in c["parts"]]
     assert any(t == "Analyze this chart." for t in texts) and any(t == "What would invalidate that idea?" for t in texts), "the history travels with the question"
     assert sum(1 for t in texts if t.startswith("[WORKSPACE CONTEXT")) == 1, "only the newest message carries a snapshot"
-    assert r3[0]["model"] == "gemini-3.1-flash-lite", "a simplification is a light task"
+    assert r3[0]["model"] == "gemini-3.5-flash-lite", "a simplification is a light task"
     stored = page.evaluate("JSON.parse(localStorage.getItem('protrader.aria.chat.v1')).contents.length")
     assert stored >= 6
     print("ok  memory: follow-ups carry the conversation; one snapshot per request; kept on the device")
@@ -284,7 +284,7 @@ def check_quota(page):
     n = len(M.seen)
     page.evaluate("AI.st.paused = false")
     say(page, "Analyze this chart")            # the server holds the pause: the main model is not called again today
-    assert all(r["model"] != "gemini-3.8-flash" for r in M.seen[n:])
+    assert all(r["model"] != "gemini-4-hydrogen" for r in M.seen[n:])
     aria_ai.set_cooldown("main", 0); aria_ai.set_cooldown("lite", 0)
     page.evaluate("AI.refresh(true)")
     print("ok  quota: the allowance message, local analysis still works, the provider is not retried, no paid fallback")

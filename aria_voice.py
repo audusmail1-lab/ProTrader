@@ -34,6 +34,8 @@ Privacy
 """
 from __future__ import annotations
 
+import base64
+import io
 import json
 import logging
 import math
@@ -42,12 +44,13 @@ import re
 import sqlite3
 import threading
 import time
+import wave
 from pathlib import Path
 from typing import Optional
 
 import requests
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 import aria_ai
@@ -407,9 +410,80 @@ def _forget(cfg: VoiceConfig, path: str) -> None:
 
 # ── who may use what ──────────────────────────────────────────────────────────
 
+def _gemini_voice_mode() -> bool:
+    pref = os.getenv("ARIA_VOICE_PROVIDER", "").strip().lower()
+    if pref == "elevenlabs":
+        return False
+    if pref == "gemini":
+        return bool(aria_ai.CFG.key and aria_ai.CFG.free_tier_confirmed and aria_ai.CFG.enabled_switch)
+    if os.getenv("ARIA_ELEVEN_ENABLED", "").strip() == "1" or os.getenv("ELEVENLABS_API_KEY", "").strip():
+        return False
+    if os.getenv("ARIA_GEMINI_VOICE", "1").strip().lower() in ("0", "false", "no", "off"):
+        return False
+    return bool(aria_ai.CFG.key and aria_ai.CFG.free_tier_confirmed and aria_ai.CFG.enabled_switch)
+
+
+def _gemini_voice_cfg() -> dict:
+    return {
+        "tts_model": os.getenv("ARIA_GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts").strip(),
+        "stt_model": os.getenv("ARIA_GEMINI_STT_MODEL", "gemini-3.5-transcribe").strip(),
+        "voice_name": os.getenv("ARIA_GEMINI_VOICE_NAME", os.getenv("ARIA_LIVE_VOICE_NAME", "Kore")).strip() or "Kore",
+        "max_chars": max(100, min(2000, int(os.getenv("ARIA_GEMINI_TTS_MAX_CHARS", "900") or 900))),
+        "max_seconds": max(5, min(MAX_SECONDS_HARD, int(os.getenv("ARIA_GEMINI_STT_MAX_SECONDS", "30") or 30))),
+        "guests": os.getenv("ARIA_AI_GUESTS", "1").strip().lower() not in ("0", "false", "no", "off"),
+        "stt_guests": os.getenv("ARIA_GEMINI_STT_GUESTS", "1").strip().lower() not in ("0", "false", "no", "off"),
+        "tts_all_day": int(os.getenv("ARIA_GEMINI_TTS_ALL_DAY", "400") or 400),
+        "tts_user_day": int(os.getenv("ARIA_GEMINI_TTS_USER_DAY", "60") or 60),
+        "tts_guest_day": int(os.getenv("ARIA_GEMINI_TTS_GUEST_DAY", "20") or 20),
+        "stt_day": int(os.getenv("ARIA_GEMINI_STT_USER_DAY", "60") or 60),
+        "stt_guest_day": int(os.getenv("ARIA_GEMINI_STT_GUEST_DAY", "20") or 20),
+    }
+
+
+def _pcm_to_wav(pcm: bytes, sample_rate: int = PCM_RATE) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm)
+    return buf.getvalue()
+
+
+def _extract_interaction_audio(data: dict) -> Optional[bytes]:
+    for step in data.get("steps") or []:
+        if step.get("type") == "model_output":
+            for item in step.get("content") or []:
+                if isinstance(item, dict) and item.get("type") == "audio" and item.get("data"):
+                    return base64.b64decode(item["data"])
+    out_audio = data.get("output_audio") or {}
+    if isinstance(out_audio, dict) and out_audio.get("data"):
+        return base64.b64decode(out_audio["data"])
+    return None
+
+
+def _extract_interaction_text(data: dict) -> str:
+    parts = []
+    for step in data.get("steps") or []:
+        if step.get("type") == "model_output":
+            for item in step.get("content") or []:
+                if isinstance(item, dict) and item.get("type") == "text" and item.get("text"):
+                    parts.append(item["text"])
+    return "".join(parts)
+
+
 def _state(request: Request) -> dict:
     ident = aria_ai.identity(request)
-    out = {"tts": False, "stt": False, "reason": "", "stt_reason": "", "ident": ident}
+    if _gemini_voice_mode():
+        gcfg = _gemini_voice_cfg()
+        guest = bool(ident["guest"] and not ident["owner"])
+        tts_ok = (not guest or gcfg["guests"]) and aria_ai.cooldown("gvoice") <= 0
+        stt_ok = tts_ok and (not guest or gcfg["stt_guests"])
+        reason = "" if tts_ok else ("Sign in with your Academy account for ARIA's voice." if guest and not gcfg["guests"] else "Gemini voice is paused briefly; try again shortly.")
+        stt_reason = reason if not tts_ok else ("" if stt_ok else "Sign in with your Academy account for voice input.")
+        return {"provider": "gemini", "tts": tts_ok, "stt": stt_ok, "reason": reason, "stt_reason": stt_reason,
+                "ident": ident, "gcfg": gcfg, "ready": True}
+    out = {"provider": "elevenlabs", "tts": False, "stt": False, "reason": "", "stt_reason": "", "ident": ident}
     try:
         cfg = VoiceConfig()
     except VoiceBlocked as e:
@@ -446,12 +520,24 @@ PRIVACY_TTS = ("Spoken replies use ElevenLabs: ARIA sends the text of its own re
                "ARIA asks ElevenLabs to delete each generated clip after it is sent.")
 PRIVACY_STT = ("Transcription uses ElevenLabs: only after you tap the orb, your recording is sent to be turned into text. "
                "PROTrader stores no audio, and ARIA asks ElevenLabs to delete each transcript after use.")
+PRIVACY_GEMINI_TTS = ("Spoken replies use Google Gemini's free tier: ARIA sends the scrubbed text of its own reply only, never your account details.")
+PRIVACY_GEMINI_STT = ("Transcription uses Google Gemini's free tier: only after you tap the orb, your recording is converted to text in memory. PROTrader stores no audio.")
 
 
 @router.get("/api/aria/voice/status")
 def status(request: Request) -> dict:
     st = _state(request)
     ident = st["ident"]
+    if st.get("provider") == "gemini":
+        gcfg = st["gcfg"]
+        out = {"provider": "gemini", "tts": st["tts"], "stt": st["stt"],
+               "privacy_tts": PRIVACY_GEMINI_TTS, "privacy_stt": PRIVACY_GEMINI_STT,
+               "label": "Gemini voice", "configured": True,
+               "max_chars": gcfg["max_chars"], "max_seconds": gcfg["max_seconds"],
+               "models": {"tts": gcfg["tts_model"], "stt": gcfg["stt_model"]}}
+        if ident["owner"]:
+            out["reason"], out["stt_reason"] = st["reason"], st["stt_reason"]
+        return out
     out = {"provider": "elevenlabs", "tts": st["tts"], "stt": st["stt"], "privacy_tts": PRIVACY_TTS, "privacy_stt": PRIVACY_STT,
            "label": "ElevenLabs voice",
            # configured and provisioned on the server (says nothing about the account or who may use it)
@@ -516,6 +602,61 @@ async def speak(request: Request):
     return await run_in_threadpool(_speak, request, raw)
 
 
+def _speak_gemini(st: dict, body: dict):
+    ident = st["ident"]
+    gcfg = st["gcfg"]
+    text = _clean_text(body.get("text"))
+    if not text:
+        return _fail("bad")
+    text = text[:gcfg["max_chars"]]
+    guest = bool(ident["guest"] and not ident["owner"])
+    per_day = gcfg["tts_guest_day"] if guest else gcfg["tts_user_day"]
+    c = aria_ai.count(["gtts:all", "gtts:" + ident["key"]])
+    if c["gtts:all"] >= gcfg["tts_all_day"] or c["gtts:" + ident["key"]] >= per_day:
+        return _fail("quota", "Daily spoken-reply cap reached.", ident["owner"])
+    if not aria_ai._per_minute("gtts:" + ident["key"], 6, time.time()):
+        return _fail("busy")
+    aria_ai.bump(["gtts:all", "gtts:" + ident["key"]])
+    payload = {
+        "model": gcfg["tts_model"],
+        "input": [{
+            "type": "user_input",
+            "content": [{
+                "type": "text",
+                "text": text,
+                "annotations": [{"type": "speech_metadata", "style": "calm, clear, and concise"}],
+            }],
+        }],
+        "response_format": {"type": "audio"},
+        "generation_config": {"speech_config": [{"voice": gcfg["voice_name"]}]},
+        "store": False,
+    }
+    try:
+        r = requests.post(
+            f"{aria_ai.API_ROOT}/interactions",
+            json=payload,
+            headers={"x-goog-api-key": aria_ai.CFG.key, "Content-Type": "application/json", "Api-Revision": aria_ai.API_REVISION},
+            timeout=(10, 30),
+            allow_redirects=False,
+        )
+    except requests.RequestException:
+        return _fail("provider")
+    if r.status_code != 200:
+        log.warning("aria gemini voice: speak refused upstream (status %s)", r.status_code)
+        if r.status_code in (401, 403, 429):
+            aria_ai.set_cooldown("gvoice", time.time() + 300)
+            return _fail("quota" if r.status_code == 429 else "provider")
+        return _fail("provider")
+    try:
+        wav_bytes = _extract_interaction_audio(r.json())
+    except (ValueError, TypeError):
+        wav_bytes = None
+    if not wav_bytes:
+        return _fail("provider")
+    return Response(content=wav_bytes, media_type="audio/wav",
+                    headers={"Cache-Control": "no-store", "X-ARIA-Voice": "gemini", "X-ARIA-Chars": str(len(text))})
+
+
 def _speak(request: Request, raw: bytes):
     try:
         body = json.loads(raw)
@@ -527,6 +668,8 @@ def _speak(request: Request, raw: bytes):
     ident = st["ident"]
     if not st["tts"]:
         return _fail("off", st["reason"], ident["owner"])
+    if st.get("provider") == "gemini":
+        return _speak_gemini(st, body)
     cfg: VoiceConfig = st["cfg"]
     text = _clean_text(body.get("text"))
     if not text:
@@ -593,15 +736,70 @@ async def transcribe(request: Request):
     aria_ai._same_origin(request)
     st = await run_in_threadpool(_state, request)        # who may send audio is decided before any is read
     if not st["stt"]:
-        return JSONResponse({"error": "stt_off", "message": "Speech transcription by ElevenLabs is not enabled for this account. Use this device's speech input or type.",
+        return JSONResponse({"error": "stt_off", "message": "Speech transcription is not enabled for this account. Use this device's speech input or type.",
                              **({"reason": st["stt_reason"]} if st["ident"]["owner"] else {})}, status_code=403)
-    audio = await _read_capped(request, (st["cfg"].max_seconds + 1) * PCM_RATE * 2)   # in memory only; never written anywhere
+    max_seconds = st["gcfg"]["max_seconds"] if st.get("provider") == "gemini" else st["cfg"].max_seconds
+    audio = await _read_capped(request, (max_seconds + 1) * PCM_RATE * 2)   # in memory only; never written anywhere
     if audio is None:
         return JSONResponse({"error": "length", "message": "That recording is too long."}, status_code=413)
     return await run_in_threadpool(_transcribe, st, request, audio)
 
 
+def _transcribe_gemini(st: dict, request: Request, audio: bytes):
+    ident = st["ident"]
+    gcfg = st["gcfg"]
+    if request.headers.get("x-audio-format", "") != "pcm_s16le_16":
+        return _fail("bad")
+    seconds = len(audio) / (PCM_RATE * 2)
+    if len(audio) % 2 or seconds < 0.3 or seconds > gcfg["max_seconds"]:
+        return JSONResponse({"error": "length", "message": f"Recordings must be between half a second and {gcfg['max_seconds']} seconds."}, status_code=413)
+    guest = bool(ident["guest"] and not ident["owner"])
+    day_cap = gcfg["stt_guest_day"] if guest else gcfg["stt_day"]
+    c = aria_ai.count(["gstt:" + ident["key"]])
+    if c["gstt:" + ident["key"]] >= day_cap:
+        return _fail("quota", "Daily transcription cap reached.", ident["owner"])
+    if not aria_ai._per_minute("gstt:" + ident["key"], 8, time.time()):
+        return _fail("busy")
+    aria_ai.bump(["gstt:" + ident["key"]])
+    lang = str(request.headers.get("x-language", "en"))[:5]
+    try:
+        wav_bytes = _pcm_to_wav(audio, PCM_RATE)
+        b64_wav = base64.b64encode(wav_bytes).decode("ascii")
+        payload = {
+            "model": gcfg["stt_model"],
+            "input": [{"type": "audio", "data": b64_wav, "mime_type": "audio/wav"}],
+            "generation_config": {"transcription_config": {"mode": "smart"}},
+            "store": False,
+        }
+        r = requests.post(
+            f"{aria_ai.API_ROOT}/interactions",
+            json=payload,
+            headers={"x-goog-api-key": aria_ai.CFG.key, "Content-Type": "application/json", "Api-Revision": aria_ai.API_REVISION},
+            timeout=(10, 45),
+            allow_redirects=False,
+        )
+    except requests.RequestException:
+        return _fail("provider")
+    finally:
+        audio = b""
+    if r.status_code != 200:
+        log.warning("aria gemini voice: transcribe refused upstream (status %s)", r.status_code)
+        if r.status_code in (401, 403, 429):
+            aria_ai.set_cooldown("gvoice", time.time() + 300)
+            return _fail("quota" if r.status_code == 429 else "provider")
+        return _fail("provider")
+    try:
+        res = r.json()
+    except ValueError:
+        return _fail("provider")
+    text = aria_ai.scrub_text(re.sub(r"\s+", " ", _extract_interaction_text(res)).strip())[:2000]
+    return {"text": text, "language": lang if re.fullmatch(r"[a-z]{2,3}", lang) else "en",
+            "seconds": round(seconds, 1), "provider": "gemini"}
+
+
 def _transcribe(st: dict, request: Request, audio: bytes):
+    if st.get("provider") == "gemini":
+        return _transcribe_gemini(st, request, audio)
     ident = st["ident"]
     cfg: VoiceConfig = st["cfg"]
     if request.headers.get("x-audio-format", "") != "pcm_s16le_16":

@@ -283,8 +283,55 @@
         let started=null,providerEnded=false;
         try{
           const configured=await abortable(status({signal}),signal);if(!configured.configured)throw Error(configured.reason||configured.message||'The private conversation service is not configured.');
-          const pack=await abortable(evidence(),signal),context=await abortable(discussion(pack,purpose),signal),sdk=await abortable(sdkLoader(),signal);if(seq!==generation||signal.aborted)throw Error('Connection cancelled.');sessionEvidence=pack;
+          const pack=await abortable(evidence(),signal),context=await abortable(discussion(pack,purpose),signal);if(seq!==generation||signal.aborted)throw Error('Connection cancelled.');sessionEvidence=pack;
           const session=await abortable(json('/api/oracle/conversation/session',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal}),signal);
+          if(seq!==generation||signal.aborted)throw Error('Connection cancelled.');
+          if(session.transport==='http'&&session.provider==='Gemini'){
+            const convId=String(session.conversation_id||'');
+            if(!/^conv_[A-Za-z0-9]{1,128}$/.test(convId))throw Error('The Gemini Oracle session did not return a valid conversation ID.');
+            let active=true,latestPack=pack,latestContext=context;
+            const speakReply=replyText=>{
+              if(mode!=='voice'||!active||seq!==generation)return;
+              try{
+                if(typeof root.ELV?.say==='function'&&root.ELV.ttsOn?.()){
+                  onModeChange({mode:'speaking'});
+                  Promise.resolve(root.ELV.say(replyText)).catch(()=>{}).finally(()=>{if(active&&seq===generation&&mode==='voice')onModeChange({mode:'listening'});});
+                  return;
+                }
+                if(root.speechSynthesis&&typeof root.SpeechSynthesisUtterance==='function'){
+                  onModeChange({mode:'speaking'});
+                  const u=new root.SpeechSynthesisUtterance(replyText);
+                  u.onend=u.onerror=()=>{if(active&&seq===generation&&mode==='voice')onModeChange({mode:'listening'});};
+                  root.speechSynthesis.cancel();root.speechSynthesis.speak(u);
+                }
+              }catch(_){}
+            };
+            const httpAdapter={
+              isHttpGemini:true,
+              getId:()=>convId,
+              sendContextualUpdate:()=>{},
+              sendUserMessage:()=>{},
+              sendMultimodalMessage:()=>{},
+              async postTurn({text:qText,purpose:qPurpose='discussion',fileId=null}){
+                if(!active||seq!==generation)throw Error('The conversation has ended.');
+                const res=await json('/api/oracle/conversation/'+encodeURIComponent(convId)+'/message',{
+                  method:'POST',headers:{'Content-Type':'application/json'},
+                  body:JSON.stringify({text:qText,purpose:qPurpose,evidence:latestPack,discussion_context:latestContext,...(fileId?{file_id:fileId}:{})})
+                });
+                if(!active||seq!==generation||!contextReady)return;
+                if(typeof res?.text==='string'&&res.text.trim()){
+                  onMessage({role:'assistant',text:res.text,eventId:res.event_id,responseId:res.response_id});
+                  if(qPurpose==='discussion')speakReply(res.text);
+                }
+              },
+              setEvidenceContext(nextPack,nextCtx){latestPack=nextPack;latestContext=nextCtx;},
+              endSession:async()=>{active=false;}
+            };
+            conversation=httpAdapter;contextReady=true;verified[mode]=true;
+            emit('connected',mode==='voice'?'Oracle connected via Gemini (voice read-back ready).':'Oracle connected via Gemini · text mode.');
+            return{state,mode};
+          }
+          const sdk=await abortable(sdkLoader(),signal);if(seq!==generation||signal.aborted)throw Error('Connection cancelled.');
           let signed;try{signed=new URL(session.signed_url);}catch(_){throw Error('The private conversation service did not return a secure session.');}
           if(signed.protocol!=='wss:'||!(signed.hostname==='elevenlabs.io'||signed.hostname.endsWith('.elevenlabs.io')))throw Error('The private conversation service did not return an approved secure provider URL.');
           if(seq!==generation||signal.aborted)throw Error('Connection cancelled.');
@@ -319,6 +366,12 @@
         if(!conversation||state!=='connected'||seq!==generation)throw Error('Connect the live conversation before sending a question.');
         if(purpose==='review'&&(sessionPurpose!=='review'||reviewRequested))throw Error('Start a fresh independent review session before requesting a market review.');
         const pack=await boundEvidence(),context=await discussion(pack,purpose);if(!conversation||state!=='connected'||seq!==generation)throw Error('The conversation ended before the question was sent.');
+        if(conversation.isHttpGemini){
+          conversation.setEvidenceContext(pack,context);
+          if(purpose==='review')reviewRequested=true;
+          await conversation.postTurn({text:text.trim(),purpose});
+          return{sent:true,snapshotId:pack.snapshotId,dataReference:pack.dataReference};
+        }
         conversation.sendContextualUpdate(evidenceContext(pack));if(purpose==='discussion')contextForDiscussion(conversation,context);else reviewRequested=true;conversation.sendUserMessage(text.trim());
         return{sent:true,snapshotId:pack.snapshotId,dataReference:pack.dataReference};
       }).catch(error=>{throw seq===generation?report(error):Error(safeError(error));});
@@ -350,8 +403,13 @@
         if(seq!==generation||conversation!==target||state!=='connected')throw Error('The image upload completed, but the conversation ended before its question could be submitted.');
         const question=text.trim()||'Explain the user-selected chart image. Separate visible observations from interpretations, identify missing instrument, timeframe or date context, and describe what would challenge the reading. The image is separate evidence and may differ from the supplied frozen candle summary.';
         try{
-          target.sendContextualUpdate(evidenceContext(pack)+'\nA user explicitly selected a chart image for this question. Treat it as user-supplied evidence that can have a different instrument, timeframe or cutoff. It is not a live screen feed and does not establish a price, source, fill or account state by itself.');
-          target.sendMultimodalMessage({text:question,fileIds:[uploaded.file_id]});
+          if(target.isHttpGemini){
+            target.setEvidenceContext(pack,context);
+            await target.postTurn({text:question,purpose:'discussion',fileId:uploaded.file_id});
+          }else{
+            target.sendContextualUpdate(evidenceContext(pack)+'\nA user explicitly selected a chart image for this question. Treat it as user-supplied evidence that can have a different instrument, timeframe or cutoff. It is not a live screen feed and does not establish a price, source, fill or account state by itself.');
+            target.sendMultimodalMessage({text:question,fileIds:[uploaded.file_id]});
+          }
         }catch(error){throw Error('The image upload succeeded, but its question could not be submitted. '+safeError(error));}
         return{uploaded:true,sent:true,fileId:uploaded.file_id,name:clean(file.name||'Chart image',200),type:file.type,size:file.size,snapshotId:pack.snapshotId,dataReference:pack.dataReference,modelInterpretationVerified:false};
       }).catch(error=>{throw seq===generation?report(error):Error(safeError(error));});
