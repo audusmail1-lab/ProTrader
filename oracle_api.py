@@ -592,7 +592,7 @@ async def oracle_conversation_message(conversation_id: str, request: Request):
             payload = {
                 "model": model,
                 "system_instruction": _GEMINI_ORACLE_SYSTEM,
-                "input": input_items,
+                "input": [{"type": "user_input", "content": input_items}],
                 "generation_config": gen_cfg,
                 "store": True,
                 "stream": False,

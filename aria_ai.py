@@ -580,9 +580,11 @@ class GeminiProvider(AIProvider):
                     })
                 elif "text" in p:
                     text_parts.append({"type": "text", "text": p["text"]})
-            return fr_steps if fr_steps else text_parts
+            if fr_steps:
+                return fr_steps
+            return [{"type": "user_input", "content": text_parts}] if text_parts else []
         if len(cleaned) == 1 and cleaned[0]["role"] == "user" and all("text" in p for p in cleaned[0]["parts"]):
-            return [{"type": "text", "text": p["text"]} for p in cleaned[0]["parts"]]
+            return [{"type": "user_input", "content": [{"type": "text", "text": p["text"]} for p in cleaned[0]["parts"]]}]
         steps = []
         for turn in cleaned:
             role, parts = turn["role"], turn["parts"]

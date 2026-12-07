@@ -230,7 +230,8 @@ class GeminiUpgradeTests(unittest.TestCase):
         self.assertEqual(msg["interaction_id"], "int_oracle_1")
         sent_payload = post_mock.call_args.kwargs["json"]
         self.assertEqual(sent_payload["model"], "gemini-4-hydrogen")
-        self.assertTrue(any(item.get("type") == "image" and item.get("mime_type") == "image/png" for item in sent_payload["input"]))
+        self.assertEqual(sent_payload["input"][0]["type"], "user_input")
+        self.assertTrue(any(item.get("type") == "image" and item.get("mime_type") == "image/png" for item in sent_payload["input"][0]["content"]))
 
     def test_aria_effort_routing_overrides(self):
         fast = aria_ai.route("Analyze the chart", effort="fast")
