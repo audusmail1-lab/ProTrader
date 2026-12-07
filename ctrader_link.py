@@ -24,6 +24,10 @@ PAGE = "/broker-connections/ctrader"
 API = "/api/brokers/ctrader"
 CALLBACK = API + "/oauth/callback"
 ATTEMPT_COOKIE = "pt_ctrader_attempt"
+LIVE_PAGE = PAGE + "/live"
+LIVE_API = API + "/live"
+LIVE_CALLBACK = LIVE_API + "/oauth/callback"
+LIVE_HOST = "live.ctraderapi.com"
 DEMO_HOST = "demo.ctraderapi.com"
 PROD_HOST = "app.protraderacademy.company"
 HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
@@ -58,6 +62,8 @@ class Config:
     btc_fill_smoke: bool = False
     btc_once_authorization: str = ""  # isolated local launcher only
 
+    production: bool = False
+    live_view: bool = False
     hosted_preview: bool = False
     hosted_smoke_until: int = 0
     hosted_smoke_approval: str = ""
@@ -200,14 +206,14 @@ class Spotware:
     def start_url(self, state):
         c = self.cfg
         return "https://id.ctrader.com/my/settings/openapi/grantingaccess/?" + urlencode({
-            "client_id": c.client_id, "redirect_uri": c.origin + CALLBACK,
+            "client_id": c.client_id, "redirect_uri": c.origin + (LIVE_CALLBACK if c.live_view else CALLBACK),
             "scope": "trading" if c.pilot_account else "accounts", "state": state, "product": "web"})
 
     def exchange(self, code):
         c = self.cfg
         with requests.get("https://openapi.ctrader.com/apps/token", params={
             "grant_type": "authorization_code", "code": code, "client_id": c.client_id,
-            "client_secret": c.client_secret, "redirect_uri": c.origin + CALLBACK,
+            "client_secret": c.client_secret, "redirect_uri": c.origin + (LIVE_CALLBACK if c.live_view else CALLBACK),
         }, timeout=(4, 6), allow_redirects=False) as result:
             if result.status_code != 200:
                 raise ValueError("Token exchange failed")
@@ -228,7 +234,7 @@ class Spotware:
         ctx = ssl.create_default_context(cafile=requests.certs.where())
         c = self.cfg
         async with asyncio.timeout(9):  # Short, bounded Phase 2 discovery, not an execution connection.
-            reader, writer = await asyncio.open_connection(DEMO_HOST, 5035, ssl=ctx)
+            reader, writer = await asyncio.open_connection(LIVE_HOST if c.live_view else DEMO_HOST, 5035, ssl=ctx)
             async def request(msg, response):
                 ident = secrets.token_hex(10)
                 wire = ProtoMessage(payloadType=msg.payloadType, payload=msg.SerializeToString(),
@@ -263,19 +269,23 @@ class Spotware:
                     if (len(candidates)!=1 or not candidates[0].HasField("isLive") or candidates[0].isLive
                             or candidates[0].ctidTraderAccountId!=c.pilot_account):
                         raise ValueError("Only the approved, single demo account can be authorized")
+                candidates = [a for a in result.ctidTraderAccount if a.HasField("isLive") and
+                              bool(a.isLive) == c.live_view]
+                if c.live_view and len(candidates)!=len(result.ctidTraderAccount):
+                    raise ValueError("Select only live accounts for the live read-only connection")
                 if account is not None:
-                    if not any(a.HasField("isLive") and not a.isLive and str(a.ctidTraderAccountId) == account
-                               for a in result.ctidTraderAccount):
-                        raise ValueError("Requested demo account is not authorized")
+                    if not any(str(a.ctidTraderAccountId) == account for a in candidates):
+                        raise ValueError("Requested account is not authorized")
                     reply = await request(ProtoOAAccountAuthReq(
                         ctidTraderAccountId=int(account), accessToken=access), ProtoOAAccountAuthRes)
                     if str(reply.ctidTraderAccountId) != account:
                         raise ValueError("Broker account mismatch")
                     return
-                # Do not store or account-authenticate live entries. Authenticate only after selection.
-                return [{"id": str(a.ctidTraderAccountId), "name": a.brokerTitleShort[:80] or "cTrader demo",
+                # Account authentication occurs only after selection.
+                return [{"id": str(a.ctidTraderAccountId),
+                         "name": a.brokerTitleShort[:80] or ("cTrader live" if c.live_view else "cTrader demo"),
                          "display": str(a.traderLogin or a.ctidTraderAccountId)[-4:]}
-                        for a in result.ctidTraderAccount if a.HasField("isLive") and not a.isLive][:100]
+                        for a in candidates][:100]
             finally:
                 writer.close()
 
@@ -307,6 +317,9 @@ class Mock(Spotware):
 def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0):
     if cfg is None:
         return
+    if cfg.live_view and (not cfg.production or cfg.pilot_account or cfg.mock or
+                          allow_send is not None or cfg.btc_fill_smoke or cfg.hosted_smoke_until):
+        raise ValueError("Live accounts can only be linked in the read-only production scope")
     if hosted_once_until and (not cfg.hosted_preview or not 0 < hosted_once_until <= time.time()+7200):
         raise ValueError("Hosted send deadline is only for the temporary independent preview")
     if cfg.hosted_preview and (allow_send is None or cfg.btc_demo_once_until or cfg.btc_fill_smoke
@@ -318,6 +331,11 @@ def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0
             raise ValueError("Hosted strategy exception requires a matching bounded demo approval")
     store = Store(cfg)
     provider = Mock(cfg) if cfg.mock else Spotware(cfg)
+    page_path, api, callback_path, attempt_cookie = (
+        (LIVE_PAGE, LIVE_API, LIVE_CALLBACK, ATTEMPT_COOKIE+"_live") if cfg.live_view
+        else (PAGE, API, CALLBACK, ATTEMPT_COOKIE))
+    mode_label = "LIVE ACCOUNT · VIEW ONLY" if cfg.live_view else "DEMO ONLY"
+    account_label = "live" if cfg.live_view else "demo"
 
     def identity(req):
         u = user_from_request(req)
@@ -327,7 +345,9 @@ def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0
         if req.headers.get("host", "").lower() != urlsplit(cfg.origin).netloc.lower():
             raise HTTPException(403, "Unexpected host", headers=HEADERS)
         uid = str(u["id"])
-        if cfg.pilot_account and (uid!=cfg.pilot_user or (not cfg.hosted_preview and (
+        if cfg.production and (uid != cfg.pilot_user or u.get("role") != "teacher"):
+            raise HTTPException(404, headers=HEADERS)
+        if cfg.pilot_account and (uid!=cfg.pilot_user or (not (cfg.hosted_preview or cfg.production) and (
                 not req.client or req.client.host not in {"127.0.0.1","::1"}))):
             raise HTTPException(404, headers=HEADERS)
         return uid, digest(session)
@@ -338,12 +358,12 @@ def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0
             raise HTTPException(403, "Unexpected origin", headers=HEADERS)
         return uid, session
 
-    @app.get(PAGE, include_in_schema=False)
+    @app.get(page_path, include_in_schema=False)
     def page(req: Request):
         uid, _ = identity(req)
         data = store.view(uid)
         status = req.query_params.get("status")
-        notice = {"connected": "Demo account list received.", "retry": "Connection could not be verified. Start again.",
+        notice = {"connected": f"{account_label.title()} account list received.", "retry": "Connection could not be verified. Start again.",
                   "disconnected": "Local access removed. You can also revoke consent in cTrader ID."}.get(status, "")
         if data["expired"]:
             notice = "Authorization expired. Reconnect to continue."
@@ -351,21 +371,22 @@ def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0
                           html.escape(a["name"]) + " · •" + html.escape(a["display"]) +
                           (" · Linked" if data["selected"] == a["id"] else "") + "</button>"
                           for a in data["accounts"])
-        form = (f'<form method="post" action="{API}/select">{options}</form>' if options else
-                ('<p>No eligible demo accounts were returned.</p>' if data["connected"] else ''))
+        form = (f'<form method="post" action="{api}/select">{options}</form>' if options else
+                (f'<p>No eligible {account_label} accounts were returned.</p>' if data["connected"] else ''))
         return HTMLResponse(view_html(
-            f'<span class="pill">{"MOCK PREVIEW" if cfg.mock else "DEMO ONLY"}</span>'
-            '<h1>Connect cTrader</h1>' +
+            f'<span class="pill">{"MOCK PREVIEW" if cfg.mock else mode_label}</span>' +
+            ('<h1>Connect live cTrader</h1>' if cfg.live_view else '<h1>Connect cTrader</h1>') +
             ('<p>Only the approved demo account can trade. Do not grant access to any live account.</p>'
              if cfg.pilot_account else
-             '<p>Link a demo account in your own name. This preview cannot send orders.</p>') +
-            f'<p role="status">{html.escape(notice)}</p><form method="post" action="{API}/connect">'
-            f'<button>{("Reconnect" if data["connected"] else "Connect demo account")}</button></form>'
-            f'{form}<form method="post" action="{API}/disconnect"><button class="quiet">Disconnect</button></form>' +
+             '<p>Link your live account with view-only permission. No real orders can be sent.</p>'
+             if cfg.live_view else '<p>Link a demo account in your own name. This preview cannot send orders.</p>') +
+            f'<p role="status">{html.escape(notice)}</p><form method="post" action="{api}/connect">'
+            f'<button>{("Reconnect" if data["connected"] else f"Connect {account_label} account")}</button></form>'
+            f'{form}<form method="post" action="{api}/disconnect"><button class="quiet">Disconnect</button></form>' +
             ('<a href="/broker-connections/ctrader/demo-orders">Review a demo order</a><p></p>'
              if cfg.pilot_account else '') + '<a href="/">Back to PROTrader</a>'), headers=FORM_HEADERS)
 
-    @app.post(API + "/connect", include_in_schema=False)
+    @app.post(api + "/connect", include_in_schema=False)
     def connect(req: Request):
         uid, session = mutate(req)
         state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
@@ -378,28 +399,29 @@ def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0
             q=parse_qs(u.query)
             if (u.scheme!="https" or u.netloc!="id.ctrader.com" or u.fragment
                     or u.path!="/my/settings/openapi/grantingaccess/"
-                    or q.get("redirect_uri")!=[cfg.origin+CALLBACK]
+                    or q.get("redirect_uri")!=[cfg.origin+callback_path]
                     or q.get("scope")!=["trading" if cfg.pilot_account else "accounts"]):
                 raise HTTPException(502, "Unexpected authorization destination", headers=HEADERS)
-            label=("DEMO ONLY · TRADING REQUEST" if cfg.pilot_account else "DEMO ONLY · VIEW-ONLY REQUEST")
-            res=HTMLResponse(view_html(f'<span class="pill">{label}</span><h1>Continue to cTrader</h1>'
-                   '<p>Select only your authorized demo account in cTrader. Do not choose any live account.</p>'
+            label=("DEMO ONLY · TRADING REQUEST" if cfg.pilot_account else mode_label+" · VIEW ACCESS")
+            res=HTMLResponse(view_html(f'<span class="pill">{label}</span><h1>Continue to cTrader</h1>' +
+                   ('<p>Select only the live account you want to link. This is a view-only request.</p>' if cfg.live_view else
+                    '<p>Select only your authorized demo account in cTrader. Do not choose any live account.</p>') +
                    f'<a class="action" rel="noreferrer" href="{html.escape(dest,quote=True)}">Open cTrader consent</a>'),
                     headers=HEADERS)
-        res.set_cookie(ATTEMPT_COOKIE, nonce, max_age=300, path=CALLBACK, httponly=True,
+        res.set_cookie(attempt_cookie, nonce, max_age=300, path=callback_path, httponly=True,
                        secure=cfg.origin.startswith("https://"), samesite="lax")
         return res
 
-    @app.get(CALLBACK, include_in_schema=False)
+    @app.get(callback_path, include_in_schema=False)
     async def callback(req: Request):
         uid, session = identity(req)
         state, code = req.query_params.getlist("state"), req.query_params.getlist("code")
-        nonce = req.cookies.get(ATTEMPT_COOKIE, "")
+        nonce = req.cookies.get(attempt_cookie, "")
         if (len(state) != 1 or len(code) != 1 or not 1 <= len(code[0]) <= 1024 or
                 not 40 <= len(state[0]) <= 64 or not 40 <= len(nonce) <= 64):
-            return redirect(PAGE + "?status=retry")
+            return redirect(page_path + "?status=retry")
         if not store.claim(uid, session, state[0], nonce):
-            return redirect(PAGE + "?status=retry")
+            return redirect(page_path + "?status=retry")
         ok = False
         try:
             tokens = await asyncio.to_thread(provider.exchange, code[0])
@@ -408,16 +430,16 @@ def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0
         except Exception:
             # Never log request query strings, provider responses, codes, or credentials.
             store.clear_attempt(uid, state[0])
-        res = redirect(PAGE + ("?status=connected" if ok else "?status=retry"))
-        res.delete_cookie(ATTEMPT_COOKIE, path=CALLBACK)
+        res = redirect(page_path + ("?status=connected" if ok else "?status=retry"))
+        res.delete_cookie(attempt_cookie, path=callback_path)
         return res
 
-    @app.get(API + "/status", include_in_schema=False)
+    @app.get(api + "/status", include_in_schema=False)
     def status(req: Request):
         uid, _ = identity(req)
         return JSONResponse(store.view(uid), headers=HEADERS)
 
-    @app.post(API + "/select", include_in_schema=False)
+    @app.post(api + "/select", include_in_schema=False)
     async def select(req: Request):
         uid, _ = mutate(req)
         if req.headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
@@ -439,16 +461,16 @@ def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0
         try:
             await provider.authenticate_demo(access, value[0])
         except Exception:
-            return redirect(PAGE + "?status=retry")
-        return (redirect(PAGE) if store.select(uid, value[0], encrypted)
-                else redirect(PAGE + "?status=retry"))
+            return redirect(page_path + "?status=retry")
+        return (redirect(page_path) if store.select(uid, value[0], encrypted)
+                else redirect(page_path + "?status=retry"))
 
-    @app.post(API + "/disconnect", include_in_schema=False)
+    @app.post(api + "/disconnect", include_in_schema=False)
     def disconnect(req: Request):
         uid, _ = mutate(req)
         store.disconnect(uid)
-        res = redirect(PAGE + "?status=disconnected")
-        res.delete_cookie(ATTEMPT_COOKIE, path=CALLBACK)
+        res = redirect(page_path + "?status=disconnected")
+        res.delete_cookie(attempt_cookie, path=callback_path)
         return res
 
     if cfg.pilot_account:
@@ -457,11 +479,11 @@ def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0
                        hosted_once_until=hosted_once_until)
 
     if cfg.mock:
-        @app.get(API + "/mock/consent", include_in_schema=False)
+        @app.get(api + "/mock/consent", include_in_schema=False)
         def mock_page(req: Request):
             identity(req)
             state = req.query_params.get("state", "")
-            url = CALLBACK + "?" + urlencode({"state": state, "code": "mock-demo-only"})
+            url = callback_path + "?" + urlencode({"state": state, "code": "mock-demo-only"})
             return HTMLResponse(view_html('<span class="pill">SIMULATED CONSENT</span>'
                 '<h1>Authorize demo account access</h1><p>No cTrader account or credentials are used.</p>'
                 '<a class="action" href="' + html.escape(url, quote=True) + '">Allow demo access</a>'),

@@ -254,7 +254,7 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
     account=str(cfg.pilot_account)
 
     def send_available():
-        return allow_send is None or (allow_send() and state.one_time_available(account,hosted_once_until))
+        return allow_send is None or (allow_send() and (cfg.production or state.one_time_available(account,hosted_once_until)))
 
     def owner(req,post=False):
         uid,session=(mutate if post else identity)(req)
@@ -269,8 +269,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
             banner += (("<p>One hosted demo send authorised.</p>" if hosted_smoke else
                         "<p>One hosted demo send authorised. All risk and ARIA checks still apply.</p>")
                        if send_available() else "<p>Hosted demo sending is paused.</p>")
-        return HTMLResponse(view_html('<span class="pill">DEMO ONLY · NO REAL MONEY</span>'+banner+body
-                            +'<p><a href="/workspace-preview">Back to workspace preview</a></p>'),
+        back = '<p><a href="/">Back to workspace</a></p>' if cfg.production else '<p><a href="/workspace-preview">Back to workspace preview</a></p>'
+        return HTMLResponse(view_html('<span class="pill">DEMO ONLY · NO REAL MONEY</span>'+banner+body+back),
                             status_code=status,headers=form_headers)
 
     def error(msg):

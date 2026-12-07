@@ -1,0 +1,97 @@
+"""Native Academy-session integration; production live grants are view-only."""
+from decimal import Decimal
+from pathlib import Path
+import re
+import stat
+import time
+
+from cryptography.fernet import Fernet
+from fastapi import Request
+from fastapi.responses import JSONResponse
+
+from ctrader_demo_risk import number
+from ctrader_link import Config, LIVE_PAGE, PAGE, PROD_HOST, install
+
+ORIGIN = "https://" + PROD_HOST
+
+
+def production_configs(env, *, data=Path("/var/data"), require_mount=True):
+    demo = env.get("CTRADER_PRODUCTION_DEMO") == "1"
+    live = env.get("CTRADER_PRODUCTION_LIVE_VIEW") == "1"
+    if not (demo or live):
+        return None, None
+    if env.get("CTRADER_PRODUCTION_CALLBACK_LOGS_VERIFIED") != "1":
+        raise ValueError("Production callback logging must be independently verified")
+    if not data.is_dir() or data.is_symlink() or (require_mount and not data.is_mount()):
+        raise ValueError("Production cTrader requires persistent disk")
+    owner = env.get("CTRADER_PRODUCTION_OWNER_ID","")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",owner):
+        raise ValueError("Production cTrader requires a single Academy owner ID")
+    directory=data/"ctrader"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    if directory.is_symlink() or stat.S_IMODE(directory.stat().st_mode)&0o077:
+        raise ValueError("Production cTrader state directory must be private")
+    def cfg(kind):
+        prefix = "CTRADER_PRODUCTION_"+kind+"_"
+        db=directory / (kind.lower()+".sqlite")
+        if db.is_symlink():
+            raise ValueError("Production cTrader database may not be a symlink")
+        key = env.get(prefix+"TOKEN_KEY","").encode("ascii")
+        Fernet(key)
+        client = env.get(prefix+"CLIENT_ID","")
+        secret = env.get(prefix+"CLIENT_SECRET","")
+        if not client or not secret:
+            raise ValueError("Production cTrader needs its own application credentials")
+        return Config(ORIGIN,str(db),key,False,client,secret,
+                      pilot_user=owner,production=True,live_view=kind=="LIVE")
+    cd,cl=cfg("DEMO") if demo else None,cfg("LIVE") if live else None
+    if cd and cl and (cd.client_id==cl.client_id or cd.key==cl.key):
+        raise ValueError("Use separate demo and read-only live applications and encryption keys")
+    if cd:
+        from dataclasses import replace
+        account=int(env["CTRADER_PRODUCTION_DEMO_ACCOUNT_ID"])
+        if not 0<account<2**63:
+            raise ValueError("Use the broker-verified demo account ID")
+        risk=number(env.get("CTRADER_PRODUCTION_DEMO_RISK_PCT","0.5"))
+        if risk>Decimal("0.5"):
+            raise ValueError("Initial production demo risk ceiling is 0.5%")
+        cd=replace(cd,pilot_account=account,pilot_symbol="BTCUSD",risk_ceiling=risk,
+                   fee_reserve=number(env["CTRADER_PRODUCTION_DEMO_FEE_USD"]),
+                   news_week=env.get("CTRADER_PRODUCTION_NEWS_WEEK")!="clear")
+    return cd,cl
+
+
+def install_production(app, session_user, env, *, data=Path("/var/data"), require_mount=True):
+    demo, live = production_configs(env,data=data,require_mount=require_mount)
+    if not (demo or live):
+        return
+    owner=(demo or live).pilot_user
+    def permitted(req):
+        if (req.headers.get("host", "").lower()!=PROD_HOST or
+                not req.cookies.get("pt_session")):
+            return False
+        user=session_user(req)
+        return bool(user and user.get("role")=="teacher" and str(user.get("id"))==owner)
+    def send_demo():
+        # Read the flag at review/confirmation and again immediately before socket write.
+        # A missing, symlinked, malformed, expired or unreadable flag blocks the send.
+        # Enable only with a short UTC expiry after a release acceptance check.
+        flag=data/"ctrader"/"demo-send-until"
+        try:
+            if flag.is_symlink() or not flag.is_file() or flag.stat().st_size>20:
+                return False
+            deadline=int(flag.read_text("ascii").strip())
+            now=time.time()
+            return now<deadline<=now+86400
+        except (OSError,ValueError):
+            return False
+    if demo:
+        install(app,session_user,demo,allow_send=send_demo)
+    if live:
+        install(app,session_user,live)
+    @app.get("/api/brokers/ctrader/workspace-options",include_in_schema=False)
+    def workspace_options(req: Request):
+        headers={"Cache-Control":"private, no-store","Vary":"Cookie"}
+        if not permitted(req):
+            return JSONResponse({"demo":False,"liveView":False},status_code=404,headers=headers)
+        return JSONResponse({"demo":demo is not None,"liveView":live is not None},headers=headers)

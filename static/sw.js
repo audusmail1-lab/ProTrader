@@ -2,7 +2,7 @@
    Caches the app shell (page + chart library + icons) so the terminal opens
    instantly and even offline; market data always goes to the network.
    Bump CACHE_VERSION whenever the shell changes to evict the old copy. */
-const CACHE_VERSION = 'protrader-shell-v70-preview-intraday-read';
+const CACHE_VERSION = 'protrader-shell-v71-ctrader-owner';
 const VENDOR = '/vendor/lightweight-charts.standalone.production.js?v=5.0.9';
 const DRAWING = '/vendor/lightweight-charts-drawing.umd.js?v=0.2.5';
 const REVIEW_ASSETS = [
@@ -34,6 +34,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;            // live data: network only
+  if (url.pathname.startsWith('/broker-connections/')) return; // private broker pages: network only
   if (url.pathname.startsWith('/auth/')) return;           // sign-in redirects: never cached
   if (!isShell(url) && e.request.mode !== 'navigate') return;
 
@@ -45,7 +46,7 @@ self.addEventListener('fetch', e => {
     const key = e.request.mode === 'navigate' ? new Request(url.pathname) : e.request;
     const cached = await cache.match(key, { ignoreSearch: false });
     const refresh = fetch(e.request, { cache: 'no-cache' }).then(async res => {
-      if (res && res.ok) {
+      if (res && res.ok && !/\b(?:no-store|private)\b/i.test(res.headers.get("Cache-Control") || "")) {
         // If the page itself changed since the copy we just served, tell the
         // open tabs so they can offer a reload instead of waiting for the
         // *next* launch to pick the deploy up.
