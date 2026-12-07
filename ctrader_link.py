@@ -34,6 +34,9 @@ TRADE_CALLBACK = TRADE_API + "/oauth/callback"
 
 
 def broker_routes(cfg):
+    if cfg.multi_user_demo_link:
+        api = API + "/demo-connect"
+        return PAGE + "/demo-connect", api, api + "/oauth/callback", ATTEMPT_COOKIE + "_demo_connect"
     if cfg.live_execution:
         return TRADE_PAGE, TRADE_API, TRADE_CALLBACK, ATTEMPT_COOKIE+"_trade"
     if cfg.live_view:
@@ -73,6 +76,7 @@ class Config:
     btc_fill_smoke: bool = False
     btc_once_authorization: str = ""  # isolated local launcher only
 
+    multi_user_demo_link: bool = False
     production: bool = False
     live_view: bool = False
     live_execution: bool = False
@@ -338,6 +342,12 @@ class Mock(Spotware):
 def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0, automatic_confirmation=False, verify_predecessor_close=False):
     if cfg is None:
         return
+    if cfg.multi_user_demo_link and (
+            not cfg.production or cfg.origin != "https://" + PROD_HOST or
+            cfg.mock or cfg.live_execution or cfg.live_view or cfg.pilot_account or cfg.pilot_user or
+            cfg.chart_limit or cfg.hosted_preview or cfg.production_demo_market or
+            allow_send is not None or automatic_confirmation or hosted_once_until):
+        raise ValueError("Multi-user demo connection is view-only")
     if cfg.production_demo_market and (not cfg.production or cfg.live_execution or cfg.live_view
             or cfg.hosted_preview or cfg.mock or cfg.chart_limit or cfg.pilot_symbol!="BTCUSD"
             or allow_send is None or cfg.btc_fill_smoke or cfg.hosted_chart_approval):
@@ -385,7 +395,7 @@ def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0
         if req.headers.get("host", "").lower() != urlsplit(cfg.origin).netloc.lower():
             raise HTTPException(403, "Unexpected host", headers=HEADERS)
         uid = str(u["id"])
-        if cfg.production and (uid != cfg.pilot_user or u.get("role") != "teacher"):
+        if cfg.production and not cfg.multi_user_demo_link and (uid != cfg.pilot_user or u.get("role") != "teacher"):
             raise HTTPException(404, headers=HEADERS)
         if cfg.pilot_account and (uid!=cfg.pilot_user or (not (cfg.hosted_preview or cfg.production) and (
                 not req.client or req.client.host not in {"127.0.0.1","::1"}))):
@@ -420,7 +430,8 @@ def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0
              if cfg.live_execution else '<p>Only the approved demo account can trade. Do not grant access to any live account.</p>'
              if cfg.pilot_account else
              '<p>Link your live account with view-only permission. No real orders can be sent.</p>'
-             if cfg.live_view else '<p>Link a demo account in your own name. This preview cannot send orders.</p>') +
+             if cfg.live_view else '<p>Link your own cTrader demo account. Order sending is not available in this preview.</p>'
+             if cfg.multi_user_demo_link else '<p>Link a demo account in your own name. This preview cannot send orders.</p>') +
             f'<p role="status">{html.escape(notice)}</p><form method="post" action="{api}/connect">'
             f'<button>{("Reconnect" if data["connected"] else f"Connect {account_label} account")}</button></form>'
             f'{form}<form method="post" action="{api}/disconnect"><button class="quiet">Disconnect</button></form>' +
