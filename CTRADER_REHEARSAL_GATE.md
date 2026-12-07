@@ -22,3 +22,11 @@ to this project. No framework dependency or permission changes are needed.
    before dispatch. Check the actual deployed click path and broker order
    history before claiming a trade works. Successful deployment or passing
    fixture tests alone are not execution evidence.
+
+5. A third outcome was confirmed on 2026-12-07: a BTCUSD market-range IOC
+   crossed dispatch and cTrader cancelled it with an internally rejected
+   deal and zero filled. A cancelled order is not necessarily a zero-fill
+   order. Verify the exact order and deal, check current exposure, leave
+   ambiguous/partial results blocked, and preserve the consumed approval.
+   Do not blame slippage without a broker reason or loosen the price guard
+   to turn a single demo attempt into a fill.

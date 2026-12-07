@@ -334,14 +334,37 @@ def history_outcome(orders, deals, exposure, req, start, end, note=lambda _:None
         return unclear("Broker history did not return one uniquely linked opening order.")
     order=matched[0]
     trade=order.tradeData
-    if (order.orderId<=0 or order.closingOrder or order.orderStatus!=m.ORDER_STATUS_FILLED
+    if (order.orderId<=0 or order.closingOrder
             or trade.symbolId!=req.symbolId or trade.tradeSide!=req.tradeSide
             or trade.volume!=req.volume or req.volume<=0
             or (order.clientOrderId and order.clientOrderId!=req.clientOrderId)
-            or (trade.label and trade.label!=req.clientOrderId)
-            or (order.HasField("executedVolume") and order.executedVolume!=req.volume)):
+            or (trade.label and trade.label!=req.clientOrderId)):
         return unclear("The linked broker order does not prove a full matching fill.")
     opening=[d for d in deals.deal if d.orderId==order.orderId]
+    if order.orderStatus==m.ORDER_STATUS_CANCELLED:
+        # A cancelled IOC can be partially filled. Require positive broker
+        # evidence of zero execution, not merely a flat account or empty history.
+        affected={d.positionId for d in opening}
+        if order.HasField("positionId") and order.positionId>0:
+            affected.add(order.positionId)
+        if (order.orderType==req.orderType==m.MARKET_RANGE and opening
+                and (not order.HasField("executedVolume") or order.executedVolume==0)
+                and all(d.dealId>0 and d.positionId>0
+                        and d.symbolId==req.symbolId and d.tradeSide==req.tradeSide
+                        and (not order.HasField("positionId") or order.positionId==d.positionId)
+                        and d.filledVolume==0 and not d.HasField("closePositionDetail")
+                        and d.dealStatus in (m.REJECTED,m.INTERNALLY_REJECTED)
+                        and start<=d.executionTimestamp<=end
+                        and (not d.label or d.label==req.clientOrderId) for d in opening)
+                and not any(d.orderId!=order.orderId and d.positionId in affected for d in deals.deal)
+                and not any(o.orderId==order.orderId or o.positionId in affected
+                            or req.clientOrderId in (o.clientOrderId,o.tradeData.label) for o in exposure.order)
+                and not any(x.positionId in affected or x.tradeData.label==req.clientOrderId for x in exposure.position)):
+            return "cancelled_zero"
+        return unclear("The broker cancellation does not prove zero execution.")
+    if (order.orderStatus!=m.ORDER_STATUS_FILLED
+            or (order.HasField("executedVolume") and order.executedVolume!=req.volume)):
+        return unclear("The linked broker order does not prove a full matching fill.")
     if len(opening)!=1:
         return unclear("Broker history did not return a unique opening deal.")
     deal=opening[0]
@@ -599,6 +622,8 @@ class DemoBroker:
                                 raise Blocked("Broker details included a deal from another order.")
                             matches=[record for record in history_deals.deal if record.dealId==d.dealId]
                             if len(matches)>1 or (matches and (matches[0].positionId!=d.positionId
+                                    or matches[0].filledVolume!=d.filledVolume
+                                    or matches[0].dealStatus!=d.dealStatus
                                     or matches[0].orderId!=d.orderId or
                                     (matches[0].label and d.label and matches[0].label!=d.label))):
                                 raise Blocked("Broker deal records disagree.")

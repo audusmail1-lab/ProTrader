@@ -126,7 +126,7 @@ class OrderStore:
             return row["state"] if row else None
 
     def confirm_recovered(self,key,account,uid,encrypted,result):
-        if result not in ("filled","filled_closed","working"):
+        if result not in ("filled","filled_closed","working","cancelled_zero"):
             return False
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -486,6 +486,7 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                   "filled_closed":closed_text,
                   "working":"Broker accepted the protected limit order. It is working, not filled.",
                   "rejected":f"Broker rejected the {label} order.",
+                  "cancelled_zero":"Broker cancelled the order. Zero filled; no position opened.",
                   "blocked":"The order was not sent. A fresh, eligible review is required.",
                   "checking":"An order is being checked. Do not submit again.",
                   "dispatching":"Broker result is pending. Check cTrader; do not retry.",
@@ -501,9 +502,11 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
         recent=state.last_recovered(account)
         previous_result=(f'<p>Last recovered {label} order: {open_text if recent=="filled" else closed_text}</p>'
                          if recent in ("filled","filled_closed") else "")
+        if recent=="cancelled_zero":
+            previous_result='<p>Last reconciled order: broker cancelled, zero filled; no position opened.</p>'
         if chart_approval:
             if not send_available(session):
-                return render('<h1>Demo chart test is paused</h1><p>The one-time approval was used or expired.</p>')
+                return render(previous_result+'<h1>Demo chart test is paused</h1><p>The one-time approval was used or expired.</p>')
             ticket=cfg.hosted_chart_ticket
             if cfg.hosted_chart_market:
                 direction,risk,sl,tp=ticket
@@ -664,7 +667,9 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                     detail=reason[0] if reason else "No conclusive, currently authorized broker evidence."
                     state.audit(row["id"],"reconcile_pending",detail)
                     raise Blocked(f"{detail} Do not retry the order.")
-                msg=("Broker confirmed a working protected limit order." if result=="working" else open_text if result=="filled" else closed_text)
+                msg=("Broker cancelled the order. Zero filled; no position opened. The original order will not be retried."
+                     if result=="cancelled_zero" else "Broker confirmed a working protected limit order."
+                     if result=="working" else open_text if result=="filled" else closed_text)
                 return render(f'<h1>{title} order reconciled</h1><p>{msg}</p><a href="{orders_path}">Back to review</a>')
             except Blocked as exc:
                 return render('<h1>Broker result not verified</h1><p>'+html.escape(str(exc))+'</p>'

@@ -269,6 +269,25 @@ class OrderTests(unittest.TestCase):
         self.assertTrue(self.order_store.one_time_used("101"))
         self.assertEqual(self.order_store.get(key,"101",link.digest("fixture-session"))["state"],"filled")
 
+    def test_reconcile_cancelled_order_without_resetting_one_time_approval(self):
+        key=self.get_review()
+        async def dispatch(_broker,token,intent,quote,order_id,fence,remember_order):
+            fence()
+            self.assertTrue(remember_order(123))
+            return "verify_required"
+        with patch.object(DemoBroker,"dispatch",new=dispatch), patch("ctrader_demo_orders.time.monotonic",return_value=10**12):
+            self.assertIn("Check broker result",self.web.post(ORDERS+"/send",data={"intent":key}).text)
+        with patch.object(DemoBroker,"dispatch") as send, patch.object(DemoBroker,"reconcile",return_value="cancelled_zero"), patch(
+                "ctrader_demo_orders.time.monotonic",return_value=2*10**12):
+            self.assertIn("Broker cancelled the order. Zero filled; no position opened.",
+                          self.web.post(ORDERS+"/reconcile",data={"check":"1"}).text)
+            self.assertIn("Broker cancelled the order. Zero filled; no position opened.",
+                          self.web.get(ORDERS,params={"intent":key}).text)
+            self.web.post(ORDERS+"/send",data={"intent":key})
+            send.assert_not_called()
+        self.assertFalse(self.order_store.has_unresolved("101"))
+        self.assertTrue(self.order_store.one_time_used("101"))
+
     def test_fail_before_socket_write_if_consent_revoked(self):
         key=self.get_review()
         self.assertTrue(self.order_store.claim(key,"101",link.digest("fixture-session")))

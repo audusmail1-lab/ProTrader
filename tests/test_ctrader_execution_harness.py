@@ -153,6 +153,35 @@ class HistoryHarness(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(history_outcome(orders,deals,exposure,REQ,1,10),
                                  "filled" if damage is None else None)
 
+    def test_cancelled_ioc_only_reconciles_with_affirmative_zero_fill_evidence(self):
+        for variant in (None,"explicit_zero","no_deal","partial","executed","expired","live_position",
+                        "pending","foreign_label","scope","old_deal","other_deal","wrong_type"):
+            with self.subTest(variant=variant):
+                orders,deals,exposure=self.evidence()
+                order=orders.order[0]; deal=deals.deal[0]
+                order.orderStatus=m.ORDER_STATUS_CANCELLED
+                order.positionId=deal.positionId
+                order.ClearField("executedVolume")
+                deal.dealStatus=m.INTERNALLY_REJECTED
+                deal.filledVolume=0
+                if variant!="live_position": exposure.ClearField("position")
+                if variant=="explicit_zero": order.executedVolume=0
+                if variant=="no_deal": deals.ClearField("deal")
+                if variant=="partial": deal.filledVolume=1
+                if variant=="executed": order.executedVolume=1
+                if variant=="expired": order.orderStatus=m.ORDER_STATUS_EXPIRED
+                if variant=="pending": exposure.order.add().CopyFrom(order)
+                if variant=="foreign_label": deal.label="b"*32
+                if variant=="scope": orders.ctidTraderAccountId+=1
+                if variant=="old_deal": deal.executionTimestamp=0
+                if variant=="other_deal":
+                    another=deals.deal.add()
+                    another.CopyFrom(deal)
+                    another.orderId+=1
+                if variant=="wrong_type": order.orderType=m.LIMIT
+                self.assertEqual(history_outcome(orders,deals,exposure,REQ,1,10),
+                                 "cancelled_zero" if variant in (None,"explicit_zero") else None)
+
     def test_label_on_open_position_can_recover_omitted_order_id_field(self):
         orders,deals,exposure=self.evidence()
         orders.order[0].ClearField("clientOrderId")
