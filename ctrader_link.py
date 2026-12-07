@@ -28,6 +28,17 @@ LIVE_PAGE = PAGE + "/live"
 LIVE_API = API + "/live"
 LIVE_CALLBACK = LIVE_API + "/oauth/callback"
 LIVE_HOST = "live.ctraderapi.com"
+TRADE_PAGE = PAGE + "/live-trading"
+TRADE_API = API + "/live-trading"
+TRADE_CALLBACK = TRADE_API + "/oauth/callback"
+
+
+def broker_routes(cfg):
+    if cfg.live_execution:
+        return TRADE_PAGE, TRADE_API, TRADE_CALLBACK, ATTEMPT_COOKIE+"_trade"
+    if cfg.live_view:
+        return LIVE_PAGE, LIVE_API, LIVE_CALLBACK, ATTEMPT_COOKIE+"_live"
+    return PAGE, API, CALLBACK, ATTEMPT_COOKIE
 DEMO_HOST = "demo.ctraderapi.com"
 PROD_HOST = "app.protraderacademy.company"
 HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
@@ -64,6 +75,7 @@ class Config:
 
     production: bool = False
     live_view: bool = False
+    live_execution: bool = False
     hosted_preview: bool = False
     hosted_smoke_until: int = 0
     hosted_smoke_approval: str = ""
@@ -206,14 +218,14 @@ class Spotware:
     def start_url(self, state):
         c = self.cfg
         return "https://id.ctrader.com/my/settings/openapi/grantingaccess/?" + urlencode({
-            "client_id": c.client_id, "redirect_uri": c.origin + (LIVE_CALLBACK if c.live_view else CALLBACK),
+            "client_id": c.client_id, "redirect_uri": c.origin + broker_routes(c)[2],
             "scope": "trading" if c.pilot_account else "accounts", "state": state, "product": "web"})
 
     def exchange(self, code):
         c = self.cfg
         with requests.get("https://openapi.ctrader.com/apps/token", params={
             "grant_type": "authorization_code", "code": code, "client_id": c.client_id,
-            "client_secret": c.client_secret, "redirect_uri": c.origin + (LIVE_CALLBACK if c.live_view else CALLBACK),
+            "client_secret": c.client_secret, "redirect_uri": c.origin + broker_routes(c)[2],
         }, timeout=(4, 6), allow_redirects=False) as result:
             if result.status_code != 200:
                 raise ValueError("Token exchange failed")
@@ -234,7 +246,7 @@ class Spotware:
         ctx = ssl.create_default_context(cafile=requests.certs.where())
         c = self.cfg
         async with asyncio.timeout(9):  # Short, bounded Phase 2 discovery, not an execution connection.
-            reader, writer = await asyncio.open_connection(LIVE_HOST if c.live_view else DEMO_HOST, 5035, ssl=ctx)
+            reader, writer = await asyncio.open_connection(LIVE_HOST if c.live_view or c.live_execution else DEMO_HOST, 5035, ssl=ctx)
             async def request(msg, response):
                 ident = secrets.token_hex(10)
                 wire = ProtoMessage(payloadType=msg.payloadType, payload=msg.SerializeToString(),
@@ -266,11 +278,12 @@ class Spotware:
                     raise ValueError("Unexpected broker permission")
                 if c.pilot_account:
                     candidates=list(result.ctidTraderAccount)
-                    if (len(candidates)!=1 or not candidates[0].HasField("isLive") or candidates[0].isLive
+                    if (len(candidates)!=1 or not candidates[0].HasField("isLive")
+                            or bool(candidates[0].isLive)!=c.live_execution
                             or candidates[0].ctidTraderAccountId!=c.pilot_account):
-                        raise ValueError("Only the approved, single demo account can be authorized")
+                        raise ValueError("Only the approved account and environment can be authorized")
                 candidates = [a for a in result.ctidTraderAccount if a.HasField("isLive") and
-                              bool(a.isLive) == c.live_view]
+                              bool(a.isLive) == (c.live_view or c.live_execution)]
                 if c.live_view and len(candidates)!=len(result.ctidTraderAccount):
                     raise ValueError("Select only live accounts for the live read-only connection")
                 if account is not None:
@@ -283,7 +296,7 @@ class Spotware:
                     return
                 # Account authentication occurs only after selection.
                 return [{"id": str(a.ctidTraderAccountId),
-                         "name": a.brokerTitleShort[:80] or ("cTrader live" if c.live_view else "cTrader demo"),
+                         "name": a.brokerTitleShort[:80] or ("cTrader live" if c.live_view or c.live_execution else "cTrader demo"),
                          "display": str(a.traderLogin or a.ctidTraderAccountId)[-4:]}
                         for a in candidates][:100]
             finally:
@@ -317,6 +330,12 @@ class Mock(Spotware):
 def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0):
     if cfg is None:
         return
+    if cfg.live_execution and (not cfg.production or cfg.origin != "https://"+PROD_HOST or not cfg.pilot_account
+            or not cfg.pilot_user or cfg.pilot_symbol!="BTCUSD" or cfg.risk_ceiling>Decimal("0.5")
+            or cfg.live_view or cfg.mock or cfg.hosted_preview or allow_send is None
+            or cfg.btc_fill_smoke or cfg.btc_demo_once_until or cfg.btc_once_authorization
+            or cfg.hosted_smoke_until or cfg.hosted_smoke_approval):
+        raise ValueError("Live execution requires an isolated production owner configuration")
     if cfg.live_view and (not cfg.production or cfg.pilot_account or cfg.mock or
                           allow_send is not None or cfg.btc_fill_smoke or cfg.hosted_smoke_until):
         raise ValueError("Live accounts can only be linked in the read-only production scope")
@@ -331,11 +350,10 @@ def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0
             raise ValueError("Hosted strategy exception requires a matching bounded demo approval")
     store = Store(cfg)
     provider = Mock(cfg) if cfg.mock else Spotware(cfg)
-    page_path, api, callback_path, attempt_cookie = (
-        (LIVE_PAGE, LIVE_API, LIVE_CALLBACK, ATTEMPT_COOKIE+"_live") if cfg.live_view
-        else (PAGE, API, CALLBACK, ATTEMPT_COOKIE))
-    mode_label = "LIVE ACCOUNT · VIEW ONLY" if cfg.live_view else "DEMO ONLY"
-    account_label = "live" if cfg.live_view else "demo"
+    page_path, api, callback_path, attempt_cookie = broker_routes(cfg)
+    mode_label = ("LIVE TRADING · REAL MONEY" if cfg.live_execution else
+                  "LIVE ACCOUNT · VIEW ONLY" if cfg.live_view else "DEMO ONLY")
+    account_label = "live" if cfg.live_execution or cfg.live_view else "demo"
 
     def identity(req):
         u = user_from_request(req)
@@ -375,15 +393,17 @@ def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0
                 (f'<p>No eligible {account_label} accounts were returned.</p>' if data["connected"] else ''))
         return HTMLResponse(view_html(
             f'<span class="pill">{"MOCK PREVIEW" if cfg.mock else mode_label}</span>' +
-            ('<h1>Connect live cTrader</h1>' if cfg.live_view else '<h1>Connect cTrader</h1>') +
-            ('<p>Only the approved demo account can trade. Do not grant access to any live account.</p>'
+            ('<h1>Connect live cTrader</h1>' if account_label=='live' else '<h1>Connect cTrader</h1>') +
+            ('<p>Only your approved live account can trade. You confirm every real-money order.</p>'
+             if cfg.live_execution else '<p>Only the approved demo account can trade. Do not grant access to any live account.</p>'
              if cfg.pilot_account else
              '<p>Link your live account with view-only permission. No real orders can be sent.</p>'
              if cfg.live_view else '<p>Link a demo account in your own name. This preview cannot send orders.</p>') +
             f'<p role="status">{html.escape(notice)}</p><form method="post" action="{api}/connect">'
             f'<button>{("Reconnect" if data["connected"] else f"Connect {account_label} account")}</button></form>'
             f'{form}<form method="post" action="{api}/disconnect"><button class="quiet">Disconnect</button></form>' +
-            ('<a href="/broker-connections/ctrader/demo-orders">Review a demo order</a><p></p>'
+            (f'<a href="{TRADE_PAGE}/orders">Review a live order</a><p></p>' if cfg.live_execution else
+             '<a href="/broker-connections/ctrader/demo-orders">Review a demo order</a><p></p>'
              if cfg.pilot_account else '') + '<a href="/">Back to PROTrader</a>'), headers=FORM_HEADERS)
 
     @app.post(api + "/connect", include_in_schema=False)
@@ -402,9 +422,10 @@ def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0
                     or q.get("redirect_uri")!=[cfg.origin+callback_path]
                     or q.get("scope")!=["trading" if cfg.pilot_account else "accounts"]):
                 raise HTTPException(502, "Unexpected authorization destination", headers=HEADERS)
-            label=("DEMO ONLY · TRADING REQUEST" if cfg.pilot_account else mode_label+" · VIEW ACCESS")
+            label=(mode_label+" · TRADING REQUEST" if cfg.pilot_account else mode_label+" · VIEW ACCESS")
             res=HTMLResponse(view_html(f'<span class="pill">{label}</span><h1>Continue to cTrader</h1>' +
-                   ('<p>Select only the live account you want to link. This is a view-only request.</p>' if cfg.live_view else
+                   ('<p>Select only your approved live account. Trading access is requested.</p>' if cfg.live_execution else
+                    '<p>Select only the live account you want to link. This is a view-only request.</p>' if cfg.live_view else
                     '<p>Select only your authorized demo account in cTrader. Do not choose any live account.</p>') +
                    f'<a class="action" rel="noreferrer" href="{html.escape(dest,quote=True)}">Open cTrader consent</a>'),
                     headers=HEADERS)

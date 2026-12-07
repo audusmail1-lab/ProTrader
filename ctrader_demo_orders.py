@@ -17,6 +17,7 @@ from ctrader_demo_risk import Blocked, ID, Intent
 from ctrader_demo_wire import DemoBroker
 
 ORDERS = "/broker-connections/ctrader/demo-orders"
+LIVE_ORDERS = "/broker-connections/ctrader/live-trading/orders"
 DB_SCHEMA = """
 CREATE TABLE IF NOT EXISTS demo_baselines(
  account TEXT NOT NULL, day TEXT NOT NULL, equity TEXT NOT NULL, PRIMARY KEY (account,day)
@@ -34,6 +35,8 @@ CREATE TABLE IF NOT EXISTS demo_test_approvals(
 CREATE TABLE IF NOT EXISTS demo_broker_refs(
  intent TEXT PRIMARY KEY, account TEXT NOT NULL, broker_order_id INTEGER NOT NULL, UNIQUE(account,broker_order_id)
 );
+CREATE TABLE IF NOT EXISTS live_owner_gate(
+ account TEXT PRIMARY KEY, session TEXT NOT NULL, until REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS demo_order_audit(
  seq INTEGER PRIMARY KEY, at REAL NOT NULL, intent TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL
 );"""
@@ -206,12 +209,33 @@ class OrderStore:
             return (self._approval_available(db,authorization,account,expires)
                     if authorization else time.time()<expires and not self._one_time_used(db,account))
 
-    def fence(self,key,account,uid,encrypted,*,once_until=0,authorization="",hosted_approval=""):
+    def live_enabled(self, account, session):
+        with self.store.db() as db:
+            return self._live_enabled(db,account,session)
+
+    @staticmethod
+    def _live_enabled(db,account,session):
+        return db.execute("SELECT 1 FROM live_owner_gate WHERE account=? AND session=? AND until>?",
+                          (account,session,time.time())).fetchone() is not None
+
+    def set_live_enabled(self,account,session,enabled):
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if enabled:
+                db.execute("INSERT OR REPLACE INTO live_owner_gate VALUES (?,?,?)",(account,session,time.time()+3600))
+            else:
+                db.execute("DELETE FROM live_owner_gate WHERE account=?",(account,))
+            self._audit(db,"live_gate","live_acknowledged" if enabled else "live_paused")
+
+    def fence(self,key,account,uid,encrypted,*,once_until=0,authorization="",hosted_approval="",live_session=None):
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             row=db.execute("SELECT selected,encrypted,expires FROM grants WHERE uid=?",(uid,)).fetchone()
             if (not row or row["selected"]!=account or row["encrypted"]!=encrypted or row["expires"]<=time.time()):
                 raise Blocked("Demo consent changed. No order was sent.")
+            if live_session is not None and (not self._live_enabled(db,account,live_session)
+                                             or self._one_time_used(db,account)):
+                raise Blocked("Live trading is paused or the first-order allowance has been used.")
             if authorization:
                 if not self._approval_available(db,authorization,account,once_until):
                     raise Blocked("The one-time BTCUSD demo clearance is expired or already used.")
@@ -252,8 +276,15 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
     form_headers={**headers,"Referrer-Policy":"same-origin"}
     hosted_smoke=bool(getattr(cfg,"hosted_smoke_until",0))
     account=str(cfg.pilot_account)
+    live = bool(cfg.live_execution)
+    orders_path = LIVE_ORDERS if live else ORDERS
+    connection_path = "/broker-connections/ctrader/live-trading" if live else "/broker-connections/ctrader"
+    label = "live" if live else "demo"
+    title = label.title()
 
-    def send_available():
+    def send_available(session=""):
+        if live:
+            return bool(allow_send() and state.live_enabled(account,session) and not state.one_time_used(account))
         return allow_send is None or (allow_send() and (cfg.production or state.one_time_available(account,hosted_once_until)))
 
     def owner(req,post=False):
@@ -265,19 +296,22 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
     def render(body, status=200):
         banner=('<p>One-time BTCUSD fill test: strategy checks are skipped. Broker and risk protections stay on.</p>'
                 if cfg.btc_fill_smoke or hosted_smoke else "")
-        if allow_send is not None:
+        if live:
+            banner = "<p>Real orders can lose money. This pilot permits at most one send.</p>"
+        elif allow_send is not None:
             banner += (("<p>One hosted demo send authorised.</p>" if hosted_smoke else
                         "<p>One hosted demo send authorised. All risk and ARIA checks still apply.</p>")
                        if send_available() else "<p>Hosted demo sending is paused.</p>")
         back = '<p><a href="/">Back to workspace</a></p>' if cfg.production else '<p><a href="/workspace-preview">Back to workspace preview</a></p>'
-        return HTMLResponse(view_html('<span class="pill">DEMO ONLY · NO REAL MONEY</span>'+banner+body+back),
+        heading = "LIVE · REAL MONEY" if live else "DEMO ONLY · NO REAL MONEY"
+        return HTMLResponse(view_html(f'<span class="pill">{heading}</span>'+banner+body+back),
                             status_code=status,headers=form_headers)
 
     def error(msg):
-        return render('<h1>Order not sent</h1><p>'+html.escape(msg)+'</p><a href="'+ORDERS+'">Back to order review</a>',409)
+        return render('<h1>Order not sent</h1><p>'+html.escape(msg)+'</p><a href="'+orders_path+'">Back to order review</a>',409)
 
     def go(key):
-        return RedirectResponse(ORDERS+"?intent="+key,303,headers=headers)
+        return RedirectResponse(orders_path+"?intent="+key,303,headers=headers)
 
     async def fields(req):
         if req.headers.get("content-type","").split(";")[0]!="application/x-www-form-urlencoded":
@@ -300,10 +334,10 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
 
     def access(uid):
         if (link_store.view(uid)["selected"]!=account):
-            raise Blocked("Link the approved demo account before reviewing an order.")
+            raise Blocked(f"Link the approved {label} account before reviewing an order.")
         grant=link_store.selection_grant(uid,account)
         if not grant:
-            raise Blocked("Your demo authorization expired. Reconnect first.")
+            raise Blocked(f"Your {label} authorization expired. Reconnect first.")
         return grant
 
     def rate():
@@ -313,15 +347,47 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
             raise Blocked("Wait briefly before another review or confirmation.")
         previous=now
 
-    reconcile_button=(f'<form method="post" action="{ORDERS}/reconcile">'
+    reconcile_button=(f'<form method="post" action="{orders_path}/reconcile">'
                       '<p><label>Broker order ID (optional lookup only) <input name="broker_hint" maxlength="22"></label></p>'
                       '<button name="check" value="1">Check broker result</button></form>')
-    open_text="Broker confirmed a demo fill with stop loss and take profit."
-    closed_text="Broker confirmed the demo fill and full close. Historical protection was not reverified."
+    open_text=f"Broker confirmed a {label} fill with stop loss and take profit."
+    closed_text=f"Broker confirmed the {label} fill and full close. Historical protection was not reverified."
 
-    @app.get(ORDERS,include_in_schema=False)
+    if live:
+        @app.post(orders_path+"/acknowledge",include_in_schema=False)
+        async def acknowledge(req:Request):
+            uid,session=owner(req,True)
+            try:
+                if await fields(req)!={"ack":"real-money"}:
+                    raise Blocked("Explicit real-money acknowledgment is required.")
+                access(uid)
+                state.set_live_enabled(account,session,True)
+                return RedirectResponse(orders_path,303,headers=headers)
+            except Blocked as exc:
+                return error(str(exc))
+
+        @app.post(orders_path+"/pause",include_in_schema=False)
+        def pause(req:Request):
+            owner(req,True)
+            state.set_live_enabled(account,"",False)
+            return RedirectResponse(orders_path,303,headers=headers)
+
+    @app.get(orders_path,include_in_schema=False)
     def display(req:Request):
-        _,session=owner(req)
+        uid,session=owner(req)
+        gate = ""
+        if live:
+            grant=link_store.view(uid)
+            selected=next((a for a in grant["accounts"] if a["id"]==account and grant["selected"]==account),None)
+            masked=(html.escape(selected["name"])+" · •"+html.escape(selected["display"])) if selected else "Not linked"
+            gate = f'<p>Live cTrader account: {masked}</p>'
+            gate += (f'<form method="post" action="{orders_path}/pause"><button>Pause live trading</button></form>'
+                     if state.live_enabled(account,session) else
+                     f'<form method="post" action="{orders_path}/acknowledge"><p><label><input type="checkbox" '
+                     'name="ack" value="real-money" required> I understand this is my real-money account.</label></p>'
+                     '<button>Enable review for this session</button></form>')
+            if not send_available(session):
+                gate += "<p>Live sending is locked unless both the operator and this session permit it.</p>"
         key=req.query_params.get("intent","")
         row=state.get(key,account,session) if ID.fullmatch(key) else None
         if row:
@@ -329,51 +395,59 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
             if s=="review":
                 plan=json.loads(row["plan"])
                 direction=json.loads(row["body"])["direction"]
-                confirmation = (f'<form method="post" action="{ORDERS}/send"><input type="hidden" name="intent" value="{key}">'
-                                '<button>Send one demo order</button></form>' if send_available() else "")
-                return render(f'<h1>Confirm demo order</h1><p>{direction.upper()} {html.escape(cfg.pilot_symbol)} · '
+                confirmation = (f'<form method="post" action="{orders_path}/send"><input type="hidden" name="intent" value="{key}">'
+                                f'<button>{"Send live order · Real money" if live else "Send one demo order"}</button></form>' if send_available(session) else "")
+                price = ""
+                if live:
+                    indicative=Decimal(plan["entry"])
+                    distance=Decimal(plan["relative_stop"])/100000
+                    target=Decimal(plan["relative_target"])/100000
+                    stop_at=indicative-distance if direction=="buy" else indicative+distance
+                    target_at=indicative+target if direction=="buy" else indicative-target
+                    price=f'<p>Indicative entry {indicative:f} · SL {stop_at:f} · TP {target_at:f}. Final prices may move before fill.</p>'
+                return render(gate+f'<h1>Confirm {label} order</h1><p>{direction.upper()} {html.escape(cfg.pilot_symbol)} · '
                               f'{plan["volume"]/100:g} units · estimated risk reserve ${html.escape(plan["risk_usd"])}.</p>'
                               f'<p>Stop distance {plan["relative_stop"]/100000:g} · target distance '
                               f'{plan["relative_target"]/100000:g} in price units. The server checks price, risk and margin again.</p>'
-                              f'{confirmation}<a href="{ORDERS}">Cancel</a>')
+                              f'{price}{confirmation}<a href="{orders_path}">Cancel</a>')
             msgs={"filled":open_text,
                   "filled_closed":closed_text,
-                  "rejected":"Broker rejected the demo order.",
+                  "rejected":f"Broker rejected the {label} order.",
                   "blocked":"The order was not sent. A fresh, eligible review is required.",
                   "checking":"An order is being checked. Do not submit again.",
                   "dispatching":"Broker result is pending. Check cTrader; do not retry.",
                   "verify_required":"Broker outcome needs verification. Check cTrader; new orders are blocked."}
-            return render(f'<h1>Demo order status</h1><p>{msgs[s]}</p>'
+            return render(gate+f'<h1>{title} order status</h1><p>{msgs[s]}</p>'
                           +(reconcile_button if s in ("dispatching","verify_required") else "")
-                          +f'<a href="{ORDERS}">Back to review</a>')
+                          +f'<a href="{orders_path}">Back to review</a>')
         if state.has_unresolved(account):
-            return render('<h1>Demo orders paused</h1><p>'+UNRESOLVED+'</p>'
+            return render(gate+f'<h1>{title} orders paused</h1><p>'+UNRESOLVED+'</p>'
                           '<p>No open positions does not prove the order never filled.</p>'
                           +(reconcile_button if state.pending_dispatch(account) else "")
-                          +'<a href="/broker-connections/ctrader">Broker connection</a>',409)
+                          +f'<a href="{connection_path}">Broker connection</a>',409)
         recent=state.last_recovered(account)
-        previous_result=(f'<p>Last recovered demo order: {open_text if recent=="filled" else closed_text}</p>'
+        previous_result=(f'<p>Last recovered {label} order: {open_text if recent=="filled" else closed_text}</p>'
                          if recent in ("filled","filled_closed") else "")
         if hosted_smoke and send_available():
             return render(previous_result+'<h1>Review the one-time BTCUSD test</h1>'
                 '<p>Buy 0.01 BTC on Deriv Demo only. Stop distance $100; target distance $150. '
                 'The server checks the broker quote, margin, and all loss limits.</p>'
-                f'<form method="post" action="{ORDERS}/review">'
+                f'<form method="post" action="{orders_path}/review">'
                 '<input type="hidden" name="direction" value="buy">'
                 '<input type="hidden" name="stop" value="100">'
                 '<input type="hidden" name="target" value="150">'
                 '<input type="hidden" name="risk" value="0.5">'
                 '<button>Review demo order</button></form>')
-        return render(previous_result+f'<h1>Review demo order</h1><p>{html.escape(cfg.pilot_symbol)} only. Enter distances in price units. '
+        return render(gate+previous_result+f'<h1>Review {label} order</h1><p>{html.escape(cfg.pilot_symbol)} only. Enter distances in price units. '
                       'The server calculates position size.</p>'
-                      f'<form method="post" action="{ORDERS}/review">'
+                      f'<form method="post" action="{orders_path}/review">'
                       '<label>Direction <select name="direction"><option value="buy">Buy</option><option value="sell">Sell</option></select></label>'
                       '<p><label>Stop distance <input name="stop" inputmode="decimal" required></label></p>'
                       '<p><label>Target distance <input name="target" inputmode="decimal" required></label></p>'
                       f'<p><label>Risk % (cap {cfg.risk_ceiling}) <input name="risk" inputmode="decimal" required></label></p>'
-                      '<button>Review demo order</button></form><a href="/broker-connections/ctrader">Broker connection</a>')
+                      f'<button>Review {label} order</button></form><a href="{connection_path}">Broker connection</a>')
 
-    @app.post(ORDERS+"/review",include_in_schema=False)
+    @app.post(orders_path+"/review",include_in_schema=False)
     async def review(req:Request):
         uid,session=owner(req,True)
         key=secrets.token_hex(16)
@@ -383,6 +457,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                 rate()
                 if state.has_unresolved(account):
                     raise Blocked(UNRESOLVED)
+                if live and not send_available(session):
+                    raise Blocked("Unpause live trading and acknowledge risk before reviewing.")
                 intent=Intent.parse(await fields(req),cfg.risk_ceiling)
                 _,token=access(uid)
                 plan=await broker.review(token,intent)
@@ -395,7 +471,7 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                 state.audit(key,"blocked","Broker data could not be verified.")
                 return error("Broker data could not be verified.")
 
-    @app.post(ORDERS+"/reconcile",include_in_schema=False)
+    @app.post(orders_path+"/reconcile",include_in_schema=False)
     async def reconcile(req:Request):
         uid,_=owner(req,True)
         async with serial:
@@ -407,7 +483,7 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                     raise Blocked("Use the broker result button and a valid broker order ID.")
                 row=state.pending_dispatch(account)
                 if row is None:
-                    raise Blocked("There is no dispatched demo order awaiting verification.")
+                    raise Blocked("There is no dispatched order awaiting verification.")
                 encrypted,token=access(uid)
                 # A later decrease in the risk cap must not prevent reading an earlier fill.
                 intent=Intent.parse(json.loads(row["body"]),Decimal(1))
@@ -420,15 +496,15 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                     state.audit(row["id"],"reconcile_pending",detail)
                     raise Blocked(f"{detail} Do not retry the order.")
                 msg=open_text if result=="filled" else closed_text
-                return render(f'<h1>Demo order reconciled</h1><p>{msg}</p><a href="{ORDERS}">Back to review</a>')
+                return render(f'<h1>{title} order reconciled</h1><p>{msg}</p><a href="{orders_path}">Back to review</a>')
             except Blocked as exc:
                 return render('<h1>Broker result not verified</h1><p>'+html.escape(str(exc))+'</p>'
-                              +f'<a href="{ORDERS}">Back to demo orders</a>',409)
+                              +f'<a href="{orders_path}">Back to demo orders</a>',409)
             except Exception:
                 return render('<h1>Broker result not verified</h1><p>Broker history is unavailable. Do not retry.</p>'
-                              +f'<a href="{ORDERS}">Back to demo orders</a>',409)
+                              +f'<a href="{orders_path}">Back to demo orders</a>',409)
 
-    @app.post(ORDERS+"/send",include_in_schema=False)
+    @app.post(orders_path+"/send",include_in_schema=False)
     async def send(req:Request):
         uid,session=owner(req,True)
         try:
@@ -442,9 +518,9 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
         async with serial:
             try:
                 state.audit(key,"send_requested")
-                if not send_available():
+                if not send_available(session):
                     state.audit(key,"send_blocked","Hosted dispatch is paused.")
-                    return error("Hosted demo dispatch is paused. No order was sent.")
+                    return error("Live dispatch is paused. No order was sent." if live else "Hosted demo dispatch is paused. No order was sent.")
                 if not (row:=state.claim(key,account,session)):
                     return go(key)
                 rate()
@@ -452,13 +528,16 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                 intent=Intent.parse(json.loads(row["body"]),cfg.risk_ceiling)
                 plan=json.loads(row["plan"])
                 def fence():
-                    if not send_available():
-                        raise Blocked("Hosted demo dispatch is paused.")
+                    if live and owner(req,True)!=(uid,session):
+                        raise Blocked("Live workspace session changed.")
+                    if not send_available(session):
+                        raise Blocked("Live dispatch is paused." if live else "Hosted demo dispatch is paused.")
                     if time.time()-row["created"]>90:
                         raise Blocked("Review expired before dispatch.")
                     state.fence(key,account,uid,encrypted,once_until=hosted_once_until or cfg.btc_demo_once_until,
                                 authorization=cfg.btc_once_authorization,
-                                hosted_approval=getattr(cfg,"hosted_smoke_approval",""))
+                                hosted_approval=getattr(cfg,"hosted_smoke_approval",""),
+                                live_session=session if live else None)
                 status=await broker.dispatch(token,intent,plan,key,fence,
                                              lambda broker_id: state.remember_broker_order(key,account,broker_id))
                 state.finish(key,status)
