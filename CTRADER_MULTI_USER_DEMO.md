@@ -1,5 +1,8 @@
 # Multi-user cTrader demo rollout
 
+> Superseded for users by `CTRADER_USER_TRADING.md`: users now link **and trade**
+> their own demo accounts through `ctrader_trade.py`. This link-only preview stays off.
+
 This branch adds a demo **account-linking preview**, not public execution.
 Paper remains the default. The new connection is disabled unless explicitly
 configured and cannot mount order routes. The older owner-only execution

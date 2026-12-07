@@ -95,6 +95,9 @@ import ctrader_link as _ctrader_link
 from ctrader_production import install_demo_release as _install_ctrader_production
 _ctrader_link.install(app, _accounts.user_from_request, _ctrader_link.Config.read(os.environ))
 _install_ctrader_production(app, _accounts.user_from_request, os.environ)
+# Users trade their own cTrader demo accounts from the workspace (off unless CTRADER_TRADE=1).
+import ctrader_trade as _ctrader_trade
+_ctrader_trade.install(app, _accounts.user_from_request, os.environ)
 
 # Oracle remains private unless explicit account entitlements are configured.
 import oracle_api as _oracle_api

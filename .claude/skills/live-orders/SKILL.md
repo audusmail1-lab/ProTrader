@@ -41,9 +41,12 @@ description: Rules for any change that can place, modify or close a real or demo
 `tests/test_cancel_order_race_browser.py`. Add a test for each new failure mode:
 a lost answer, a reconnect, a deploy restart in the middle of a trade.
 
-## cTrader (not built: these are hypotheses to verify against Spotware's docs)
+## cTrader: each user's own account (`ctrader_trade.py`, `CTRADER_USER_TRADING.md`)
 
-Spotware Open API, server side: app registration and approval, OAuth with
-token refresh, a persistent connection that has to reconnect after each deploy,
-broker-specific symbols and prices (not Deriv's), market orders probably taking
-relative stop/target distances. See the gap list in the conversation of 7 Dec 2026.
+No EA here, so the server is the risk authority (rule 1): it sizes every order
+from its stop (1% per trade, 2% open, 3% daily, three losses), refuses positions
+without stops, and re-checks trading permission and the demo flag before every
+send, close, amend or cancel. A check is single-use for 60 s; a lost answer is
+looked up by the order's `pt…` label, never resent. Live accounts are refused in
+code until the two-person demo proof and Spotware's live approval.
+Tests to keep green: `tests/test_ctrader_trade.py`, `tests/test_ctrader_trade_browser.py`.

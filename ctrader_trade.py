@@ -1,0 +1,1465 @@
+"""Each signed-in user trades their own cTrader account from the PROTrader workspace.
+
+PROTrader holds no money and fills nothing. The user's broker keeps the money,
+fills the orders and owns the positions; PROTrader is where the user builds a
+trade, checks it, sends it with their own tap, and watches and manages it.
+
+Rules this module keeps (see .claude/skills/live-orders/SKILL.md):
+- Off unless CTRADER_TRADE=1 and every credential is present.
+- Demo accounts only in this release: live accounts are filtered out at
+  connection and refused at every send. Unlocking live is a code change.
+- Every order needs a stop. The server sizes it so the loss at the stop is at
+  most 1% of equity, keeps all open risk at or under 2%, and stops new orders
+  after a 3% daily loss or three losing trades in the UTC day.
+- A review is used once. A send is never repeated: a lost broker answer is
+  reported as "checking", then looked up in the broker's own records.
+- Each user sees and touches only their own linked account.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import re
+import secrets
+import sqlite3
+import ssl
+import struct
+import time
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from decimal import Decimal, ROUND_FLOOR, ROUND_HALF_EVEN, InvalidOperation
+from pathlib import Path
+from urllib.parse import urlencode, urlsplit
+
+import requests
+from cryptography.fernet import Fernet, InvalidToken
+from fastapi import Request
+from fastapi.responses import JSONResponse, RedirectResponse
+
+D = Decimal
+API = "/api/brokers/ctrader/trade"
+CALLBACK = API + "/oauth/callback"
+PROD_HOST = "app.protraderacademy.company"
+DEMO_HOST = "demo.ctraderapi.com"
+ATTEMPT_COOKIE = "pt_ctrader_trade_attempt"
+RETURN_PATHS = ("/mobile", "/", "/app")
+
+MAX_RISK_PCT = D("1")        # per trade, % of equity
+OPEN_RISK_PCT = D("2")       # every open position and working order together
+DAILY_LOSS_PCT = D("3")      # from start-of-day equity (UTC)
+MAX_LOSSES = 3               # losing trades closed in the UTC day
+SIZE_RESERVE = D("0.95")     # size to 95% of the budget: fees and stop slippage
+REVIEW_TTL = 60              # seconds a reviewed order may be sent
+TICKS = D(100000)            # cTrader prices on the wire are 1/100000 of a unit
+COMMENT = "PROTrader"         # shown in cTrader's Comment column
+CID = re.compile(r"pt[0-9a-f]{24}\Z")   # our label and clientOrderId
+
+NO_STORE = {"Cache-Control": "private, no-store", "Vary": "Cookie",
+            "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin"}
+
+
+class Blocked(ValueError):
+    """A refusal the user may read. Never carries a token, key or raw broker text."""
+
+
+class Reconnect(Blocked):
+    """The cTrader grant is gone or expired: the user must connect again."""
+
+
+def digest(s: str) -> str:
+    return hashlib.sha256(s.encode()).hexdigest()
+
+
+def now_ms() -> int:
+    return time.time_ns() // 1_000_000
+
+
+def utc_day_start_ms(ms: int | None = None) -> int:
+    t = datetime.fromtimestamp((ms or now_ms()) / 1000, timezone.utc)
+    return int(datetime(t.year, t.month, t.day, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def money(raw, digits) -> Decimal:
+    if digits is None or not 0 <= int(digits) <= 10:
+        raise Blocked("cTrader did not say how its money amounts are scaled.")
+    return D(int(raw)).scaleb(-int(digits))
+
+
+def price(raw) -> Decimal:
+    value = D(str(raw))
+    if not value.is_finite() or value <= 0:
+        raise Blocked("cTrader sent a price that could not be read.")
+    return value
+
+
+def number(raw, what: str) -> Decimal:
+    if isinstance(raw, bool) or raw is None or raw == "":
+        raise Blocked(f"Enter the {what}.")
+    try:
+        value = D(str(raw).strip())
+    except InvalidOperation:
+        raise Blocked(f"The {what} is not a number.") from None
+    if not value.is_finite() or value <= 0 or value > D("1e9"):
+        raise Blocked(f"The {what} must be a positive number.")
+    return value
+
+
+# ── Configuration ──────────────────────────────────────────────────────────
+@dataclass(frozen=True)
+class Config:
+    origin: str
+    data: Path
+    key: bytes = field(repr=False)
+    client_id: str = field(repr=False)
+    client_secret: str = field(repr=False)
+    broker_host: str = DEMO_HOST
+    broker_port: int = 5035
+    tls: bool = True
+    live: bool = False
+
+    @classmethod
+    def read(cls, env, data=Path("/var/data"), *, require_mount=True):
+        if env.get("CTRADER_TRADE") != "1":
+            return None
+        missing = [k for k in ("CTRADER_TRADE_CLIENT_ID", "CTRADER_TRADE_CLIENT_SECRET", "CTRADER_TRADE_TOKEN_KEY")
+                   if not env.get(k, "").strip()]
+        if missing:
+            raise ValueError("cTrader trading is on but these settings are missing: " + ", ".join(missing))
+        if env.get("CTRADER_TRADE_ENV", "demo") != "demo":
+            raise ValueError("Live cTrader accounts open only after the two-account demo proof (code change).")
+        try:
+            Fernet(env["CTRADER_TRADE_TOKEN_KEY"].strip().encode())
+        except Exception:
+            raise ValueError("CTRADER_TRADE_TOKEN_KEY must be a Fernet key (32 url-safe base64 bytes).") from None
+        origin, host, port, tls = "https://" + PROD_HOST, DEMO_HOST, 5035, True
+        local = env.get("PROTRADER_LOCAL_PREVIEW") == "1"
+        if env.get("CTRADER_TRADE_LOCAL_ORIGIN"):
+            u = urlsplit(env["CTRADER_TRADE_LOCAL_ORIGIN"])
+            if not local or u.hostname not in ("127.0.0.1", "localhost") or u.path not in ("", "/"):
+                raise ValueError("A local cTrader origin is allowed only in a loopback preview.")
+            origin = f"{u.scheme}://{u.netloc}"
+        if env.get("CTRADER_TRADE_BROKER"):
+            # Simulated broker for previews and tests: loopback, plain TCP, never cTrader.
+            h, _, p = env["CTRADER_TRADE_BROKER"].partition(":")
+            if not local or h not in ("127.0.0.1", "localhost") or not p.isdigit():
+                raise ValueError("A simulated cTrader broker is allowed only in a loopback preview.")
+            host, port, tls = h, int(p), False
+        elif origin.startswith("https://") and env.get("CTRADER_PRODUCTION_CALLBACK_LOGS_VERIFIED") != "1":
+            raise ValueError("Confirm the deployment does not log callback query strings "
+                             "(CTRADER_PRODUCTION_CALLBACK_LOGS_VERIFIED=1).")
+        folder = Path(env["CTRADER_TRADE_DATA"]) if local and env.get("CTRADER_TRADE_DATA") else Path(data)
+        if require_mount and not local and not folder.is_dir():
+            raise ValueError("cTrader trading needs the persistent disk.")
+        folder = folder / "ctrader-trade"
+        folder.mkdir(parents=True, exist_ok=True)
+        return cls(origin, folder, env["CTRADER_TRADE_TOKEN_KEY"].strip().encode(),
+                   env["CTRADER_TRADE_CLIENT_ID"].strip(), env["CTRADER_TRADE_CLIENT_SECRET"].strip(),
+                   host, port, tls)
+
+
+# ── Storage: grants (encrypted), connection attempts, reviews and an audit trail ──
+class Store:
+    def __init__(self, cfg: Config):
+        self.path = cfg.data / "trade.sqlite"
+        self.crypto = Fernet(cfg.key)
+        with self.db() as db:
+            db.executescript("""
+              PRAGMA journal_mode=WAL;
+              CREATE TABLE IF NOT EXISTS attempts(
+                id TEXT PRIMARY KEY, uid TEXT UNIQUE NOT NULL, session TEXT NOT NULL,
+                nonce TEXT NOT NULL, back TEXT NOT NULL, expires INTEGER NOT NULL);
+              CREATE TABLE IF NOT EXISTS grants(
+                uid TEXT PRIMARY KEY, encrypted BLOB NOT NULL, accounts TEXT NOT NULL,
+                selected TEXT, expires INTEGER NOT NULL, invalid INTEGER NOT NULL DEFAULT 0,
+                updated INTEGER NOT NULL);
+              CREATE TABLE IF NOT EXISTS reviews(
+                id TEXT PRIMARY KEY, uid TEXT NOT NULL, account TEXT NOT NULL,
+                created REAL NOT NULL, fields TEXT NOT NULL, plan TEXT NOT NULL,
+                state TEXT NOT NULL, broker_order INTEGER, position INTEGER,
+                result TEXT, dispatched REAL, updated REAL NOT NULL);
+              CREATE INDEX IF NOT EXISTS reviews_user ON reviews(uid, account, state);
+              CREATE TABLE IF NOT EXISTS audit(
+                n INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, uid TEXT NOT NULL,
+                account TEXT, kind TEXT NOT NULL, detail TEXT NOT NULL);
+            """)
+
+    @contextmanager
+    def db(self):
+        cn = sqlite3.connect(self.path, timeout=5, isolation_level=None)
+        cn.row_factory = sqlite3.Row
+        try:
+            yield cn
+        finally:
+            cn.close()
+
+    def audit(self, uid, account, kind, detail=""):
+        with self.db() as db:
+            db.execute("INSERT INTO audit(ts,uid,account,kind,detail) VALUES(?,?,?,?,?)",
+                       (time.time(), uid, account, kind, str(detail)[:300]))
+
+    # connection attempts
+    def start(self, uid, session, state, nonce, back):
+        with self.db() as db:
+            db.execute("DELETE FROM attempts WHERE uid=? OR expires<=?", (uid, time.time()))
+            db.execute("INSERT INTO attempts VALUES(?,?,?,?,?,?)",
+                       (digest(state), uid, digest(session), digest(nonce), back, int(time.time()) + 600))
+
+    def claim(self, uid, session, state, nonce):
+        """Single use: the attempt is deleted whether or not it matches this browser."""
+        with self.db() as db:
+            row = db.execute("SELECT * FROM attempts WHERE id=?", (digest(state),)).fetchone()
+            db.execute("DELETE FROM attempts WHERE id=?", (digest(state),))
+        if (not row or row["uid"] != uid or row["session"] != digest(session)
+                or row["nonce"] != digest(nonce or "") or row["expires"] <= time.time()):
+            return None
+        return row["back"]
+
+    # grants
+    def save_grant(self, uid, tokens, accounts):
+        blob = self.crypto.encrypt(json.dumps(tokens, separators=(",", ":")).encode())
+        selected = accounts[0]["id"] if len(accounts) == 1 else None
+        with self.db() as db:
+            db.execute("""INSERT INTO grants VALUES(?,?,?,?,?,0,?) ON CONFLICT(uid) DO UPDATE SET
+                encrypted=excluded.encrypted, accounts=excluded.accounts, selected=excluded.selected,
+                expires=excluded.expires, invalid=0, updated=excluded.updated""",
+                (uid, blob, json.dumps(accounts), selected, int(tokens["expires_at"]), int(time.time())))
+
+    def grant(self, uid):
+        with self.db() as db:
+            return db.execute("SELECT * FROM grants WHERE uid=?", (uid,)).fetchone()
+
+    def tokens(self, row):
+        try:
+            return json.loads(self.crypto.decrypt(row["encrypted"]))
+        except InvalidToken:
+            raise Reconnect("Connect your cTrader account again.") from None
+
+    def replace_tokens(self, uid, old_blob, tokens):
+        blob = self.crypto.encrypt(json.dumps(tokens, separators=(",", ":")).encode())
+        with self.db() as db:
+            db.execute("UPDATE grants SET encrypted=?, expires=?, updated=? WHERE uid=? AND encrypted=?",
+                       (blob, int(tokens["expires_at"]), int(time.time()), uid, old_blob))
+
+    def invalidate(self, uid):
+        with self.db() as db:
+            db.execute("UPDATE grants SET invalid=1, selected=NULL WHERE uid=?", (uid,))
+
+    def select(self, uid, account):
+        row = self.grant(uid)
+        if not row or row["invalid"] or not any(a["id"] == account for a in json.loads(row["accounts"])):
+            return False
+        with self.db() as db:
+            db.execute("UPDATE grants SET selected=? WHERE uid=?", (account, uid))
+        return True
+
+    def disconnect(self, uid):
+        with self.db() as db:
+            db.execute("DELETE FROM attempts WHERE uid=?", (uid,))
+            db.execute("DELETE FROM grants WHERE uid=?", (uid,))
+
+    # reviews (one row per order the user checked; sent at most once)
+    def add_review(self, rid, uid, account, fields, plan):
+        with self.db() as db:
+            db.execute("DELETE FROM reviews WHERE state='reviewed' AND created<?", (time.time() - 3600,))
+            db.execute("INSERT INTO reviews VALUES(?,?,?,?,?,?,'reviewed',NULL,NULL,NULL,NULL,?)",
+                       (rid, uid, account, time.time(), json.dumps(fields), json.dumps(plan), time.time()))
+
+    def take_review(self, rid, uid, account):
+        """Mark the review as being sent, exactly once, before any byte goes to cTrader."""
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM reviews WHERE id=? AND uid=? AND account=?", (rid, uid, account)).fetchone()
+            if not row:
+                db.execute("ROLLBACK")
+                raise Blocked("That order check was not found. Check the order again.")
+            if row["state"] != "reviewed":
+                db.execute("ROLLBACK")
+                raise Blocked("This order was already sent once. It is never sent again.")
+            if time.time() - row["created"] > REVIEW_TTL:
+                db.execute("ROLLBACK")
+                raise Blocked("The order check expired after a minute. Check the order again.")
+            db.execute("UPDATE reviews SET state='sending', updated=? WHERE id=?", (time.time(), rid))
+            db.execute("COMMIT")
+        return json.loads(row["fields"]), json.loads(row["plan"])
+
+    def mark(self, rid, state, *, result=None, broker_order=None, position=None, dispatched=None):
+        with self.db() as db:
+            db.execute("""UPDATE reviews SET state=?, result=COALESCE(?,result),
+                broker_order=COALESCE(?,broker_order), position=COALESCE(?,position),
+                dispatched=COALESCE(?,dispatched), updated=? WHERE id=?""",
+                (state, json.dumps(result) if result is not None else None, broker_order, position,
+                 dispatched, time.time(), rid))
+
+    def unresolved(self, uid, account):
+        with self.db() as db:
+            return [dict(r) for r in db.execute(
+                "SELECT * FROM reviews WHERE uid=? AND account=? AND state IN ('sending','checking') "
+                "AND updated>? ORDER BY created", (uid, account, time.time() - 7 * 86400))]
+
+    def review(self, rid, uid):
+        with self.db() as db:
+            row = db.execute("SELECT * FROM reviews WHERE id=? AND uid=?", (rid, uid)).fetchone()
+        return dict(row) if row else None
+
+
+# ── Wire: one bounded TLS session to cTrader per operation ─────────────────
+class Session:
+    def __init__(self, reader, writer, account: int):
+        self.reader, self.writer, self.account = reader, writer, account
+        self.executions, self.spots, self.errors = [], {}, []
+        self._last = 0.0
+
+    async def _send(self, msg, ident=None):
+        from ctrader_proto.OpenApiCommonMessages_pb2 import ProtoMessage
+        gap = 0.04 - (time.monotonic() - self._last)
+        if gap > 0:
+            await asyncio.sleep(gap)
+        fields = {"payloadType": msg.payloadType, "payload": msg.SerializeToString()}
+        if ident:
+            fields["clientMsgId"] = ident
+        wire = ProtoMessage(**fields).SerializeToString()
+        self._last = time.monotonic()
+        self.writer.write(struct.pack(">I", len(wire)) + wire)
+        await self.writer.drain()
+
+    async def _frame(self):
+        from ctrader_proto.OpenApiCommonMessages_pb2 import ProtoMessage
+        n = struct.unpack(">I", await self.reader.readexactly(4))[0]
+        if not 0 < n < 4_000_000:
+            raise Blocked("cTrader sent a reply that could not be read.")
+        return ProtoMessage.FromString(await self.reader.readexactly(n))
+
+    def _keep(self, frame):
+        """Hold events that arrive between replies: spots, executions, order errors."""
+        from ctrader_proto import OpenApiMessages_pb2 as p
+        t = frame.payloadType
+        if t == p.ProtoOASpotEvent().payloadType:
+            e = p.ProtoOASpotEvent.FromString(frame.payload)
+            if e.ctidTraderAccountId == self.account:
+                bid, ask = self.spots.get(e.symbolId, (None, None))
+                if e.HasField("bid") and e.bid > 0:
+                    bid = D(e.bid) / TICKS
+                if e.HasField("ask") and e.ask > 0:
+                    ask = D(e.ask) / TICKS
+                self.spots[e.symbolId] = (bid, ask)
+        elif t == p.ProtoOAExecutionEvent().payloadType:
+            e = p.ProtoOAExecutionEvent.FromString(frame.payload)
+            if e.ctidTraderAccountId == self.account:
+                self.executions.append((frame.clientMsgId, e))
+        elif t == p.ProtoOAOrderErrorEvent().payloadType:
+            e = p.ProtoOAOrderErrorEvent.FromString(frame.payload)
+            if e.ctidTraderAccountId == self.account:
+                self.errors.append((frame.clientMsgId, e))
+        elif t == p.ProtoOAAccountsTokenInvalidatedEvent().payloadType:
+            raise Reconnect("cTrader ended this connection. Connect your cTrader account again.")
+
+    async def request(self, msg, response, timeout=8):
+        from ctrader_proto import OpenApiMessages_pb2 as p
+        from ctrader_proto.OpenApiCommonMessages_pb2 import ProtoHeartbeatEvent
+        ident = secrets.token_hex(10)
+        async with asyncio.timeout(timeout):
+            await self._send(msg, ident)
+            while True:
+                frame = await self._frame()
+                if frame.payloadType == ProtoHeartbeatEvent().payloadType:
+                    continue
+                if frame.clientMsgId == ident and frame.payloadType == p.ProtoOAErrorRes().payloadType:
+                    err = p.ProtoOAErrorRes.FromString(frame.payload)
+                    raise broker_error(err.errorCode)
+                if frame.clientMsgId == ident and frame.payloadType == p.ProtoOAOrderErrorEvent().payloadType:
+                    err = p.ProtoOAOrderErrorEvent.FromString(frame.payload)
+                    raise broker_error(err.errorCode)
+                if frame.clientMsgId != ident or frame.payloadType != response().payloadType:
+                    self._keep(frame)
+                    continue
+                data = response.FromString(frame.payload)
+                if not data.IsInitialized():
+                    raise Blocked("cTrader sent an incomplete reply.")
+                if hasattr(data, "ctidTraderAccountId") and self.account and data.ctidTraderAccountId != self.account:
+                    raise Blocked("cTrader answered for a different account.")
+                return data
+
+    async def quotes(self, symbol_ids, timeout=6):
+        """Fresh bid and ask for each symbol, from cTrader's own spot stream."""
+        from ctrader_proto import OpenApiMessages_pb2 as p
+        want = sorted(set(int(s) for s in symbol_ids))
+        for sid in want:
+            self.spots.pop(sid, None)
+        await self.request(p.ProtoOASubscribeSpotsReq(ctidTraderAccountId=self.account, symbolId=want),
+                           p.ProtoOASubscribeSpotsRes)
+        def ready():
+            return all(self.spots.get(s, (None, None))[0] and self.spots.get(s, (None, None))[1] for s in want)
+        try:
+            async with asyncio.timeout(timeout):
+                while not ready():
+                    self._keep(await self._frame())
+        except TimeoutError:
+            raise Blocked("cTrader did not send a live price for this market (it may be closed).") from None
+        out = {}
+        for s in want:
+            bid, ask = self.spots[s]
+            if not 0 < bid <= ask:
+                raise Blocked("cTrader's price for this market could not be verified.")
+            out[s] = (bid, ask)
+        return out
+
+    async def execute(self, req, matches, timeout=10):
+        """Send one order request once and classify what cTrader says about it.
+
+        Returns (state, event): state is filled | working | done | rejected | unknown.
+        "unknown" means no conclusive answer: never resend, look it up instead."""
+        from ctrader_proto import OpenApiMessages_pb2 as p, OpenApiModelMessages_pb2 as m
+        ident = secrets.token_hex(10)
+        accepted = None
+        try:
+            async with asyncio.timeout(timeout):
+                await self._send(req, ident)
+                while True:
+                    while self.errors:
+                        mid, err = self.errors.pop(0)
+                        if mid == ident:
+                            return ("unknown" if accepted else "rejected"), broker_error(err.errorCode)
+                    while self.executions:
+                        mid, e = self.executions.pop(0)
+                        if mid != ident and not matches(e):
+                            continue
+                        x = e.executionType
+                        if x in (m.ORDER_REJECTED,):
+                            return "rejected", e
+                        if x in (m.ORDER_FILLED,):
+                            return "filled", e
+                        if x == m.ORDER_PARTIAL_FILL:
+                            return "unknown", e
+                        if x in (m.ORDER_CANCELLED, m.ORDER_EXPIRED):
+                            if e.HasField("deal") or (e.order.HasField("executedVolume") and e.order.executedVolume):
+                                return "unknown", e
+                            return "done", e
+                        if x in (m.ORDER_REPLACED, m.SWAP, m.DEPOSIT_WITHDRAW, m.BONUS_DEPOSIT_WITHDRAW):
+                            return "done", e
+                        if x == m.ORDER_ACCEPTED:
+                            accepted = e
+                            if e.order.orderType in (m.LIMIT, m.STOP):
+                                return "working", e
+                    frame = await self._frame()
+                    if frame.clientMsgId == ident and frame.payloadType == p.ProtoOAErrorRes().payloadType:
+                        err = p.ProtoOAErrorRes.FromString(frame.payload)
+                        return ("unknown" if accepted else "rejected"), broker_error(err.errorCode)
+                    self._keep(frame)
+        except (TimeoutError, OSError, asyncio.IncompleteReadError):
+            # The request may have reached cTrader: never resend, look it up instead.
+            return "unknown", accepted
+
+
+BROKER_TEXT = {
+    "CH_ACCESS_TOKEN_INVALID": "Connect your cTrader account again: the permission expired.",
+    "OA_AUTH_TOKEN_EXPIRED": "Connect your cTrader account again: the permission expired.",
+    "ACCESS_TOKEN_INVALID": "Connect your cTrader account again: the permission expired.",
+    "CANT_ROUTE_REQUEST": "cTrader could not reach your account right now. Try again shortly.",
+    "NOT_ENOUGH_MONEY": "cTrader says the account does not have enough free margin for this order.",
+    "MARKET_CLOSED": "cTrader says this market is closed.",
+    "SYMBOL_HAS_HOLIDAY": "cTrader says this market is on holiday.",
+    "TRADING_DISABLED": "cTrader says trading is disabled for this market.",
+    "TRADING_BAD_STOPS": "cTrader refused the stop or target (too close, or on the wrong side).",
+    "TRADING_BAD_VOLUME": "cTrader refused the size for this market.",
+    "TRADING_BAD_PRICES": "cTrader refused the price.",
+    "POSITION_NOT_FOUND": "cTrader no longer has that position (it may already be closed).",
+    "OA_ORDER_NOT_FOUND": "cTrader no longer has that order (it may have filled or been cancelled).",
+    "ORDER_NOT_FOUND": "cTrader no longer has that order (it may have filled or been cancelled).",
+    "TOO_MANY_REQUESTS": "cTrader asked us to slow down. Try again in a few seconds.",
+    "REQUEST_FREQUENCY_EXCEEDED": "cTrader asked us to slow down. Try again in a few seconds.",
+}
+
+
+def broker_error(code: str) -> Blocked:
+    code = str(code or "")
+    text = BROKER_TEXT.get(code, "cTrader refused the request.")
+    if code in ("CH_ACCESS_TOKEN_INVALID", "OA_AUTH_TOKEN_EXPIRED", "ACCESS_TOKEN_INVALID", "ACCOUNT_NOT_AUTHORIZED"):
+        return Reconnect(text)
+    return Blocked(text)
+
+
+class Gateway:
+    """Opens bounded cTrader sessions and talks to cTrader's token endpoint."""
+
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self._details, self._lists, self._assets = {}, {}, {}
+
+    async def _connect(self):
+        ctx = ssl.create_default_context(cafile=requests.certs.where()) if self.cfg.tls else None
+        return await asyncio.open_connection(self.cfg.broker_host, self.cfg.broker_port, ssl=ctx)
+
+    async def _app_auth(self, s):
+        from ctrader_proto import OpenApiMessages_pb2 as p
+        await s.request(p.ProtoOAApplicationAuthReq(clientId=self.cfg.client_id, clientSecret=self.cfg.client_secret),
+                        p.ProtoOAApplicationAuthRes)
+
+    async def demo_accounts(self, access):
+        """The demo accounts this permission covers. Requires trading permission."""
+        from ctrader_proto import OpenApiMessages_pb2 as p, OpenApiModelMessages_pb2 as m
+        async with asyncio.timeout(20):
+            reader, writer = await self._connect()
+            try:
+                s = Session(reader, writer, 0)
+                await self._app_auth(s)
+                res = await s.request(p.ProtoOAGetAccountListByAccessTokenReq(accessToken=access),
+                                      p.ProtoOAGetAccountListByAccessTokenRes)
+                if not res.HasField("permissionScope") or res.permissionScope != m.SCOPE_TRADE:
+                    raise Blocked("cTrader gave view-only permission. Connect again and allow trading.")
+                return [{"id": str(a.ctidTraderAccountId), "login": str(a.traderLogin or ""),
+                         "name": (a.brokerTitleShort or "cTrader")[:60]}
+                        for a in res.ctidTraderAccount if a.HasField("isLive") and not a.isLive][:50]
+            finally:
+                writer.close()
+
+    @asynccontextmanager
+    async def open(self, access, account: str, *, check_scope=False):
+        from ctrader_proto import OpenApiMessages_pb2 as p
+        acct = int(account)
+        async with asyncio.timeout(45):
+            reader, writer = await self._connect()
+            s = Session(reader, writer, acct)
+            try:
+                await self._app_auth(s)
+                if check_scope:
+                    # Before anything that changes the account: trading permission, this account, demo.
+                    from ctrader_proto import OpenApiModelMessages_pb2 as m
+                    res = await s.request(p.ProtoOAGetAccountListByAccessTokenReq(accessToken=access),
+                                          p.ProtoOAGetAccountListByAccessTokenRes)
+                    if not res.HasField("permissionScope") or res.permissionScope != m.SCOPE_TRADE:
+                        raise Reconnect("cTrader permission no longer allows trading. Connect again.")
+                    mine = [a for a in res.ctidTraderAccount if a.ctidTraderAccountId == acct]
+                    if not mine or not mine[0].HasField("isLive") or mine[0].isLive:
+                        raise Blocked("Only cTrader demo accounts can trade from PROTrader for now.")
+                await s.request(p.ProtoOAAccountAuthReq(ctidTraderAccountId=acct, accessToken=access),
+                                p.ProtoOAAccountAuthRes)
+                yield s
+            finally:
+                writer.close()
+
+    # cached broker reference data (per account; refreshed every 30 minutes)
+    async def symbols(self, s):
+        from ctrader_proto import OpenApiMessages_pb2 as p
+        hit = self._lists.get(s.account)
+        if hit and time.time() - hit[0] < 1800:
+            return hit[1]
+        res = await s.request(p.ProtoOASymbolsListReq(ctidTraderAccountId=s.account), p.ProtoOASymbolsListRes)
+        table = {x.symbolId: {"id": x.symbolId, "name": x.symbolName, "enabled": bool(x.enabled),
+                              "base": x.baseAssetId, "quote": x.quoteAssetId, "description": x.description}
+                 for x in res.symbol}
+        self._lists[s.account] = (time.time(), table)
+        return table
+
+    async def details(self, s, ids):
+        from ctrader_proto import OpenApiMessages_pb2 as p
+        need = [i for i in set(ids) if not (self._details.get((s.account, i)) and
+                                            time.time() - self._details[(s.account, i)][0] < 1800)]
+        if need:
+            res = await s.request(p.ProtoOASymbolByIdReq(ctidTraderAccountId=s.account, symbolId=sorted(need)),
+                                  p.ProtoOASymbolByIdRes)
+            for x in res.symbol:
+                self._details[(s.account, x.symbolId)] = (time.time(), x)
+        out = {}
+        for i in ids:
+            hit = self._details.get((s.account, i))
+            if not hit:
+                raise Blocked("cTrader did not return this market's trading details.")
+            out[i] = hit[1]
+        return out
+
+    async def assets(self, s):
+        from ctrader_proto import OpenApiMessages_pb2 as p
+        hit = self._assets.get(s.account)
+        if hit and time.time() - hit[0] < 1800:
+            return hit[1]
+        res = await s.request(p.ProtoOAAssetListReq(ctidTraderAccountId=s.account), p.ProtoOAAssetListRes)
+        table = {a.assetId: a.name for a in res.asset}
+        self._assets[s.account] = (time.time(), table)
+        return table
+
+    def exchange(self, code):
+        return self._token({"grant_type": "authorization_code", "code": code,
+                            "redirect_uri": self.cfg.origin + CALLBACK})
+
+    def refresh(self, refresh_token):
+        return self._token({"grant_type": "refresh_token", "refresh_token": refresh_token})
+
+    def _token(self, params):
+        with requests.get("https://openapi.ctrader.com/apps/token",
+                          params={**params, "client_id": self.cfg.client_id, "client_secret": self.cfg.client_secret},
+                          timeout=(4, 8), allow_redirects=False) as r:
+            if r.status_code != 200:
+                raise Blocked("cTrader did not accept the connection. Try connecting again.")
+            data = r.json()
+        access, refresh = data.get("accessToken"), data.get("refreshToken")
+        life = int(data.get("expiresIn") or 0)
+        if not isinstance(access, str) or not access or not isinstance(refresh, str) or not refresh or life <= 0:
+            raise Blocked("cTrader did not return a usable permission.")
+        return {"access": access, "refresh": refresh, "expires_at": int(time.time()) + life}
+
+
+# ── Matching the chart's market to the user's cTrader symbol ───────────────
+INDEX_ALIASES = {
+    "OTC_NDX": ["US Tech 100", "USTEC", "NAS100", "US100", "NDX100"],
+    "OTC_SPC": ["US 500", "US500", "SPX500", "USA500"],
+    "OTC_DJI": ["Wall Street 30", "US30", "DJ30", "WS30"],
+    "OTC_GDAXI": ["Germany 40", "GER40", "DE40"],
+    "OTC_FTSE": ["UK 100", "UK100"],
+    "OTC_N225": ["Japan 225", "JP225", "JPN225"],
+    "OTC_HSI": ["Hong Kong 50", "HK50"],
+    "OTC_AS51": ["Australia 200", "AUS200"],
+    "OTC_FCHI": ["France 40", "FRA40", "FR40"],
+    "OTC_SX5E": ["Euro 50", "EU50", "EUSTX50"],
+    "OTC_AEX": ["Netherlands 25", "NL25"],
+    "OTC_SSMI": ["Swiss 20", "SWI20"],
+    "OTC_IBEX35": ["Spain 35", "ESP35"],
+}
+
+
+def norm(s) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(s or "").upper())
+
+
+def symbol_candidates(app_symbol: str, label: str) -> list[str]:
+    names = []
+    m = re.fullmatch(r"(frx|cry)([A-Z0-9]{5,10})", app_symbol or "")
+    if m:
+        names.append(m.group(2))
+    names += INDEX_ALIASES.get(app_symbol, [])
+    if label:
+        names.append(label)
+    return [n for n in dict.fromkeys(norm(x) for x in names) if len(n) >= 3]
+
+
+def resolve_symbol(app_symbol, label, table):
+    wanted = symbol_candidates(app_symbol, label)
+    found = [x for x in table.values() if x["enabled"] and norm(x["name"]) in wanted]
+    ids = {x["id"] for x in found}
+    if len(ids) != 1:
+        raise Blocked("This market is not available on your cTrader account."
+                      if not ids else "More than one cTrader market matches this chart; it cannot be traded from here yet.")
+    return found[0]
+
+
+def app_symbol_for(name: str) -> str:
+    n = norm(name)
+    for app, aliases in INDEX_ALIASES.items():
+        if n in {norm(a) for a in aliases}:
+            return app
+    if re.fullmatch(r"(BTC|ETH|LTC|XRP|BCH|EOS|BNB|ADA|SOL|DOGE|DOT)USD", n):
+        return "cry" + n
+    if re.fullmatch(r"[A-Z]{6}", n):
+        return "frx" + n
+    return ""
+
+
+# ── Risk and sizing (pure: no network) ─────────────────────────────────────
+@dataclass(frozen=True)
+class Intent:
+    app_symbol: str
+    label: str
+    side: str
+    kind: str          # market | limit | stop
+    entry: Decimal     # market: the price the user saw; limit/stop: the order price
+    stop: Decimal
+    target: Decimal | None
+    risk_pct: Decimal
+
+    @classmethod
+    def parse(cls, body):
+        if not isinstance(body, dict):
+            raise Blocked("Send the order as a form of fields.")
+        sym, label = str(body.get("symbol", "")), str(body.get("label", ""))[:40]
+        if not re.fullmatch(r"[A-Za-z0-9_]{2,32}", sym):
+            raise Blocked("Choose a market first.")
+        side, kind = body.get("side"), body.get("type")
+        if side not in ("buy", "sell"):
+            raise Blocked("Choose Buy or Sell.")
+        if kind not in ("market", "limit", "stop"):
+            raise Blocked("Choose Market, Limit or Stop.")
+        entry = number(body.get("price") if kind != "market" else body.get("entryRef"),
+                       "entry price" if kind != "market" else "current price")
+        stop = number(body.get("sl"), "stop loss (every cTrader order needs one)")
+        target = number(body.get("tp"), "take profit") if body.get("tp") not in (None, "") else None
+        risk = number(body.get("riskPct", "1"), "risk %")
+        if risk > MAX_RISK_PCT:
+            raise Blocked("Risk per trade is capped at 1% of equity.")
+        if side == "buy" and not stop < entry:
+            raise Blocked("For a Buy, the stop loss must be below the entry.")
+        if side == "sell" and not stop > entry:
+            raise Blocked("For a Sell, the stop loss must be above the entry.")
+        if target is not None and ((side == "buy" and not target > entry) or (side == "sell" and not target < entry)):
+            raise Blocked("The take profit must be on the profit side of the entry.")
+        return cls(sym, label, side, kind, entry, stop, target, risk)
+
+    def as_dict(self):
+        return {k: (str(v) if isinstance(v, Decimal) else v) for k, v in self.__dict__.items()}
+
+
+@dataclass(frozen=True)
+class Account:
+    equity: Decimal
+    balance: Decimal
+    start_equity: Decimal
+    losses_today: int
+    open_risk: Decimal
+    unprotected: tuple          # names of positions or orders with no stop
+    currency: str
+
+
+def round_to(value: Decimal, tick: Decimal) -> Decimal:
+    return (value / tick).to_integral_value(rounding=ROUND_HALF_EVEN) * tick
+
+
+def plan_order(intent: Intent, acct: Account, sym, bid: Decimal, ask: Decimal, rate: Decimal) -> dict:
+    """Size the order from the stop so every rule holds. Raises Blocked with the reason."""
+    if acct.unprotected:
+        raise Blocked(f"Set a stop loss on {acct.unprotected[0]} first: a trade with no stop has no risk limit.")
+    if acct.losses_today >= MAX_LOSSES:
+        raise Blocked("Three losing trades today: the daily stop is on until 00:00 UTC.")
+    if acct.equity <= 0 or acct.start_equity <= 0:
+        raise Blocked("cTrader did not report the account's equity.")
+    floor = acct.start_equity * (1 - DAILY_LOSS_PCT / 100)
+    if acct.equity <= floor:
+        raise Blocked("The 3% daily loss limit is reached: no new trades until 00:00 UTC.")
+    if not 0 <= sym.digits <= 5:
+        raise Blocked("This market's price precision is not supported yet.")
+    if not 0 < sym.minVolume <= sym.maxVolume or sym.stepVolume <= 0:
+        raise Blocked("cTrader did not report valid sizes for this market.")
+    if sym.tradingMode != 0:   # ENABLED
+        raise Blocked("cTrader has not enabled new orders on this market.")
+    if intent.side == "sell" and sym.HasField("enableShortSelling") and not sym.enableShortSelling:
+        raise Blocked("cTrader does not allow selling short on this market.")
+    tick = D(1).scaleb(-sym.digits)
+    stop = round_to(intent.stop, tick)
+    target = round_to(intent.target, tick) if intent.target is not None else None
+    entry = round_to(intent.entry, tick)
+    if intent.kind == "market":
+        # The distances the user drew are applied from the broker's fill.
+        live = ask if intent.side == "buy" else bid
+        distance = abs(entry - stop)
+        reward = abs(target - entry) if target is not None else None
+        if distance <= ask - bid:
+            raise Blocked("The stop is inside the spread. Move it further from the price.")
+        if abs(live - entry) > distance / 2:
+            raise Blocked("cTrader's price is far from the chart's price for this market. Check the chart and try again.")
+    else:
+        distance = abs(entry - stop)
+        reward = abs(target - entry) if target is not None else None
+        rests = (entry < ask) if intent.side == "buy" else (entry > bid)
+        if intent.kind == "limit" and not rests:
+            raise Blocked("A Buy Limit sits below the price (a Sell Limit above). Use Stop or Market instead.")
+        if intent.kind == "stop" and rests:
+            raise Blocked("A Buy Stop sits above the price (a Sell Stop below). Use Limit or Market instead.")
+    if distance < tick:
+        raise Blocked("The stop is too close to the entry.")
+    if sym.HasField("slDistance") and sym.slDistance:
+        if sym.distanceSetIn == 2:      # percentage, in 0.01% units
+            minimum = (ask * D(sym.slDistance) / 10000)
+        else:
+            minimum = D(sym.slDistance) * tick
+        if distance < minimum:
+            raise Blocked(f"cTrader needs the stop at least {minimum.normalize()} away on this market.")
+    if rate <= 0:
+        raise Blocked("The account currency conversion for this market could not be priced.")
+    trade_cap = acct.equity * intent.risk_pct / 100
+    open_left = acct.equity * OPEN_RISK_PCT / 100 - acct.open_risk
+    day_left = acct.equity - floor
+    budget = min(trade_cap, open_left, day_left)
+    if open_left <= 0:
+        raise Blocked("Open risk is already at 2% of equity. Close or tighten a trade first.")
+    loss_per_volume = distance * rate / 100          # volume is in 0.01 of a unit
+    volume = int((budget * SIZE_RESERVE / loss_per_volume).to_integral_value(rounding=ROUND_FLOOR))
+    volume = min(volume, sym.maxVolume)
+    if volume < sym.minVolume:
+        smallest = (D(sym.minVolume) * loss_per_volume / acct.equity * 100).quantize(D("0.01"))
+        raise Blocked(f"The smallest size on this market would risk {smallest}% of equity, "
+                      f"more than the {min(intent.risk_pct, OPEN_RISK_PCT).normalize()}% allowed here. Move the stop closer.")
+    volume = sym.minVolume + (volume - sym.minVolume) // sym.stepVolume * sym.stepVolume
+    risk = D(volume) * loss_per_volume
+    lot = D(sym.lotSize) if sym.HasField("lotSize") and sym.lotSize > 0 else None
+    fx = lambda x: f"{x:.{sym.digits}f}"
+    plan = {
+        "symbol_id": sym.symbolId, "volume": volume,
+        "lots": str((D(volume) / lot).normalize()) if lot else None,
+        "units": str((D(volume) / 100).normalize()),
+        "entry": fx(entry), "stop": fx(stop), "target": fx(target) if target is not None else None,
+        "distance": fx(distance), "reward": fx(reward) if reward is not None else None,
+        "risk": str(risk.quantize(D("0.01"))), "risk_pct": str((risk / acct.equity * 100).quantize(D("0.01"))),
+        "open_risk_after_pct": str(((acct.open_risk + risk) / acct.equity * 100).quantize(D("0.01"))),
+        "equity": str(acct.equity.quantize(D("0.01"))), "currency": acct.currency,
+        "bid": fx(bid), "ask": fx(ask), "digits": sym.digits,
+    }
+    if intent.kind == "market":
+        plan["relative_stop"] = int(distance * TICKS)
+        plan["relative_target"] = int(reward * TICKS) if reward is not None else None
+        plan["base_price"] = fx(ask if intent.side == "buy" else bid)
+        # Fill no further than a tenth of the stop distance from the price checked.
+        plan["slippage_points"] = max(1, int(distance / 10 / tick))
+    return plan
+
+
+# ── Account reads ───────────────────────────────────────────────────────────
+async def conversion_rate(gw: Gateway, s: Session, quote_asset: int, deposit_asset: int, cache: dict) -> Decimal:
+    """How many deposit-currency units one quote-currency unit is worth now."""
+    from ctrader_proto import OpenApiMessages_pb2 as p
+    if quote_asset == deposit_asset:
+        return D(1)
+    if quote_asset in cache:
+        return cache[quote_asset]
+    res = await s.request(p.ProtoOASymbolsForConversionReq(ctidTraderAccountId=s.account,
+                          firstAssetId=quote_asset, lastAssetId=deposit_asset), p.ProtoOASymbolsForConversionRes)
+    chain = list(res.symbol)
+    if not chain or len(chain) > 3:
+        raise Blocked("cTrader could not convert this market's currency to the account currency.")
+    prices = await s.quotes([x.symbolId for x in chain])
+    rate, asset = D(1), quote_asset
+    for x in chain:
+        bid, ask = prices[x.symbolId]
+        mid = (bid + ask) / 2
+        if x.baseAssetId == asset:
+            rate, asset = rate * mid, x.quoteAssetId
+        elif x.quoteAssetId == asset:
+            rate, asset = rate / mid, x.baseAssetId
+        else:
+            raise Blocked("cTrader's currency conversion path could not be followed.")
+    if asset != deposit_asset or rate <= 0:
+        raise Blocked("cTrader's currency conversion path could not be followed.")
+    cache[quote_asset] = rate
+    return rate
+
+
+async def read_account(gw: Gateway, s: Session, *, with_history=True):
+    """Balance, equity, positions, orders and today's results, straight from cTrader."""
+    from ctrader_proto import OpenApiMessages_pb2 as p, OpenApiModelMessages_pb2 as m
+    tr = (await s.request(p.ProtoOATraderReq(ctidTraderAccountId=s.account), p.ProtoOATraderRes)).trader
+    digits = tr.moneyDigits if tr.HasField("moneyDigits") else 2
+    assets = await gw.assets(s)
+    table = await gw.symbols(s)
+    rec = await s.request(p.ProtoOAReconcileReq(ctidTraderAccountId=s.account), p.ProtoOAReconcileRes)
+    pnl = {}
+    if rec.position:
+        u = await s.request(p.ProtoOAGetPositionUnrealizedPnLReq(ctidTraderAccountId=s.account),
+                            p.ProtoOAGetPositionUnrealizedPnLRes)
+        pnl = {x.positionId: money(x.netUnrealizedPnL, u.moneyDigits) for x in u.positionUnrealizedPnL}
+    balance = money(tr.balance, digits)
+    equity = balance + sum(pnl.values(), D(0))
+    name = lambda sid: (table.get(sid) or {}).get("name") or str(sid)
+    used = sorted({x.tradeData.symbolId for x in rec.position} | {o.tradeData.symbolId for o in rec.order})
+    dets = await gw.details(s, used) if used else {}
+
+    def lots(sid, volume):
+        lot = getattr(dets.get(sid), "lotSize", 0)
+        return str((D(volume) / D(lot)).normalize()) if lot else None
+    positions = [{
+        "id": str(x.positionId), "symbol": name(x.tradeData.symbolId), "symbolId": x.tradeData.symbolId,
+        "app": app_symbol_for(name(x.tradeData.symbolId)),
+        "side": "buy" if x.tradeData.tradeSide == m.BUY else "sell", "volume": x.tradeData.volume,
+        "lots": lots(x.tradeData.symbolId, x.tradeData.volume),
+        "entry": float(x.price) if x.HasField("price") else None,
+        "sl": float(x.stopLoss) if x.HasField("stopLoss") and x.stopLoss else None,
+        "tp": float(x.takeProfit) if x.HasField("takeProfit") and x.takeProfit else None,
+        "pnl": float(pnl.get(x.positionId, D(0))), "opened": x.tradeData.openTimestamp,
+        "fromApp": bool(CID.match(x.tradeData.label or "")),
+    } for x in rec.position if x.positionStatus == m.POSITION_STATUS_OPEN]
+    kinds = {m.LIMIT: "limit", m.STOP: "stop", m.STOP_LIMIT: "stop limit", m.MARKET_RANGE: "market", m.MARKET: "market"}
+    orders = [{
+        "id": str(o.orderId), "symbol": name(o.tradeData.symbolId), "symbolId": o.tradeData.symbolId,
+        "app": app_symbol_for(name(o.tradeData.symbolId)), "kind": kinds.get(o.orderType, "order"),
+        "side": "buy" if o.tradeData.tradeSide == m.BUY else "sell", "volume": o.tradeData.volume,
+        "lots": lots(o.tradeData.symbolId, o.tradeData.volume),
+        "price": float(o.limitPrice if o.HasField("limitPrice") else o.stopPrice) if (o.HasField("limitPrice") or o.HasField("stopPrice")) else None,
+        "sl": float(o.stopLoss) if o.HasField("stopLoss") and o.stopLoss else None,
+        "tp": float(o.takeProfit) if o.HasField("takeProfit") and o.takeProfit else None,
+        "fromApp": bool(CID.match(o.tradeData.label or "")),
+    } for o in rec.order if not o.closingOrder and o.orderType in (m.LIMIT, m.STOP, m.STOP_LIMIT)]
+    out = {"account": str(s.account), "currency": assets.get(tr.depositAssetId, ""), "balance": float(balance),
+           "equity": float(equity), "positions": positions, "orders": orders, "login": str(tr.traderLogin or ""),
+           "_raw": (tr, rec, table, digits)}
+    if with_history:
+        out.update(await today(s, balance, digits))
+    return out
+
+
+async def today(s: Session, balance: Decimal, digits: int):
+    """Today's closed trades (UTC), losses and start-of-day balance."""
+    from ctrader_proto import OpenApiMessages_pb2 as p
+    start, end = utc_day_start_ms(), now_ms()
+    deals = await s.request(p.ProtoOADealListReq(ctidTraderAccountId=s.account, fromTimestamp=start,
+                                                 toTimestamp=end, maxRows=1000), p.ProtoOADealListRes)
+    if deals.hasMore:
+        raise Blocked("Too much trading today to check the daily limits. Try again tomorrow.")
+    by_position, closed = {}, []
+    for d in deals.deal:
+        if not d.HasField("closePositionDetail"):
+            continue
+        c = d.closePositionDetail
+        md = c.moneyDigits if c.HasField("moneyDigits") else (d.moneyDigits if d.HasField("moneyDigits") else digits)
+        net = money(c.grossProfit + c.swap - abs(c.commission) - abs(c.pnlConversionFee), md)
+        by_position[d.positionId] = by_position.get(d.positionId, D(0)) + net
+        closed.append({"position": str(d.positionId), "symbolId": d.symbolId, "volume": d.filledVolume,
+                       "price": float(d.executionPrice) if d.HasField("executionPrice") else None,
+                       "entry": float(c.entryPrice), "pnl": float(net), "time": d.executionTimestamp,
+                       "side": "sell" if d.tradeSide == 1 else "buy"})
+    flows = await s.request(p.ProtoOACashFlowHistoryListReq(ctidTraderAccountId=s.account, fromTimestamp=start,
+                                                            toTimestamp=end), p.ProtoOACashFlowHistoryListRes)
+    cash = sum((money(f.delta, f.moneyDigits if f.HasField("moneyDigits") else digits) for f in flows.depositWithdraw), D(0))
+    realized = sum(by_position.values(), D(0))
+    return {"realizedToday": float(realized), "lossesToday": sum(1 for v in by_position.values() if v < 0),
+            "startBalance": float(balance - realized - cash), "closedToday": closed}
+
+
+async def open_risk(gw: Gateway, s: Session, acct: dict, deposit_asset: int, cache: dict):
+    """Money lost if every open stop and every working order's stop were hit."""
+    table = acct["_raw"][2]
+    total, bare = D(0), []
+    for kind, rows in (("position", acct["positions"]), ("order", acct["orders"])):
+        for x in rows:
+            ref = x["entry"] if kind == "position" else x["price"]
+            if x["sl"] is None or ref is None:
+                bare.append(f"your {x['symbol']} {kind}")
+                continue
+            sign = 1 if x["side"] == "buy" else -1
+            loss = (D(str(ref)) - D(str(x["sl"]))) * sign
+            if loss <= 0:
+                continue        # the stop is at or beyond break-even
+            quote = (table.get(x["symbolId"]) or {}).get("quote")
+            if quote is None:
+                raise Blocked("cTrader did not describe one of your open markets.")
+            rate = await conversion_rate(gw, s, quote, deposit_asset, cache)
+            total += loss * D(x["volume"]) / 100 * rate
+    return total, tuple(bare)
+
+
+def public(acct: dict) -> dict:
+    return {k: v for k, v in acct.items() if not k.startswith("_")}
+
+
+# ── The routes ──────────────────────────────────────────────────────────────
+def install(app, session_user, env, *, data=Path("/var/data"), require_mount=True, gateway=None):
+    cfg = Config.read(env, data, require_mount=require_mount)
+    if cfg is None:
+        return None
+    store = Store(cfg)
+    gw = gateway(cfg) if gateway else Gateway(cfg)
+    locks: dict[str, asyncio.Lock] = {}
+    hits: dict[tuple, list] = {}
+    host = urlsplit(cfg.origin).netloc.lower()
+    secure = cfg.origin.startswith("https://")
+
+    def reply(data, status=200, **extra):
+        return JSONResponse(data, status_code=status, headers={**NO_STORE, **extra})
+
+    def who(req: Request, *, write=False):
+        if req.headers.get("host", "").lower() != host:
+            return None, reply({"error": "Wrong address for cTrader trading."}, 403)
+        user = session_user(req)
+        if not user or not user.get("id"):
+            return None, reply({"error": "Sign in to PROTrader first."}, 401)
+        if write and req.headers.get("origin") != cfg.origin:
+            return None, reply({"error": "Request refused."}, 403)
+        return str(user["id"]), None
+
+    def limited(uid, kind, per_minute):
+        now = time.monotonic()
+        q = [t for t in hits.get((uid, kind), []) if now - t < 60]
+        if len(q) >= per_minute:
+            hits[(uid, kind)] = q
+            return True
+        q.append(now)
+        hits[(uid, kind)] = q
+        return False
+
+    async def body(req):
+        try:
+            data = await req.json()
+        except Exception:
+            raise Blocked("The request could not be read.") from None
+        if not isinstance(data, dict) or len(json.dumps(data)) > 4000:
+            raise Blocked("The request could not be read.")
+        return data
+
+    async def access_for(uid):
+        """The user's current access token and selected account, refreshing it when near expiry."""
+        row = store.grant(uid)
+        if not row or row["invalid"]:
+            raise Reconnect("Connect your cTrader account first.")
+        if not row["selected"]:
+            raise Blocked("Choose which cTrader demo account to trade.")
+        tokens = store.tokens(row)
+        if row["expires"] - time.time() < 3 * 86400:
+            try:
+                fresh = await asyncio.to_thread(gw.refresh, tokens["refresh"])
+            except Blocked:
+                if row["expires"] <= time.time():
+                    store.invalidate(uid)
+                    raise Reconnect("Your cTrader permission expired. Connect again.") from None
+            else:
+                store.replace_tokens(uid, row["encrypted"], fresh)
+                tokens = fresh
+        return tokens["access"], row["selected"]
+
+    async def guarded(uid, fn):
+        lock = locks.setdefault(uid, asyncio.Lock())
+        async with lock:
+            try:
+                return await fn()
+            except Reconnect as e:
+                store.invalidate(uid)
+                return reply({"error": str(e), "reconnect": True}, 409)
+            except Blocked as e:
+                return reply({"error": str(e)}, 409)
+            except (OSError, asyncio.IncompleteReadError, TimeoutError):
+                return reply({"error": "cTrader could not be reached. Nothing was changed; try again."}, 502)
+
+    # ── connection ──
+    @app.get(API + "/status", include_in_schema=False)
+    def status(req: Request):
+        uid, bad = who(req)
+        if bad:
+            return bad
+        row = store.grant(uid)
+        if not row:
+            return reply({"enabled": True, "env": "demo", "connected": False, "accounts": [], "selected": None})
+        accounts = json.loads(row["accounts"])
+        return reply({"enabled": True, "env": "demo", "connected": not row["invalid"],
+                      "reconnect": bool(row["invalid"]), "accounts": accounts if not row["invalid"] else [],
+                      "selected": row["selected"] if not row["invalid"] else None})
+
+    @app.post(API + "/connect", include_in_schema=False)
+    async def connect(req: Request):
+        uid, bad = who(req, write=True)
+        if bad:
+            return bad
+        if limited(uid, "connect", 6):
+            return reply({"error": "Too many attempts. Wait a minute."}, 429)
+        try:
+            data = await body(req)
+        except Blocked as e:
+            return reply({"error": str(e)}, 400)
+        back = data.get("back") if data.get("back") in RETURN_PATHS else "/mobile"
+        state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        store.start(uid, req.cookies.get("pt_session", ""), state, nonce, back)
+        url = "https://id.ctrader.com/my/settings/openapi/grantingaccess/?" + urlencode({
+            "client_id": cfg.client_id, "redirect_uri": cfg.origin + CALLBACK,
+            "scope": "trading", "state": state, "product": "web"})
+        res = reply({"url": url})
+        res.set_cookie(ATTEMPT_COOKIE, nonce, max_age=600, httponly=True, secure=secure,
+                       samesite="lax", path=API)
+        store.audit(uid, None, "connect_started")
+        return res
+
+    @app.get(CALLBACK, include_in_schema=False)
+    async def callback(req: Request):
+        def back_to(path, outcome):
+            r = RedirectResponse(f"{path}?ctrader={outcome}", status_code=303,
+                                 headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+            r.delete_cookie(ATTEMPT_COOKIE, path=API)
+            return r
+        uid, bad = who(req)
+        if bad:
+            return back_to("/mobile", "signin")
+        q = req.query_params
+        state, code = q.get("state", ""), q.get("code", "")
+        path = store.claim(uid, req.cookies.get("pt_session", ""), state, req.cookies.get(ATTEMPT_COOKIE))
+        if path is None:
+            return back_to("/mobile", "retry")
+        if q.get("error") or not code or len(code) > 2048:
+            store.audit(uid, None, "connect_declined")
+            return back_to(path, "declined")
+        try:
+            tokens = await asyncio.to_thread(gw.exchange, code)
+            accounts = await gw.demo_accounts(tokens["access"])
+        except Blocked as e:
+            store.audit(uid, None, "connect_refused", e)
+            return back_to(path, "viewonly" if "view-only" in str(e) else "failed")
+        except Exception:
+            store.audit(uid, None, "connect_failed")
+            return back_to(path, "failed")
+        if not accounts:
+            store.audit(uid, None, "connect_no_demo")
+            return back_to(path, "nodemo")
+        store.save_grant(uid, tokens, accounts)
+        store.audit(uid, None, "connected", f"{len(accounts)} demo account(s)")
+        return back_to(path, "connected")
+
+    @app.post(API + "/select", include_in_schema=False)
+    async def select(req: Request):
+        uid, bad = who(req, write=True)
+        if bad:
+            return bad
+        try:
+            account = str((await body(req)).get("account", ""))
+        except Blocked as e:
+            return reply({"error": str(e)}, 400)
+        if not store.select(uid, account):
+            return reply({"error": "That account is not one you connected."}, 403)
+        store.audit(uid, account, "selected")
+        return reply({"selected": account})
+
+    @app.post(API + "/disconnect", include_in_schema=False)
+    def disconnect(req: Request):
+        uid, bad = who(req, write=True)
+        if bad:
+            return bad
+        store.disconnect(uid)
+        store.audit(uid, None, "disconnected")
+        return reply({"connected": False})
+
+    # ── watching ──
+    @app.get(API + "/state", include_in_schema=False)
+    async def state(req: Request):
+        uid, bad = who(req)
+        if bad:
+            return bad
+        if limited(uid, "state", 40):
+            return reply({"error": "Refreshing too often."}, 429)
+        history = req.query_params.get("day") == "1"
+
+        async def run():
+            access, account = await access_for(uid)
+            async with gw.open(access, account) as s:
+                acct = await read_account(gw, s, with_history=history)
+                pending = store.unresolved(uid, account)
+                if pending:
+                    await settle(uid, account, s, acct, pending)
+                out = public(acct)
+                out["checking"] = [{"review": r["id"], "since": r["dispatched"]} for r in store.unresolved(uid, account)]
+                if history:
+                    out["limits"] = {"perTradePct": float(MAX_RISK_PCT), "openPct": float(OPEN_RISK_PCT),
+                                     "dailyLossPct": float(DAILY_LOSS_PCT), "maxLosses": MAX_LOSSES}
+                return reply(out)
+        return await guarded(uid, run)
+
+    async def settle(uid, account, s, acct, pending):
+        """Look up orders whose send had no conclusive answer, in cTrader's records only."""
+        from ctrader_proto import OpenApiMessages_pb2 as p
+        tr, rec, table, digits = acct["_raw"]
+        for r in pending:
+            cid = "pt" + r["id"][:24]
+            plan = json.loads(r["plan"])
+            pos = [x for x in rec.position if x.tradeData.label == cid or x.positionId == (r["position"] or -1)]
+            if pos:
+                store.mark(r["id"], "filled", position=pos[0].positionId,
+                           result={"state": "filled", "position": str(pos[0].positionId),
+                                   "price": float(pos[0].price) if pos[0].HasField("price") else None})
+                continue
+            orders = [o for o in rec.order if cid in (o.clientOrderId, o.tradeData.label)]
+            if orders:
+                store.mark(r["id"], "working", broker_order=orders[0].orderId,
+                           result={"state": "working", "order": str(orders[0].orderId)})
+                continue
+            since = int((r["dispatched"] or r["created"]) * 1000) - 5000
+            hist = await s.request(p.ProtoOAOrderListReq(ctidTraderAccountId=s.account, fromTimestamp=since,
+                                                         toTimestamp=now_ms()), p.ProtoOAOrderListRes)
+            mine = [o for o in hist.order if cid in (o.clientOrderId, o.tradeData.label)]
+            if mine:
+                o = mine[-1]
+                filled = o.HasField("executedVolume") and o.executedVolume > 0
+                state = "filled_closed" if filled else "not_filled"
+                store.mark(r["id"], state, broker_order=o.orderId, result={"state": state, "order": str(o.orderId)})
+            elif time.time() - (r["dispatched"] or r["created"]) > 120:
+                store.mark(r["id"], "not_found", result={"state": "not_found"})
+            else:
+                store.mark(r["id"], "checking")
+
+    @app.get(API + "/history", include_in_schema=False)
+    async def history(req: Request):
+        uid, bad = who(req)
+        if bad:
+            return bad
+        if limited(uid, "history", 10):
+            return reply({"error": "Refreshing too often."}, 429)
+        days = max(1, min(30, int(req.query_params.get("days", "7") or 7)))
+
+        async def run():
+            from ctrader_proto import OpenApiMessages_pb2 as p
+            access, account = await access_for(uid)
+            async with gw.open(access, account) as s:
+                table = await gw.symbols(s)
+                end = now_ms()
+                deals = await s.request(p.ProtoOADealListReq(ctidTraderAccountId=s.account,
+                                        fromTimestamp=end - days * 86400000, toTimestamp=end, maxRows=500),
+                                        p.ProtoOADealListRes)
+                rows = []
+                for d in sorted(deals.deal, key=lambda x: -x.executionTimestamp):
+                    if d.dealStatus not in (2, 3):     # FILLED, PARTIALLY_FILLED
+                        continue
+                    name = (table.get(d.symbolId) or {}).get("name") or str(d.symbolId)
+                    row = {"deal": str(d.dealId), "position": str(d.positionId), "symbol": name,
+                           "app": app_symbol_for(name), "side": "buy" if d.tradeSide == 1 else "sell",
+                           "volume": d.filledVolume, "price": float(d.executionPrice) if d.HasField("executionPrice") else None,
+                           "time": d.executionTimestamp, "kind": "fill", "fromApp": bool(CID.match(d.label or ""))}
+                    if d.HasField("closePositionDetail"):
+                        c = d.closePositionDetail
+                        md = c.moneyDigits if c.HasField("moneyDigits") else 2
+                        row.update(kind="close", entry=float(c.entryPrice), side="sell" if d.tradeSide == 1 else "buy",
+                                   pnl=float(money(c.grossProfit + c.swap - abs(c.commission) - abs(c.pnlConversionFee), md)))
+                    rows.append(row)
+                return reply({"deals": rows, "more": bool(deals.hasMore)})
+        return await guarded(uid, run)
+
+    # ── trading ──
+    async def risk_view(s, intent=None):
+        acct = await read_account(gw, s, with_history=True)
+        tr = acct["_raw"][0]
+        cache = {}
+        risk, bare = await open_risk(gw, s, acct, tr.depositAssetId, cache)
+        start = D(str(acct["startBalance"]))
+        snap = Account(D(str(acct["equity"])), D(str(acct["balance"])), max(start, D("0.01")),
+                       acct["lossesToday"], risk, bare, acct["currency"])
+        return acct, snap, cache
+
+    async def size_intent(s, intent):
+        acct, snap, cache = await risk_view(s)
+        table = acct["_raw"][2]
+        sym_row = resolve_symbol(intent.app_symbol, intent.label, table)
+        sym = (await gw.details(s, [sym_row["id"]]))[sym_row["id"]]
+        prices = await s.quotes([sym_row["id"]])
+        bid, ask = prices[sym_row["id"]]
+        rate = await conversion_rate(gw, s, sym_row["quote"], acct["_raw"][0].depositAssetId, cache)
+        plan = plan_order(intent, snap, sym, bid, ask, rate)
+        plan["broker_symbol"] = sym_row["name"]
+        return plan
+
+    @app.post(API + "/review", include_in_schema=False)
+    async def review(req: Request):
+        uid, bad = who(req, write=True)
+        if bad:
+            return bad
+        if limited(uid, "review", 20):
+            return reply({"error": "Too many order checks. Wait a moment."}, 429)
+
+        async def run():
+            intent = Intent.parse(await body(req))
+            access, account = await access_for(uid)
+            async with gw.open(access, account) as s:
+                plan = await size_intent(s, intent)
+            rid = secrets.token_hex(16)
+            store.add_review(rid, uid, account, intent.as_dict(), plan)
+            store.audit(uid, account, "reviewed", f"{intent.side} {plan['broker_symbol']} vol {plan['volume']}")
+            return reply({"review": rid, "expires": REVIEW_TTL, **{k: v for k, v in plan.items()
+                          if k not in ("relative_stop", "relative_target", "slippage_points")}})
+        return await guarded(uid, run)
+
+    @app.post(API + "/send", include_in_schema=False)
+    async def send(req: Request):
+        uid, bad = who(req, write=True)
+        if bad:
+            return bad
+        if limited(uid, "send", 12):
+            return reply({"error": "Too many orders. Wait a moment."}, 429)
+
+        async def run():
+            from ctrader_proto import OpenApiMessages_pb2 as p, OpenApiModelMessages_pb2 as m
+            rid = str((await body(req)).get("review", ""))
+            if not re.fullmatch(r"[0-9a-f]{32}", rid):
+                raise Blocked("That order check was not found. Check the order again.")
+            access, account = await access_for(uid)
+            fields, reviewed = store.take_review(rid, uid, account)
+            try:
+                intent = Intent.parse({"symbol": fields["app_symbol"], "label": fields["label"],
+                                       "side": fields["side"], "type": fields["kind"],
+                                       "price": fields["entry"], "entryRef": fields["entry"], "sl": fields["stop"],
+                                       "tp": fields["target"], "riskPct": fields["risk_pct"]})
+                async with gw.open(access, account, check_scope=True) as s:
+                    # Re-check against the account as it is now; never send more than was reviewed.
+                    plan = await size_intent(s, intent)
+                    if plan["symbol_id"] != reviewed["symbol_id"] or plan["volume"] < reviewed["volume"]:
+                        store.mark(rid, "refused", result={"state": "refused"})
+                        raise Blocked("The account or price changed since the check. Check the order again.")
+                    plan["volume"] = reviewed["volume"]
+                    cid = "pt" + rid[:24]
+                    side = m.BUY if intent.side == "buy" else m.SELL
+                    common = dict(ctidTraderAccountId=s.account, symbolId=plan["symbol_id"], tradeSide=side,
+                                  volume=plan["volume"], label=cid, clientOrderId=cid, comment=COMMENT)
+                    if intent.kind == "market":
+                        extra = {"relativeTakeProfit": plan["relative_target"]} if plan["relative_target"] else {}
+                        order = p.ProtoOANewOrderReq(**common, orderType=m.MARKET_RANGE,
+                                                     timeInForce=m.IMMEDIATE_OR_CANCEL,
+                                                     baseSlippagePrice=float(plan["base_price"]),
+                                                     slippageInPoints=plan["slippage_points"],
+                                                     relativeStopLoss=plan["relative_stop"], **extra)
+                    else:
+                        extra = {"takeProfit": float(plan["target"])} if plan["target"] else {}
+                        kw = {"limitPrice": float(plan["entry"])} if intent.kind == "limit" else {"stopPrice": float(plan["entry"])}
+                        order = p.ProtoOANewOrderReq(**common, orderType=m.LIMIT if intent.kind == "limit" else m.STOP,
+                                                     timeInForce=m.GOOD_TILL_CANCEL, stopLoss=float(plan["stop"]),
+                                                     **kw, **extra)
+                    def ours(e):
+                        return cid in (e.order.clientOrderId, e.order.tradeData.label) and not e.order.closingOrder
+                    store.mark(rid, "sending", dispatched=time.time())
+                    store.audit(uid, account, "sent", f"{intent.side} {plan['broker_symbol']} vol {plan['volume']}")
+                    outcome, e = await s.execute(order, ours)
+            except Blocked:
+                if (store.review(rid, uid) or {}).get("state") == "sending" and not (store.review(rid, uid) or {}).get("dispatched"):
+                    store.mark(rid, "refused", result={"state": "refused"})
+                raise
+            result = {"state": outcome, "symbol": plan["broker_symbol"], "volume": plan["volume"], "lots": plan["lots"]}
+            if outcome == "filled" and e is not None and e.HasField("position"):
+                pos = e.position
+                result.update(position=str(pos.positionId),
+                              price=float(pos.price) if pos.HasField("price") else None,
+                              sl=float(pos.stopLoss) if pos.HasField("stopLoss") else None,
+                              tp=float(pos.takeProfit) if pos.HasField("takeProfit") and pos.takeProfit else None)
+                if not pos.HasField("stopLoss") or not pos.stopLoss:
+                    result["warning"] = "cTrader filled the order but reports no stop on it. Set one now."
+                store.mark(rid, "filled", position=pos.positionId, broker_order=e.order.orderId, result=result)
+            elif outcome == "working":
+                result.update(order=str(e.order.orderId))
+                store.mark(rid, "working", broker_order=e.order.orderId, result=result)
+            elif outcome in ("rejected", "done"):
+                reason = (str(e) if isinstance(e, Blocked) else
+                          str(broker_error(e.errorCode)) if e is not None and e.HasField("errorCode") else
+                          "cTrader did not fill the order.")
+                result.update(state="rejected", reason=reason)
+                store.mark(rid, "rejected", result=result)
+            else:
+                result.update(state="checking", review=rid,
+                              reason="cTrader has not confirmed yet. It is being looked up; the order is not sent again.")
+                store.mark(rid, "checking", result=result)
+            store.audit(uid, account, "result", result["state"])
+            return reply(result)
+        return await guarded(uid, run)
+
+    async def find_position(s, pid):
+        from ctrader_proto import OpenApiMessages_pb2 as p
+        rec = await s.request(p.ProtoOAReconcileReq(ctidTraderAccountId=s.account), p.ProtoOAReconcileRes)
+        for x in rec.position:
+            if str(x.positionId) == pid:
+                return x, rec
+        raise Blocked("cTrader no longer has that position (it may already be closed).")
+
+    @app.post(API + "/close", include_in_schema=False)
+    async def close(req: Request):
+        uid, bad = who(req, write=True)
+        if bad:
+            return bad
+        if limited(uid, "close", 30):
+            return reply({"error": "Too many requests. Wait a moment."}, 429)
+
+        async def run():
+            from ctrader_proto import OpenApiMessages_pb2 as p
+            pid = str((await body(req)).get("position", ""))
+            if not pid.isdigit():
+                raise Blocked("Choose a position to close.")
+            access, account = await access_for(uid)
+            async with gw.open(access, account, check_scope=True) as s:
+                pos, _ = await find_position(s, pid)
+                req_ = p.ProtoOAClosePositionReq(ctidTraderAccountId=s.account, positionId=pos.positionId,
+                                                 volume=pos.tradeData.volume)
+                store.audit(uid, account, "close_sent", pid)
+                outcome, e = await s.execute(req_, lambda ev: ev.HasField("position") and ev.position.positionId == pos.positionId)
+            if outcome == "filled":
+                out = {"state": "closed", "position": pid,
+                       "price": float(e.deal.executionPrice) if e.HasField("deal") and e.deal.HasField("executionPrice") else None}
+                if e.HasField("deal") and e.deal.HasField("closePositionDetail"):
+                    c = e.deal.closePositionDetail
+                    md = c.moneyDigits if c.HasField("moneyDigits") else 2
+                    out["pnl"] = float(money(c.grossProfit + c.swap - abs(c.commission) - abs(c.pnlConversionFee), md))
+            elif outcome == "rejected":
+                out = {"state": "rejected", "reason": str(e) if isinstance(e, Blocked) else "cTrader did not close it."}
+            else:
+                out = {"state": "checking", "reason": "cTrader has not confirmed the close yet. Refreshing positions will show it."}
+            store.audit(uid, account, "close_result", out["state"])
+            return reply(out)
+        return await guarded(uid, run)
+
+    @app.post(API + "/amend", include_in_schema=False)
+    async def amend(req: Request):
+        uid, bad = who(req, write=True)
+        if bad:
+            return bad
+        if limited(uid, "amend", 30):
+            return reply({"error": "Too many requests. Wait a moment."}, 429)
+
+        async def run():
+            from ctrader_proto import OpenApiMessages_pb2 as p
+            data = await body(req)
+            pid = str(data.get("position", ""))
+            if not pid.isdigit():
+                raise Blocked("Choose a position.")
+            new_sl = number(data.get("sl"), "stop loss (a cTrader position keeps one)")
+            new_tp = number(data.get("tp"), "take profit") if data.get("tp") not in (None, "") else None
+            access, account = await access_for(uid)
+            async with gw.open(access, account, check_scope=True) as s:
+                acct, snap, cache = await risk_view(s)
+                pos, _ = await find_position(s, pid)
+                sym = (await gw.details(s, [pos.tradeData.symbolId]))[pos.tradeData.symbolId]
+                tick = D(1).scaleb(-sym.digits)
+                new_sl = round_to(new_sl, tick)
+                new_tp = round_to(new_tp, tick) if new_tp is not None else None
+                buy = pos.tradeData.tradeSide == 1
+                entry = price(pos.price)
+                prices = await s.quotes([pos.tradeData.symbolId])
+                bid, ask = prices[pos.tradeData.symbolId]
+                mark_ = bid if buy else ask
+                if (buy and new_sl >= mark_) or (not buy and new_sl <= mark_):
+                    raise Blocked("The stop must stay on the losing side of the current price.")
+                if new_tp is not None and ((buy and new_tp <= mark_) or (not buy and new_tp >= mark_)):
+                    raise Blocked("The take profit must stay on the winning side of the current price.")
+                # Widening a stop adds risk: the trade and all open risk must stay inside the limits.
+                sign = 1 if buy else -1
+                old_loss = max(D(0), (entry - price(pos.stopLoss)) * sign) if pos.HasField("stopLoss") and pos.stopLoss else None
+                new_loss = max(D(0), (entry - new_sl) * sign)
+                if old_loss is not None and new_loss > old_loss:
+                    # A position with no stop may always get one (any stop lowers its risk).
+                    table = acct["_raw"][2]
+                    rate = await conversion_rate(gw, s, table[pos.tradeData.symbolId]["quote"], acct["_raw"][0].depositAssetId, cache)
+                    added = (new_loss - old_loss) * D(pos.tradeData.volume) / 100 * rate
+                    if new_loss * D(pos.tradeData.volume) / 100 * rate > snap.equity * MAX_RISK_PCT / 100:
+                        raise Blocked("That stop would risk more than 1% of equity on this trade.")
+                    if snap.open_risk + added > snap.equity * OPEN_RISK_PCT / 100:
+                        raise Blocked("That stop would take open risk above 2% of equity.")
+                kw = {"takeProfit": float(new_tp)} if new_tp is not None else {}
+                req_ = p.ProtoOAAmendPositionSLTPReq(ctidTraderAccountId=s.account, positionId=pos.positionId,
+                                                     stopLoss=float(new_sl), **kw)
+                store.audit(uid, account, "amend_sent", pid)
+                outcome, e = await s.execute(req_, lambda ev: ev.HasField("position") and ev.position.positionId == pos.positionId)
+            if outcome in ("done", "filled", "working"):
+                out = {"state": "amended", "position": pid, "sl": float(new_sl), "tp": float(new_tp) if new_tp else None}
+            elif outcome == "rejected":
+                out = {"state": "rejected", "reason": str(e) if isinstance(e, Blocked) else "cTrader did not change it."}
+            else:
+                out = {"state": "checking", "reason": "cTrader has not confirmed the change yet. Refreshing will show it."}
+            store.audit(uid, account, "amend_result", out["state"])
+            return reply(out)
+        return await guarded(uid, run)
+
+    @app.post(API + "/cancel", include_in_schema=False)
+    async def cancel(req: Request):
+        uid, bad = who(req, write=True)
+        if bad:
+            return bad
+        if limited(uid, "cancel", 30):
+            return reply({"error": "Too many requests. Wait a moment."}, 429)
+
+        async def run():
+            from ctrader_proto import OpenApiMessages_pb2 as p
+            oid = str((await body(req)).get("order", ""))
+            if not oid.isdigit():
+                raise Blocked("Choose an order to cancel.")
+            access, account = await access_for(uid)
+            async with gw.open(access, account, check_scope=True) as s:
+                rec = await s.request(p.ProtoOAReconcileReq(ctidTraderAccountId=s.account), p.ProtoOAReconcileRes)
+                if not any(str(o.orderId) == oid for o in rec.order):
+                    raise Blocked("cTrader no longer has that order (it may have filled or been cancelled).")
+                store.audit(uid, account, "cancel_sent", oid)
+                outcome, e = await s.execute(p.ProtoOACancelOrderReq(ctidTraderAccountId=s.account, orderId=int(oid)),
+                                             lambda ev: str(ev.order.orderId) == oid)
+            if outcome == "done":
+                out = {"state": "cancelled", "order": oid}
+            elif outcome == "filled":
+                out = {"state": "filled", "order": oid, "reason": "It filled before the cancel reached cTrader."}
+            elif outcome == "rejected":
+                out = {"state": "rejected", "reason": str(e) if isinstance(e, Blocked) else "cTrader did not cancel it."}
+            else:
+                out = {"state": "checking", "reason": "cTrader has not confirmed the cancel yet. Refreshing will show it."}
+            store.audit(uid, account, "cancel_result", out["state"])
+            return reply(out)
+        return await guarded(uid, run)
+
+    return store
+

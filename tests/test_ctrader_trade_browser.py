@@ -1,0 +1,208 @@
+"""A student connects their own cTrader demo account and trades it from the phone workspace.
+
+   python3 tests/test_ctrader_trade_browser.py          (CTRADER_SHOTS=dir also saves screenshots)
+
+Runs the real page, accounts and ctrader_trade.py against tests/ctrader_fake_broker.py.
+cTrader's consent page is replaced by a redirect; nothing contacts cTrader."""
+import os, socket, sys, tempfile, threading, time
+from decimal import Decimal as D
+from urllib.parse import parse_qs, urlsplit
+
+os.environ["ACCOUNTS_DB"] = os.path.join(tempfile.mkdtemp(), "accounts.db")
+os.environ["SENTINEL_ENABLED"] = "0"
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, ROOT)
+
+import requests, uvicorn
+from cryptography.fernet import Fernet
+from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from playwright.sync_api import sync_playwright
+
+import accounts
+import ctrader_trade as ct
+from tests.ctrader_fake_broker import CLIENT_ID, CLIENT_SECRET, FakeBroker
+
+SHOTS = os.environ.get("CTRADER_SHOTS", "")
+STUDENT = {"id": 7, "name": "Ada", "email": "ada@example.com", "role": "student", "status": "accepted", "verified": True}
+ACADEMY = {}
+accounts._exchange = lambda code, verifier: ACADEMY.pop(code)
+
+broker = FakeBroker().start()
+broker.add_user("tok-ada", [(1001, False, 5551001)])
+s = socket.socket(); s.bind(("127.0.0.1", 0)); PORT = s.getsockname()[1]; s.close()
+ORIGIN = f"http://127.0.0.1:{PORT}"
+
+
+class Gateway(ct.Gateway):
+    def exchange(self, code):
+        assert code == "consented"
+        return {"access": "tok-ada", "refresh": "r", "expires_at": int(time.time()) + 30 * 86400}
+
+
+app = FastAPI()
+app.include_router(accounts.router)
+ct.install(app, accounts.user_from_request, {
+    "CTRADER_TRADE": "1", "CTRADER_TRADE_CLIENT_ID": CLIENT_ID, "CTRADER_TRADE_CLIENT_SECRET": CLIENT_SECRET,
+    "CTRADER_TRADE_TOKEN_KEY": Fernet.generate_key().decode(), "PROTRADER_LOCAL_PREVIEW": "1",
+    "CTRADER_TRADE_LOCAL_ORIGIN": ORIGIN, "CTRADER_TRADE_BROKER": f"127.0.0.1:{broker.port}",
+}, data=tempfile.mkdtemp(), require_mount=False, gateway=Gateway)
+app.mount("/static", StaticFiles(directory=os.path.join(ROOT, "static")), name="static")
+app.mount("/vendor", StaticFiles(directory=os.path.join(ROOT, "vendor")), name="vendor")
+page_file = os.path.join(ROOT, "protrader_mobile.html")
+app.get("/mobile")(lambda: FileResponse(page_file))
+app.get("/")(lambda: FileResponse(page_file))
+
+SETUP = """
+(() => {
+  window.__px = [1.08500, 1.08510];
+  otQuote = id => ({ ok: true, stale: false, bid: window.__px[0], ask: window.__px[1], mid: (window.__px[0] + window.__px[1]) / 2, ts: Date.now(), src: 'Deriv', source: 'Deriv', spread: window.__px[1] - window.__px[0] });
+  otMarketOpen = () => true;
+  if (S.sym !== 'frxEURUSD') selectPair('frxEURUSD');
+  const tf = TF_SEC[S.tf] || 900, t0 = Math.floor(Date.now() / 1000 / tf) * tf - 239 * tf;
+  S.candles = Array.from({ length: 240 }, (_, i) => { const o = 1.0835 + Math.sin(i / 9) * 0.0012, c = 1.0835 + Math.sin((i + 1) / 9) * 0.0012;
+    return { time: t0 + i * tf, open: o, high: Math.max(o, c) + 0.0004, low: Math.min(o, c) - 0.0004, close: c, vol: 0 }; });
+  S.candles[S.candles.length - 1].close = 1.08505;
+  S.wsConnected = true; const ld = document.getElementById('chartLoading'); if (ld) ld.hidden = true;
+  drawChart();
+  return true;
+})()
+"""
+
+
+def shot(page, name):
+    if SHOTS:
+        os.makedirs(SHOTS, exist_ok=True)
+        page.screenshot(path=os.path.join(SHOTS, name + ".png"))
+
+
+def sign_in():
+    sess = requests.Session()
+    r = sess.get(ORIGIN + "/auth/academy/start", allow_redirects=False)
+    state = parse_qs(urlsplit(r.headers["location"]).query)["state"][0]
+    code = "c" + os.urandom(8).hex(); ACADEMY[code] = STUDENT
+    sess.get(f"{ORIGIN}/auth/academy/callback?code={code}&state={state}", allow_redirects=False)
+    return sess.cookies.get("pt_session")
+
+
+def main():
+    threading.Thread(target=uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=PORT, log_level="warning")).run, daemon=True).start()
+    for _ in range(100):
+        try:
+            requests.get(ORIGIN + "/api/brokers/ctrader/trade/status", timeout=1); break
+        except Exception:
+            time.sleep(0.1)
+    cookie = sign_in()
+    assert cookie, "sign-in failed"
+    fails = []
+
+    def check(ok, what, detail=""):
+        print(("ok  " if ok else "FAIL ") + what + ("" if ok else f": {detail}"))
+        if not ok:
+            fails.append(what)
+
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        ctx = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2 if SHOTS else 1,
+                            is_mobile=True, has_touch=True, locale="en-NG", timezone_id="Africa/Lagos")
+        ctx.add_cookies([{"name": "pt_session", "value": cookie, "url": ORIGIN}])
+        ctx.route("**/api/**", lambda r: r.continue_() if "/api/brokers/ctrader/" in r.request.url or "/api/account/" in r.request.url
+                  else r.fulfill(status=404, body="{}"))
+        ctx.route("wss://**", lambda r: r.abort())
+
+        def consent(route):
+            q = parse_qs(urlsplit(route.request.url).query)
+            assert q["scope"] == ["trading"], q
+            route.fulfill(status=302, headers={"location": f"{q['redirect_uri'][0]}?code=consented&state={q['state'][0]}"})
+        ctx.route("https://id.ctrader.com/**", consent)
+        pg = ctx.new_page(); errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.goto(ORIGIN + "/mobile", wait_until="domcontentloaded")
+        pg.wait_for_function("typeof CTR !== 'undefined' && CTR.enabled && typeof OT !== 'undefined'", timeout=20000)
+        pg.wait_for_timeout(2000)          # the phone shell finishes booting
+        pg.evaluate(SETUP)
+
+        # 1. the Trading account sheet offers cTrader
+        pg.evaluate("openDeposit()")
+        pg.wait_for_function("!document.getElementById('acctOptCtrader').hidden")
+        txt = pg.inner_text("#acctOptCtrader")
+        check("Connect cTrader" in txt and "holds your money" in txt, "Trading account offers Connect cTrader", txt)
+        shot(pg, "1_account_sheet")
+
+        # 2. connect: cTrader consent (simulated) → back in the app, on the demo account
+        pg.click("#acctOptCtrader .ctr-link")
+        pg.wait_for_url("**/mobile", timeout=15000)
+        pg.wait_for_function("typeof CTR !== 'undefined' && CTR.routing() && CTR.state", timeout=20000)
+        pg.wait_for_timeout(2000)
+        pg.evaluate(SETUP)
+        check("ctrader=" not in pg.url, "return address is cleaned", pg.url)
+        chip = pg.text_content("#acctLbl")
+        check(chip == "cTrader demo", "header chip says cTrader demo", chip)
+
+        # 3. build a trade on the ticket and check it
+        pg.evaluate("openMobilePanel('trade')")
+        pg.evaluate("""(() => { Object.assign(TK, {side:'buy', type:'market', slOn:true, sl:1.08310, tpOn:true, tp:1.08910}); S.riskPct = 1;
+                         OT.syncProt && OT.syncProt(); OT.render(); })()""")
+        btn = pg.text_content("#otSubmit")
+        check(btn.startswith("cTrader"), "order button names cTrader", btn)
+        mode = pg.inner_text("#otModeTxt")
+        check("cTrader demo 5551001" in mode, "ticket says where the order goes", mode)
+        shot(pg, "2_ticket")
+        pg.click("#otSubmit")
+        pg.wait_for_selector("#ctrSheet", timeout=15000)
+        sheet = pg.inner_text("#ctrSheet")
+        check("0.47 lots" in sheet and "1% of equity" in sheet.replace("0.94% of equity", "1% of equity") and "Send to cTrader" in sheet,
+              "review shows cTrader's size and risk", sheet)
+        check(len(broker.new_orders) == 0, "nothing is sent before Send", len(broker.new_orders))
+        pg.wait_for_timeout(5200 if SHOTS else 0)
+        shot(pg, "3_review")
+
+        # 4. send → filled on the user's own account; positions, chart lines, account line
+        pg.click("#ctrSend")
+        pg.wait_for_function("CTR.state && CTR.state.positions.length === 1", timeout=20000)
+        check(len(broker.new_orders) == 1 and broker.new_orders[0][0] == 1001, "one order reached the user's demo account", broker.new_orders)
+        pg.evaluate("closeMobilePanel(); MOB.sheet && MOB.sheet.open ? MOB.sheet.open('positions') : setBTab('positions')")
+        pg.evaluate("setBTab('positions')")
+        pg.wait_for_timeout(400)
+        pos = pg.inner_text("#positionsPane")
+        check("EURUSD" in pos and "0.47 lot" in pos and "SL 1.08310" in pos.replace("SL 1.0831", "SL 1.08310").replace("1.083100", "1.08310"),
+              "positions list shows the cTrader position", pos)
+        check("balance $10,000.00" in pos, "account line shows cTrader's balance", pos)
+        lines = pg.evaluate("CTR.lines('frxEURUSD').map(l => l.title)")
+        check(lines[:3] == ["cTrader buy 0.47", "cTrader SL", "cTrader TP"], "chart draws the position's entry, stop and target", lines)
+        pg.wait_for_timeout(5200 if SHOTS else 0)
+        shot(pg, "4_positions")
+
+        # 5. move the stop and target, then close
+        pg.evaluate(f"CTR.editStops(CTR.state.positions[0].id)")
+        pg.fill("#ctrSl", "1.08400"); pg.fill("#ctrTp", "1.09000")
+        shot(pg, "5_edit")
+        pg.click("#ctrOk")
+        pg.wait_for_function("CTR.state && CTR.state.positions[0] && Math.abs(CTR.state.positions[0].sl - 1.084) < 1e-9", timeout=20000)
+        check(True, "stop moved on cTrader")
+        broker.call(lambda: broker.prices.update({1: (D("1.08700"), D("1.08710"))}))
+        pg.evaluate("CTR.close(CTR.state.positions[0].id)")
+        pg.click("#ctrOk")
+        pg.wait_for_function("CTR.state && CTR.state.positions.length === 0", timeout=20000)
+        pg.wait_for_function("CTR.deals && CTR.deals.some(d => d.kind === 'close')", timeout=20000)
+        pg.evaluate("setBTab('journal')")
+        pg.wait_for_timeout(300)
+        jn = pg.inner_text("#journalPane")
+        check("EURUSD" in jn and "$89.30" in jn, "journal lists the closed cTrader trade with its result", jn)
+        pg.wait_for_timeout(5200 if SHOTS else 0)
+        shot(pg, "6_journal")
+
+        # 6. back to paper: nothing about cTrader remains in the ticket
+        pg.evaluate("chooseAccount('demo')")
+        pg.wait_for_timeout(300)
+        check(pg.text_content("#acctLbl") == "Paper" and not pg.evaluate("CTR.routing()") and pg.text_content("#otMode") == "Paper",
+              "Paper account restores the paper workspace", [pg.text_content("#acctLbl"), pg.text_content("#otMode")])
+        check(not errs, "no page errors", errs)
+        b.close()
+    print("all cTrader trade checks passed" if not fails else f"{len(fails)} check(s) failed: {fails}")
+    sys.exit(1 if fails else 0)
+
+
+if __name__ == "__main__":
+    main()

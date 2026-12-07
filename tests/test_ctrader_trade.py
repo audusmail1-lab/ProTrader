@@ -1,0 +1,318 @@
+"""Users trade their own cTrader demo accounts from the workspace (ctrader_trade.py).
+
+Runs against tests/ctrader_fake_broker.py: real protobuf framing, simulated
+accounts. Nothing here contacts cTrader or sends an order anywhere real."""
+import time
+from decimal import Decimal as D
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+from cryptography.fernet import Fernet
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+
+import ctrader_trade as ct
+from ctrader_proto import OpenApiModelMessages_pb2 as m
+from tests.ctrader_fake_broker import CLIENT_ID, CLIENT_SECRET, FakeBroker
+
+ORIGIN = "http://127.0.0.1:8899"
+API = ct.API
+USERS = {"cookie-a": "student-a", "cookie-b": "student-b"}
+CODES = {"code-a": "tok-a", "code-b": "tok-b", "code-view": "tok-view", "code-live": "tok-live"}
+
+
+class FakeGateway(ct.Gateway):
+    def exchange(self, code):
+        if code not in CODES:
+            raise ct.Blocked("cTrader did not accept the connection.")
+        return {"access": CODES[code], "refresh": "r-" + code, "expires_at": int(time.time()) + 30 * 86400}
+
+    def refresh(self, token):
+        raise ct.Blocked("no refresh in tests")
+
+
+class Base(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.broker = FakeBroker().start()
+
+    def setUp(self):
+        b = self.broker
+        b.call(lambda: (b.tokens.clear(), b.accounts.clear(), b.new_orders.clear(), b.prices.update(
+            __import__("tests.ctrader_fake_broker", fromlist=["PRICES"]).PRICES), b.closed_market.clear()))
+        b.add_user("tok-a", [(1001, False, 5551001), (1009, True, 5551009)])      # one demo, one live
+        b.add_user("tok-b", [(2002, False, 5552002)])
+        b.add_user("tok-view", [(3003, False, 5553003)], scope=m.SCOPE_VIEW)
+        b.add_user("tok-live", [(4004, True, 5554004)])
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.env = {"CTRADER_TRADE": "1", "CTRADER_TRADE_CLIENT_ID": CLIENT_ID,
+                    "CTRADER_TRADE_CLIENT_SECRET": CLIENT_SECRET,
+                    "CTRADER_TRADE_TOKEN_KEY": Fernet.generate_key().decode(),
+                    "PROTRADER_LOCAL_PREVIEW": "1", "CTRADER_TRADE_LOCAL_ORIGIN": ORIGIN,
+                    "CTRADER_TRADE_BROKER": f"127.0.0.1:{b.port}"}
+        self.data = Path(folder.name)
+        self.app = FastAPI()
+        self.store = ct.install(self.app, self.session, self.env, data=self.data, require_mount=False,
+                                gateway=FakeGateway)
+
+    @staticmethod
+    def session(req: Request):
+        uid = USERS.get(req.cookies.get("pt_session", ""))
+        return {"id": uid} if uid else None
+
+    def client(self, cookie=None):
+        c = TestClient(self.app, base_url=ORIGIN, follow_redirects=False)
+        if cookie:
+            c.cookies.set("pt_session", cookie)
+        self.addCleanup(c.close)
+        return c
+
+    def post(self, c, path, body=None):
+        return c.post(API + path, json=body or {}, headers={"Origin": ORIGIN})
+
+    def connect(self, c, code):
+        r = self.post(c, "/connect", {"back": "/mobile"})
+        self.assertEqual(r.status_code, 200, r.text)
+        state = r.json()["url"].split("state=")[1].split("&")[0]
+        return c.get(API + "/oauth/callback", params={"state": state, "code": code})
+
+    def linked(self, cookie="cookie-a", code="code-a"):
+        c = self.client(cookie)
+        r = self.connect(c, code)
+        self.assertTrue(r.headers["location"].endswith("ctrader=connected"), r.headers["location"])
+        return c
+
+    def order(self, **kw):
+        body = {"symbol": "frxEURUSD", "label": "EUR/USD", "side": "buy", "type": "market",
+                "entryRef": "1.08510", "sl": "1.08310", "tp": "1.08910", "riskPct": "1"}
+        body.update(kw)
+        return body
+
+    def review_and_send(self, c, **kw):
+        r = self.post(c, "/review", self.order(**kw))
+        self.assertEqual(r.status_code, 200, r.text)
+        s = self.post(c, "/send", {"review": r.json()["review"]})
+        self.assertEqual(s.status_code, 200, s.text)
+        return r.json(), s.json()
+
+    def acct(self, n):
+        return self.broker.accounts[n]
+
+
+class ConfigTests(Base):
+    def test_off_by_default_and_refuses_unsafe_settings(self):
+        app = FastAPI()
+        self.assertIsNone(ct.install(app, self.session, {}, data=self.data, require_mount=False))
+        self.assertEqual(TestClient(app, base_url=ORIGIN).get(API + "/status").status_code, 404)
+        for change, words in ((dict(CTRADER_TRADE_CLIENT_SECRET=""), "missing"),
+                              (dict(CTRADER_TRADE_ENV="live"), "Live"),
+                              (dict(CTRADER_TRADE_TOKEN_KEY="short"), "Fernet"),
+                              (dict(PROTRADER_LOCAL_PREVIEW="0"), "loopback")):
+            with self.assertRaisesRegex(ValueError, words):
+                ct.Config.read({**self.env, **change}, self.data, require_mount=False)
+        prod = {k: v for k, v in self.env.items() if not k.startswith(("PROTRADER", "CTRADER_TRADE_LOCAL", "CTRADER_TRADE_BROKER"))}
+        with self.assertRaisesRegex(ValueError, "callback query strings"):
+            ct.Config.read(prod, self.data, require_mount=False)
+        cfg = ct.Config.read({**prod, "CTRADER_PRODUCTION_CALLBACK_LOGS_VERIFIED": "1"}, self.data, require_mount=False)
+        self.assertEqual((cfg.origin, cfg.broker_host, cfg.tls), ("https://" + ct.PROD_HOST, ct.DEMO_HOST, True))
+
+
+class ConnectionTests(Base):
+    def test_two_users_connect_their_own_demo_accounts_only(self):
+        a, b = self.client("cookie-a"), self.client("cookie-b")
+        ra = self.post(a, "/connect", {"back": "/"})
+        state_a = ra.json()["url"].split("state=")[1].split("&")[0]
+        self.assertIn("scope=trading", ra.json()["url"])
+        self.assertNotIn(CLIENT_SECRET, ra.text)
+        # B's browser cannot finish A's connection (and A's attempt is spent).
+        cross = b.get(API + "/oauth/callback", params={"state": state_a, "code": "code-b"})
+        self.assertTrue(cross.headers["location"].endswith("ctrader=retry"))
+        self.assertTrue(self.connect(a, "code-a").headers["location"].endswith("ctrader=connected"))
+        self.assertTrue(self.connect(b, "code-b").headers["location"].endswith("ctrader=connected"))
+        sa, sb = a.get(API + "/status").json(), b.get(API + "/status").json()
+        self.assertEqual([x["id"] for x in sa["accounts"]], ["1001"])      # the live 1009 is filtered out
+        self.assertEqual(sa["selected"], "1001")
+        self.assertEqual([x["id"] for x in sb["accounts"]], ["2002"])
+        self.assertEqual(self.post(a, "/select", {"account": "2002"}).status_code, 403)
+        self.assertEqual(self.post(a, "/select", {"account": "1009"}).status_code, 403)
+        self.assertIn("no-store", a.get(API + "/status").headers["cache-control"])
+        raw = (self.data / "ctrader-trade" / "trade.sqlite").read_bytes()
+        self.assertNotIn(b"tok-a", raw)
+        self.assertNotIn(b"r-code-a", raw)
+
+    def test_view_only_and_live_only_permissions_are_refused(self):
+        self.assertTrue(self.connect(self.client("cookie-a"), "code-view").headers["location"].endswith("ctrader=viewonly"))
+        self.assertTrue(self.connect(self.client("cookie-b"), "code-live").headers["location"].endswith("ctrader=nodemo"))
+        self.assertFalse(self.client("cookie-a").get(API + "/status").json()["connected"])
+
+    def test_signed_in_same_origin_requests_only(self):
+        anon = self.client()
+        self.assertEqual(anon.get(API + "/status").status_code, 401)
+        a = self.client("cookie-a")
+        self.assertEqual(a.post(API + "/connect", json={}).status_code, 403)                    # no Origin
+        self.assertEqual(a.post(API + "/connect", json={}, headers={"Origin": "https://evil.example"}).status_code, 403)
+        self.assertEqual(a.get(API + "/status", headers={"Host": "evil.example"}).status_code, 403)
+
+    def test_disconnect_and_broker_revocation_ask_to_connect_again(self):
+        a = self.linked()
+        self.assertEqual(a.get(API + "/state").status_code, 200)
+        self.broker.call(lambda: self.broker.tokens.pop("tok-a"))
+        r = a.get(API + "/state")
+        self.assertEqual(r.status_code, 409)
+        self.assertTrue(r.json()["reconnect"])
+        self.assertTrue(a.get(API + "/status").json()["reconnect"])
+        self.post(a, "/disconnect")
+        self.assertFalse(a.get(API + "/status").json()["connected"])
+
+
+class TradingTests(Base):
+    def test_market_order_is_sized_from_the_stop_and_filled_on_the_users_account(self):
+        a = self.linked()
+        review, sent = self.review_and_send(a)
+        # $10,000 equity, 1% = $100, sized to 95%: 20 pips of EURUSD → 0.47 lots, $94 at the stop.
+        self.assertEqual((review["volume"], review["lots"], review["risk"], review["broker_symbol"]),
+                         (4_700_000, "0.47", "94.00", "EURUSD"))
+        self.assertEqual(sent["state"], "filled")
+        self.assertAlmostEqual(sent["sl"], 1.08310, places=5)           # 1.08510 fill − 0.00200
+        self.assertAlmostEqual(sent["tp"], 1.08910, places=5)
+        (acct, req), = self.broker.new_orders
+        self.assertEqual((acct, req.orderType, req.relativeStopLoss, req.volume, req.comment),
+                         (1001, m.MARKET_RANGE, 200, 4_700_000, "PROTrader"))
+        state = a.get(API + "/state", params={"day": "1"}).json()
+        self.assertEqual(len(state["positions"]), 1)
+        p = state["positions"][0]
+        self.assertEqual((p["symbol"], p["app"], p["side"], p["fromApp"]), ("EURUSD", "frxEURUSD", "buy", True))
+        self.assertEqual(state["currency"], "USD")
+        self.assertEqual(state["limits"]["openPct"], 2.0)
+
+    def test_a_review_is_sent_once_and_only_by_its_owner(self):
+        a, b = self.linked(), self.linked("cookie-b", "code-b")
+        r = self.post(a, "/review", self.order()).json()["review"]
+        self.assertEqual(self.post(b, "/send", {"review": r}).status_code, 409)   # not B's
+        self.assertEqual(self.post(a, "/send", {"review": r}).json()["state"], "filled")
+        again = self.post(a, "/send", {"review": r})
+        self.assertEqual(again.status_code, 409)
+        self.assertIn("never sent again", again.json()["error"])
+        self.assertEqual(len(self.broker.new_orders), 1)
+        self.assertEqual(b.get(API + "/state").json()["positions"], [])
+        old = self.post(a, "/review", self.order()).json()["review"]
+        with patch("ctrader_trade.time.time", return_value=time.time() + ct.REVIEW_TTL + 5):
+            late = self.post(a, "/send", {"review": old})
+        self.assertIn("expired", late.json()["error"])
+        self.assertEqual(len(self.broker.new_orders), 1)
+
+    def test_open_risk_stays_under_two_percent(self):
+        a = self.linked()
+        self.review_and_send(a)
+        self.review_and_send(a)
+        third, _ = self.review_and_send(a)
+        self.assertLessEqual(D(third["open_risk_after_pct"]), D("2"))
+        self.assertLess(D(third["risk_pct"]), D("0.2"))
+        fourth = self.post(a, "/review", self.order())
+        self.assertEqual(fourth.status_code, 409)
+        self.assertRegex(fourth.json()["error"], "2%|smallest size")
+
+    def test_a_position_without_a_stop_blocks_new_orders_until_it_has_one(self):
+        a = self.linked()
+        _, sent = self.review_and_send(a)
+        pid = int(sent["position"])
+        self.broker.call(lambda: self.acct(1001)["positions"][pid].update(sl=None))
+        r = self.post(a, "/review", self.order())
+        self.assertIn("Set a stop loss on your EURUSD position", r.json()["error"])
+        # Adding any stop to it is always allowed, even a far one (any stop lowers its risk)...
+        self.assertEqual(self.post(a, "/amend", {"position": str(pid), "sl": "1.07000"}).json()["state"], "amended")
+        # ...but that stop holds about 7% of equity, so new orders wait until it is tightened.
+        self.assertIn("Open risk is already at 2%", self.post(a, "/review", self.order()).json()["error"])
+        self.assertEqual(self.post(a, "/amend", {"position": str(pid), "sl": "1.08400"}).json()["state"], "amended")
+        self.assertEqual(self.post(a, "/review", self.order()).status_code, 200)
+
+    def test_three_losses_and_the_daily_loss_limit_stop_new_orders(self):
+        a = self.linked()
+        for _ in range(3):
+            _, sent = self.review_and_send(a, riskPct="0.1")
+            self.broker.hit_stop(1001, int(sent["position"]))
+        r = self.post(a, "/review", self.order())
+        self.assertIn("Three losing trades", r.json()["error"])
+        b = self.linked("cookie-b", "code-b")
+        _, sent = self.review_and_send(b)
+        self.broker.call(lambda: self.broker.prices.update({1: (D("1.04900"), D("1.04910"))}))   # −3.6% open loss
+        self.broker.call(lambda: self.acct(2002)["positions"][int(sent["position"])].update(sl=D("1.04000")))
+        r = self.post(b, "/review", self.order(entryRef="1.04910", sl="1.04710", tp="1.05310"))
+        self.assertIn("3% daily loss", r.json()["error"])
+
+    def test_a_lost_answer_is_looked_up_never_resent(self):
+        a = self.linked()
+        self.broker.lose_next_answer.add(1001)
+        with patch("ctrader_trade.Session.execute.__defaults__", (1,)):
+            _, sent = self.review_and_send(a)
+        self.assertEqual(sent["state"], "checking")
+        self.assertIn("not sent again", sent["reason"])
+        state = a.get(API + "/state").json()
+        self.assertEqual(state["checking"], [])
+        self.assertEqual(len(state["positions"]), 1)
+        self.assertEqual(len(self.broker.new_orders), 1)
+        row = self.store.review(sent["review"], "student-a")
+        self.assertEqual(row["state"], "filled")
+
+    def test_broker_refusals_and_bad_inputs_are_explained(self):
+        a = self.linked()
+        self.broker.reject_next[1001] = "NOT_ENOUGH_MONEY"
+        _, sent = self.review_and_send(a)
+        self.assertEqual(sent["state"], "rejected")
+        self.assertIn("free margin", sent["reason"])
+        cases = [(dict(sl=""), "stop loss"), (dict(sl="1.09000"), "below the entry"), (dict(riskPct="2"), "capped at 1%"),
+                 (dict(symbol="frxAUDCAD", label="AUD/CAD"), "not available on your cTrader account"),
+                 (dict(sl="1.08505"), "inside the spread"), (dict(entryRef="1.09900", sl="1.09700", tp=""), "far from the chart")]
+        for change, words in cases:
+            r = self.post(a, "/review", self.order(**change))
+            self.assertEqual(r.status_code, 409, change)
+            self.assertIn(words, r.json()["error"], change)
+        self.broker.closed_market.add(1)
+        self.assertIn("did not send a live price", self.post(a, "/review", self.order()).json()["error"])
+
+    def test_other_markets_convert_risk_to_the_account_currency(self):
+        a = self.linked()
+        jpy = self.post(a, "/review", self.order(symbol="frxUSDJPY", label="USD/JPY", entryRef="150.135",
+                                                 sl="149.935", tp="")).json()
+        # 0.200 JPY a unit at ~150.13 JPY/USD: $100 × 0.95 / (0.2/150.1275) units → 0.71 lots.
+        self.assertEqual(jpy["lots"], "0.71")
+        self.assertLessEqual(D(jpy["risk"]), D("100"))
+        nas = self.post(a, "/review", self.order(symbol="OTC_NDX", label="US Tech 100", entryRef="21001.50",
+                                                 sl="20951.50", tp="")).json()
+        self.assertEqual(nas["broker_symbol"], "US Tech 100")
+        self.assertLessEqual(D(nas["risk"]), D("100"))
+
+    def test_limit_orders_work_and_cancel_positions_close_and_history_returns(self):
+        a = self.linked()
+        _, working = self.review_and_send(a, type="limit", price="1.08000", sl="1.07800", tp="1.08400")
+        self.assertEqual(working["state"], "working")
+        bad = self.post(a, "/review", self.order(type="limit", price="1.09000", sl="1.08800", tp="1.09400"))
+        self.assertIn("Buy Limit sits below", bad.json()["error"])
+        state = a.get(API + "/state").json()
+        self.assertEqual([(o["kind"], o["price"], o["sl"]) for o in state["orders"]], [("limit", 1.08, 1.078)])
+        self.assertEqual(self.post(a, "/cancel", {"order": working["order"]}).json()["state"], "cancelled")
+        self.assertEqual(a.get(API + "/state").json()["orders"], [])
+        _, sent = self.review_and_send(a)
+        self.broker.call(lambda: self.broker.prices.update({1: (D("1.08700"), D("1.08710"))}))
+        closed = self.post(a, "/close", {"position": sent["position"]}).json()
+        self.assertEqual(closed["state"], "closed")
+        self.assertAlmostEqual(closed["pnl"], 0.0019 * 47_000, places=2)    # 19 pips × 47,000 units = $89.30
+        hist = a.get(API + "/history").json()["deals"]
+        self.assertEqual([d["kind"] for d in hist], ["close", "fill"])
+        self.assertEqual(self.post(a, "/close", {"position": sent["position"]}).status_code, 409)
+
+    def test_moving_a_stop_keeps_the_limits(self):
+        a = self.linked()
+        _, sent = self.review_and_send(a, riskPct="0.5")
+        pid = sent["position"]
+        self.assertEqual(self.post(a, "/amend", {"position": pid, "sl": "1.08400", "tp": "1.09000"}).json()["state"], "amended")
+        self.assertIn("more than 1%", self.post(a, "/amend", {"position": pid, "sl": "1.07500"}).json()["error"])
+        self.assertIn("losing side", self.post(a, "/amend", {"position": pid, "sl": "1.08600"}).json()["error"])
+        self.assertIn("stop loss", self.post(a, "/amend", {"position": pid, "sl": ""}).json()["error"])
+        pos = self.post(a, "/amend", {"position": pid, "sl": "1.08450"})
+        self.assertEqual(pos.json()["sl"], 1.0845)
+        live = a.get(API + "/state").json()["positions"][0]
+        self.assertEqual((live["sl"], live["tp"]), (1.0845, None))

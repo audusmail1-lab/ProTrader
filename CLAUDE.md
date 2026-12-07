@@ -15,8 +15,8 @@ lessons in `.claude/lessons/`. If you add a line here, look for one to cut.
   it: **bump `CACHE_VERSION` in `static/sw.js` whenever the shell changes**.
 - Market data and the chart use **Deriv** prices. Real orders go to the owner's
   **MT5** only, through `mt5_bridge.py` and the `mt5/PROTraderBridge.mq5` EA.
-  cTrader code (`ctrader_*.py`, `CTRADER_*.md`) is merged but every part is off
-  unless its Render environment flag is set; the multi-user demo link cannot send orders.
+  Users can trade their **own cTrader demo** accounts (`ctrader_trade.py`, see
+  `CTRADER_USER_TRADING.md`), off unless `CTRADER_TRADE=1`. Other `ctrader_*` pilots are owner-only and off.
 - `main` moves fast and other sessions push to it. Each cloud session starts in a
   fresh container: run `git fetch origin main` and build on the current `main`,
   never on a stale branch tip.
