@@ -117,6 +117,37 @@ class HostedPreviewTests(TestCase):
         r=c.post("/api/brokers/ctrader/connect",headers={"origin": "https://other.test"})
         self.assertEqual(r.status_code,403)
 
+    def test_hosted_chart_review_does_not_reuse_existing_send_approval(self):
+        self.config.update(CTRADER_HOSTED_CHART_REVIEW="1",
+                           CTRADER_HOSTED_ONE_SEND_UNTIL=str(int(time.time())+600),
+                           CTRADER_HOSTED_SMOKE_APPROVAL="Sentinel_"+"a"*32)
+        cfg=Config.read(self.config,allow_hosted_preview=True)
+        store=Store(cfg)
+        store.start("hosted-owner","s","state","nonce")
+        self.assertTrue(store.claim("hosted-owner","s","state","nonce"))
+        self.assertTrue(store.finish("hosted-owner","state",
+             {"access":"fixture-demo","expires_at":int(time.time())+600},
+             [{"id":"147","name":"Deriv","display":"7609"}]))
+        encrypted,_=store.selection_grant("hosted-owner","147")
+        self.assertTrue(store.select("hosted-owner","147",encrypted))
+        c=self.client()
+        self.login(c)
+        self.assertIn("Use cTrader Demo on chart",c.get("/workspace-preview").text)
+        form={"kind":"limit","direction":"buy","symbol":"BTCUSD","chart_entry":"47000",
+              "chart_stop":"46900","chart_target":"47150","risk":"0.5"}
+        plan=dict(entry="47000",volume=1,relative_stop=10000000,relative_target=15000000,risk_usd="1")
+        with patch("ctrader_demo_orders.DemoBroker.review",return_value=plan), \
+             patch("ctrader_demo_orders.DemoBroker.dispatch",new_callable=AsyncMock) as send:
+            r=c.post(ORDERS+"/review-preset",data=form,headers={"origin":ORIGIN},follow_redirects=False)
+            self.assertEqual(r.status_code,303)
+            url=r.headers["location"]
+            page=c.get(url).text
+            self.assertIn("Limit entry 47000 · SL 46900 · TP 47150",page)
+            self.assertNotIn("Send one demo order",page)
+            failure=c.post(ORDERS+"/send",data={"intent":url.split("=")[-1]},headers={"origin":ORIGIN})
+            self.assertEqual(failure.status_code,409)
+            send.assert_not_awaited()
+
     def test_hosted_smoke_requires_the_linked_deriv_demo(self):
         self.config.update(CTRADER_HOSTED_ONE_SEND_UNTIL=str(int(time.time())+600),
                            CTRADER_HOSTED_SMOKE_APPROVAL="Sentinel_"+"a"*32)

@@ -293,6 +293,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
     title = label.title()
 
     def send_available(session=""):
+        if cfg.chart_review_only:
+            return False
         if live:
             return bool(allow_send() and state.live_enabled(account,session) and not state.one_time_used(account))
         return allow_send is None or (allow_send() and (cfg.production or state.one_time_available(account,hosted_once_until)))
@@ -306,7 +308,9 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
     def render(body, status=200):
         banner=('<p>One-time BTCUSD fill test: strategy checks are skipped. Broker and risk protections stay on.</p>'
                 if cfg.btc_fill_smoke or hosted_smoke else "")
-        if live:
+        if cfg.chart_review_only:
+            banner = "<p>Chart rehearsal only. Strategy gates are not evaluated for this review, and sending is disabled.</p>"
+        elif live:
             banner = "<p>Real orders can lose money. This pilot permits at most one send.</p>"
         elif allow_send is not None:
             banner += (("<p>One hosted demo send authorised.</p>" if hosted_smoke else

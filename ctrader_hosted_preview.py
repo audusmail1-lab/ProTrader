@@ -140,7 +140,10 @@ def create_app(env, state_dir, *, require_mount=True):
         return response
 
     # The fixed deadline only enables one attempt, not a strategy or risk exception.
-    until = hosted_send_deadline(env,time.time())
+    chart_review = env.get("CTRADER_HOSTED_CHART_REVIEW") == "1"
+    until = 0 if chart_review else hosted_send_deadline(env,time.time())
+    if chart_review:
+        cfg=replace(cfg,chart_limit=True,chart_review_only=True)
     preview_store = Store(cfg)
     approval = env.get("CTRADER_HOSTED_SMOKE_APPROVAL","")
     if approval and until:

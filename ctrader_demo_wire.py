@@ -376,9 +376,12 @@ class DemoBroker:
             finally:
                 writer.close()
 
-    async def inspect(self,w,intent):
+    async def inspect(self,w,intent,*,review_only=False):
         from sentinel_engine import evaluate
         from zoneinfo import ZoneInfo
+        if review_only and (not getattr(self.cfg,"chart_review_only",False)
+                            or self.cfg.live_execution or not isinstance(intent,ChartIntent)):
+            raise Blocked("Chart rehearsal is read-only and demo-only.")
         a = w.account
         now = deadline_ms()
         day = datetime.fromtimestamp(now/1000,timezone.utc).date().isoformat()
@@ -437,7 +440,7 @@ class DemoBroker:
                        and self.store.one_time_available(str(a),test_until,self.cfg.btc_once_authorization))
         smoke = broker_fill_smoke(self.cfg,intent,once_active)
         verdict = None
-        if not smoke:
+        if not (smoke or review_only):
             aria_key, period, duration_ms = aria_profile(self.cfg.pilot_symbol)
             days = 14 if period == m.H1 else 7
             bars=await w.request(p.ProtoOAGetTrendbarsReq(ctidTraderAccountId=a,fromTimestamp=now-days*86400000,
@@ -470,7 +473,7 @@ class DemoBroker:
                          subscribeToSpotTimestamp=True),p.ProtoOASubscribeSpotsRes)
         bid,ask,quote_ts=await w.quote(sid)
         stop_min,target_min=protection_minimums(self.cfg.pilot_symbol,s,bid,ask)
-        if self.cfg.news_week is not False:
+        if self.cfg.news_week is not False and not review_only:
             if not once_active:
                 raise Blocked("The broker protection check passed; News Week clearance is still required.")
             # The limited pilot exception never changes the News Week value given to ARIA.
@@ -478,13 +481,17 @@ class DemoBroker:
         snapshot=Snapshot(equity,start,sum(v-opening_cost.get(key,D(0))<0 for key,v in pnl.items()),False,bid,ask,
                    s.digits,s.minVolume,max_volume,s.stepVolume,s.lotSize,
                    stop_min,target_min,self.cfg.fee_reserve,
-                   smoke or bool(verdict and verdict["verdict"]=="EXEC_READY" and verdict["dir"]==intent.direction))
+                   smoke or review_only or bool(verdict and verdict["verdict"]=="EXEC_READY" and verdict["dir"]==intent.direction))
         plan=size(intent,snapshot)
         return sid,plan,quote_ts,day
 
     async def review(self,token,intent):
         async with self.session(token) as w:
-            sid,plan,_,_=await self.inspect(w,intent)
+            chart_review=getattr(self.cfg,"chart_review_only",False) and isinstance(intent,ChartIntent)
+            if chart_review:
+                sid,plan,_,_=await self.inspect(w,intent,review_only=True)
+            else:
+                sid,plan,_,_=await self.inspect(w,intent)
             return {**plan,"symbol_id":sid}
 
     async def reconcile(self,token,intent,plan,order_id,dispatched,note=lambda _:None,*,trusted_id=None,lookup_hint=None):
@@ -570,6 +577,8 @@ class DemoBroker:
             return output
 
     async def dispatch(self, token, intent, quote, order_id, fence, remember_order=None):
+        if getattr(self.cfg,"chart_review_only",False):
+            raise Blocked("This chart rehearsal cannot dispatch orders.")
         async with self.session(token) as w:
             sid,plan,ts,day=await self.inspect(w,intent)
             if any(plan[k]!=quote[k] for k in ("volume","relative_stop","relative_target")):

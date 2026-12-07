@@ -77,6 +77,7 @@ class Config:
     live_view: bool = False
     live_execution: bool = False
     chart_limit: bool = False
+    chart_review_only: bool = False
     hosted_preview: bool = False
     hosted_smoke_until: int = 0
     hosted_smoke_approval: str = ""
@@ -331,6 +332,10 @@ class Mock(Spotware):
 def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0):
     if cfg is None:
         return
+    if cfg.chart_review_only and (not cfg.hosted_preview or cfg.production or cfg.live_execution
+            or not cfg.chart_limit or hosted_once_until or cfg.hosted_smoke_until or cfg.btc_demo_once_until
+            or cfg.btc_fill_smoke):
+        raise ValueError("Read-only chart rehearsal is hosted demo only")
     if cfg.live_execution and (not cfg.production or cfg.origin != "https://"+PROD_HOST or not cfg.pilot_account
             or not cfg.pilot_user or cfg.pilot_symbol!="BTCUSD" or cfg.risk_ceiling>Decimal("0.5")
             or cfg.live_view or cfg.mock or cfg.hosted_preview or allow_send is None

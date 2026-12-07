@@ -27,7 +27,7 @@ HEADERS = {"Cache-Control":"no-store", "Content-Security-Policy":CSP,
            "Referrer-Policy":"same-origin","X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY"}
 
 
-def render_workspace(source, *, linked):
+def render_workspace(source, *, linked, chart_review=False):
     if source.count(ACCOUNT_MARK)!=1 or source.count(TICKET_MARK)!=1 or len(SHELL_MARK.findall(source))!=1:
         raise ValueError("Missing unique workspace preview controls")
     destination = ORDERS if linked else PAGE
@@ -42,6 +42,11 @@ def render_workspace(source, *, linked):
               '<p>BTCUSD only. cTrader supplies the quote and the server sizes the order. '
               'The workspace chart is not a broker quote in this preview.</p>'
               f'<a href="{destination}" id="ctWorkspaceTicket" style="color:var(--accent)">{action} →</a></aside>')
+    if chart_review:
+        chart_ct='<button id="acctOptCTraderChart" type="button" class="acct-opt" onclick="closeDeposit();CT_CHART.route(&quot;demo&quot;)">' \
+                 '<span class="acct-opt-h"><span>Use cTrader Demo on chart</span><span class="acct-opt-tag">Review only</span></span>' \
+                 '<span class="acct-opt-b">Keep your preset entry, stop and target. This preview cannot send orders.</span></button>'
+        account = chart_ct + account if linked else account
     return SHELL_MARK.sub('<html data-broker-demo-preview="1"',source,count=1).replace(
         ACCOUNT_MARK,account).replace(TICKET_MARK,ticket)
 
@@ -67,7 +72,7 @@ def install_workspace_preview(app, user, cfg, store, root=ROOT, *, hosted=False)
         check(req)
         link_state=store.view(cfg.pilot_user)
         linked=link_state["connected"] and link_state["selected"]==str(cfg.pilot_account)
-        return HTMLResponse(render_workspace(source,linked=linked),headers=HEADERS)
+        return HTMLResponse(render_workspace(source,linked=linked,chart_review=cfg.chart_review_only),headers=HEADERS)
 
     @app.get("/static/{asset}",include_in_schema=False)
     @app.get("/vendor/{asset}",include_in_schema=False)
