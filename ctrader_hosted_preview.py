@@ -15,6 +15,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ctrader_demo_orders import OrderStore
+from ctrader_demo_risk import ChartIntent, MarketChartIntent
 from ctrader_link import CALLBACK, Config, FORM_HEADERS, HEADERS, Store, install, view_html
 from ctrader_workspace_preview import WORKSPACE, install_workspace_preview
 
@@ -140,10 +141,54 @@ def create_app(env, state_dir, *, require_mount=True):
         return response
 
     # The fixed deadline only enables one attempt, not a strategy or risk exception.
-    until = hosted_send_deadline(env,time.time())
+    chart_review = env.get("CTRADER_HOSTED_CHART_REVIEW") == "1"
+    until = 0 if chart_review else hosted_send_deadline(env,time.time())
+    capp = "" if chart_review else env.get("CTRADER_HOSTED_CHART_TEST_APPROVAL","")
+    if chart_review:
+        cfg=replace(cfg,chart_limit=True,chart_review_only=True)
+    verify_predecessor_close = False
     preview_store = Store(cfg)
+    if capp and until:
+        parts=env["CTRADER_HOSTED_CHART_TICKET"].split(":")
+        if len(parts)!=4 or not cfg.news_week:
+            raise ValueError("Use a single fixed protected limit ticket for the approved demo")
+        direction,entry,stop,target=parts
+        market=entry=="market"
+        view=preview_store.view(cfg.pilot_user)
+        if (view["selected"]!=str(cfg.pilot_account) or len(view["accounts"])!=1
+                or (view["accounts"][0]["id"],view["accounts"][0]["name"],view["accounts"][0]["display"])
+                   !=(str(cfg.pilot_account),"Deriv","7609")):
+            raise ValueError("Chart test requires the linked, exact Deriv demo")
+        if market:
+            intent=MarketChartIntent.parse(dict(direction=direction,stop=stop,target=target,
+                                                kind="market",risk="0.5"),cfg.risk_ceiling)
+            ticket=(intent.direction,intent.risk,intent.stop,intent.target)
+        else:
+            intent=ChartIntent.parse(dict(direction=direction,chart_entry=entry,chart_stop=stop,
+                                          chart_target=target,kind="limit",risk="0.5"),cfg.risk_ceiling)
+            ticket=(intent.direction,intent.risk,intent.chart_entry,intent.chart_stop,intent.chart_target)
+        cfg=replace(cfg,chart_limit=True,hosted_chart_until=until,hosted_chart_approval=capp,
+                    hosted_chart_ticket=ticket,hosted_chart_market=market)
+        cancelled=env.get("CTRADER_HOSTED_CHART_CANCELLED_BROKER_ORDER","")
+        filled=env.get("CTRADER_HOSTED_CHART_FILLED_BROKER_ORDER","")
+        if cancelled and filled:
+            raise ValueError("Choose one predecessor for the demo")
+        previous=cancelled or filled
+        if previous and (not re.fullmatch(r"[1-9][0-9]{0,17}",previous) or not market
+                          or ticket!=("buy",Decimal("0.5"),Decimal(100),Decimal(150))):
+            raise ValueError("A successor requires a verified prior order and the fixed protected market Buy")
+        cap=env.get("CTRADER_HOSTED_CHART_ENTRY_CAP","")
+        if cap:
+            if cap!="10" or not cancelled or not market or direction!="buy":
+                raise ValueError("Entry cap is only available for a new fixed demo Buy after verified cancellation")
+            cfg=replace(cfg,hosted_chart_entry_cap=10)
+        verify_predecessor_close=bool(filled)
+        OrderStore(preview_store).arm_chart_test(str(cfg.pilot_account),capp,until,ticket,
+            int(previous) if previous else 50987633,after_cancel=bool(cancelled),after_fill=bool(filled),entry_cap=int(cap) if cap else 0)
     approval = env.get("CTRADER_HOSTED_SMOKE_APPROVAL","")
     if approval and until:
+        if capp:
+            raise ValueError("Do not combine chart and market smoke approvals")
         view = preview_store.view(cfg.pilot_user)
         accounts = view["accounts"]
         if (not cfg.news_week or not re.fullmatch(r"Sentinel_[0-9a-f]{32}",approval)
@@ -152,7 +197,9 @@ def create_app(env, state_dir, *, require_mount=True):
                    (str(cfg.pilot_account),"Deriv","7609")):
             raise ValueError("Hosted strategy exception is only for the approved linked Deriv demo")
         cfg=replace(cfg,hosted_smoke_until=until,hosted_smoke_approval=approval)
-    install(app, user, cfg, allow_send=lambda: time.time()<until, hosted_once_until=until)
+    install(app, user, cfg, allow_send=lambda: time.time()<until, hosted_once_until=until,
+            automatic_confirmation=env.get("CTRADER_HOSTED_AUTO_CONFIRM")=="1",
+            verify_predecessor_close=verify_predecessor_close)
     restore_verified_baseline(env, cfg, preview_store, datetime.now(timezone.utc).date().isoformat())
     install_workspace_preview(app, user, cfg, preview_store, hosted=True)
     return app

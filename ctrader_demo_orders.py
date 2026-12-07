@@ -11,10 +11,11 @@ from decimal import Decimal
 from urllib.parse import parse_qs
 
 from fastapi import HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.background import BackgroundTask
 
-from ctrader_demo_risk import Blocked, ID, Intent
-from ctrader_demo_wire import DemoBroker
+from ctrader_demo_risk import Blocked, ChartIntent, MarketChartIntent, ID, Intent, PriceRefreshRequired, stored_intent
+from ctrader_demo_wire import DemoBroker, chart_smoke
 
 ORDERS = "/broker-connections/ctrader/demo-orders"
 LIVE_ORDERS = "/broker-connections/ctrader/live-trading/orders"
@@ -37,11 +38,16 @@ CREATE TABLE IF NOT EXISTS demo_broker_refs(
 );
 CREATE TABLE IF NOT EXISTS live_owner_gate(
  account TEXT PRIMARY KEY, session TEXT NOT NULL, until REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS hosted_chart_approval(
+ account TEXT PRIMARY KEY, approval TEXT NOT NULL, prior TEXT NOT NULL, expires INTEGER NOT NULL,
+ ticket TEXT NOT NULL, used_by TEXT);
 CREATE TABLE IF NOT EXISTS demo_order_audit(
  seq INTEGER PRIMARY KEY, at REAL NOT NULL, intent TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL
 );"""
-DONE = {"blocked","filled","rejected","verify_required"}
+DONE = {"blocked","filled","rejected","verify_required","working"}
 UNRESOLVED = "An earlier order has not been reconciled. Check cTrader order and deal history; do not retry."
+AUTO_DELAYS = (0, 2, 4)
+AUTO_READ_TIMEOUT = 6
 
 
 class OrderStore:
@@ -123,7 +129,7 @@ class OrderStore:
             return row["state"] if row else None
 
     def confirm_recovered(self,key,account,uid,encrypted,result):
-        if result not in ("filled","filled_closed"):
+        if result not in ("filled","filled_closed","working","cancelled_zero"):
             return False
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -138,6 +144,15 @@ class OrderStore:
                 return False
             self._audit(db,key,"broker_reconciled",result)
             return True
+
+    def chart_items(self,account):
+        with self.store.db() as db:
+            rows=db.execute("""SELECT o.id,o.body,o.plan,b.broker_order_id FROM demo_orders o
+                JOIN demo_broker_refs b ON b.intent=o.id AND b.account=o.account WHERE o.account=?
+                AND o.state IN ('working','filled','verify_required','dispatching') AND (o.body LIKE ? OR o.body LIKE ?)
+                ORDER BY o.created DESC LIMIT 12""",(account,'%"chart_entry"%','%"chart_market"%')).fetchall()
+        return [(stored_intent(json.loads(row["body"]),Decimal(1)),json.loads(row["plan"]),
+                 row["id"],row["broker_order_id"]) for row in rows]
 
     def get(self, key, account, session):
         with self.store.db() as db:
@@ -209,6 +224,88 @@ class OrderStore:
             return (self._approval_available(db,authorization,account,expires)
                     if authorization else time.time()<expires and not self._one_time_used(db,account))
 
+    @staticmethod
+    def _chart_test_available(db,account,approval):
+        return db.execute("""SELECT 1 FROM hosted_chart_approval g
+             WHERE g.account=? AND g.approval=? AND g.expires>? AND g.used_by IS NULL AND g.prior=(
+               SELECT a.intent FROM demo_order_audit a JOIN demo_orders o ON o.id=a.intent
+                WHERE o.account=g.account AND a.action='dispatching' ORDER BY a.seq DESC LIMIT 1)""",
+             (account,approval,time.time())).fetchone() is not None
+
+    def chart_test_available(self,account,approval):
+        with self.store.db() as db:
+            return self._chart_test_available(db,account,approval)
+
+    def arm_chart_test(self,account,approval,expires,ticket,prior_broker_id,*,after_cancel=False,after_fill=False,entry_cap=0):
+        if after_cancel and after_fill:
+            raise ValueError("Choose one verified predecessor outcome")
+        if not re.fullmatch(r"Sentinel_[0-9a-f]{32}",approval) or not time.time()<expires<=time.time()+7200:
+            raise ValueError("Invalid chart test approval")
+        if entry_cap not in (0,10) or (entry_cap and (not after_cancel or
+                ticket!=("buy",Decimal("0.5"),Decimal(100),Decimal(150)))):
+            raise ValueError("Invalid demo price cap")
+        ticket_spec=json.dumps(ticket,default=str,separators=(",",":"))
+        stored_spec=json.dumps((*ticket,"entry_cap",entry_cap),default=str,separators=(",",":")) if entry_cap else ticket_spec
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            prior=db.execute("""SELECT o.id,o.state,b.broker_order_id FROM demo_order_audit a
+             JOIN demo_orders o ON o.id=a.intent JOIN demo_broker_refs b ON b.intent=o.id
+             WHERE o.account=? AND a.action='dispatching' ORDER BY a.seq DESC LIMIT 1""",(account,)).fetchone()
+            existing=db.execute("SELECT approval,expires,ticket,used_by FROM hosted_chart_approval WHERE account=?",
+                                (account,)).fetchone()
+            if existing and existing["approval"]==approval:
+                if (existing["expires"],existing["ticket"])!=(expires,stored_spec):
+                    raise ValueError("Cannot reset or alter the existing hosted chart approval")
+                return
+            if db.execute("SELECT 1 FROM demo_order_audit WHERE action='hosted_chart_test_authorized' AND detail=?",
+                          (approval,)).fetchone():
+                raise ValueError("A hosted chart approval cannot be reused")
+            if after_cancel or after_fill:
+                allowed=("cancelled_zero",) if after_cancel else ("filled","filled_closed")
+                if (not existing or not prior or existing["used_by"]!=prior["id"]
+                        or tuple(json.loads(existing["ticket"])[:len(ticket)])!=tuple(json.loads(ticket_spec)) or prior["state"] not in allowed
+                        or prior["broker_order_id"]!=prior_broker_id
+                        or not db.execute("""SELECT 1 FROM demo_order_audit
+                              WHERE intent=? AND action='broker_reconciled' AND detail=?""",
+                              (prior["id"],prior["state"])).fetchone()):
+                    requirement=("broker-verified zero-fill cancellation" if after_cancel else "broker-verified fill")
+                    raise ValueError(f"Requires the exact used approval and {requirement}")
+                changed=db.execute("""UPDATE hosted_chart_approval SET approval=?,prior=?,expires=?,ticket=?,used_by=NULL
+                                    WHERE account=? AND approval=? AND used_by=?""",
+                                   (approval,prior["id"],expires,stored_spec,account,existing["approval"],prior["id"]))
+                if changed.rowcount!=1:
+                    raise ValueError("Hosted chart approval changed")
+            else:
+                if existing or not prior or prior["state"] not in ("filled","filled_closed") or prior["broker_order_id"]!=prior_broker_id:
+                    raise ValueError("Requires the verified previous hosted demo fill and no chart approval")
+                db.execute("INSERT INTO hosted_chart_approval VALUES(?,?,?,?,?,NULL)",
+                           (account,approval,prior["id"],expires,ticket_spec))
+            self._audit(db,prior["id"],"hosted_chart_test_authorized",approval)
+
+    def chart_predecessor(self,account,approval):
+        with self.store.db() as db:
+            return db.execute("""SELECT o.*, a.at AS dispatched, b.broker_order_id
+                FROM hosted_chart_approval g JOIN demo_orders o ON g.prior=o.id AND g.account=o.account
+                JOIN demo_order_audit a ON a.intent=o.id AND a.action='dispatching'
+                JOIN demo_broker_refs b ON b.intent=o.id AND b.account=o.account
+                WHERE g.account=? AND g.approval=? AND g.used_by IS NULL""",(account,approval)).fetchone()
+
+    def confirm_chart_predecessor_closed(self,key,account,uid,encrypted,approval):
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            grant=db.execute("SELECT selected,encrypted,expires FROM grants WHERE uid=?",(uid,)).fetchone()
+            if (not grant or (grant["selected"],grant["encrypted"])!=(account,encrypted)
+                    or grant["expires"]<=time.time()):
+                return False
+            changed=db.execute("""UPDATE demo_orders SET state='filled_closed' WHERE id=? AND account=?
+                AND state='filled' AND EXISTS (SELECT 1 FROM hosted_chart_approval
+                WHERE account=? AND approval=? AND prior=? AND used_by IS NULL)""",
+                (key,account,account,approval,key))
+            if changed.rowcount!=1:
+                return False
+            self._audit(db,key,"broker_reconciled","filled_closed")
+            return True
+
     def live_enabled(self, account, session):
         with self.store.db() as db:
             return self._live_enabled(db,account,session)
@@ -227,7 +324,7 @@ class OrderStore:
                 db.execute("DELETE FROM live_owner_gate WHERE account=?",(account,))
             self._audit(db,"live_gate","live_acknowledged" if enabled else "live_paused")
 
-    def fence(self,key,account,uid,encrypted,*,once_until=0,authorization="",hosted_approval="",live_session=None):
+    def fence(self,key,account,uid,encrypted,*,once_until=0,authorization="",hosted_approval="",live_session=None,chart_approval="",verify_predecessor_close=False):
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             row=db.execute("SELECT selected,encrypted,expires FROM grants WHERE uid=?",(uid,)).fetchone()
@@ -236,7 +333,18 @@ class OrderStore:
             if live_session is not None and (not self._live_enabled(db,account,live_session)
                                              or self._one_time_used(db,account)):
                 raise Blocked("Live trading is paused or the first-order allowance has been used.")
-            if authorization:
+            if chart_approval:
+                if not self._chart_test_available(db,account,chart_approval):
+                    raise Blocked("The hosted chart test is already used or expired.")
+                if verify_predecessor_close and not db.execute("""SELECT 1
+                        FROM hosted_chart_approval g JOIN demo_orders o ON g.prior=o.id AND g.account=o.account
+                        WHERE g.account=? AND g.approval=? AND o.state='filled_closed'""",
+                        (account,chart_approval)).fetchone():
+                    raise Blocked("The prior demo has not been verified closed. No order was sent.")
+                db.execute("UPDATE hosted_chart_approval SET used_by=? WHERE account=? AND approval=?",
+                           (key,account,chart_approval))
+                self._audit(db,key,"hosted_chart_strategy_exception",chart_approval)
+            elif authorization:
                 if not self._approval_available(db,authorization,account,once_until):
                     raise Blocked("The one-time BTCUSD demo clearance is expired or already used.")
                 db.execute("UPDATE demo_test_approvals SET used_by=? WHERE approval=? AND account=?",
@@ -266,23 +374,31 @@ class OrderStore:
             return outcome
 
 
-def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_send=None,hosted_once_until=0):
+def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_send=None,hosted_once_until=0,automatic_confirmation=False,verify_predecessor_close=False):
     if not cfg.pilot_account:
         return
     state=OrderStore(link_store)
     broker=DemoBroker(cfg,state)
     serial=asyncio.Lock()
     previous=0.0
+    chart_previous=0.0
     form_headers={**headers,"Referrer-Policy":"same-origin"}
     hosted_smoke=bool(getattr(cfg,"hosted_smoke_until",0))
+    chart_approval=cfg.hosted_chart_approval
     account=str(cfg.pilot_account)
     live = bool(cfg.live_execution)
+    automatic_confirmation = bool(automatic_confirmation and not live)
+    automatic_pending = set()  # Single-process preview; the dispatch fence itself is durable.
     orders_path = LIVE_ORDERS if live else ORDERS
     connection_path = "/broker-connections/ctrader/live-trading" if live else "/broker-connections/ctrader"
     label = "live" if live else "demo"
     title = label.title()
 
     def send_available(session=""):
+        if cfg.chart_review_only:
+            return False
+        if chart_approval:
+            return bool(allow_send() and state.chart_test_available(account,chart_approval))
         if live:
             return bool(allow_send() and state.live_enabled(account,session) and not state.one_time_used(account))
         return allow_send is None or (allow_send() and (cfg.production or state.one_time_available(account,hosted_once_until)))
@@ -293,10 +409,15 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
             raise HTTPException(404,headers=headers)
         return uid,session
 
-    def render(body, status=200):
+    def render(body, status=200, *, refresh=False):
         banner=('<p>One-time BTCUSD fill test: strategy checks are skipped. Broker and risk protections stay on.</p>'
                 if cfg.btc_fill_smoke or hosted_smoke else "")
-        if live:
+        if chart_approval:
+            kind="market" if cfg.hosted_chart_market else "limit"
+            banner = f"<p>One approved BTCUSD demo {kind} test only. Broker and loss protections stay on.</p>"
+        elif cfg.chart_review_only:
+            banner = "<p>Chart rehearsal only. Strategy gates are not evaluated for this review, and sending is disabled.</p>"
+        elif live:
             banner = "<p>Real orders can lose money. This pilot permits at most one send.</p>"
         elif allow_send is not None:
             banner += (("<p>One hosted demo send authorised.</p>" if hosted_smoke else
@@ -305,15 +426,16 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
         back = '<p><a href="/">Back to workspace</a></p>' if cfg.production else '<p><a href="/workspace-preview">Back to workspace preview</a></p>'
         heading = "LIVE · REAL MONEY" if live else "DEMO ONLY · NO REAL MONEY"
         return HTMLResponse(view_html(f'<span class="pill">{heading}</span>'+banner+body+back),
-                            status_code=status,headers=form_headers)
+                            status_code=status,headers={**form_headers,"Refresh":"2"} if refresh else form_headers)
 
     def error(msg):
         return render('<h1>Order not sent</h1><p>'+html.escape(msg)+'</p><a href="'+orders_path+'">Back to order review</a>',409)
 
-    def go(key):
-        return RedirectResponse(orders_path+"?intent="+key,303,headers=headers)
+    def go(key,*,refreshed=False,background=None):
+        return RedirectResponse(orders_path+"?intent="+key+("&refreshed=1" if refreshed else ""),
+                                303,headers=headers,background=background)
 
-    async def fields(req):
+    async def fields(req, max_fields=4):
         if req.headers.get("content-type","").split(";")[0]!="application/x-www-form-urlencoded":
             raise Blocked("Use the preview order form.")
         chunks=[]
@@ -325,7 +447,7 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
             chunks.append(chunk)
         try:
             p=parse_qs(b"".join(chunks).decode("ascii"),keep_blank_values=True,
-                        strict_parsing=True,max_num_fields=4,errors="strict")
+                        strict_parsing=True,max_num_fields=max_fields,errors="strict")
         except (ValueError,UnicodeError):
             raise Blocked("Invalid order form.") from None
         if any(len(v)!=1 for v in p.values()):
@@ -398,7 +520,18 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                 confirmation = (f'<form method="post" action="{orders_path}/send"><input type="hidden" name="intent" value="{key}">'
                                 f'<button>{"Send live order · Real money" if live else "Send one demo order"}</button></form>' if send_available(session) else "")
                 price = ""
-                if live:
+                stored = json.loads(row["body"])
+                if stored.get("chart_market") is True:
+                    price = (f'<p>Reviewed broker entry: {html.escape(plan.get("entry",""))}. '
+                             'Market execution uses the broker quote. Stop and target distances are measured from the fill.</p>')
+                    if "max_entry" in plan:
+                        price+=f'<p>Maximum fill price: {html.escape(plan["max_entry"])}. The broker cancels rather than exceed this cap.</p>'
+                    if req.query_params.get("refreshed")=="1":
+                        price = '<p role="status">Price moved. Nothing was sent. Confirm this fresh quote if you still want to send.</p>'+price
+                elif "chart_entry" in stored:
+                    price = (f'<p>Limit entry {html.escape(stored["chart_entry"])} · SL {html.escape(stored["chart_stop"])} '
+                             f'· TP {html.escape(stored["chart_target"])}. Working orders expire in five minutes.</p>')
+                elif live:
                     indicative=Decimal(plan["entry"])
                     distance=Decimal(plan["relative_stop"])/100000
                     target=Decimal(plan["relative_target"])/100000
@@ -412,22 +545,51 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                               f'{price}{confirmation}<a href="{orders_path}">Cancel</a>')
             msgs={"filled":open_text,
                   "filled_closed":closed_text,
+                  "working":"Broker accepted the protected limit order. It is working, not filled.",
                   "rejected":f"Broker rejected the {label} order.",
+                  "cancelled_zero":"Broker cancelled the order. Zero filled; no position opened.",
                   "blocked":"The order was not sent. A fresh, eligible review is required.",
                   "checking":"An order is being checked. Do not submit again.",
                   "dispatching":"Broker result is pending. Check cTrader; do not retry.",
                   "verify_required":"Broker outcome needs verification. Check cTrader; new orders are blocked."}
-            return render(gate+f'<h1>{title} order status</h1><p>{msgs[s]}</p>'
-                          +(reconcile_button if s in ("dispatching","verify_required") else "")
-                          +f'<a href="{orders_path}">Back to review</a>')
+            pending=s in ("dispatching","verify_required")
+            auto=pending and key in automatic_pending
+            message="Checking cTrader automatically. Do not submit again." if auto else msgs[s]
+            return render(gate+f'<h1>{title} order status</h1><p role="status">{message}</p>'
+                          +(reconcile_button if pending and not auto else "")
+                          +f'<a href="{orders_path}">Back to review</a>',refresh=auto)
         if state.has_unresolved(account):
-            return render(gate+f'<h1>{title} orders paused</h1><p>'+UNRESOLVED+'</p>'
+            pending=state.pending_dispatch(account)
+            auto=bool(pending and pending["id"] in automatic_pending)
+            return render(gate+f'<h1>{title} orders paused</h1><p role="status">'+
+                          ("Checking cTrader automatically. Do not submit again." if auto else UNRESOLVED)+'</p>'
                           '<p>No open positions does not prove the order never filled.</p>'
-                          +(reconcile_button if state.pending_dispatch(account) else "")
-                          +f'<a href="{connection_path}">Broker connection</a>',409)
+                          +(reconcile_button if pending and not auto else "")
+                          +f'<a href="{connection_path}">Broker connection</a>',200 if auto else 409,refresh=auto)
         recent=state.last_recovered(account)
         previous_result=(f'<p>Last recovered {label} order: {open_text if recent=="filled" else closed_text}</p>'
                          if recent in ("filled","filled_closed") else "")
+        if recent=="cancelled_zero":
+            previous_result='<p>Last reconciled order: broker cancelled, zero filled; no position opened.</p>'
+        if chart_approval:
+            if not send_available(session):
+                return render(previous_result+'<h1>Demo chart test is paused</h1><p>The one-time approval was used or expired.</p>')
+            ticket=cfg.hosted_chart_ticket
+            if cfg.hosted_chart_market:
+                direction,risk,sl,tp=ticket
+                fields={"symbol":cfg.pilot_symbol,"kind":"market","direction":direction,
+                        "risk":str(risk),"stop":str(sl),"target":str(tp)}
+                desc=f'Fixed demo market {direction}. Stop distance {sl}; target distance {tp}.'
+            else:
+                direction,risk,entry,sl,tp=ticket
+                fields={"symbol":cfg.pilot_symbol,"kind":"limit","direction":direction,
+                        "risk":str(risk),"chart_entry":str(entry),"chart_stop":str(sl),"chart_target":str(tp)}
+                desc=f'Fixed demo limit {direction}. Entry {entry}; stop {sl}; target {tp}.'
+            inputs="".join(f'<input type="hidden" name="{k}" value="{html.escape(v,quote=True)}">'
+                           for k,v in fields.items())
+            return render('<h1>Review the approved BTCUSD demo ticket</h1><p>'+html.escape(desc)+'</p>'
+                          f'<form method="post" action="{orders_path}/review-preset">'+inputs+
+                          '<button>Review approved demo order</button></form>')
         if hosted_smoke and send_available():
             return render(previous_result+'<h1>Review the one-time BTCUSD test</h1>'
                 '<p>Buy 0.01 BTC on Deriv Demo only. Stop distance $100; target distance $150. '
@@ -447,20 +609,104 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                       f'<p><label>Risk % (cap {cfg.risk_ceiling}) <input name="risk" inputmode="decimal" required></label></p>'
                       f'<button>Review {label} order</button></form><a href="{connection_path}">Broker connection</a>')
 
+    if cfg.chart_limit and cfg.hosted_preview:
+        candle_cache={}
+        candle_last=0.0
+
+        @app.get(orders_path+"/chart-candles",include_in_schema=False)
+        async def chart_candles(req:Request):
+            nonlocal candle_last
+            uid,_=owner(req)
+            try:
+                encrypted,token=access(uid)
+                tf=req.query_params.get("tf","15m")
+                cached=candle_cache.get(tf)
+                now=time.monotonic()
+                if cached and cached[0]==encrypted and now-cached[1]<15:
+                    return JSONResponse({"candles":cached[2],"source":"cTrader demo"},headers=headers)
+                if serial.locked() or now-candle_last<3:
+                    return JSONResponse({"candles":[],"error":"Chart connection busy; try again."},
+                                        status_code=429,headers=headers)
+                candle_last=now
+                async with serial:
+                    rows=await broker.preview_candles(token,tf)
+                candle_cache[tf]=(encrypted,now,rows)
+                return JSONResponse({"candles":rows,"source":"cTrader demo"},headers=headers)
+            except Blocked as exc:
+                return JSONResponse({"candles":[],"error":str(exc)},status_code=409,headers=headers)
+            except Exception:
+                return JSONResponse({"candles":[],"error":"cTrader candles are unavailable."},
+                                    status_code=503,headers=headers)
+
+    if cfg.chart_limit:
+        @app.get(orders_path+"/chart-positions",include_in_schema=False)
+        async def chart_positions(req:Request):
+            nonlocal chart_previous
+            uid,_=owner(req)
+            try:
+                _,token=access(uid)
+                items=state.chart_items(account)
+                if not items:
+                    return JSONResponse({"orders":[]},headers=headers)
+                # Do not use the submit/review limiter for background reads.
+                now=time.monotonic()
+                if serial.locked() or now-chart_previous<4:
+                    return JSONResponse({"orders":[],"error":"Broker chart check is busy."},
+                                        status_code=429,headers=headers)
+                chart_previous=now
+                async with serial:
+                    live_positions=await broker.chart_exposure(token,items)
+                return JSONResponse({"orders":live_positions},headers=headers)
+            except Blocked as exc:
+                return JSONResponse({"orders":[],"error":str(exc)},status_code=409,headers=headers)
+            except Exception:
+                return JSONResponse({"orders":[],"error":"Broker chart status is unavailable."},status_code=503,headers=headers)
+
+        @app.post(orders_path+"/review-preset",include_in_schema=False)
+        async def review_preset(req:Request):
+            return await prepare_review(req, chart=True)
+
     @app.post(orders_path+"/review",include_in_schema=False)
     async def review(req:Request):
+        return await prepare_review(req, chart=False)
+
+    async def prepare_review(req, *, chart):
         uid,session=owner(req,True)
         key=secrets.token_hex(16)
         state.audit(key,"review_requested")
         async with serial:
             try:
+                if chart_approval and not chart:
+                    raise Blocked("Use the approved chart ticket, not the generic demo form.")
                 rate()
                 if state.has_unresolved(account):
                     raise Blocked(UNRESOLVED)
                 if live and not send_available(session):
                     raise Blocked("Unpause live trading and acknowledge risk before reviewing.")
-                intent=Intent.parse(await fields(req),cfg.risk_ceiling)
-                _,token=access(uid)
+                if chart:
+                    ticket=await fields(req, 7)
+                    if ticket.pop("symbol","") != cfg.pilot_symbol:
+                        raise Blocked("The selected chart symbol does not match the approved broker symbol.")
+                    if ticket.get("kind")=="market" and cfg.hosted_chart_market:
+                        intent=MarketChartIntent.parse(ticket,cfg.risk_ceiling)
+                    else:
+                        intent=ChartIntent.parse(ticket,cfg.risk_ceiling)
+                else:
+                    intent=Intent.parse(await fields(req),cfg.risk_ceiling)
+                if chart_approval:
+                    chart_smoke(cfg,intent,send_available(session))
+                encrypted,token=access(uid)
+                if chart_approval and verify_predecessor_close:
+                    prior=state.chart_predecessor(account,chart_approval)
+                    if not prior or prior["state"] not in ("filled","filled_closed"):
+                        raise Blocked("The prior demo could not be verified closed.")
+                    if prior["state"]=="filled":
+                        earlier=stored_intent(json.loads(prior["body"]),Decimal(1))
+                        result=await broker.reconcile(token,earlier,json.loads(prior["plan"]),prior["id"],
+                                                      prior["dispatched"],trusted_id=prior["broker_order_id"])
+                        if result!="filled_closed" or not state.confirm_chart_predecessor_closed(
+                                prior["id"],account,uid,encrypted,chart_approval):
+                            raise Blocked("The prior demo could not be verified closed.")
                 plan=await broker.review(token,intent)
                 state.review(account,session,key,intent,plan)
                 return go(key)
@@ -470,6 +716,51 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
             except Exception:
                 state.audit(key,"blocked","Broker data could not be verified.")
                 return error("Broker data could not be verified.")
+
+    async def recover(row,uid,hint=None):
+        encrypted,token=access(uid)
+        # Read the originally dispatched ticket, even after a risk-cap change.
+        intent=stored_intent(json.loads(row["body"]),Decimal(1))
+        plan=json.loads(row["plan"])
+        reason=[]
+        if isinstance(intent,ChartIntent):
+            positions=await broker.chart_exposure(token,[(intent,plan,row["id"],row["broker_order_id"])])
+            result=positions[0]["state"] if len(positions)==1 else None
+        else:
+            result=await broker.reconcile(token,intent,plan,row["id"],row["dispatched"],reason.append,
+                                          trusted_id=row["broker_order_id"],lookup_hint=hint)
+        if state.confirm_recovered(row["id"],account,uid,encrypted,result):
+            return result,None
+        detail=reason[0] if reason else "No conclusive, currently authorized broker evidence."
+        state.audit(row["id"],"reconcile_pending",detail)
+        return None,detail
+
+    async def automatic_recover(key,uid):
+        async def once():
+            async with serial:
+                row=state.pending_dispatch(account)
+                if row is None or row["id"]!=key:
+                    return True
+                result,_=await recover(row,uid)
+                return result is not None
+
+        try:
+            for delay in AUTO_DELAYS:
+                if delay:
+                    await asyncio.sleep(delay)
+                try:
+                    if await asyncio.wait_for(once(),timeout=AUTO_READ_TIMEOUT):
+                        return
+                except Blocked:
+                    state.audit(key,"automatic_reconcile_stopped","Access or broker verification is unavailable.")
+                    return
+                except Exception:
+                    # Report a bounded read failure; never submit a second order
+                    # or expose a raw broker error/token to the page or logs.
+                    state.audit(key,"automatic_reconcile_pending","Broker history request failed or timed out.")
+            state.audit(key,"automatic_reconcile_stopped","No conclusive broker evidence; manual verification remains available.")
+        finally:
+            automatic_pending.discard(key)
 
     @app.post(orders_path+"/reconcile",include_in_schema=False)
     async def reconcile(req:Request):
@@ -484,18 +775,12 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                 row=state.pending_dispatch(account)
                 if row is None:
                     raise Blocked("There is no dispatched order awaiting verification.")
-                encrypted,token=access(uid)
-                # A later decrease in the risk cap must not prevent reading an earlier fill.
-                intent=Intent.parse(json.loads(row["body"]),Decimal(1))
-                plan=json.loads(row["plan"])
-                reason=[]
-                result=await broker.reconcile(token,intent,plan,row["id"],row["dispatched"],reason.append,
-                                              trusted_id=row["broker_order_id"],lookup_hint=int(hint) if hint else None)
-                if not state.confirm_recovered(row["id"],account,uid,encrypted,result):
-                    detail=reason[0] if reason else "No conclusive, currently authorized broker evidence."
-                    state.audit(row["id"],"reconcile_pending",detail)
+                result,detail=await recover(row,uid,int(hint) if hint else None)
+                if not result:
                     raise Blocked(f"{detail} Do not retry the order.")
-                msg=open_text if result=="filled" else closed_text
+                msg=("Broker cancelled the order. Zero filled; no position opened. The original order will not be retried."
+                     if result=="cancelled_zero" else "Broker confirmed a working protected limit order."
+                     if result=="working" else open_text if result=="filled" else closed_text)
                 return render(f'<h1>{title} order reconciled</h1><p>{msg}</p><a href="{orders_path}">Back to review</a>')
             except Blocked as exc:
                 return render('<h1>Broker result not verified</h1><p>'+html.escape(str(exc))+'</p>'
@@ -518,6 +803,11 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
         async with serial:
             try:
                 state.audit(key,"send_requested")
+                if automatic_confirmation:
+                    current=state.get(key,account,session)
+                    if current is not None and current["state"]!="review":
+                        state.audit(key,"duplicate_suppressed","Returning the original ticket status.")
+                        return go(key)
                 if not send_available(session):
                     state.audit(key,"send_blocked","Hosted dispatch is paused.")
                     return error("Live dispatch is paused. No order was sent." if live else "Hosted demo dispatch is paused. No order was sent.")
@@ -525,7 +815,11 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                     return go(key)
                 rate()
                 encrypted,token=access(uid)
-                intent=Intent.parse(json.loads(row["body"]),cfg.risk_ceiling)
+                intent=stored_intent(json.loads(row["body"]),cfg.risk_ceiling)
+                if chart_approval:
+                    chart_smoke(cfg,intent,send_available(session))
+                if isinstance(intent,ChartIntent) and not cfg.chart_limit:
+                    raise Blocked("Chart order sending is disabled.")
                 plan=json.loads(row["plan"])
                 def fence():
                     if live and owner(req,True)!=(uid,session):
@@ -537,10 +831,22 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                     state.fence(key,account,uid,encrypted,once_until=hosted_once_until or cfg.btc_demo_once_until,
                                 authorization=cfg.btc_once_authorization,
                                 hosted_approval=getattr(cfg,"hosted_smoke_approval",""),
-                                live_session=session if live else None)
+                                live_session=session if live else None,chart_approval=chart_approval,
+                                verify_predecessor_close=verify_predecessor_close)
                 status=await broker.dispatch(token,intent,plan,key,fence,
                                              lambda broker_id: state.remember_broker_order(key,account,broker_id))
                 state.finish(key,status)
+            except PriceRefreshRequired as exc:
+                current=state.get(key,account,session)
+                if current and current["state"]=="checking":
+                    state.finish(key,"blocked")
+                    state.audit(key,"send_blocked","reviewed_price_moved_before_dispatch")
+                    if chart_approval and isinstance(intent,MarketChartIntent) and send_available(session):
+                        fresh_key=secrets.token_hex(16)
+                        state.review(account,session,fresh_key,intent,exc.plan)
+                        state.audit(fresh_key,"refreshed_review","Fresh broker quote; explicit confirmation still required.")
+                        return go(fresh_key,refreshed=True)
+                return error(str(exc))
             except Blocked as exc:
                 current=state.get(key,account,session)
                 if current and current["state"] in ("checking","dispatching"):
@@ -557,4 +863,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                     state.finish(key,"verify_required")
                 else:
                     return error("The order status could not be confirmed. Check cTrader before retrying.")
+            pending=state.pending_dispatch(account) if automatic_confirmation else None
+            if pending is not None and pending["id"]==key and key not in automatic_pending:
+                automatic_pending.add(key)
+                return go(key,background=BackgroundTask(automatic_recover,key,uid))
             return go(key)

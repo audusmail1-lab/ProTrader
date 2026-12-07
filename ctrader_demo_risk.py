@@ -22,6 +22,13 @@ class Blocked(ValueError):
     """Only constant, non-sensitive error messages may be raised here."""
 
 
+class PriceRefreshRequired(Blocked):
+    """A verified replacement quote, raised before any broker order write."""
+    def __init__(self, plan):
+        super().__init__("The broker price moved beyond the reviewed range. Review the order again.")
+        self.plan=plan
+
+
 def number(raw):
     if not isinstance(raw, str) or not re.fullmatch(r"[0-9]{1,9}(\.[0-9]{1,5})?", raw):
         raise Blocked("Use a positive decimal with no more than five decimal places.")
@@ -49,6 +56,46 @@ class Intent:
 
 
 @dataclass(frozen=True)
+class ChartIntent(Intent):
+    chart_entry: Decimal
+    chart_stop: Decimal
+    chart_target: Decimal
+
+    @classmethod
+    def parse(cls, fields, ceiling):
+        if set(fields)!={"direction","risk","chart_entry","chart_stop","chart_target","kind"} or fields["kind"]!="limit":
+            raise Blocked("Use a cTrader limit ticket with a preset entry, stop loss and take profit.")
+        side=fields["direction"]
+        entry,stop,target=map(number,(fields["chart_entry"],fields["chart_stop"],fields["chart_target"]))
+        if not ((side=="buy" and stop<entry<target) or (side=="sell" and target<entry<stop)):
+            raise Blocked("Preset stop loss and take profit must bracket the entry for this side.")
+        intent=Intent.parse({"direction":side,"stop":format(abs(entry-stop),"f"),
+                            "target":format(abs(target-entry),"f"),"risk":fields["risk"]},ceiling)
+        return cls(intent.direction,intent.stop,intent.target,intent.risk,entry,stop,target)
+
+
+@dataclass(frozen=True)
+class MarketChartIntent(Intent):
+    chart_market: bool = True
+
+    @classmethod
+    def parse(cls,fields,ceiling):
+        if set(fields)!={"direction","risk","stop","target","kind"} or fields["kind"]!="market":
+            raise Blocked("Use a chart market ticket with both protection distances.")
+        intent=Intent.parse({k:fields[k] for k in ("direction","risk","stop","target")},ceiling)
+        return cls(intent.direction,intent.stop,intent.target,intent.risk)
+
+
+def stored_intent(fields, ceiling):
+    if fields.get("chart_market") is True:
+        return MarketChartIntent.parse({k:v for k,v in fields.items() if k!="chart_market"}|{"kind":"market"},ceiling)
+    if "chart_entry" not in fields:
+        return Intent.parse(fields, ceiling)
+    return ChartIntent.parse({**{k:fields[k] for k in
+                              ("direction","risk","chart_entry","chart_stop","chart_target")},"kind":"limit"},ceiling)
+
+
+@dataclass(frozen=True)
 class Snapshot:
     equity: Decimal
     start_equity: Decimal
@@ -67,7 +114,7 @@ class Snapshot:
     aria_ready: bool
 
 
-def size(intent, s):
+def size(intent, s, *, entry_cap=D(0)):
     if not s.aria_ready:
         raise Blocked("ARIA did not confirm this direction in the current session.")
     if s.exposure:
@@ -89,13 +136,24 @@ def size(intent, s):
     if not aligned(intent.stop) or not aligned(intent.target):
         raise Blocked("Stop and target must align with the broker’s price increment.")
     spread = s.ask - s.bid
-    slippage_points = 2
+    if entry_cap and (not isinstance(intent,MarketChartIntent) or intent.direction!="buy"
+                      or not D(0)<entry_cap<=intent.stop/10 or entry_cap % tick):
+        raise Blocked("The approved market price cap could not be verified.")
+    slippage_points = int(entry_cap/tick) if entry_cap else 2
     buffer = slippage_points * tick
     if spread > intent.stop / 4 or intent.stop < s.stop_min + spread + buffer:
         raise Blocked("The stop is too close for the current spread or broker limit.")
     if intent.target < s.target_min + spread + buffer:
         raise Blocked("The target is too close for the current spread or broker limit.")
     entry = s.ask if intent.direction == "buy" else s.bid
+    if isinstance(intent,ChartIntent):
+        if any(not aligned(x) for x in (intent.chart_entry,intent.chart_stop,intent.chart_target)):
+            raise Blocked("The preset entry and protection prices must align with the broker tick.")
+        gap=max(tick,spread)
+        if ((intent.direction=="buy" and intent.chart_entry> s.ask-gap)
+                or (intent.direction=="sell" and intent.chart_entry<s.bid+gap)):
+            raise Blocked("That limit entry is no longer on the resting side of the broker market.")
+        entry=intent.chart_entry
     if (intent.stop if intent.direction == "buy" else intent.target) + buffer >= entry:
         raise Blocked("The protective prices must be positive.")
     if s.fee_reserve < 0:
@@ -110,6 +168,7 @@ def size(intent, s):
     reserve = (D(volume) / 100 * per_unit + s.fee_reserve).quantize(D(".01"), rounding=ROUND_CEILING)
     if reserve > budget:
         raise Blocked("Rounded risk exceeds the available budget.")
-    return {"volume": volume, "entry": str(entry), "slippage": slippage_points,
+    capped={"max_entry":str(entry+entry_cap)} if entry_cap else {}
+    return {**capped,"volume": volume, "entry": str(entry), "slippage": slippage_points,
             "relative_stop": int(intent.stop * TICKS), "relative_target": int(intent.target * TICKS),
             "risk_usd": str(reserve), "budget_usd": str(budget), "equity_usd": str(s.equity)}

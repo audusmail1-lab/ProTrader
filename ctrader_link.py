@@ -76,9 +76,16 @@ class Config:
     production: bool = False
     live_view: bool = False
     live_execution: bool = False
+    chart_limit: bool = False
+    chart_review_only: bool = False
     hosted_preview: bool = False
     hosted_smoke_until: int = 0
     hosted_smoke_approval: str = ""
+    hosted_chart_until: int = 0
+    hosted_chart_approval: str = ""
+    hosted_chart_ticket: tuple = ()
+    hosted_chart_market: bool = False
+    hosted_chart_entry_cap: int = 0
 
     @classmethod
     def read(cls, env, *, allow_hosted_preview=False):
@@ -327,9 +334,19 @@ class Mock(Spotware):
             raise ValueError("Invalid mock account")
 
 
-def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0):
+def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0, automatic_confirmation=False, verify_predecessor_close=False):
     if cfg is None:
         return
+    if cfg.hosted_chart_approval and (not cfg.hosted_preview or cfg.production or cfg.live_execution
+            or cfg.chart_review_only or not cfg.chart_limit or cfg.pilot_symbol!="BTCUSD"
+            or cfg.hosted_chart_until!=hosted_once_until or not cfg.news_week or not cfg.hosted_chart_ticket
+            or cfg.hosted_smoke_until or cfg.btc_demo_once_until or cfg.btc_fill_smoke
+            or not re.fullmatch(r"Sentinel_[0-9a-f]{32}", cfg.hosted_chart_approval)):
+        raise ValueError("Chart test requires its separate protected demo approval")
+    if cfg.chart_review_only and (not cfg.hosted_preview or cfg.production or cfg.live_execution
+            or not cfg.chart_limit or hosted_once_until or cfg.hosted_smoke_until or cfg.btc_demo_once_until
+            or cfg.btc_fill_smoke):
+        raise ValueError("Read-only chart rehearsal is hosted demo only")
     if cfg.live_execution and (not cfg.production or cfg.origin != "https://"+PROD_HOST or not cfg.pilot_account
             or not cfg.pilot_user or cfg.pilot_symbol!="BTCUSD" or cfg.risk_ceiling>Decimal("0.5")
             or cfg.live_view or cfg.mock or cfg.hosted_preview or allow_send is None
@@ -497,7 +514,8 @@ def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0
     if cfg.pilot_account:
         from ctrader_demo_orders import install_orders
         install_orders(app,cfg,store,identity,mutate,view_html,HEADERS,allow_send=allow_send,
-                       hosted_once_until=hosted_once_until)
+                       hosted_once_until=hosted_once_until,automatic_confirmation=automatic_confirmation,
+                       verify_predecessor_close=verify_predecessor_close)
 
     if cfg.mock:
         @app.get(api + "/mock/consent", include_in_schema=False)

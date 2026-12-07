@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import ctrader_link as link
-from ctrader_demo_risk import Blocked, Intent, Snapshot, size
+from ctrader_demo_risk import Blocked, Intent, MarketChartIntent, Snapshot, size
 from ctrader_demo_orders import OrderStore, ORDERS
 from ctrader_demo_wire import DemoBroker, Wire, aria_profile, check_symbol_rules, pilot_volume_cap, protection_minimums, verified_fill
 from ctrader_proto import OpenApiMessages_pb2 as p, OpenApiModelMessages_pb2 as m, OpenApiCommonMessages_pb2 as c
@@ -32,6 +32,18 @@ class RiskTests(unittest.TestCase):
         self.assertEqual(plan["relative_target"],300)
         self.assertLessEqual(D(plan["risk_usd"]),50)
         self.assertLessEqual(D(size(BUY,replace(SNAP,lot_size=100_000_000))["risk_usd"]),50)
+    def test_capped_btc_demo_reserves_worst_case_risk_and_preserves_lot_ceiling(self):
+        intent=MarketChartIntent("buy",D(100),D(150),D(".5"))
+        snap=replace(SNAP,digits=3,bid=D("47867.358"),ask=D("47885.782"),
+                     min_volume=1,max_volume=1,step_volume=1,lot_size=100,stop_min=D(20),target_min=D(20))
+        capped=size(intent,snap,entry_cap=D(10))
+        self.assertEqual(capped["volume"],1)
+        self.assertEqual(capped["slippage"],10000)
+        self.assertEqual(D(capped["max_entry"]),snap.ask+D(10))
+        self.assertGreater(D(capped["risk_usd"]),D(size(intent,snap)["risk_usd"]))
+        with self.assertRaises(Blocked):
+            size(intent,snap,entry_cap=D("10.001"))
+
     def test_risk_input_and_limits(self):
         for form in ({**FORM,"stop":"0"}, {**FORM,"risk":"0.51"}, {**FORM,"risk":"NaN"},
                      {**FORM,"volume":"1"}, {**FORM,"stop":"1e-3"}):
@@ -268,6 +280,25 @@ class OrderTests(unittest.TestCase):
         self.assertIn("Last recovered demo order:",self.web.get(ORDERS).text)
         self.assertTrue(self.order_store.one_time_used("101"))
         self.assertEqual(self.order_store.get(key,"101",link.digest("fixture-session"))["state"],"filled")
+
+    def test_reconcile_cancelled_order_without_resetting_one_time_approval(self):
+        key=self.get_review()
+        async def dispatch(_broker,token,intent,quote,order_id,fence,remember_order):
+            fence()
+            self.assertTrue(remember_order(123))
+            return "verify_required"
+        with patch.object(DemoBroker,"dispatch",new=dispatch), patch("ctrader_demo_orders.time.monotonic",return_value=10**12):
+            self.assertIn("Check broker result",self.web.post(ORDERS+"/send",data={"intent":key}).text)
+        with patch.object(DemoBroker,"dispatch") as send, patch.object(DemoBroker,"reconcile",return_value="cancelled_zero"), patch(
+                "ctrader_demo_orders.time.monotonic",return_value=2*10**12):
+            self.assertIn("Broker cancelled the order. Zero filled; no position opened.",
+                          self.web.post(ORDERS+"/reconcile",data={"check":"1"}).text)
+            self.assertIn("Broker cancelled the order. Zero filled; no position opened.",
+                          self.web.get(ORDERS,params={"intent":key}).text)
+            self.web.post(ORDERS+"/send",data={"intent":key})
+            send.assert_not_called()
+        self.assertFalse(self.order_store.has_unresolved("101"))
+        self.assertTrue(self.order_store.one_time_used("101"))
 
     def test_fail_before_socket_write_if_consent_revoked(self):
         key=self.get_review()

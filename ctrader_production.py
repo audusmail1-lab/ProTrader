@@ -56,6 +56,7 @@ def production_configs(env, *, data=Path("/var/data"), require_mount=True):
         if risk>Decimal("0.5"):
             raise ValueError("Initial production demo risk ceiling is 0.5%")
         cd=replace(cd,pilot_account=account,pilot_symbol="BTCUSD",risk_ceiling=risk,
+                   chart_limit=env.get("CTRADER_PRODUCTION_DEMO_CHART_LIMIT")=="1",
                    fee_reserve=number(env["CTRADER_PRODUCTION_DEMO_FEE_USD"]),
                    news_week=env.get("CTRADER_PRODUCTION_NEWS_WEEK")!="clear")
     return cd,cl
@@ -81,6 +82,7 @@ def install_production(app, session_user, env, *, data=Path("/var/data"), requir
             raise ValueError("Live pilot requires its own account, application, storage, and conservative risk")
         execution=replace(demo,path=str(db),key=key,client_id=c,client_secret=secret,pilot_account=account,
                           live_execution=True,risk_ceiling=risk,
+                          chart_limit=env.get("CTRADER_PRODUCTION_LIVE_CHART_LIMIT")=="1",
                           fee_reserve=number(env["CTRADER_PRODUCTION_TRADE_FEE_USD"]))
     if not (demo or live):
         return
@@ -115,4 +117,9 @@ def install_production(app, session_user, env, *, data=Path("/var/data"), requir
         headers={"Cache-Control":"private, no-store","Vary":"Cookie"}
         if not permitted(req):
             return JSONResponse({"demo":False,"liveView":False,"livePilot":False},status_code=404,headers=headers)
-        return JSONResponse({"demo":demo is not None,"liveView":live is not None,"livePilot":execution is not None},headers=headers)
+        opts={"demo":demo is not None,"liveView":live is not None,"livePilot":execution is not None}
+        if demo and demo.chart_limit:
+            opts["chartDemo"]=True
+        if execution and execution.chart_limit:
+            opts["chartLive"]=True
+        return JSONResponse(opts,headers=headers)
