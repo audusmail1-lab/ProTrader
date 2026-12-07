@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock, patch
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
-from ctrader_hosted_preview import create_app, preflight_app
-from ctrader_link import CALLBACK, Config
+from ctrader_hosted_preview import create_app, preflight_app, restore_verified_baseline
+from ctrader_link import CALLBACK, Config, Store
 
 ORIGIN = "https://protrader-ctrader-demo.onrender.com"
 ORDERS = "/broker-connections/ctrader/demo-orders"
@@ -56,6 +56,28 @@ class HostedPreviewTests(TestCase):
             self.assertEqual(c.get("/api/health").status_code,200)
             self.assertEqual(c.get("/workspace-preview").status_code,404)
             self.assertEqual(c.post(ORDERS+"/send").status_code,404)
+
+    def test_restore_only_matching_day_and_linked_demo_baseline(self):
+        cfg = Config.read(self.config, allow_hosted_preview=True)
+        store = Store(cfg)
+        day = "2026-12-07"
+        env = {"CTRADER_PREVIEW_VERIFIED_BASELINE": day+":147:10000.00"}
+        with self.assertRaises(ValueError):
+            restore_verified_baseline(env, cfg, store, day)
+        with store.db() as db:
+            db.execute("INSERT INTO grants VALUES (?,?,?,?,?)",("hosted-owner",b"opaque","[]","147",9999999999))
+        restore_verified_baseline(env, cfg, store, "2026-12-08")
+        for _ in range(2):
+            restore_verified_baseline(env, cfg, store, day)
+        with self.assertRaises(ValueError):
+            restore_verified_baseline({"CTRADER_PREVIEW_VERIFIED_BASELINE":day+":147:9999.00"},cfg,store,day)
+        with self.assertRaises(ValueError):
+            restore_verified_baseline({"CTRADER_PREVIEW_VERIFIED_BASELINE":day+":148:10000.00"},cfg,store,day)
+        with store.db() as db:
+            self.assertEqual([tuple(x) for x in db.execute("SELECT account,day,equity FROM demo_baselines")],
+                             [("147",day,"10000.00")])
+            self.assertEqual(db.execute("SELECT count(*) FROM demo_order_audit WHERE action=?",
+                                        ("verified_baseline_import",)).fetchone()[0],1)
 
     def test_production_and_unsafe_config_fail_closed(self):
         with self.assertRaises(ValueError):

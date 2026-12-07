@@ -1,4 +1,6 @@
 """Separate hosted owner preview. Never imported by the production dashboard."""
+from datetime import datetime, timezone
+from decimal import Decimal
 import hashlib
 import hmac
 import os
@@ -11,12 +13,44 @@ from urllib.parse import parse_qs, urlsplit
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from ctrader_demo_orders import OrderStore
 from ctrader_link import CALLBACK, Config, FORM_HEADERS, HEADERS, Store, install, view_html
 from ctrader_workspace_preview import WORKSPACE, install_workspace_preview
 
 KEY = re.compile(r"[A-Za-z0-9_-]{43,128}")
 SESSION = re.compile(r"[0-9]{1,12}\.[A-Za-z0-9_-]{24}\.[0-9a-f]{64}")
 TTL = 3600
+
+
+def restore_verified_baseline(env, cfg, store, utc_day):
+    """One-time transfer of a previously verified flat demo baseline, not a reset."""
+    record = env.get("CTRADER_PREVIEW_VERIFIED_BASELINE", "")
+    if not record:
+        return
+    if not cfg.hosted_preview:
+        raise ValueError("Baseline import is for the hosted demo pilot only")
+    m = re.fullmatch(r"(\d{4}-\d{2}-\d{2}):(\d{1,19}):(\d{1,10}\.\d{2})", record)
+    if not m:
+        raise ValueError("Malformed verified demo baseline")
+    day, account, amount = m.groups()
+    if day != utc_day:
+        return
+    equity = Decimal(amount)
+    if (account != str(cfg.pilot_account) or equity <= 0
+            or store.view(cfg.pilot_user)["selected"] != account):
+        raise ValueError("Verified demo baseline does not match the linked account")
+    orders = OrderStore(store)
+    with store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        present = db.execute("SELECT equity FROM demo_baselines WHERE account=? AND day=?",
+                             (account, day)).fetchone()
+        if present:
+            if Decimal(present["equity"]) != equity:
+                raise ValueError("Refusing to replace existing verified daily equity")
+            return
+        db.execute("INSERT INTO demo_baselines VALUES (?,?,?)", (account, day, str(equity)))
+        orders._audit(db, "baseline:"+day, "verified_baseline_import",
+                      "Previously verified flat local demo baseline; account and UTC date matched")
 
 
 def create_app(env, state_dir, *, require_mount=True):
@@ -98,7 +132,9 @@ def create_app(env, state_dir, *, require_mount=True):
     # Hosted pass one is intentionally read-only at the final send boundary.
     # It supports consent, account verification and order review, never dispatch.
     install(app, user, cfg, allow_send=lambda: False)
-    install_workspace_preview(app, user, cfg, Store(cfg), hosted=True)
+    preview_store = Store(cfg)
+    restore_verified_baseline(env, cfg, preview_store, datetime.now(timezone.utc).date().isoformat())
+    install_workspace_preview(app, user, cfg, preview_store, hosted=True)
     return app
 
 
