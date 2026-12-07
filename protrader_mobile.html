@@ -10532,7 +10532,7 @@ const AI = {
       if (done) { if (buf.trim()) consumeBlock(buf); break; }
     }
     // the owner (only) is told why a provider refused, so a configuration problem can be fixed
-    if (out.error) return { error: out.error.error || 'provider', message: out.error.message + (out.error.detail ? ` (Claude said: ${String(out.error.detail).slice(0, 200)})` : ''), partial: out.text };
+    if (out.error) return { error: out.error.error || 'provider', message: out.error.message + (out.error.detail ? ` (${String(out.error.detail).slice(0, 220)})` : ''), partial: out.text };
     if (!out.done && !out.text && !out.calls.length) return { error: 'stream', message: 'ARIA\'s AI connection closed before finishing. Please try again.' };
     return out;
   },

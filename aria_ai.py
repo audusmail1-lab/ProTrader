@@ -655,13 +655,14 @@ class GeminiProvider(AIProvider):
                         if "PerDay" in str(v.get("quotaId", "")) or "per day" in str(v.get("quotaMetric", "")).lower():
                             daily = True
             return ProviderError("quota", "quota", 429, retry_after=retry, daily=daily)
-        if status in (401, 403):
-            return ProviderError("auth", "The AI key was refused (check GEMINI_API_KEY)", status)
+        detail = scrub_text(msg) or scrub_text(body[:200])
+        if status in (401, 403) or (status == 400 and ("API key not valid" in msg or "API_KEY_INVALID" in body)):
+            return ProviderError("auth", "The AI key was refused (check GEMINI_API_KEY)", status, detail=detail)
         if status == 404:
-            return ProviderError("model", "The configured model or interaction is not available to this key", status)
+            return ProviderError("model", "The configured model or interaction is not available to this key", status, detail=detail)
         if status == 400:
-            return ProviderError("request", f"The AI provider rejected the request: {scrub_text(msg)}", status)
-        return ProviderError("provider", f"The AI provider failed ({status})", status)
+            return ProviderError("request", f"The AI provider rejected the request: {detail}", status, detail=detail)
+        return ProviderError("provider", f"The AI provider failed ({status})", status, detail=detail)
 
     def post_interaction(self, payload: dict, *, api_version: str = "v1", stream: bool = False, timeout: float = 45.0):
         base = API_ROOT if api_version == "v1beta" else INTERACTIONS_ROOT
@@ -1603,7 +1604,7 @@ async def chat(request: Request):
                     out["detail"] = e.detail                 # the owner sees why; students never do
                 emit_fn(_sse("error", out))
                 if e.kind in ("auth", "model", "request"):
-                    log.warning("aria ai %s error from provider (status %s)", e.kind, e.status)
+                    log.warning("aria ai %s error from provider (status %s): %s", e.kind, e.status, e.detail or str(e))
         except Exception as e:                   # never leak internals (or the key) to the browser
             log.warning("aria ai failed: %s", type(e).__name__)
             emit_fn(_sse("error", {"error": "internal", "message": "ARIA's AI could not answer just now."}))
