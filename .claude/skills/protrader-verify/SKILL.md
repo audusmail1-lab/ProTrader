@@ -7,7 +7,7 @@ description: Set up a fresh cloud container and run ProTrader's checks. Use befo
 
 Run `scripts/agent_check.sh` (unit + node, about 1 minute). Add `--browser` when the
 change touches `protrader_mobile.html`, the chart, the ticket, positions or anything
-a browser test drives: those suites take about 10 minutes.
+a browser test drives: those suites take about 25 minutes.
 
 ## In this workspace (verified 7 Dec 2026)
 
@@ -15,7 +15,7 @@ a browser test drives: those suites take about 10 minutes.
   isolates env vars and stores per test. Run browser suites one at a time:
   `python3 tests/test_x_browser.py`.
 - Python Playwright must be the same version as the preinstalled Node Playwright
-  (it was 1.63.0); the script installs it. The full `--browser` run takes about 25 minutes. Do not run `playwright install`.
+  (it was 1.63.0); the script installs it. Do not run `playwright install`.
 - `requirements.txt` pins need Python 3.12. The container's Python may be newer:
   the script falls back to unpinned installs. `pywebpush` may not build; that only
   disables phone push locally.

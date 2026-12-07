@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fresh-container setup and the checks to run before every commit.
 #   scripts/agent_check.sh            setup (if needed) + unit + node tests
-#   scripts/agent_check.sh --browser  also every Playwright browser suite (~10 min)
+#   scripts/agent_check.sh --browser  also every Playwright browser suite (~25 min)
 #   scripts/agent_check.sh --setup    setup only
 # Verified 7 Dec 2026 in a cloud container on Python 3.13.
 set -u
