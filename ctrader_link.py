@@ -59,6 +59,8 @@ class Config:
     btc_once_authorization: str = ""  # isolated local launcher only
 
     hosted_preview: bool = False
+    hosted_smoke_until: int = 0
+    hosted_smoke_approval: str = ""
 
     @classmethod
     def read(cls, env, *, allow_hosted_preview=False):
@@ -310,6 +312,10 @@ def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0
     if cfg.hosted_preview and (allow_send is None or cfg.btc_demo_once_until or cfg.btc_fill_smoke
                                or cfg.btc_once_authorization):
         raise ValueError("Hosted pilot requires an independent send gate and no local overrides")
+    if cfg.hosted_smoke_until or cfg.hosted_smoke_approval:
+        if (not cfg.hosted_preview or cfg.hosted_smoke_until != hosted_once_until
+                or not 0 < hosted_once_until or not re.fullmatch(r"Sentinel_[0-9a-f]{32}", cfg.hosted_smoke_approval)):
+            raise ValueError("Hosted strategy exception requires a matching bounded demo approval")
     store = Store(cfg)
     provider = Mock(cfg) if cfg.mock else Spotware(cfg)
 

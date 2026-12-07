@@ -81,7 +81,7 @@ def money(value, digits):
 
 
 def broker_fill_smoke(cfg, intent, once_active):
-    if not cfg.btc_fill_smoke:
+    if not (cfg.btc_fill_smoke or getattr(cfg,"hosted_smoke_until",0)):
         return False
     if not (cfg.pilot_symbol=="BTCUSD" and cfg.news_week is True and once_active):
         raise Blocked("The one-time BTCUSD fill test is inactive.")
@@ -395,9 +395,9 @@ class DemoBroker:
                 raise Blocked("Closed-trade amounts could not be verified.")
             net=money(d.grossProfit+d.swap-abs(d.commission)-abs(d.pnlConversionFee),d.moneyDigits)
             pnl[deal.positionId]=pnl.get(deal.positionId,D(0))+net
-        once_active = (self.cfg.pilot_symbol=="BTCUSD" and time.time()<self.cfg.btc_demo_once_until
-                       and self.store.one_time_available(str(a),self.cfg.btc_demo_once_until,
-                                                         self.cfg.btc_once_authorization))
+        test_until = getattr(self.cfg,"hosted_smoke_until",0) or self.cfg.btc_demo_once_until
+        once_active = (self.cfg.pilot_symbol=="BTCUSD" and time.time()<test_until
+                       and self.store.one_time_available(str(a),test_until,self.cfg.btc_once_authorization))
         smoke = broker_fill_smoke(self.cfg,intent,once_active)
         verdict = None
         if not smoke:

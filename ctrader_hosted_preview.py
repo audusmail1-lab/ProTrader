@@ -1,4 +1,5 @@
 """Separate hosted owner preview. Never imported by the production dashboard."""
+from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
 import hashlib
@@ -140,8 +141,18 @@ def create_app(env, state_dir, *, require_mount=True):
 
     # The fixed deadline only enables one attempt, not a strategy or risk exception.
     until = hosted_send_deadline(env,time.time())
-    install(app, user, cfg, allow_send=lambda: time.time()<until, hosted_once_until=until)
     preview_store = Store(cfg)
+    approval = env.get("CTRADER_HOSTED_SMOKE_APPROVAL","")
+    if approval and until:
+        view = preview_store.view(cfg.pilot_user)
+        accounts = view["accounts"]
+        if (not cfg.news_week or not re.fullmatch(r"Sentinel_[0-9a-f]{32}",approval)
+                or view["selected"] != str(cfg.pilot_account) or len(accounts)!=1
+                or (accounts[0]["id"],accounts[0]["name"],accounts[0]["display"]) !=
+                   (str(cfg.pilot_account),"Deriv","7609")):
+            raise ValueError("Hosted strategy exception is only for the approved linked Deriv demo")
+        cfg=replace(cfg,hosted_smoke_until=until,hosted_smoke_approval=approval)
+    install(app, user, cfg, allow_send=lambda: time.time()<until, hosted_once_until=until)
     restore_verified_baseline(env, cfg, preview_store, datetime.now(timezone.utc).date().isoformat())
     install_workspace_preview(app, user, cfg, preview_store, hosted=True)
     return app

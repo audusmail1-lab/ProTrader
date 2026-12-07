@@ -117,6 +117,27 @@ class HostedPreviewTests(TestCase):
         r=c.post("/api/brokers/ctrader/connect",headers={"origin": "https://other.test"})
         self.assertEqual(r.status_code,403)
 
+    def test_hosted_smoke_requires_the_linked_deriv_demo(self):
+        self.config.update(CTRADER_HOSTED_ONE_SEND_UNTIL=str(int(time.time())+600),
+                           CTRADER_HOSTED_SMOKE_APPROVAL="Sentinel_"+"a"*32)
+        cfg=Config.read(self.config,allow_hosted_preview=True)
+        store=Store(cfg)
+        with self.assertRaises(ValueError):
+            self.client()
+        with store.db() as db:
+            db.execute("INSERT INTO grants VALUES (?,?,?,?,?)",
+                       ("hosted-owner",b"opaque",'[{"id":"147","name":"Deriv","display":"7609"}]',
+                        "147",time.time()+1000))
+        c=self.client()
+        self.login(c)
+        order = c.get(ORDERS).text
+        self.assertIn("Review the one-time BTCUSD test",order)
+        self.assertIn("strategy checks are skipped",order)
+        self.assertNotIn("All risk and ARIA checks still apply",order)
+        self.config["CTRADER_HOSTED_SMOKE_APPROVAL"]="invalid"
+        with self.assertRaises(ValueError):
+            self.client()
+
     def test_only_one_explicit_hosted_dispatch_survives_restart(self):
         self.config["CTRADER_HOSTED_ONE_SEND_UNTIL"] = str(int(time.time())+600)
         cfg = Config.read(self.config, allow_hosted_preview=True)

@@ -206,7 +206,7 @@ class OrderStore:
             return (self._approval_available(db,authorization,account,expires)
                     if authorization else time.time()<expires and not self._one_time_used(db,account))
 
-    def fence(self,key,account,uid,encrypted,*,once_until=0,authorization=""):
+    def fence(self,key,account,uid,encrypted,*,once_until=0,authorization="",hosted_approval=""):
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             row=db.execute("SELECT selected,encrypted,expires FROM grants WHERE uid=?",(uid,)).fetchone()
@@ -222,6 +222,8 @@ class OrderStore:
             result=db.execute("UPDATE demo_orders SET state='dispatching' WHERE id=? AND state='checking'",(key,))
             if result.rowcount!=1:
                 raise Blocked("This order has already been processed.")
+            if hosted_approval:
+                self._audit(db,key,"hosted_strategy_test_approval",hosted_approval)
             self._audit(db,key,"dispatching","Request identity reserved before writing to the broker.")
 
     def finish(self,key,desired):
@@ -248,6 +250,7 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
     serial=asyncio.Lock()
     previous=0.0
     form_headers={**headers,"Referrer-Policy":"same-origin"}
+    hosted_smoke=bool(getattr(cfg,"hosted_smoke_until",0))
     account=str(cfg.pilot_account)
 
     def send_available():
@@ -261,9 +264,10 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
 
     def render(body, status=200):
         banner=('<p>One-time BTCUSD fill test: strategy checks are skipped. Broker and risk protections stay on.</p>'
-                if cfg.btc_fill_smoke else "")
+                if cfg.btc_fill_smoke or hosted_smoke else "")
         if allow_send is not None:
-            banner += ("<p>One hosted demo send authorised. All risk and ARIA checks still apply.</p>"
+            banner += (("<p>One hosted demo send authorised.</p>" if hosted_smoke else
+                        "<p>One hosted demo send authorised. All risk and ARIA checks still apply.</p>")
                        if send_available() else "<p>Hosted demo sending is paused.</p>")
         return HTMLResponse(view_html('<span class="pill">DEMO ONLY · NO REAL MONEY</span>'+banner+body
                             +'<p><a href="/workspace-preview">Back to workspace preview</a></p>'),
@@ -350,6 +354,16 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
         recent=state.last_recovered(account)
         previous_result=(f'<p>Last recovered demo order: {open_text if recent=="filled" else closed_text}</p>'
                          if recent in ("filled","filled_closed") else "")
+        if hosted_smoke and send_available():
+            return render(previous_result+'<h1>Review the one-time BTCUSD test</h1>'
+                '<p>Buy 0.01 BTC on Deriv Demo only. Stop distance $100; target distance $150. '
+                'The server checks the broker quote, margin, and all loss limits.</p>'
+                f'<form method="post" action="{ORDERS}/review">'
+                '<input type="hidden" name="direction" value="buy">'
+                '<input type="hidden" name="stop" value="100">'
+                '<input type="hidden" name="target" value="150">'
+                '<input type="hidden" name="risk" value="0.5">'
+                '<button>Review demo order</button></form>')
         return render(previous_result+f'<h1>Review demo order</h1><p>{html.escape(cfg.pilot_symbol)} only. Enter distances in price units. '
                       'The server calculates position size.</p>'
                       f'<form method="post" action="{ORDERS}/review">'
@@ -443,7 +457,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                     if time.time()-row["created"]>90:
                         raise Blocked("Review expired before dispatch.")
                     state.fence(key,account,uid,encrypted,once_until=hosted_once_until or cfg.btc_demo_once_until,
-                                authorization=cfg.btc_once_authorization)
+                                authorization=cfg.btc_once_authorization,
+                                hosted_approval=getattr(cfg,"hosted_smoke_approval",""))
                 status=await broker.dispatch(token,intent,plan,key,fence,
                                              lambda broker_id: state.remember_broker_order(key,account,broker_id))
                 state.finish(key,status)
