@@ -3426,6 +3426,7 @@ function seedCandles() {
   const el = document.getElementById('chartLoading');
   if (el) { el.textContent = S.wsConnected ? 'Loading candles…' : 'Connecting to the market feed…'; el.hidden = false; }
   if (typeof CH !== 'undefined' && CH.ready) CH.sig = '';
+  if (typeof CT_CHART !== 'undefined' && CT_CHART.previewFeed()) void CT_CHART.refreshCandles(true);
 }
 function hideChartLoading() { const el = document.getElementById('chartLoading'); if (el) el.hidden = true; }
 
@@ -10461,12 +10462,13 @@ const CT_CHART = {
   key: 'protrader.ctrader.chart-mode',
   mode: (() => { try { const v = sessionStorage.getItem('protrader.ctrader.chart-mode');
     return v === 'demo' || v === 'live' ? v : ''; } catch (_) { return ''; } })(),
-  positions: [], poll: null, pending: false,
+  positions: [], poll: null, pending: false, candlesPending: false, candleKey: "", candleAt: 0,
   path() { return '/broker-connections/ctrader/' + (this.mode === 'live' ? 'live-trading/orders' : 'demo-orders'); },
   label() { return this.mode === 'live' ? 'cTrader real' : 'cTrader demo'; },
   marketTest() { return this.mode === 'demo' && document.documentElement?.dataset.ctMarketTest === '1'; },
+  previewFeed() { return this.mode === 'demo' && document.documentElement?.dataset.brokerDemoPreview === '1'; },
   route(mode) {
-    this.mode = mode; this.positions = [];
+    this.mode = mode; this.positions = []; this.candleKey = "";
     if (this.marketTest()) { TK.type = "market"; TK.side = "buy"; }
     try { if (mode) sessionStorage.setItem(this.key, mode); else sessionStorage.removeItem(this.key); } catch (_) {}
     if (this.poll) clearInterval(this.poll);
@@ -10507,11 +10509,36 @@ const CT_CHART = {
     }
     document.body.appendChild(form); form.submit();
   },
+  async refreshCandles(force = false) {
+    if (!this.previewFeed() || S.sym !== 'cryBTCUSD' || this.candlesPending || document.hidden) return;
+    const tf = S.tf, key = S.sym + '|' + tf;
+    if (!force && this.candleKey === key && Date.now() - this.candleAt < 15000) return;
+    this.candlesPending = true;
+    this.candleAt = Date.now();
+    const box = document.getElementById('chartLoading');
+    try {
+      const res = await fetch(this.path() + '/chart-candles?tf=' + encodeURIComponent(tf),
+              {cache:'no-store',credentials:'same-origin'});
+      const data = await res.json();
+      if (!res.ok || !Array.isArray(data.candles) || !data.candles.length) throw new Error('candles unavailable');
+      if (!this.previewFeed() || S.sym !== 'cryBTCUSD' || S.tf !== tf) return;
+      this.candleKey=key;
+      S.candles = data.candles;
+      if (box) box.hidden = true;
+      requestChartRedraw();
+    } catch (_) {
+      if (box && S.sym === 'cryBTCUSD' && !S.candles.length) {
+        box.textContent = 'Waiting for cTrader demo candles…'; box.hidden = false;
+      }
+    } finally { this.candlesPending=false; }
+  },
   async refresh() {
     if (!this.mode || this.pending || document.hidden) return;
     this.pending = true; const mode = this.mode;
     let next = [];
     try {
+      await this.refreshCandles();
+      if (mode !== this.mode) return;
       const r = await fetch(this.path() + '/chart-positions', {cache:'no-store',credentials:'same-origin'});
       if (r.ok) {
         const data = await r.json();

@@ -517,6 +517,35 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                       f'<p><label>Risk % (cap {cfg.risk_ceiling}) <input name="risk" inputmode="decimal" required></label></p>'
                       f'<button>Review {label} order</button></form><a href="{connection_path}">Broker connection</a>')
 
+    if cfg.chart_limit and cfg.hosted_preview:
+        candle_cache={}
+        candle_last=0.0
+
+        @app.get(orders_path+"/chart-candles",include_in_schema=False)
+        async def chart_candles(req:Request):
+            nonlocal candle_last
+            uid,_=owner(req)
+            try:
+                encrypted,token=access(uid)
+                tf=req.query_params.get("tf","15m")
+                cached=candle_cache.get(tf)
+                now=time.monotonic()
+                if cached and cached[0]==encrypted and now-cached[1]<15:
+                    return JSONResponse({"candles":cached[2],"source":"cTrader demo"},headers=headers)
+                if serial.locked() or now-candle_last<3:
+                    return JSONResponse({"candles":[],"error":"Chart connection busy; try again."},
+                                        status_code=429,headers=headers)
+                candle_last=now
+                async with serial:
+                    rows=await broker.preview_candles(token,tf)
+                candle_cache[tf]=(encrypted,now,rows)
+                return JSONResponse({"candles":rows,"source":"cTrader demo"},headers=headers)
+            except Blocked as exc:
+                return JSONResponse({"candles":[],"error":str(exc)},status_code=409,headers=headers)
+            except Exception:
+                return JSONResponse({"candles":[],"error":"cTrader candles are unavailable."},
+                                    status_code=503,headers=headers)
+
     if cfg.chart_limit:
         @app.get(orders_path+"/chart-positions",include_in_schema=False)
         async def chart_positions(req:Request):

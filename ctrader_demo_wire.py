@@ -373,6 +373,25 @@ def history_outcome(orders, deals, exposure, req, start, end, note=lambda _:None
     return unclear("The matched fill could not be verified as protected or fully closed.")
 
 
+PREVIEW_PERIODS={"1m":(m.M1,60),"5m":(m.M5,300),"15m":(m.M15,900),
+                 "1h":(m.H1,3600),"4h":(m.H4,14400),"1d":(m.D1,86400),"1w":(m.W1,604800)}
+
+
+def preview_bars(result, symbol, period, now):
+    if not result.HasField("symbolId") or result.symbolId!=symbol or result.period!=period:
+        raise Blocked("Broker candles could not be matched to the requested chart.")
+    bars={}
+    for data in result.trendbar:
+        if not all(data.HasField(f) for f in ("utcTimestampInMinutes","low","deltaOpen","deltaClose","deltaHigh")):
+            continue
+        t=int(data.utcTimestampInMinutes)*60
+        if not (0<t<=now and data.low>0 and data.deltaHigh>=max(data.deltaOpen,data.deltaClose)):
+            continue
+        bars[t]=dict(time=t,open=(data.low+data.deltaOpen)/100000,high=(data.low+data.deltaHigh)/100000,
+                     low=data.low/100000,close=(data.low+data.deltaClose)/100000,vol=max(0,data.volume))
+    return [bars[key] for key in sorted(bars)[-140:]]
+
+
 class DemoBroker:
     def __init__(self, cfg, store):
         self.cfg, self.store = cfg, store
@@ -593,6 +612,28 @@ class DemoBroker:
                 note(messages[-1])
             return result
 
+    async def preview_candles(self,token,granularity):
+        if not self.cfg.hosted_preview or self.cfg.live_execution or self.cfg.pilot_symbol!="BTCUSD":
+            raise Blocked("This candle feed is for the private BTCUSD demo preview only.")
+        if granularity not in PREVIEW_PERIODS:
+            raise Blocked("Choose one of the chart's supported timeframes.")
+        period,seconds=PREVIEW_PERIODS[granularity]
+        async with self.session(token) as w:
+            a=w.account
+            info=await w.request(p.ProtoOASymbolsListReq(ctidTraderAccountId=a),p.ProtoOASymbolsListRes)
+            matches=[s.symbolId for s in info.symbol if s.symbolName=="BTCUSD" and s.enabled]
+            if len(matches)!=1:
+                raise Blocked("BTCUSD candle symbol could not be verified.")
+            sid=matches[0]
+            now=deadline_ms()
+            res=await w.request(p.ProtoOAGetTrendbarsReq(ctidTraderAccountId=a,symbolId=sid,
+                    fromTimestamp=max(0,now-seconds*1000*160),toTimestamp=now,period=period,count=140),
+                    p.ProtoOAGetTrendbarsRes)
+            rows=preview_bars(res,sid,period,now//1000)
+            if not rows:
+                raise Blocked("The demo broker returned no candles for this timeframe.")
+            return rows
+
     async def chart_exposure(self,token,items):
         async with self.session(token) as w:
             a=w.account
@@ -620,14 +661,19 @@ class DemoBroker:
         if getattr(self.cfg,"chart_review_only",False):
             raise Blocked("This chart rehearsal cannot dispatch orders.")
         async with self.session(token) as w:
-            sid,plan,ts,day=await self.inspect(w,intent)
-            if any(plan[k]!=quote[k] for k in ("volume","relative_stop","relative_target")):
-                raise Blocked("Current conditions changed the reviewed size. Review the order again.")
-            # A broker estimate is necessary even for a correctly risk-sized demo order.
-            margin=await w.request(p.ProtoOAExpectedMarginReq(ctidTraderAccountId=w.account,symbolId=sid,
-                                   volume=[plan["volume"]]),p.ProtoOAExpectedMarginRes)
-            if len(margin.margin)!=1 or margin.margin[0].volume!=plan["volume"] or not margin.HasField("moneyDigits"):
+            reviewed_symbol,reviewed_size=quote.get("symbol_id"),quote.get("volume")
+            if (type(reviewed_symbol) is not int or reviewed_symbol<=0
+                    or type(reviewed_size) is not int or reviewed_size<=0):
+                raise Blocked("The review is missing broker symbol or size evidence.")
+            # Request margin for the reviewed size before the final fresh quote,
+            # so this round trip cannot consume the quote freshness window.
+            margin=await w.request(p.ProtoOAExpectedMarginReq(ctidTraderAccountId=w.account,symbolId=reviewed_symbol,
+                                   volume=[reviewed_size]),p.ProtoOAExpectedMarginRes)
+            if len(margin.margin)!=1 or margin.margin[0].volume!=reviewed_size or not margin.HasField("moneyDigits"):
                 raise Blocked("Broker margin estimate could not be verified.")
+            sid,plan,ts,day=await self.inspect(w,intent)
+            if sid!=reviewed_symbol or any(plan[k]!=quote[k] for k in ("volume","relative_stop","relative_target")):
+                raise Blocked("Current conditions changed the reviewed symbol or size. Review the order again.")
             buy=intent.direction=="buy"
             needed=money(margin.margin[0].buyMargin if buy else margin.margin[0].sellMargin,margin.moneyDigits)
             if needed<=0 or needed + D(plan["risk_usd"])>=D(plan["equity_usd"]):
@@ -635,9 +681,12 @@ class DemoBroker:
             final=await w.request(p.ProtoOAReconcileReq(ctidTraderAccountId=w.account),p.ProtoOAReconcileRes)
             if final.order or final.position:
                 raise Blocked("The demo account acquired exposure. No order was sent.")
-            if (deadline_ms()-ts>3000 or datetime.now(timezone.utc).date().isoformat()!=day
-                    or abs(D(plan["entry"])-D(quote["entry"])) > intent.stop/10):
-                raise Blocked("Price or session changed. Review the order again.")
+            if datetime.now(timezone.utc).date().isoformat()!=day:
+                raise Blocked("The UTC trading day changed. Review the order again.")
+            if deadline_ms()-ts>3000:
+                raise Blocked("The broker quote became stale before the order could be sent. Review again.")
+            if abs(D(plan["entry"])-D(quote["entry"])) > intent.stop/10:
+                raise Blocked("The broker price moved beyond the reviewed range. Review the order again.")
             common=dict(ctidTraderAccountId=w.account,symbolId=sid,tradeSide=m.BUY if buy else m.SELL,
                         volume=plan["volume"],clientOrderId=order_id,label=order_id)
             if isinstance(intent,ChartIntent):
