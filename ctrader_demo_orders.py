@@ -240,7 +240,7 @@ class OrderStore:
             return outcome
 
 
-def install_orders(app,cfg,link_store,identity,mutate,view_html,headers):
+def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_send=None):
     if not cfg.pilot_account:
         return
     state=OrderStore(link_store)
@@ -422,6 +422,9 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers):
         async with serial:
             try:
                 state.audit(key,"send_requested")
+                if allow_send is not None and not allow_send():
+                    state.audit(key,"send_blocked","Hosted dispatch is paused.")
+                    return error("Hosted demo dispatch is paused. No order was sent.")
                 if not (row:=state.claim(key,account,session)):
                     return go(key)
                 rate()
@@ -429,6 +432,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers):
                 intent=Intent.parse(json.loads(row["body"]),cfg.risk_ceiling)
                 plan=json.loads(row["plan"])
                 def fence():
+                    if allow_send is not None and not allow_send():
+                        raise Blocked("Hosted demo dispatch is paused.")
                     if time.time()-row["created"]>90:
                         raise Blocked("Review expired before dispatch.")
                     state.fence(key,account,uid,encrypted,once_until=cfg.btc_demo_once_until,

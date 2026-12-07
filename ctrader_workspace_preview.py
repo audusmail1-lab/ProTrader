@@ -46,9 +46,10 @@ def render_workspace(source, *, linked):
         ACCOUNT_MARK,account).replace(TICKET_MARK,ticket)
 
 
-def install_workspace_preview(app, user, cfg, store, root=ROOT):
+def install_workspace_preview(app, user, cfg, store, root=ROOT, *, hosted=False):
     if (not cfg.pilot_account or not cfg.pilot_user
-            or urlsplit(cfg.origin).hostname not in {"localhost","127.0.0.1","::1"}):
+            or (hosted and not cfg.hosted_preview)
+            or (not hosted and urlsplit(cfg.origin).hostname not in {"localhost","127.0.0.1","::1"})):
         return
     source = (root/"protrader_mobile.html").read_text("utf-8")
     assets = {path for path in ASSET_MARK.findall(source) if Path(path).suffix in TYPES}
@@ -57,8 +58,8 @@ def install_workspace_preview(app, user, cfg, store, root=ROOT):
         identity = user(req)
         if not identity or str(identity.get("id","")) != cfg.pilot_user:
             raise HTTPException(404,headers=HEADERS)
-        if (not req.client or req.client.host not in {"127.0.0.1","::1"}
-                or req.headers.get("host","").lower()!=urlsplit(cfg.origin).netloc.lower()):
+        if (req.headers.get("host","").lower()!=urlsplit(cfg.origin).netloc.lower()
+                or (not hosted and (not req.client or req.client.host not in {"127.0.0.1","::1"}))):
             raise HTTPException(404,headers=HEADERS)
 
     @app.get(WORKSPACE,include_in_schema=False)

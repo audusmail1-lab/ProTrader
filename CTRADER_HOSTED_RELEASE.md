@@ -57,3 +57,32 @@ disabled until production checks pass. Verify Paper/MT5 have not changed, a
 non-owner cannot see or call the demo flow, and no callback query is logged.
 If any gate fails, keep sends off. If a release must be rolled back, preserve
 order audit and reconcile outstanding requests before allowing new sends.
+
+### Hosted candidate, pass one (send disabled)
+
+The separate Docker command is `python -m ctrader_hosted_preview`. Do not
+change the production start command or Blueprint. Use the feature branch,
+one manually deployed Render service named `protrader-ctrader-demo`, check its
+actual HTTPS domain, and attach a fresh 1 GB disk at `/var/data`. Health check:
+`/api/health`. Generate an independent random access key of at least 32 bytes
+(`secrets.token_urlsafe(32)`) and a fresh Fernet key. Do not copy the local or
+production credentials, session database, grant, or audit rows. The preview
+access key is separate from the application secret. Enter both only in secure
+settings; do not place them in the repo, shell history, or chat.
+
+Set `CTRADER_LINK_MODE=hosted-demo-preview`, the exact HTTPS
+`CTRADER_REDIRECT_URI` ending in `/api/brokers/ctrader/oauth/callback`,
+`CTRADER_LINK_DB_PATH=/var/data/ctrader-preview.sqlite`, and preview-only
+`CTRADER_PREVIEW_OWNER_KEY`, `CTRADER_TOKEN_KEY`, `CTRADER_CLIENT_ID`,
+`CTRADER_CLIENT_SECRET`, `CTRADER_DEMO_USER_ID`, and the already verified
+demo's internal `CTRADER_DEMO_ACCOUNT_ID`. Set `CTRADER_DEMO_ORDERS=1` to
+install the ticket, `CTRADER_DEMO_SYMBOL=BTCUSD`,
+`CTRADER_DEMO_RISK_PCT=0.5`, and the vetted `CTRADER_DEMO_FEE_RESERVE_USD`.
+Leave `CTRADER_DEMO_NEWS_WEEK` blocked. Set
+`CTRADER_CALLBACK_LOGS_REDACTED=1` only after verifying the infrastructure's
+logging setup with a synthetic callback canary. For that initial deployment set only
+`CTRADER_LINK_MODE=hosted-preflight`. It requires no disk or credentials and
+serves only health and the inert callback path. Do not register the callback or
+grant consent until a synthetic query canary is verified absent from request
+logs and telemetry. The owner-locked preview has a separate sign-in, not Academy SSO.
+The send fence intentionally stays off regardless of environment variables.

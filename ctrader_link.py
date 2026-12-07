@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import html
 import json
+import re
 import secrets
 import sqlite3
 import ssl
@@ -57,12 +58,17 @@ class Config:
     btc_fill_smoke: bool = False
     btc_once_authorization: str = ""  # isolated local launcher only
 
+    hosted_preview: bool = False
+
     @classmethod
-    def read(cls, env):
+    def read(cls, env, *, allow_hosted_preview=False):
         mode = env.get("CTRADER_LINK_MODE", "off")
         if mode == "off":
             return None
-        if mode not in {"mock", "spotware-demo"}:
+        hosted = mode == "hosted-demo-preview"
+        if hosted and not allow_hosted_preview:
+            raise ValueError("Hosted demo is separate from the production app")
+        if mode not in {"mock", "spotware-demo", "hosted-demo-preview"}:
             raise ValueError("Invalid cTrader link mode")
         uri = urlsplit(env["CTRADER_REDIRECT_URI"])
         if (uri.path != CALLBACK or uri.query or uri.fragment or uri.username or
@@ -73,11 +79,16 @@ class Config:
                 raise ValueError("Mock linking is loopback-only")
         elif uri.scheme != "https" or env.get("CTRADER_CALLBACK_LOGS_REDACTED") != "1":
             raise ValueError("Real demo linking needs HTTPS and a reviewed no-query-log deployment")
+        if hosted and (not re.fullmatch(r"protrader-ctrader-demo(?:-[a-z0-9]+)?\.onrender\.com", uri.netloc)
+                       or env.get("CTRADER_DEMO_ORDERS") != "1"
+                       or env.get("CTRADER_DEMO_SYMBOL") != "BTCUSD"
+                       or env.get("CTRADER_DEMO_NEWS_WEEK") == "clear"):
+            raise ValueError("Hosted preview needs its dedicated Render origin and restricted BTCUSD configuration")
         origin = f"{uri.scheme}://{uri.netloc}"
         pilot = {}
         if env.get("CTRADER_DEMO_ORDERS") == "1":
             from ctrader_demo_risk import ARIA_PROFILES, number
-            if (mode != "spotware-demo" or uri.hostname not in {"localhost","127.0.0.1","::1"}
+            if not hosted and (mode != "spotware-demo" or uri.hostname not in {"localhost","127.0.0.1","::1"}
                     or env.get("PROTRADER_LOCAL_PREVIEW") != "1"):
                 raise ValueError("Order pilot is restricted to an isolated loopback preview")
             pilot = dict(pilot_account=int(env["CTRADER_DEMO_ACCOUNT_ID"]),
@@ -87,11 +98,11 @@ class Config:
                          fee_reserve=number(env["CTRADER_DEMO_FEE_RESERVE_USD"]),
                          news_week=env.get("CTRADER_DEMO_NEWS_WEEK")!="clear")
             if (not 0<pilot["pilot_account"]<2**63 or not pilot["pilot_user"] or
-                    pilot["pilot_symbol"] not in ARIA_PROFILES or pilot["risk_ceiling"]>1):
+                    pilot["pilot_symbol"] not in ARIA_PROFILES or pilot["risk_ceiling"]>(Decimal("0.5") if hosted else 1)):
                 raise ValueError("Invalid demo pilot scope")
         return cls(origin, env["CTRADER_LINK_DB_PATH"], env["CTRADER_TOKEN_KEY"].encode(),
                    mode == "mock", env["CTRADER_CLIENT_ID"] if mode != "mock" else "",
-                   env["CTRADER_CLIENT_SECRET"] if mode != "mock" else "", **pilot)
+                   env["CTRADER_CLIENT_SECRET"] if mode != "mock" else "", hosted_preview=hosted, **pilot)
 
 
 class Store:
@@ -292,9 +303,12 @@ class Mock(Spotware):
             raise ValueError("Invalid mock account")
 
 
-def install(app, user_from_request, cfg):
+def install(app, user_from_request, cfg, *, allow_send=None):
     if cfg is None:
         return
+    if cfg.hosted_preview and (allow_send is None or cfg.btc_demo_once_until or cfg.btc_fill_smoke
+                               or cfg.btc_once_authorization):
+        raise ValueError("Hosted pilot requires an independent send gate and no local overrides")
     store = Store(cfg)
     provider = Mock(cfg) if cfg.mock else Spotware(cfg)
 
@@ -306,8 +320,8 @@ def install(app, user_from_request, cfg):
         if req.headers.get("host", "").lower() != urlsplit(cfg.origin).netloc.lower():
             raise HTTPException(403, "Unexpected host", headers=HEADERS)
         uid = str(u["id"])
-        if cfg.pilot_account and (uid!=cfg.pilot_user or not req.client
-                                   or req.client.host not in {"127.0.0.1","::1"}):
+        if cfg.pilot_account and (uid!=cfg.pilot_user or (not cfg.hosted_preview and (
+                not req.client or req.client.host not in {"127.0.0.1","::1"}))):
             raise HTTPException(404, headers=HEADERS)
         return uid, digest(session)
 
@@ -432,7 +446,7 @@ def install(app, user_from_request, cfg):
 
     if cfg.pilot_account:
         from ctrader_demo_orders import install_orders
-        install_orders(app,cfg,store,identity,mutate,view_html,HEADERS)
+        install_orders(app,cfg,store,identity,mutate,view_html,HEADERS,allow_send=allow_send)
 
     if cfg.mock:
         @app.get(API + "/mock/consent", include_in_schema=False)
