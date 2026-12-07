@@ -14,7 +14,10 @@ class Q(http.server.SimpleHTTPRequestHandler):
 html=open(f'{ROOT}/protrader_mobile.html').read().replace("const DERIV_WS_URL = 'wss://api.derivws.com/trading/v1/options/ws/public';", f"const DERIV_WS_URL = 'ws://127.0.0.1:{WSPORT}';")
 assert html.count(f'ws://127.0.0.1:{WSPORT}')==1
 html=html.replace("function hideChartLoading() {", "function hideChartLoading() { (window.__seen=window.__seen||[]).push(['hide', S.candles.length]);")
-html=html.replace("  if (typeof CH !== 'undefined' && CH.ready) CH.sig = '';\n}", "  if (typeof CH !== 'undefined' && CH.ready) CH.sig = '';\n  (window.__seen=window.__seen||[]).push(['show', S.candles.length, document.getElementById('chartLoading').hidden]);\n}")
+# seedCandles(): record the loading state right after the chart signature reset
+# (anchored on that line alone: the function may carry more lines after it).
+assert html.count("  if (typeof CH !== 'undefined' && CH.ready) CH.sig = '';\n")==1
+html=html.replace("  if (typeof CH !== 'undefined' && CH.ready) CH.sig = '';\n", "  if (typeof CH !== 'undefined' && CH.ready) CH.sig = '';\n  (window.__seen=window.__seen||[]).push(['show', S.candles.length, document.getElementById('chartLoading').hidden]);\n")
 assert "push(['show'" in html and "push(['hide'" in html
 import tempfile; TMP=tempfile.mkdtemp(); open(f'{TMP}/perf_app.html','w').write(html)
 h=socketserver.TCPServer(("127.0.0.1",0), functools.partial(Q, directory=ROOT)); threading.Thread(target=h.serve_forever,daemon=True).start()
