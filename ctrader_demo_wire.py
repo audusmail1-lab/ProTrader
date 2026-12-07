@@ -15,6 +15,7 @@ from ctrader_proto import OpenApiMessages_pb2 as p, OpenApiModelMessages_pb2 as 
 from ctrader_proto import OpenApiCommonMessages_pb2 as c
 
 HOST = "demo.ctraderapi.com"
+LIVE_HOST = "live.ctraderapi.com"
 
 
 def aria_profile(symbol):
@@ -321,7 +322,8 @@ class DemoBroker:
         account = self.cfg.pilot_account
         ctx = ssl.create_default_context(cafile=requests.certs.where())
         async with asyncio.timeout(25):
-            reader, writer = await asyncio.open_connection(HOST,5035,ssl=ctx)
+            live = bool(getattr(self.cfg,"live_execution",False))
+            reader, writer = await asyncio.open_connection(LIVE_HOST if live else HOST,5035,ssl=ctx)
             w = Wire(reader,writer,account)
             try:
                 await w.request(p.ProtoOAApplicationAuthReq(clientId=self.cfg.client_id,
@@ -332,8 +334,8 @@ class DemoBroker:
                         or len(result.ctidTraderAccount) != 1):
                     raise Blocked("Only an isolated trade grant for the approved demo account is accepted.")
                 a = result.ctidTraderAccount[0]
-                if a.ctidTraderAccountId != account or not a.HasField("isLive") or a.isLive:
-                    raise Blocked("Only the approved demo account can be used.")
+                if a.ctidTraderAccountId != account or not a.HasField("isLive") or bool(a.isLive)!=live:
+                    raise Blocked("Only the approved account and broker environment can be used.")
                 await w.request(p.ProtoOAAccountAuthReq(ctidTraderAccountId=account,accessToken=token),
                                 p.ProtoOAAccountAuthRes)
                 yield w

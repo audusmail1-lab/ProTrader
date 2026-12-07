@@ -58,7 +58,7 @@ class ProductionBrokerTests(TestCase):
             self.assertEqual(self.web.get(OWNER_OPTIONS,headers=h).status_code,404)
         self.web.cookies.set("pt_session","owner")
         r=self.web.get(OWNER_OPTIONS)
-        self.assertEqual(r.json(),{"demo":True,"liveView":True})
+        self.assertEqual(r.json(),{"demo":True,"liveView":True,"livePilot":False})
         self.assertIn("no-store",r.headers["Cache-Control"])
         self.assertEqual(self.web.get(OWNER_OPTIONS,headers={"host":"other.test"}).status_code,404)
         self.assertEqual(self.web.post(LIVE_API+"/connect").status_code,403)

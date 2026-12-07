@@ -1,4 +1,5 @@
 """Native Academy-session integration; production live grants are view-only."""
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 import re
@@ -10,7 +11,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from ctrader_demo_risk import number
-from ctrader_link import Config, LIVE_PAGE, PAGE, PROD_HOST, install
+from ctrader_link import Config, PROD_HOST, install
 
 ORIGIN = "https://" + PROD_HOST
 
@@ -48,7 +49,6 @@ def production_configs(env, *, data=Path("/var/data"), require_mount=True):
     if cd and cl and (cd.client_id==cl.client_id or cd.key==cl.key):
         raise ValueError("Use separate demo and read-only live applications and encryption keys")
     if cd:
-        from dataclasses import replace
         account=int(env["CTRADER_PRODUCTION_DEMO_ACCOUNT_ID"])
         if not 0<account<2**63:
             raise ValueError("Use the broker-verified demo account ID")
@@ -63,6 +63,25 @@ def production_configs(env, *, data=Path("/var/data"), require_mount=True):
 
 def install_production(app, session_user, env, *, data=Path("/var/data"), require_mount=True):
     demo, live = production_configs(env,data=data,require_mount=require_mount)
+    launch_live = env.get("CTRADER_PRODUCTION_LIVE_PILOT") == "1"
+    execution = None
+    if launch_live:
+        if demo is None:
+            raise ValueError("Keep the separately configured demo path available for rehearsal")
+        directory=data/"ctrader"
+        db=directory/"real-execution.sqlite"
+        key=env["CTRADER_PRODUCTION_TRADE_TOKEN_KEY"].encode("ascii")
+        Fernet(key)
+        c=env["CTRADER_PRODUCTION_TRADE_CLIENT_ID"]
+        secret=env["CTRADER_PRODUCTION_TRADE_CLIENT_SECRET"]
+        account=int(env["CTRADER_PRODUCTION_TRADE_ACCOUNT_ID"])
+        risk=number(env.get("CTRADER_PRODUCTION_TRADE_RISK_PCT","0.5"))
+        if (db.is_symlink() or not c or not secret or not 0<account<2**63 or account==demo.pilot_account
+                or risk>Decimal("0.5") or any(c==x.client_id or key==x.key for x in (demo,live) if x)):
+            raise ValueError("Live pilot requires its own account, application, storage, and conservative risk")
+        execution=replace(demo,path=str(db),key=key,client_id=c,client_secret=secret,pilot_account=account,
+                          live_execution=True,risk_ceiling=risk,
+                          fee_reserve=number(env["CTRADER_PRODUCTION_TRADE_FEE_USD"]))
     if not (demo or live):
         return
     owner=(demo or live).pilot_user
@@ -72,26 +91,28 @@ def install_production(app, session_user, env, *, data=Path("/var/data"), requir
             return False
         user=session_user(req)
         return bool(user and user.get("role")=="teacher" and str(user.get("id"))==owner)
-    def send_demo():
-        # Read the flag at review/confirmation and again immediately before socket write.
-        # A missing, symlinked, malformed, expired or unreadable flag blocks the send.
-        # Enable only with a short UTC expiry after a release acceptance check.
-        flag=data/"ctrader"/"demo-send-until"
+    def permit_file(name, window):
+        # Read at review and again immediately before the broker socket write.
+        flag=data/"ctrader"/name
         try:
             if flag.is_symlink() or not flag.is_file() or flag.stat().st_size>20:
                 return False
             deadline=int(flag.read_text("ascii").strip())
             now=time.time()
-            return now<deadline<=now+86400
+            return now<deadline<=now+window
         except (OSError,ValueError):
             return False
     if demo:
-        install(app,session_user,demo,allow_send=send_demo)
+        install(app,session_user,demo,allow_send=lambda:permit_file("demo-send-until",86400))
     if live:
         install(app,session_user,live)
+    if execution:
+        # Absent, expired, or removed flag blocks every real send, even after review.
+        install(app,session_user,execution,
+                allow_send=lambda:not execution.news_week and permit_file("live-send-until",7200))
     @app.get("/api/brokers/ctrader/workspace-options",include_in_schema=False)
     def workspace_options(req: Request):
         headers={"Cache-Control":"private, no-store","Vary":"Cookie"}
         if not permitted(req):
-            return JSONResponse({"demo":False,"liveView":False},status_code=404,headers=headers)
-        return JSONResponse({"demo":demo is not None,"liveView":live is not None},headers=headers)
+            return JSONResponse({"demo":False,"liveView":False,"livePilot":False},status_code=404,headers=headers)
+        return JSONResponse({"demo":demo is not None,"liveView":live is not None,"livePilot":execution is not None},headers=headers)

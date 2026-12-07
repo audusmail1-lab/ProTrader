@@ -14195,7 +14195,8 @@ async function loadCTraderAccountOptions() {
     const cfg = await res.json();
     const list = [
       [cfg.demo, '/broker-connections/ctrader', 'cTrader Demo', 'Demo only', 'Use broker virtual funds. Paper trading stays separate.'],
-      [cfg.liveView, '/broker-connections/ctrader/live', 'Live cTrader account', 'View only', 'Link your real account. Live order sending is not enabled.']
+      [cfg.liveView, '/broker-connections/ctrader/live', 'Live cTrader account', 'View only', 'Link your real account without trading permission.'],
+      [cfg.livePilot, '/broker-connections/ctrader/live-trading', 'Review a real cTrader order', 'Real money', 'Owner pilot. An explicit confirmation is required.']
     ];
     for (const [enabled, path, label, badge, detail] of list) {
       if (enabled !== true) continue;

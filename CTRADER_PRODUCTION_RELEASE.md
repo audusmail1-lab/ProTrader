@@ -50,3 +50,34 @@ routing or reuse of preview override code. Before an owner's minimum-size
 test: per-user live enablement and acknowledgement, instant global and user
 pause, final fresh risk and account checks, protection in the order, reliable
 idempotency, audit and recovery, and passing production-like tests on demo.
+
+### Owner-only live pilot candidate (not deployed)
+
+The implementation is now staged separately. It uses the normal server session,
+one independently approved BTCUSD live account, and exact broker environment
+confirmation. The main app will not install the routes unless
+`CTRADER_PRODUCTION_LIVE_PILOT=1` with a separate
+`CTRADER_PRODUCTION_TRADE_{CLIENT_ID,CLIENT_SECRET,TOKEN_KEY,ACCOUNT_ID,FEE_USD,RISK_PCT}`
+and verified production callback logging. Trade and view-only consent must use
+different application IDs and key storage. The callback is
+`https://app.protraderacademy.company/api/brokers/ctrader/live-trading/oauth/callback`.
+Never reuse the temporary preview's approval or database.
+
+Even with the route installed, real sending is off unless the independent
+`/var/data/ctrader/live-send-until` file contains a UTC epoch deadline no more
+than two hours away, News Week is clear, the confirmed owner session recently
+acknowledged real-money risk, and the account is eligible. Removing the file
+or using Pause blocks new live pilot sends at the final write boundary. Neither
+control cancels existing broker orders. One attempt is reserved across process
+restarts and unknown outcomes. Do not reset the audit to obtain another attempt.
+A user must confirm Send on the reviewed ticket; the team must not send on their
+behalf.
+
+Before activation: verify this path through a production-shaped demo rehearsal,
+secure callback logging and normal Academy authentication. Confirm owner,
+broker contract and minimum order metadata, applicable protections, fresh
+flat-account live equity baseline, and actual ARIA eligibility. The product
+must reject unverified fees and open/pending exposure, not coerce settings.
+Missing or expired trading consent requires reconnecting; automatic refresh
+still needs separate verification for daily use. Run a minimum-size live pilot
+only after Joel reviews the preview. Never automate the real-money Send click.
