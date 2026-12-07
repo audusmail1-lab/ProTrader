@@ -54,4 +54,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
 
 # Hosts like Render/Railway inject $PORT — honour it. Single worker on purpose:
 # in-memory state (quote cache, alerts, history cache) lives in one process.
-CMD ["sh", "-c", "uvicorn dashboard:app --host 0.0.0.0 --port ${PORT} --workers 1 --proxy-headers --forwarded-allow-ips='*'"]
+CMD ["sh", "-c", "uvicorn dashboard:app --host 0.0.0.0 --port ${PORT} --workers 1 --no-access-log --proxy-headers --forwarded-allow-ips='*'"]

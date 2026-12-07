@@ -145,6 +145,37 @@ class OrderStore:
             self._audit(db,key,"broker_reconciled",result)
             return True
 
+    def filled_for_session(self,key,account,session):
+        with self.store.db() as db:
+            return db.execute("""SELECT o.*, a.at AS dispatched, b.broker_order_id
+                FROM demo_orders o JOIN demo_order_audit a ON a.intent=o.id
+                JOIN demo_broker_refs b ON b.intent=o.id AND b.account=o.account
+                WHERE o.id=? AND o.account=? AND o.session=? AND o.state='filled'
+                AND a.action='dispatching'""",(key,account,session)).fetchone()
+
+    def latest_chart_fill(self,account):
+        with self.store.db() as db:
+            return db.execute("""SELECT o.*, a.at AS dispatched, b.broker_order_id
+                FROM demo_orders o JOIN demo_order_audit a ON a.intent=o.id
+                JOIN demo_broker_refs b ON b.intent=o.id AND b.account=o.account
+                WHERE o.account=? AND o.state IN ('filled','filled_closed')
+                AND o.body LIKE ? AND a.action='dispatching' ORDER BY o.created DESC LIMIT 1""",
+                (account,'%"chart_market"%')).fetchone()
+
+    def confirm_demo_close(self,key,account,uid,encrypted):
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            grant=db.execute("SELECT selected,encrypted,expires FROM grants WHERE uid=?",(uid,)).fetchone()
+            if (not grant or (grant["selected"],grant["encrypted"])!=(account,encrypted)
+                    or grant["expires"]<=time.time()):
+                return False
+            changed=db.execute("""UPDATE demo_orders SET state='filled_closed'
+                WHERE id=? AND account=? AND state='filled'""",(key,account))
+            if changed.rowcount!=1:
+                return False
+            self._audit(db,key,"broker_reconciled","filled_closed")
+            return True
+
     def chart_items(self,account):
         with self.store.db() as db:
             rows=db.execute("""SELECT o.id,o.body,o.plan,b.broker_order_id FROM demo_orders o
@@ -382,6 +413,7 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
     serial=asyncio.Lock()
     previous=0.0
     chart_previous=0.0
+    chart_close_previous=0.0
     form_headers={**headers,"Referrer-Policy":"same-origin"}
     hosted_smoke=bool(getattr(cfg,"hosted_smoke_until",0))
     chart_approval=cfg.hosted_chart_approval
@@ -419,6 +451,9 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
             banner = "<p>Chart rehearsal only. Strategy gates are not evaluated for this review, and sending is disabled.</p>"
         elif live:
             banner = "<p>Real orders can lose money. This pilot permits at most one send.</p>"
+        elif cfg.production:
+            banner = ("<p>Demo only. All risk and ARIA checks apply.</p>" if send_available()
+                      else "<p>Demo sending is paused. No orders can be placed.</p>")
         elif allow_send is not None:
             banner += (("<p>One hosted demo send authorised.</p>" if hosted_smoke else
                         "<p>One hosted demo send authorised. All risk and ARIA checks still apply.</p>")
@@ -526,6 +561,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                              'Market execution uses the broker quote. Stop and target distances are measured from the fill.</p>')
                     if "max_entry" in plan:
                         price+=f'<p>Maximum fill price: {html.escape(plan["max_entry"])}. The broker cancels rather than exceed this cap.</p>'
+                    if "min_entry" in plan:
+                        price+=f'<p>Minimum fill price: {html.escape(plan["min_entry"])}. The broker cancels rather than go below this price.</p>'
                     if req.query_params.get("refreshed")=="1":
                         price = '<p role="status">Price moved. Nothing was sent. Confirm this fresh quote if you still want to send.</p>'+price
                 elif "chart_entry" in stored:
@@ -543,6 +580,10 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                               f'<p>Stop distance {plan["relative_stop"]/100000:g} · target distance '
                               f'{plan["relative_target"]/100000:g} in price units. The server checks price, risk and margin again.</p>'
                               f'{price}{confirmation}<a href="{orders_path}">Cancel</a>')
+            if s=="filled" and cfg.production and not live:
+                gate += (f'<form method="post" action="{orders_path}/check-close">'
+                         f'<input type="hidden" name="intent" value="{key}">'
+                         '<button>Check whether cTrader closed this position</button></form>')
             msgs={"filled":open_text,
                   "filled_closed":closed_text,
                   "working":"Broker accepted the protected limit order. It is working, not filled.",
@@ -600,6 +641,9 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                 '<input type="hidden" name="target" value="150">'
                 '<input type="hidden" name="risk" value="0.5">'
                 '<button>Review demo order</button></form>')
+        if cfg.production_demo_market:
+            return render(previous_result+'<h1>Review a BTCUSD demo market order</h1>'
+                          '<p>Open the workspace and select cTrader Demo from the account chooser.</p>')
         return render(gate+previous_result+f'<h1>Review {label} order</h1><p>{html.escape(cfg.pilot_symbol)} only. Enter distances in price units. '
                       'The server calculates position size.</p>'
                       f'<form method="post" action="{orders_path}/review">'
@@ -609,7 +653,7 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                       f'<p><label>Risk % (cap {cfg.risk_ceiling}) <input name="risk" inputmode="decimal" required></label></p>'
                       f'<button>Review {label} order</button></form><a href="{connection_path}">Broker connection</a>')
 
-    if cfg.chart_limit and cfg.hosted_preview:
+    if (cfg.chart_limit and cfg.hosted_preview) or cfg.production_demo_market:
         candle_cache={}
         candle_last=0.0
 
@@ -638,16 +682,20 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                 return JSONResponse({"candles":[],"error":"cTrader candles are unavailable."},
                                     status_code=503,headers=headers)
 
-    if cfg.chart_limit:
+    if cfg.chart_limit or cfg.production_demo_market:
         @app.get(orders_path+"/chart-positions",include_in_schema=False)
         async def chart_positions(req:Request):
-            nonlocal chart_previous
+            nonlocal chart_previous,chart_close_previous
             uid,_=owner(req)
             try:
-                _,token=access(uid)
+                encrypted,token=access(uid)
                 items=state.chart_items(account)
+                latest=state.latest_chart_fill(account) if cfg.production_demo_market else None
                 if not items:
-                    return JSONResponse({"orders":[]},headers=headers)
+                    body={"orders":[]}
+                    if latest and latest["state"]=="filled_closed":
+                        body["lastCloseConfirmed"]=True
+                    return JSONResponse(body,headers=headers)
                 # Do not use the submit/review limiter for background reads.
                 now=time.monotonic()
                 if serial.locked() or now-chart_previous<4:
@@ -656,7 +704,23 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                 chart_previous=now
                 async with serial:
                     live_positions=await broker.chart_exposure(token,items)
-                return JSONResponse({"orders":live_positions},headers=headers)
+                    closed=bool(latest and latest["state"]=="filled_closed")
+                    if (latest and not closed and not live_positions and now-chart_close_previous>=30
+                            and 0<=time.time()-latest["dispatched"]<7*86400-60):
+                        chart_close_previous=now
+                        intent=stored_intent(json.loads(latest["body"]),Decimal(1))
+                        try:
+                            result=await asyncio.wait_for(broker.reconcile(
+                                token,intent,json.loads(latest["plan"]),latest["id"],latest["dispatched"],
+                                trusted_id=latest["broker_order_id"]),timeout=AUTO_READ_TIMEOUT)
+                        except Exception:
+                            result=None  # No exposure is not proof of a close.
+                        if result=="filled_closed":
+                            closed=state.confirm_demo_close(latest["id"],account,uid,encrypted)
+                body={"orders":live_positions}
+                if cfg.production_demo_market:
+                    body["lastCloseConfirmed"]=closed and not live_positions
+                return JSONResponse(body,headers=headers)
             except Blocked as exc:
                 return JSONResponse({"orders":[],"error":str(exc)},status_code=409,headers=headers)
             except Exception:
@@ -676,8 +740,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
         state.audit(key,"review_requested")
         async with serial:
             try:
-                if chart_approval and not chart:
-                    raise Blocked("Use the approved chart ticket, not the generic demo form.")
+                if (chart_approval or cfg.production_demo_market) and not chart:
+                    raise Blocked("Use the workspace chart ticket for this demo order.")
                 rate()
                 if state.has_unresolved(account):
                     raise Blocked(UNRESOLVED)
@@ -687,7 +751,9 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                     ticket=await fields(req, 7)
                     if ticket.pop("symbol","") != cfg.pilot_symbol:
                         raise Blocked("The selected chart symbol does not match the approved broker symbol.")
-                    if ticket.get("kind")=="market" and cfg.hosted_chart_market:
+                    if cfg.production_demo_market and ticket.get("kind")!="market":
+                        raise Blocked("Pending limits are not enabled in this demo release.")
+                    if ticket.get("kind")=="market" and (cfg.hosted_chart_market or cfg.production_demo_market):
                         intent=MarketChartIntent.parse(ticket,cfg.risk_ceiling)
                     else:
                         intent=ChartIntent.parse(ticket,cfg.risk_ceiling)
@@ -761,6 +827,33 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
             state.audit(key,"automatic_reconcile_stopped","No conclusive broker evidence; manual verification remains available.")
         finally:
             automatic_pending.discard(key)
+
+    if cfg.production and not live:
+        @app.post(orders_path+"/check-close",include_in_schema=False)
+        async def check_close(req:Request):
+            uid,session=owner(req,True)
+            async with serial:
+                try:
+                    rate()
+                    form=await fields(req)
+                    key=form.get("intent","")
+                    if set(form)!={"intent"} or not ID.fullmatch(key):
+                        raise Blocked("Select a confirmed demo order.")
+                    row=state.filled_for_session(key,account,session)
+                    if row is None:
+                        raise Blocked("A broker-linked demo fill in this session is required.")
+                    encrypted,token=access(uid)
+                    intent=stored_intent(json.loads(row["body"]),Decimal(1))
+                    result=await broker.reconcile(token,intent,json.loads(row["plan"]),key,row["dispatched"],
+                                                  trusted_id=row["broker_order_id"])
+                    if result!="filled_closed" or not state.confirm_demo_close(key,account,uid,encrypted):
+                        return render("<h1>Full close not confirmed</h1><p>Check cTrader history. No order was sent.</p>"
+                                      +f'<a href="{orders_path}?intent={key}">Back to demo status</a>',409)
+                    return go(key)
+                except Blocked as exc:
+                    return error(str(exc))
+                except Exception:
+                    return error("Broker history is unavailable. No order was sent.")
 
     @app.post(orders_path+"/reconcile",include_in_schema=False)
     async def reconcile(req:Request):
@@ -841,7 +934,7 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                 if current and current["state"]=="checking":
                     state.finish(key,"blocked")
                     state.audit(key,"send_blocked","reviewed_price_moved_before_dispatch")
-                    if chart_approval and isinstance(intent,MarketChartIntent) and send_available(session):
+                    if (chart_approval or cfg.production_demo_market) and isinstance(intent,MarketChartIntent) and send_available(session):
                         fresh_key=secrets.token_hex(16)
                         state.review(account,session,fresh_key,intent,exc.plan)
                         state.audit(fresh_key,"refreshed_review","Fresh broker quote; explicit confirmation still required.")

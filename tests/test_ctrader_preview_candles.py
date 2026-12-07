@@ -99,3 +99,43 @@ class FreshQuoteTests(IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(Blocked,"approved broker price cap"):
             await broker.dispatch("fixture",intent,{**base,"max_entry":"47897.291"},"id-tamper",lambda:None)
         self.assertEqual(len(calls),1)
+
+    async def test_production_demo_sell_price_floor_stays_anchored(self):
+        calls=[]
+        cfg=SimpleNamespace(chart_review_only=False,hosted_preview=False,live_execution=False,production_demo_market=True)
+        broker=DemoBroker(cfg,None)
+        wallet=p.ProtoOAExpectedMarginRes(ctidTraderAccountId=11,moneyDigits=2)
+        wallet.margin.add(volume=1,buyMargin=100,sellMargin=100)
+        class Stub:
+            account=11
+            async def request(self,req,expected):
+                return wallet if expected==p.ProtoOAExpectedMarginRes else p.ProtoOAReconcileRes(ctidTraderAccountId=11)
+            async def submit(self,req,fence,remember):
+                fence()
+                calls.append(req)
+                return "filled"
+        @asynccontextmanager
+        async def session(_):
+            yield Stub()
+        base=dict(symbol_id=4,volume=1,relative_stop=10000000,relative_target=15000000,
+                  risk_usd="2.30",equity_usd="10000",slippage=10000,entry="47877.291",min_entry="47867.291")
+        fresh={"entry":"47870.782","min_entry":"47860.782"}
+        async def inspect(_,intent):
+            return 4,{**base,**fresh},deadline_ms(),datetime.now(timezone.utc).date().isoformat()
+        broker.session=session
+        broker.inspect=inspect
+        intent=MarketChartIntent("sell",Decimal(100),Decimal(150),Decimal(".5"))
+        self.assertEqual(await broker.dispatch("fixture",intent,base,"id",lambda:None),"verify_required")
+        req,=calls
+        self.assertEqual(req.baseSlippagePrice,47877.291)
+        self.assertEqual(req.slippageInPoints,10000)
+        self.assertEqual(req.orderType,m.MARKET_RANGE)
+        self.assertEqual(req.relativeStopLoss,10000000)
+        self.assertEqual(req.relativeTakeProfit,15000000)
+        fresh.update(entry="47867.290",min_entry="47857.290")
+        with self.assertRaisesRegex(Blocked,"moved beyond"):
+            await broker.dispatch("fixture",intent,base,"id-new",lambda:None)
+        self.assertEqual(len(calls),1)
+        with self.assertRaisesRegex(Blocked,"approved broker price cap"):
+            await broker.dispatch("fixture",intent,{**base,"min_entry":"47857.291"},"id-tamper",lambda:None)
+        self.assertEqual(len(calls),1)

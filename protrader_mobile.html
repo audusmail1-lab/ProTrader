@@ -10466,9 +10466,12 @@ const CT_CHART = {
   path() { return '/broker-connections/ctrader/' + (this.mode === 'live' ? 'live-trading/orders' : 'demo-orders'); },
   label() { return this.mode === 'live' ? 'cTrader real' : 'cTrader demo'; },
   marketTest() { return this.mode === 'demo' && document.documentElement?.dataset.ctMarketTest === '1'; },
-  previewFeed() { return this.mode === 'demo' && document.documentElement?.dataset.brokerDemoPreview === '1'; },
+  productionMarket: false, lastCloseConfirmed: false,
+  demoMarket() { return this.mode === 'demo' && this.productionMarket; },
+  previewFeed() { return this.mode === 'demo' && (this.productionMarket || document.documentElement?.dataset.brokerDemoPreview === '1'); },
   route(mode) {
-    this.mode = mode; this.positions = []; this.candleKey = "";
+    this.mode = mode; this.positions = []; this.candleKey = ""; this.lastCloseConfirmed = false;
+    if (this.demoMarket()) TK.type = "market";
     if (this.marketTest()) { TK.type = "market"; TK.side = "buy"; }
     try { if (mode) sessionStorage.setItem(this.key, mode); else sessionStorage.removeItem(this.key); } catch (_) {}
     if (this.poll) clearInterval(this.poll);
@@ -10486,18 +10489,24 @@ const CT_CHART = {
       return errors;
     }
     if (S.sym !== 'cryBTCUSD') errors.general = 'cTrader chart pilot supports BTCUSD only.';
-    else if (TK.type !== 'limit') errors.general = 'Choose Limit to use your preset cTrader entry.';
-    if (!Number.isFinite(TK.price) || TK.price <= 0) errors.price = 'Set an entry price.';
+    else if (this.demoMarket() && TK.type !== 'market') errors.general = 'Only Market is enabled for this cTrader demo.';
+    else if (!this.demoMarket() && TK.type !== 'limit') errors.general = 'Choose Limit to use your preset cTrader entry.';
+    const price = this.demoMarket() ? OT.entryRef() : TK.price;
+    if (!Number.isFinite(price) || price <= 0) errors.price = 'Wait for a valid entry price.';
     if (!TK.slOn || !Number.isFinite(TK.sl) || TK.sl <= 0) errors.sl = 'Set the stop loss price.';
     if (!TK.tpOn || !Number.isFinite(TK.tp) || TK.tp <= 0) errors.tp = 'Set the take profit price.';
     if (!errors.price && !errors.sl && !errors.tp &&
-        !(TK.side === 'buy' ? TK.sl < TK.price && TK.tp > TK.price : TK.tp < TK.price && TK.sl > TK.price))
+        !(TK.side === 'buy' ? TK.sl < price && TK.tp > price : TK.sl > price && TK.tp < price))
       errors.general = 'Put the stop and target on the correct sides of the entry.';
     return errors;
   },
   review() {
+    const entry = this.demoMarket() ? OT.entryRef() : null;
+    const distance = level => Math.abs(entry-level).toFixed(otSpec(S.sym).dp);
     const fields = this.marketTest()
       ? {symbol:'BTCUSD', direction:'buy', kind:'market', risk:'0.5', stop:'100', target:'150'}
+      : this.demoMarket() ? {symbol:'BTCUSD', direction:TK.side, kind:'market', risk:String(this.risk()),
+         stop:distance(TK.sl), target:distance(TK.tp)}
       : {symbol:'BTCUSD', direction:TK.side, kind:'limit', risk:String(this.risk()),
          chart_entry:String(TK.price), chart_stop:String(TK.sl), chart_target:String(TK.tp)};
     const form = document.createElement('form');
@@ -10535,13 +10544,14 @@ const CT_CHART = {
   async refresh() {
     if (!this.mode || this.pending || document.hidden) return;
     this.pending = true; const mode = this.mode;
-    let next = [];
+    let next = [], closed = false;
     try {
       await this.refreshCandles();
       if (mode !== this.mode) return;
       const r = await fetch(this.path() + '/chart-positions', {cache:'no-store',credentials:'same-origin'});
       if (r.ok) {
         const data = await r.json();
+        closed = data.lastCloseConfirmed === true;
         next = (Array.isArray(data.orders) ? data.orders : []).filter(p =>
           p.symbol === 'BTCUSD' && ['working','filled'].includes(p.state)
           && ['buy','sell'].includes(p.direction)
@@ -10550,11 +10560,23 @@ const CT_CHART = {
     } catch (_) {}
     finally { this.pending = false; }
     if (mode !== this.mode) return;
-    this.positions = next;
+    const changed = closed !== this.lastCloseConfirmed;
+    this.positions = next; this.lastCloseConfirmed = closed;
     if (CH.ready) CH.refreshLevels();
+    if (changed && typeof OT !== 'undefined') OT.render();
   },
 };
-window.addEventListener('load', () => { if (CT_CHART.mode) CT_CHART.route(CT_CHART.mode); });
+window.addEventListener('load', async () => {
+  if (!CT_CHART.mode) return;
+  if (document.documentElement.dataset.brokerDemoPreview === '1') {
+    CT_CHART.route(CT_CHART.mode);
+    return;
+  }
+  const cfg = await loadCTraderAccountOptions();
+  if ((CT_CHART.mode === 'demo' && cfg?.chartDemo === true) || (CT_CHART.mode === 'live' && cfg?.chartLive === true))
+    CT_CHART.route(CT_CHART.mode);
+  else CT_CHART.route('');
+});
 
 // Real bid/ask straight off the Deriv tick stream, and instrument status
 // from active_symbols. Kept separate so the quote layer never guesses.
@@ -12485,7 +12507,11 @@ const OT = {
            <div class="plan-sub">${TK.side === 'buy' ? 'Buy' : 'Sell'} ${lots} ${esc(s.label)} ${at}${rr ? ` · R:R 1 : ${rr.toFixed(2)}` : ''}</div>
            <div class="plan-out"><span>At stop <b class="neg">${otMoney(maxLoss)}</b></span>${atTarget != null ? `<span>At target <b class="${atTarget >= 0 ? 'pos' : 'neg'}">${atTarget > 0 ? '+' : ''}${otMoney(atTarget)}</b></span>` : '<span>No target set</span>'}</div>`;
     }
-    if (CT_CHART.mode && sum) sum.textContent = CT_CHART.marketTest()
+    if (CT_CHART.mode && sum) sum.textContent = CT_CHART.lastCloseConfirmed
+      ? 'cTrader confirmed the previous demo position closed.'
+      : CT_CHART.demoMarket()
+      ? 'Market entry uses the cTrader quote. Stop and target distances are measured from the fill. Review before sending.'
+      : CT_CHART.marketTest()
       ? 'Protected BTCUSD demo market Buy. Stop $100 and target $150 from broker fill. Server calculates size.'
       : 'cTrader risk and size are confirmed by the broker review. Ticket risk cap: ' + CT_CHART.risk() + '%.';
     // the rules as a coach: plain words, where the risk is, one-tap fixes
@@ -14329,9 +14355,12 @@ async function loadCTraderAccountOptions() {
     const res = await fetch('/api/brokers/ctrader/workspace-options', {cache: 'no-store', credentials: 'same-origin'});
     if (!res.ok) return;
     const cfg = await res.json();
+    CT_CHART.productionMarket = cfg.chartDemoMarket === true;
     const list = [
       [cfg.demo, '/broker-connections/ctrader', 'cTrader Demo', 'Demo only', 'Connect and manage demo access.'],
-      [cfg.chartDemo, 'demo', 'Use cTrader Demo on chart', 'Demo execution', 'Use the chart entry and both protection levels.'],
+      [cfg.chartDemo, 'demo', 'Use cTrader Demo on chart', 'Demo execution', cfg.chartDemoMarket
+        ? 'BTCUSD market orders with a reviewed price bound and both protections.'
+        : 'Use the chart entry and both protection levels.'],
       [cfg.liveView, '/broker-connections/ctrader/live', 'Live cTrader account', 'View only', 'Link your real account without trading permission.'],
       [cfg.livePilot, '/broker-connections/ctrader/live-trading', 'Connect for real cTrader orders', 'Real money', 'Owner pilot. An explicit confirmation is required.'],
       [cfg.chartLive, 'live', 'Use live cTrader on chart', 'Real money', 'Requires your review and final Send click.']
@@ -14353,6 +14382,7 @@ async function loadCTraderAccountOptions() {
       head.append(name, tag); a.append(head, desc); slot.append(a);
     }
     slot.hidden = slot.childElementCount === 0;
+    return cfg;
   } catch (_) { /* Trading-account chooser still works without cTrader. */ }
 }
 function openDeposit() {
@@ -14677,7 +14707,7 @@ setInterval(() => { const sh = document.getElementById('pairSheet'); if (sh && s
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v72-ctrader-chart';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v73-ctrader-demo-market';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },

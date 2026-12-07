@@ -57,12 +57,13 @@ def production_configs(env, *, data=Path("/var/data"), require_mount=True):
             raise ValueError("Initial production demo risk ceiling is 0.5%")
         cd=replace(cd,pilot_account=account,pilot_symbol="BTCUSD",risk_ceiling=risk,
                    chart_limit=env.get("CTRADER_PRODUCTION_DEMO_CHART_LIMIT")=="1",
+                   production_demo_market=env.get("CTRADER_PRODUCTION_DEMO_CHART_MARKET")=="1",
                    fee_reserve=number(env["CTRADER_PRODUCTION_DEMO_FEE_USD"]),
                    news_week=env.get("CTRADER_PRODUCTION_NEWS_WEEK")!="clear")
     return cd,cl
 
 
-def install_production(app, session_user, env, *, data=Path("/var/data"), require_mount=True):
+def install_production(app, session_user, env, *, data=Path("/var/data"), require_mount=True, automatic_demo=False):
     demo, live = production_configs(env,data=data,require_mount=require_mount)
     launch_live = env.get("CTRADER_PRODUCTION_LIVE_PILOT") == "1"
     execution = None
@@ -105,7 +106,8 @@ def install_production(app, session_user, env, *, data=Path("/var/data"), requir
         except (OSError,ValueError):
             return False
     if demo:
-        install(app,session_user,demo,allow_send=lambda:permit_file("demo-send-until",86400))
+        install(app,session_user,demo,allow_send=lambda:permit_file("demo-send-until",86400),
+                automatic_confirmation=automatic_demo)
     if live:
         install(app,session_user,live)
     if execution:
@@ -118,8 +120,23 @@ def install_production(app, session_user, env, *, data=Path("/var/data"), requir
         if not permitted(req):
             return JSONResponse({"demo":False,"liveView":False,"livePilot":False},status_code=404,headers=headers)
         opts={"demo":demo is not None,"liveView":live is not None,"livePilot":execution is not None}
-        if demo and demo.chart_limit:
+        if demo and (demo.chart_limit or demo.production_demo_market):
             opts["chartDemo"]=True
+        if demo and demo.production_demo_market:
+            opts["chartDemoMarket"]=True
         if execution and execution.chart_limit:
             opts["chartLive"]=True
         return JSONResponse(opts,headers=headers)
+
+def install_demo_release(app, session_user, env, *, data=Path("/var/data"), require_mount=True):
+    """Install only the everyday demo integration in the standard app.
+
+    The release must not mount account-view or real-trading routes even if
+    those draft settings exist in the deployment environment.
+    """
+    allowed = {"CTRADER_PRODUCTION_DEMO", "CTRADER_PRODUCTION_OWNER_ID",
+               "CTRADER_PRODUCTION_CALLBACK_LOGS_VERIFIED", "CTRADER_PRODUCTION_NEWS_WEEK"}
+    allowed.update("CTRADER_PRODUCTION_DEMO_"+key for key in (
+        "CLIENT_ID", "CLIENT_SECRET", "TOKEN_KEY", "ACCOUNT_ID", "FEE_USD", "RISK_PCT", "CHART_MARKET"))
+    install_production(app, session_user, {k:env[k] for k in allowed if k in env},
+                       data=data, require_mount=require_mount, automatic_demo=True)

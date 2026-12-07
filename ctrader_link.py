@@ -78,6 +78,7 @@ class Config:
     live_execution: bool = False
     chart_limit: bool = False
     chart_review_only: bool = False
+    production_demo_market: bool = False
     hosted_preview: bool = False
     hosted_smoke_until: int = 0
     hosted_smoke_approval: str = ""
@@ -337,6 +338,10 @@ class Mock(Spotware):
 def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0, automatic_confirmation=False, verify_predecessor_close=False):
     if cfg is None:
         return
+    if cfg.production_demo_market and (not cfg.production or cfg.live_execution or cfg.live_view
+            or cfg.hosted_preview or cfg.mock or cfg.chart_limit or cfg.pilot_symbol!="BTCUSD"
+            or allow_send is None or cfg.btc_fill_smoke or cfg.hosted_chart_approval):
+        raise ValueError("Chart market is an isolated production demo mode")
     if cfg.hosted_chart_approval and (not cfg.hosted_preview or cfg.production or cfg.live_execution
             or cfg.chart_review_only or not cfg.chart_limit or cfg.pilot_symbol!="BTCUSD"
             or cfg.hosted_chart_until!=hosted_once_until or not cfg.news_week or not cfg.hosted_chart_ticket

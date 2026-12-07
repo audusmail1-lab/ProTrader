@@ -92,7 +92,7 @@ import accounts as _accounts
 app.include_router(_accounts.router)
 
 import ctrader_link as _ctrader_link
-from ctrader_production import install_production as _install_ctrader_production
+from ctrader_production import install_demo_release as _install_ctrader_production
 _ctrader_link.install(app, _accounts.user_from_request, _ctrader_link.Config.read(os.environ))
 _install_ctrader_production(app, _accounts.user_from_request, os.environ)
 
