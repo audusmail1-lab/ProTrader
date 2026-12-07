@@ -275,8 +275,63 @@ class GeminiUpgradeTests(unittest.TestCase):
             "remove_price_alert(",
             "PALERT.check(id, price)",
             "chart.priceAlerts =",
+            "oracleLiveSpot(",
+            "cache:true",
         ):
             self.assertIn(marker, html)
+
+    def test_oracle_gemini_live_spot_and_mid_conversation_candle_sync(self):
+        app = FastAPI()
+        app.include_router(oracle_api.router)
+        headers = {"content-type": "application/json", "x-aria-device": "device-cccccccccccccccc"}
+
+        sess_code, _, sess_raw = _asgi(app, "POST", "/api/oracle/conversation/session", b"{}", headers=headers)
+        self.assertEqual(sess_code, 200)
+        cid = json.loads(sess_raw)["conversation_id"]
+
+        turn_calls = []
+        def fake_post(self_sess, url, headers=None, json=None, timeout=None, stream=False):
+            turn_calls.append(json)
+            idx = len(turn_calls)
+            return FakeResp(200, json_body={
+                "id": f"int_oracle_sync_{idx}",
+                "steps": [{"type": "model_output", "content": [{"type": "text", "text": f"Turn {idx} read."}]}],
+            })
+
+        with patch.object(aria_ai.requests.Session, "post", autospec=True, side_effect=fake_post):
+            c1_code, _, _ = _asgi(
+                app, "POST", f"/api/oracle/conversation/{cid}/message",
+                json.dumps({
+                    "text": "Initial read?",
+                    "purpose": "discussion",
+                    "evidence": {"snapshotId": "snap_1", "symbol": "XAUUSD", "profile": "swing-v1"},
+                    "live_spot": {"symbol": "XAUUSD", "price": 2655.4, "note": "forming"},
+                }).encode(),
+                headers=headers,
+            )
+            self.assertEqual(c1_code, 200)
+            c2_code, _, _ = _asgi(
+                app, "POST", f"/api/oracle/conversation/{cid}/message",
+                json.dumps({
+                    "text": "What changed after the candle close?",
+                    "purpose": "discussion",
+                    "evidence": {"snapshotId": "snap_2", "symbol": "XAUUSD", "profile": "swing-v1"},
+                    "live_spot": {"symbol": "XAUUSD", "price": 2659.1, "note": "forming"},
+                }).encode(),
+                headers=headers,
+            )
+            self.assertEqual(c2_code, 200)
+
+        self.assertEqual(len(turn_calls), 2)
+        c1 = turn_calls[0]["input"][0]["content"]
+        self.assertTrue(any("[FROZEN MARKET EVIDENCE" in item.get("text", "") for item in c1))
+        self.assertTrue(any("[LIVE FORMING-CANDLE SPOT" in item.get("text", "") for item in c1))
+        self.assertNotIn("previous_interaction_id", turn_calls[0])
+
+        c2 = turn_calls[1]["input"][0]["content"]
+        self.assertEqual(turn_calls[1]["previous_interaction_id"], "int_oracle_sync_1")
+        self.assertTrue(any("[UPDATED CANDLE-CLOSE EVIDENCE" in item.get("text", "") for item in c2))
+        self.assertTrue(any("[LIVE FORMING-CANDLE SPOT" in item.get("text", "") for item in c2))
 
 
 if __name__ == "__main__":

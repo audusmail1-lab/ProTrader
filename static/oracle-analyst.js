@@ -1,11 +1,16 @@
 /* Actual closed-OHLC summaries with an explicit private conversation connection. */
 (function(root,factory){const api=factory(root);if(typeof module==='object'&&module.exports)module.exports=api;else root.OracleAnalyst=api;})(typeof window==='undefined'?globalThis:window,function(root){
   'use strict';
-  const KEY='protrader.oracle.analyst-preview.v1',SECONDS={'1m':60,'5m':300,'15m':900,'1h':3600,'4h':14400,'1d':86400};
+  const KEY='protrader.oracle.analyst-preview.v1',PROFILE_KEY='protrader.oracle.profile.v1',SECONDS={'1m':60,'5m':300,'15m':900,'1h':3600,'4h':14400,'1d':86400};
   const HIGHER={'1m':'15m','5m':'1h','15m':'1h','1h':'4h','4h':'1d'};
-  const INTRADAY=['4h','1h','15m','5m'],ROLES={'4h':'Context','1h':'Active structure','15m':'Setup','5m':'Timing'};
-  const isMTF=s=>s?.profile==='intraday-v1';
-  const horizons=a=>a?.profile==='intraday-v1'?'Intraday · 4H → 1H → 15m → 5m':`${a?.timeframe} + ${a?.higherTimeframe}`;
+  const INTRADAY=['4h','1h','15m','5m'],SWING=['1d','4h','1h','15m'];
+  const PROFILES={'intraday-v1':INTRADAY,'swing-v1':SWING};
+  const PROFILE_ROLES={'intraday-v1':{'4h':'Context','1h':'Active structure','15m':'Setup','5m':'Timing'},'swing-v1':{'1d':'Bias & context','4h':'Active structure','1h':'Setup','15m':'Timing'}};
+  const ROLES=PROFILE_ROLES['intraday-v1'];
+  const isMTF=s=>!!(s&&PROFILES[s.profile]);
+  const profileFrames=s=>PROFILES[s?.profile]||INTRADAY;
+  const profileRoles=s=>PROFILE_ROLES[s?.profile]||ROLES;
+  const horizons=a=>a?.profile==='swing-v1'?'Swing · 1D → 4H → 1H → 15m':a?.profile==='intraday-v1'?'Intraday · 4H → 1H → 15m → 5m':`${a?.timeframe} + ${a?.higherTimeframe}`;
   const clone=v=>JSON.parse(JSON.stringify(v));
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const fmt=n=>typeof n==='number'&&Number.isFinite(n)?n.toLocaleString(undefined,{maximumFractionDigits:5}):'Unavailable';
@@ -17,10 +22,10 @@
     const evidence=root.OracleEvidence?.extract(snapshot,timeframe);
     if(!evidence)a.unknowns.push('The validated evidence reader is unavailable; reload the preview.');
     for(const u of evidence?.unknowns||[])a.unknowns.push(`${u.timeframe||'Snapshot'}: ${u.message}`);
-    if(isMTF(snapshot)){a.profile='intraday-v1';a.version=2;a.higherTimeframe=null;}
-    for(const tf of isMTF(snapshot)?INTRADAY:[timeframe,HIGHER[timeframe]]){
+    if(isMTF(snapshot)){a.profile=snapshot.profile;a.version=2;a.higherTimeframe=null;}
+    for(const tf of isMTF(snapshot)?profileFrames(snapshot):[timeframe,HIGHER[timeframe]]){
       const f=evidence?.frames[tf];if(!f)continue;
-      a.metrics[tf]={close:f.lastClose,low:f.prior20Low,high:f.prior20High,displacement:f.closeDisplacement20,closedAt:f.closedAt,bars:f.closedBars,...(f.structure?{structure:clone(f.structure)}:{})};
+      a.metrics[tf]={close:f.lastClose,low:f.prior20Low,high:f.prior20High,displacement:f.closeDisplacement20,closedAt:f.closedAt,bars:f.closedBars,...(f.structure?{structure:clone(f.structure)}:{}),...(f.technicals?{technicals:clone(f.technicals)}:{})};
       a.facts.push({title:`${tf} · completed price action`,fact:`Last close ${fmt(f.lastClose)}. Prior 20-bar low/high ${fmt(f.prior20Low)} / ${fmt(f.prior20High)}. The last 20 closes ${f.closeDisplacement20>0?'rose':f.closeDisplacement20<0?'fell':'were unchanged by'} ${fmt(Math.abs(f.closeDisplacement20))}.`,relevance:'Observed prices and bounds describe this sample; they do not establish the next direction.',ref:f.refs[0]});
     }
     const p=a.metrics[timeframe],h=a.metrics[HIGHER[timeframe]];
@@ -31,44 +36,69 @@
       a.whatChanges.push({fact:`The saved ${timeframe} reference range is ${fmt(p.low)}–${fmt(p.high)}.`,resolution:`A new completed ${timeframe} close beyond either observed bound, a changed ${a.higherTimeframe} context, or corrected/missing data would justify a new read. It would not automatically authorize an entry.`});
     }else a.summary='There is not enough verified, recent completed-candle evidence for this market read.';
     if(isMTF(snapshot)){
+      const swing=snapshot.profile==='swing-v1';
       a.status=evidence?.available?'Data available':'Insufficient information';
       a.interpretation=root.OracleEvidence?.interpret(evidence);
-      a.method='Calculated structure read · completed candles · intraday-structure-hierarchy-v1; separate from connected AI interpretation';
+      a.method=swing?'Calculated structure read · completed candles · swing-structure-hierarchy-v1; separate from connected AI interpretation':'Calculated structure read · completed candles · intraday-structure-hierarchy-v1; separate from connected AI interpretation';
       a.summary=a.interpretation?.reading||'The automatic structure reader is unavailable. Reload to reassess the saved evidence.';
-      a.alternatives=[{fact:'A lower-timeframe move against the broader structure may be a pullback, a range or a reversal attempt.',relevance:'The hierarchy is an intraday review profile. Directional disagreement alone does not decide which interpretation fits.'}];
-      a.whatChanges=[{resolution:a.interpretation?`${a.interpretation.setupInvalidation} ${a.interpretation.contextInvalidation}`:'Capture new completed candles to reassess the setup and higher context separately. A failed 5m trigger does not by itself invalidate the 4h structure.'}];
+      a.alternatives=[{fact:'A lower-timeframe move against the broader structure may be a pullback, a range or a reversal attempt.',relevance:swing?'The hierarchy is a swing review profile (1D → 4H → 1H → 15m). Directional disagreement alone does not decide which interpretation fits.':'The hierarchy is an intraday review profile. Directional disagreement alone does not decide which interpretation fits.'}];
+      a.whatChanges=[{resolution:a.interpretation?`${a.interpretation.setupInvalidation} ${a.interpretation.contextInvalidation}`:swing?'Capture new completed candles to reassess the setup and higher context separately. A failed 15m trigger does not by itself invalidate the 1D structure.':'Capture new completed candles to reassess the setup and higher context separately. A failed 5m trigger does not by itself invalidate the 4h structure.'}];
       a.unknowns.push('Confirmed swings use two completed bars on each side, within at most 120 bars per timeframe. Confirmation lags price; the sample may not contain two usable highs and lows. A 20-bar range spans different elapsed time on each frame.');
     }else a.status=p&&h?'Data available':'Insufficient information';
     a.unknowns.push('News, macro events, order flow, hidden liquidity, broker fills and validated edge are not assessed by these candle sources.');
     return a;
   }
   const MAX_HISTORY=8,MAX_MESSAGES=40,REVIEW_FIELDS=['reading','support','concern','whatChanges','limits'];
-  function mtfFields(value){
+  function mtfFields(value,expectedProfile='intraday-v1'){
     const prose=v=>typeof v==='string'&&v.trim().length>=4&&v.length<=700;
     const keys=['governing','setupCondition','setupInvalidation','contextInvalidation'];
-    if(!value||value.profile!=='intraday-v1'||!['aligned','compatible-pullback','conflicting','mixed','undetermined','incomplete'].includes(value.relationship)||!keys.every(k=>prose(value[k]))||!Array.isArray(value.frames)||value.frames.length!==4)return null;
-    if(!INTRADAY.every(tf=>value.frames.filter(f=>f?.timeframe===tf&&prose(f.reading)&&prose(f.evidence)).length===1))return null;
-    return {profile:'intraday-v1',relationship:value.relationship,...Object.fromEntries(keys.map(k=>[k,value[k].trim()])),frames:INTRADAY.map(tf=>{const f=value.frames.find(f=>f.timeframe===tf);return{timeframe:tf,reading:f.reading.trim(),evidence:f.evidence.trim(),...(['bullish','bearish','mixed','undetermined'].includes(f.bias)?{bias:f.bias}:{})};})};
+    const prof=PROFILES[expectedProfile]?expectedProfile:'intraday-v1',frames=PROFILES[prof];
+    if(!value||value.profile!==prof||!['aligned','compatible-pullback','conflicting','mixed','undetermined','incomplete'].includes(value.relationship)||!keys.every(k=>prose(value[k]))||!Array.isArray(value.frames)||value.frames.length!==4)return null;
+    if(!frames.every(tf=>value.frames.filter(f=>f?.timeframe===tf&&prose(f.reading)&&prose(f.evidence)).length===1))return null;
+    return {profile:prof,relationship:value.relationship,...Object.fromEntries(keys.map(k=>[k,value[k].trim()])),frames:frames.map(tf=>{const f=value.frames.find(f=>f.timeframe===tf);return{timeframe:tf,reading:f.reading.trim(),evidence:f.evidence.trim(),...(['bullish','bearish','mixed','undetermined'].includes(f.bias)?{bias:f.bias}:{})};})};
   }
   function reviewFields(value,requireMTF=false){
     if(!value||typeof value!=='object'||!REVIEW_FIELDS.every(k=>typeof value[k]==='string'&&value[k].trim().length>=8&&value[k].length<=1800))return null;
-    const mtf=requireMTF?mtfFields(value.mtf):null;if(requireMTF&&!mtf)return null;
+    const expected=typeof requireMTF==='string'?requireMTF:requireMTF?'intraday-v1':null;
+    const mtf=expected?mtfFields(value.mtf,expected):null;if(expected&&!mtf)return null;
     return {...Object.fromEntries(REVIEW_FIELDS.map(k=>[k,value[k].trim()])),...(mtf?{mtf}:{})};
   }
-  function parseReview(text){try{const value=JSON.parse(text.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));const fields=reviewFields(value,isMTF(packet?.snapshot)&&value.mtf!==undefined);return fields&&typeof value.reviewId==='string'?{reviewId:value.reviewId,...fields}:null;}catch(_){return null;}}
+  function parseReview(text){try{const value=JSON.parse(text.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));const fields=reviewFields(value,isMTF(packet?.snapshot)&&value.mtf!==undefined?packet.snapshot.profile:false);return fields&&typeof value.reviewId==='string'?{reviewId:value.reviewId,...fields}:null;}catch(_){return null;}}
   const mtfText=m=>m?`\n\nTimeframe relationship: ${m.relationship}\nGoverning context: ${m.governing}\n${m.frames.map(f=>`${f.timeframe}: ${f.reading} ${f.evidence}`).join('\n')}\nSetup condition: ${m.setupCondition}\nSetup invalidated if: ${m.setupInvalidation}\nHigher context changes if: ${m.contextInvalidation}`:'';
   const reviewText=r=>`Market reading: ${r.reading}\n\nSupporting evidence: ${r.support}\n\nMain concern: ${r.concern}\n\nWhat would change this view: ${r.whatChanges}\n\nLimits: ${r.limits}`+mtfText(r.mtf);
   let pendingReview=null,reviewError='',submission=null,connectAttempt=0,pendingReply=null,activeSessionId=null,voiceMode='listening',observedSelection='',continuedSelection='';
   function cancelSubmission(){connectAttempt++;if(submission){const q=submission.question;if(['connecting','sending'].includes(q.delivery)){q.delivery='failed';q.pending=true;}submission=null;}}
   function cancelReview(reason=''){if(pendingReview?.timer)clearTimeout(pendingReview.timer);pendingReview=null;reviewError=reason;}
   function reviewPrompt(id){
-    const mtf=isMTF(packet?.snapshot),schema={reviewId:id,reading:'One concise conclusion with its key uncertainty',support:'Observations supporting this reading',concern:'Strongest contrary evidence or uncertainty',whatChanges:'Observable change conditions with the relevant timeframe',limits:'What the supplied data cannot establish'};
-    if(mtf)schema.mtf={profile:'intraday-v1',relationship:'aligned | compatible-pullback | conflicting | mixed | undetermined | incomplete',governing:'Which timeframe governs context versus this setup, and why',setupCondition:'A specific completed-candle trigger, its timeframe and observed met/pending status; or no defined trigger',setupInvalidation:'The observable condition that breaks the lower-timeframe setup, with a supplied price and timeframe where justified',contextInvalidation:'A separate observable condition that changes higher-timeframe context; say when available evidence cannot define it',frames:INTRADAY.map(tf=>({timeframe:tf,bias:'bullish | bearish | mixed | undetermined',reading:`Interpret the ${ROLES[tf].toLowerCase()} in one short sentence`,evidence:'Cite supplied swing or price facts; disclose undetermined structure'}))};
-    return 'Review the supplied frozen completed-candle evidence independently. Do not use ARIA scores or earlier user ideas to reach your reading. Separate observed facts from interpretation. '+(mtf?'Use the intraday 4h context → 1h active structure → 15m setup → 5m timing hierarchy. Read every supplied frame before concluding. This profile is not universal: the higher frame supplies context, not an automatic veto of a countertrend idea. Do not vote or average across frames. A neutral frame means the direction is only partially aligned; disclose it rather than claiming all frames agree. A lower-frame move against context can be a compatible pullback; explain whether evidence supports that interpretation or genuine conflict. Confirmed 2x2 swings lag by two completed bars and may be undetermined; 20-bar windows have different elapsed durations. Never call a setup confirmed without an explicit observable trigger and whether it occurred. Distinguish setup failure from a change in the broader thesis. If evidence cannot define a trigger/invalidation, say so rather than inventing a price. ':'Address both supplied horizons. ')+'Name contrary evidence. Do not infer news, live screen access, fills or profitability. Missing evidence stays unknown. This is educational analysis, not an entry instruction. Keep reading one concise sentence; other fields at most two short sentences (under 700 characters each). Return ONLY one JSON object, no introduction or markdown, with these exact fields: '+JSON.stringify(schema);
+    const mtf=isMTF(packet?.snapshot),prof=mtf?packet.snapshot.profile:'intraday-v1',frames=profileFrames(packet?.snapshot),roles=profileRoles(packet?.snapshot),swing=prof==='swing-v1';
+    const schema={reviewId:id,reading:'One concise conclusion with its key uncertainty',support:'Observations supporting this reading',concern:'Strongest contrary evidence or uncertainty',whatChanges:'Observable change conditions with the relevant timeframe',limits:'What the supplied data cannot establish'};
+    if(mtf)schema.mtf={profile:prof,relationship:'aligned | compatible-pullback | conflicting | mixed | undetermined | incomplete',governing:'Which timeframe governs context versus this setup, and why',setupCondition:'A specific completed-candle trigger, its timeframe and observed met/pending status; or no defined trigger',setupInvalidation:'The observable condition that breaks the lower-timeframe setup, with a supplied price and timeframe where justified',contextInvalidation:'A separate observable condition that changes higher-timeframe context; say when available evidence cannot define it',frames:frames.map(tf=>({timeframe:tf,bias:'bullish | bearish | mixed | undetermined',reading:`Interpret the ${roles[tf].toLowerCase()} in one short sentence`,evidence:'Cite supplied swing, level, indicator or price facts; disclose undetermined structure'}))};
+    const hierarchyDesc=swing?'swing 1d bias & context → 4h active structure → 1h setup → 15m timing hierarchy':'intraday 4h context → 1h active structure → 15m setup → 5m timing hierarchy';
+    return 'Review the supplied frozen completed-candle evidence independently. Do not use ARIA scores or earlier user ideas to reach your reading. Separate observed facts from interpretation. '+(mtf?`Use the ${hierarchyDesc}. Read every supplied frame before concluding, using the computed EMA stack, RSI(14), MACD, ATR(14), touch-based support/resistance levels, pivot trendline and divergence values where relevant. This profile is not universal: the higher frame supplies context, not an automatic veto of a countertrend idea. Do not vote or average across frames. A neutral frame means the direction is only partially aligned; disclose it rather than claiming all frames agree. A lower-frame move against context can be a compatible pullback; explain whether evidence supports that interpretation or genuine conflict. Confirmed 2x2 swings lag by two completed bars and may be undetermined; 20-bar windows have different elapsed durations. Never call a setup confirmed without an explicit observable trigger and whether it occurred. Distinguish setup failure from a change in the broader thesis. If evidence cannot define a trigger/invalidation, say so rather than inventing a price. `:'Address both supplied horizons. ')+'Name contrary evidence. Do not infer news, live screen access, fills or profitability. Missing evidence stays unknown. This is educational analysis, not an entry instruction. Keep reading one concise sentence; other fields at most two short sentences (under 700 characters each). Return ONLY one JSON object, no introduction or markdown, with these exact fields: '+JSON.stringify(schema);
   }
 
-  let doc,adapter,dialog,packet=null,history=[],looseDraft='',busy=false,changingHistory=false,uploading=false,error='',warning='',notice='',seq=0,controller=null,storage,conversation=null,connectedSnapshot=null,returnFocus=null,expandedFrame=null;
+  let doc,adapter,dialog,packet=null,history=[],looseDraft='',busy=false,changingHistory=false,uploading=false,error='',warning='',notice='',seq=0,controller=null,storage,conversation=null,connectedSnapshot=null,returnFocus=null,expandedFrame=null,activeProfile='intraday-v1',closeTimer=null;
   let accountEpoch=0,scopeBlocked=false;
+  const canCapture=tf=>!!(HIGHER[tf]||(activeProfile==='swing-v1'&&tf==='1d'));
+  function nextCloseTime(snapshot){
+    if(!snapshot)return null;
+    if(Number.isFinite(snapshot.cache?.nextCloseAt))return snapshot.cache.nextCloseAt;
+    if(typeof root.OracleMarket?.nextCloseAt==='function')return root.OracleMarket.nextCloseAt(snapshot);
+    let soonest=Infinity;
+    for(const [tf,row] of Object.entries(snapshot.series||{})){
+      const sec=SECONDS[tf];if(!sec||row?.status!=='ready'||!Array.isArray(row.candles))continue;
+      const last=row.candles.filter(c=>c.time+sec<=snapshot.asOf).at(-1);
+      if(last){const raw=last.time+2*sec,t=raw>snapshot.asOf?raw:(Math.floor(snapshot.asOf/sec)+1)*sec;soonest=Math.min(soonest,t);}
+    }
+    return Number.isFinite(soonest)?soonest:null;
+  }
+  function formatDuration(sec){
+    const s=Math.max(0,Math.floor(sec));
+    if(s<60)return '<1m';
+    if(s<3600)return `${Math.ceil(s/60)}m`;
+    if(s<86400)return `${Math.floor(s/3600)}h ${Math.floor((s%3600)/60)}m`;
+    return `${Math.floor(s/86400)}d ${Math.floor((s%86400)/3600)}h`;
+  }
   const storageStatus=fallback=>{try{const value=root.ProTraderStorageStatus?.();return typeof value==='string'&&value?value:fallback;}catch(_){return fallback;}};
   let connection={configured:false,state:'disconnected',mode:'text',reason:'Checking private agent connection…'};
   const uid=()=>root.crypto?.randomUUID?.()||`message-${Date.now()}-${Math.random().toString(36).slice(2,9)}`;
@@ -105,9 +135,9 @@
     if(commitRemoval({...p,questions:[]},history,'Messages cleared from this browser. Your review, evidence, draft, Journal and provider records are unchanged.'))connectedSnapshot=null;
   }
   function normalize(saved){
-    if(!saved?.snapshot?.id||!HIGHER[saved?.analysis?.timeframe]||!Array.isArray(saved.questions))return null;
+    if(!saved?.snapshot?.id||!(HIGHER[saved?.analysis?.timeframe]||(saved.snapshot.profile==='swing-v1'&&saved?.analysis?.timeframe==='1d'))||!Array.isArray(saved.questions))return null;
     const questions=saved.questions.filter(q=>q&&typeof q==='object'&&['user','assistant','session'].includes(q.role)&&typeof(q.text??q.question)==='string'&&(q.text??q.question).length<=12000&&q.snapshotId===saved.snapshot.id&&q.dataReference===saved.snapshot.dataReference).slice(-MAX_MESSAGES).map(q=>({...q,id:typeof q.id==='string'?q.id:uid(),text:q.text??q.question,answerState:q.answerState==='waiting'?'interrupted':q.answerState,delivery:['connecting','sending'].includes(q.delivery)?'failed':q.role==='user'?(['saved','sent','failed'].includes(q.delivery)?q.delivery:q.pending?'saved':'sent'):q.delivery}));
-    const r=saved.marketReview,fields=reviewFields(r,isMTF(saved.snapshot));const marketReview=fields&&typeof r.reviewId==='string'&&r.reviewId.length>0&&r.reviewId.length<=160&&r.at>0&&Number.isFinite(new Date(r.at).valueOf())&&r.snapshotId===saved.snapshot.id&&r.dataReference===saved.snapshot.dataReference&&Number.isFinite(r.at)?{...fields,reviewId:r.reviewId,snapshotId:r.snapshotId,dataReference:r.dataReference,at:r.at}:null;
+    const r=saved.marketReview,fields=reviewFields(r,isMTF(saved.snapshot)?saved.snapshot.profile:false);const marketReview=fields&&typeof r.reviewId==='string'&&r.reviewId.length>0&&r.reviewId.length<=160&&r.at>0&&Number.isFinite(new Date(r.at).valueOf())&&r.snapshotId===saved.snapshot.id&&r.dataReference===saved.snapshot.dataReference&&Number.isFinite(r.at)?{...fields,reviewId:r.reviewId,snapshotId:r.snapshotId,dataReference:r.dataReference,at:r.at}:null;
     return {...saved,marketReview,analysis:analyze(saved.snapshot,saved.analysis.timeframe),questions,draft:typeof saved.draft==='string'?saved.draft.slice(0,2000):'',connectionCount:Number.isInteger(saved.connectionCount)?saved.connectionCount:0};
   }
   function remember(p){if(!p)return;history=history.filter(old=>old.snapshot.id!==p.snapshot.id);history.unshift(clone(p));history=history.slice(0,MAX_HISTORY);}
@@ -123,7 +153,7 @@
   }
   function discussionContext(){
     if(!packet)return null;
-    const p=packet,r=p.marketReview,fields=reviewFields(r,isMTF(p.snapshot));
+    const p=packet,r=p.marketReview,fields=reviewFields(r,isMTF(p.snapshot)?p.snapshot.profile:false);
     const review=fields&&r.snapshotId===p.snapshot.id&&r.dataReference===p.snapshot.dataReference?fields:null;
     return {snapshotId:p.snapshot.id,dataReference:p.snapshot.dataReference,review,messages:p.questions.filter(q=>q.snapshotId===p.snapshot.id&&q.dataReference===p.snapshot.dataReference&&q.purpose!=='market-review'&&(q.role==='user'&&q.delivery==='sent'||q.role==='assistant'&&(!q.interrupted||q.corrected))&&(!review||q.text!==reviewText(review))).map(q=>({role:q.role,text:q.text||q.question,delivery:q.delivery,purpose:q.purpose}))};
   }
@@ -139,7 +169,7 @@
     let purpose=parsed?'market-review':undefined,reviewCompleted=false;
     if(pendingReview?.packet===p&&pendingReview.state==='waiting'&&message.role==='assistant'){
       if(parsed&&parsed.reviewId===pendingReview.id){
-        if(reviewFields(parsed,isMTF(p.snapshot))){p.marketReview={...parsed,snapshotId:p.snapshot.id,dataReference:p.snapshot.dataReference,at:Date.now()};purpose='market-review';reviewCompleted=true;cancelReview();}
+        if(reviewFields(parsed,isMTF(p.snapshot)?p.snapshot.profile:false)){p.marketReview={...parsed,snapshotId:p.snapshot.id,dataReference:p.snapshot.dataReference,at:Date.now()};purpose='market-review';reviewCompleted=true;cancelReview();}
         else{purpose='market-review';cancelReview('Oracle returned an incomplete timeframe review. The saved review is unchanged; request another review.');}
       }
     }
@@ -169,9 +199,32 @@
   }
   function age(asOf,now=Date.now()/1000){const seconds=Math.max(0,now-asOf);return seconds<60?'Captured less than a minute ago':seconds<3600?`Captured ${Math.floor(seconds/60)} minutes ago`:seconds<86400?`Captured ${Math.floor(seconds/3600)} hours ago`:`Captured ${Math.floor(seconds/86400)} days ago`;}
   function factsHTML(a){return a.facts.map(f=>`<div class="oa-evidence"><strong>${esc(f.title)}</strong><p>${esc(f.fact)}</p><small>${esc(f.relevance)}</small></div>`).join('');}
+  function technicalsHTML(t){
+    if(!t)return '';
+    const pills=[];
+    if(t.emaStack&&t.emaStack!=='unknown')pills.push(`<span class="oa-tech-pill oa-tech-${esc(t.emaStack)}">EMA ${esc(t.emaStack)}</span>`);
+    if(typeof t.rsi14==='number')pills.push(`<span class="oa-tech-pill">RSI ${t.rsi14.toFixed(1)}${t.rsi14>=70?' OB':t.rsi14<=30?' OS':''}</span>`);
+    if(typeof t.atr14==='number')pills.push(`<span class="oa-tech-pill">ATR ${fmt(t.atr14)}</span>`);
+    if(t.macd&&typeof t.macd.histogram==='number'){const mh=Math.abs(t.macd.histogram)<1e-12?0:t.macd.histogram;pills.push(`<span class="oa-tech-pill">MACD ${mh>0?'+':''}${fmt(mh)}</span>`);}
+    if(t.divergence&&t.divergence!=='none')pills.push(`<span class="oa-tech-pill oa-tech-div">${esc(t.divergence.replace('-',' '))} div</span>`);
+    const lines=[];
+    if(t.ema20||t.ema50||t.ema200){
+      const emas=[t.ema20?`20: ${fmt(t.ema20)}`:null,t.ema50?`50: ${fmt(t.ema50)}`:null,t.ema200?`200: ${fmt(t.ema200)}`:null].filter(Boolean);
+      if(emas.length)lines.push(`EMAs · ${emas.join(' · ')}`);
+    }
+    const r1=t.keyLevels?.resistance?.[0],s1=t.keyLevels?.support?.[0];
+    if(r1||s1){
+      const lvls=[r1?`Res ${fmt(r1.price)} (${r1.touches}t)`:null,s1?`Sup ${fmt(s1.price)} (${s1.touches}t)`:null].filter(Boolean);
+      if(lvls.length)lines.push(`Key S/R · ${lvls.join(' · ')}`);
+    }
+    if(t.trendline)lines.push(`Trendline · ${t.trendline.direction} at ${fmt(t.trendline.currentValue)} (close ${t.trendline.relation})`);
+    if(!pills.length&&!lines.length)return '';
+    return `<div class="oa-tech-box">${pills.length?`<div class="oa-tech-pills">${pills.join('')}</div>`:''}${lines.map(l=>`<p class="oa-tech-line">${esc(l)}</p>`).join('')}</div>`;
+  }
   function hierarchyHTML(p,full=false){
     if(!isMTF(p?.snapshot))return '';
     const a=p.analysis,m=p.marketReview?.mtf||a.interpretation,automatic=m===a.interpretation,labels={'aligned':'Aligned','compatible-pullback':'Possible pullback','conflicting':'Conflicting','mixed':'Mixed / partial','undetermined':'Undetermined','incomplete':'Incomplete evidence'};
+    const frames=profileFrames(p.snapshot),roles=profileRoles(p.snapshot);
     const prefix='oaFrame'+(full?'Dialog':'Panel');
     const frameInfo=tf=>{
       const f=a.metrics[tf],r=m?.frames.find(r=>r.timeframe===tf),trend=f?.structure?.trend;
@@ -179,9 +232,9 @@
       return {f,r,kind:!f?'unavailable':bias||'observed',label:!f?'Unavailable':automatic&&r?.phase==='Prior structure challenged'?'Challenged':bias?({bullish:'Bullish',bearish:'Bearish',mixed:'Mixed',undetermined:automatic?'No clear trend':'Unclear'}[bias]):trend==='up'?'Up swings':trend==='down'?'Down swings':trend==='mixed'?'Mixed swings':'Unclear swings'};
     };
     return `<section class="oa-hierarchy" aria-label="Multi-timeframe hierarchy"><div class="oa-hierarchy-heading"><h3>How the timeframes fit</h3><span>${m?esc(labels[m.relationship]):'Incomplete evidence'}</span></div>
-      <div class="oa-frame-tabs" role="group" aria-label="Timeframe readings">${INTRADAY.map(tf=>{const {label,kind}=frameInfo(tf);return `<button id="${prefix}Chip${tf}" class="oa-frame-chip oa-frame-${kind}" data-oa="frame" data-timeframe="${tf}" aria-expanded="${expandedFrame===tf}" aria-controls="${prefix}${tf}" aria-label="${tf.toUpperCase()} ${ROLES[tf]}: ${label}. ${expandedFrame===tf?'Hide':'Show'} evidence"><strong>${tf.toUpperCase()}</strong><small>${ROLES[tf]}</small><span>${esc(label)}</span></button>`;}).join('')}</div>
+      <div class="oa-frame-tabs" role="group" aria-label="Timeframe readings">${frames.map(tf=>{const {label,kind}=frameInfo(tf);return `<button id="${prefix}Chip${tf}" class="oa-frame-chip oa-frame-${kind}" data-oa="frame" data-timeframe="${tf}" aria-expanded="${expandedFrame===tf}" aria-controls="${prefix}${tf}" aria-label="${tf.toUpperCase()} ${roles[tf]}: ${label}. ${expandedFrame===tf?'Hide':'Show'} evidence"><strong>${tf.toUpperCase()}</strong><small>${roles[tf]}</small><span>${esc(label)}</span></button>`;}).join('')}</div>
       ${m?`<p class="oa-governing">${esc(m.governing)}</p>`:'<p class="oa-method">Completed candles · context → structure → setup → timing. Tap a timeframe for its evidence.</p>'}
-      ${INTRADAY.map(tf=>{const {f,r}=frameInfo(tf);return `<div class="oa-frame-detail" id="${prefix}${tf}" data-oa-frame="${tf}" ${expandedFrame===tf?'':'hidden'}><h4>${tf.toUpperCase()} · ${ROLES[tf]}</h4>${r?`<p>${esc(r.reading)}</p>${f?`<p>${esc(r.evidence)}</p>`:''}${automatic?`<p class="oa-frame-change">${esc(r.changeCondition)}</p>`:''}`:''}${f?`<p class="oa-frame-fact">Last close ${fmt(f.close)} · Prior 20-bar range ${fmt(f.low)}–${fmt(f.high)}</p><small>Last completed close · ${esc(cutoff(f.closedAt))}${f.structure?`<br/>Swing window · ${f.structure.lookbackBars} bars · ${esc(cutoff(f.structure.from))} to ${esc(cutoff(f.structure.through))}<br/>Swings require 2 completed bars on either side.`:''}${!r?.bias?'<br/>Chip describes calculated swing structure; it is not an agent direction rating.':''}</small>`:!r?`<p>${esc(a.unknowns.find(u=>u.startsWith(tf+':'))||'No verified completed history for this timeframe. Update evidence to retry.')}</p>`:''}</div>`;}).join('')}</section>`;
+      ${frames.map(tf=>{const {f,r}=frameInfo(tf);return `<div class="oa-frame-detail" id="${prefix}${tf}" data-oa-frame="${tf}" ${expandedFrame===tf?'':'hidden'}><h4>${tf.toUpperCase()} · ${roles[tf]}</h4>${r?`<p>${esc(r.reading)}</p>${f?`<p>${esc(r.evidence)}</p>`:''}${automatic?`<p class="oa-frame-change">${esc(r.changeCondition)}</p>`:''}`:''}${f?`${technicalsHTML(f.technicals)}<p class="oa-frame-fact">Last close ${fmt(f.close)} · Prior 20-bar range ${fmt(f.low)}–${fmt(f.high)}</p><small>Last completed close · ${esc(cutoff(f.closedAt))}${f.structure?`<br/>Swing window · ${f.structure.lookbackBars} bars · ${esc(cutoff(f.structure.from))} to ${esc(cutoff(f.structure.through))}<br/>Swings require 2 completed bars on either side.`:''}${!r?.bias?'<br/>Chip describes calculated swing structure; it is not an agent direction rating.':''}</small>`:!r?`<p>${esc(a.unknowns.find(u=>u.startsWith(tf+':'))||'No verified completed history for this timeframe. Update evidence to retry.')}</p>`:''}</div>`;}).join('')}</section>`;
   }
   function messageHTML(q,matching,ready){
     if(q.role==='session')return `<p class="oa-session-break">${esc(q.text)}</p>`;
@@ -215,25 +268,31 @@
     const reviewBlocked=!p||busy||!matching||a?.status!=='Data available'||!connection.configured||connecting||sending||submission||uploading||pendingReply;
     const reviewAction=reviewing?`<p role="status" class="oa-method">${review?'Your saved review stays visible while Oracle prepares another.':'Oracle is preparing a review of the saved evidence.'}</p><button class="oa-link" data-oa="cancel-review">Stop waiting</button>`:`<button class="${review?'oa-secondary':'oa-primary'}" data-oa="review" ${reviewBlocked?'disabled':''}>${review?'Review again':ready&&connection.mode==='text'?'Request market review':ready?'Switch to text &amp; review':'Connect &amp; review'}</button>`;
     const reviewHelp='<p class="oa-method">A review starts a fresh text conversation with this evidence. Earlier messages and your draft stay saved.</p>';
-    const mismatch=!chartMatches()&&p?`<div class="oa-chart-choice" role="status"><strong>${matching?'Continuing the saved review':'Choose what to discuss'}</strong><p>This review is ${esc(p.snapshot.label)} · ${esc(a.timeframe)}. The chart is now ${esc(c.label)} · ${esc(c.timeframe)}.</p><div class="oa-actions">${!matching?'<button data-oa="continue-saved">Continue this review</button>':''}<button data-oa="refresh" ${busy||!HIGHER[c.timeframe]?'disabled':''}>Discuss selected chart</button></div><small>${matching?'Questions stay with this saved snapshot until you choose another chart.':'Your earlier discussion and draft will be kept.'}</small></div>`:'';
+    const mismatch=!chartMatches()&&p?`<div class="oa-chart-choice" role="status"><strong>${matching?'Continuing the saved review':'Choose what to discuss'}</strong><p>This review is ${esc(p.snapshot.label)} · ${esc(a.timeframe)}. The chart is now ${esc(c.label)} · ${esc(c.timeframe)}.</p><div class="oa-actions">${!matching?'<button data-oa="continue-saved">Continue this review</button>':''}<button data-oa="refresh" ${busy||!canCapture(c.timeframe)?'disabled':''}>Discuss selected chart</button></div><small>${matching?'Questions stay with this saved snapshot until you choose another chart.':'Your earlier discussion and draft will be kept.'}</small></div>`:'';
     const readingTitle=!p?'Read the market before discussing it':a.status!=='Data available'?'Market evidence is incomplete':isMTF(p.snapshot)?'Four-timeframe evidence':m?.close>m?.high?'Close above the prior range':m.close<m.low?'Close below the prior range':'Still inside the prior range';
     const concern=a?.unknowns.find(x=>!x.startsWith('News,'))||a?.alternatives[0]?.fact;
+    const isSwing=p?.snapshot?.profile==='swing-v1';
+    const nextClose=p?nextCloseTime(p.snapshot):null,nowSec=Date.now()/1000,closeDue=!!(nextClose&&nowSec>=nextClose);
+    const cacheMeta=p?.snapshot?.cache,hitCount=Array.isArray(cacheMeta?.hits)?cacheMeta.hits.length:(cacheMeta?.hits||0);
+    const cacheLine=p?`<div class="oa-cache-row${closeDue?' is-due':''}"><p class="oa-cutoff" title="Snapshot cutoff · ${esc(cutoff(p.snapshot.asOf))}">${esc(age(p.snapshot.asOf))} · ${closeDue?'New candle closed':nextClose?`Next close in ${esc(formatDuration(nextClose-nowSec))}`:'Saved evidence'}${hitCount?` · ${hitCount} cached`:''}</p>${closeDue&&matching?`<button class="oa-link oa-sync-btn" data-oa="sync-close" ${busy||pendingReview||pendingReply||submission?'disabled':''}>${busy?'Syncing…':'Sync candle close'}</button>`:''}</div>`:'';
+    const profileBar=`<div class="oa-profile-bar" role="group" aria-label="Timeframe profile"><button class="oa-profile-btn${activeProfile==='intraday-v1'?' is-active':''}" data-oa="profile" data-profile="intraday-v1" aria-pressed="${activeProfile==='intraday-v1'}" ${busy?'disabled':''}>Intraday · 4H–5m</button><button class="oa-profile-btn${activeProfile==='swing-v1'?' is-active':''}" data-oa="profile" data-profile="swing-v1" aria-pressed="${activeProfile==='swing-v1'}" ${busy?'disabled':''}>Swing · 1D–15m</button></div>`;
     return `<div class="oa-reader" data-oa-scroll>
       ${!full?'<header class="oa-heading"><div><div class="ow-eyebrow">Oracle</div><p class="oa-subtitle">Independent market review</p></div><button class="oa-link" data-oa="open" aria-label="Expand Oracle review">Expand ↗</button></header>':''}
       <section class="oa-agent-review oa-lead" aria-label="Oracle market review" aria-busy="${reviewing}">
+        ${profileBar}
         <p class="oa-context"><strong>${esc(p?.snapshot.label||c.label)} · ${a?esc(horizons(a)):esc(c.timeframe)}</strong></p>
-        ${p?`<p class="oa-cutoff" title="Snapshot cutoff · ${esc(cutoff(p.snapshot.asOf))}">${esc(age(p.snapshot.asOf))} · Saved evidence</p>`:''}
+        ${cacheLine}
         ${assessment?`<p class="oa-read-source">${review?'Connected agent interpretation':'Automatic structure read · completed candles'}</p><h2 class="oa-review-reading">${esc(assessment.reading)}</h2>`:`<h2>${reviewing?'Review in progress…':p&&a.status!=='Data available'?'Evidence is incomplete':'Get Oracle’s view of this market'}</h2><p class="oa-empty-description">${p?'Request a reading grounded in the completed candles.':'Capture completed candles to begin.'}</p>`}
         ${hierarchyHTML(p,full)}
-        ${assessment?`<div class="oa-review-section"><h3>Why</h3><p>${esc(assessment.support)}</p></div><div class="oa-review-section oa-watch"><h3>Watch</h3><p>${esc(assessment.concern)}</p>${assessmentMTF?`<p class="oa-setup-condition"><strong>${review?'Setup condition':'15m condition'}</strong> ${esc(assessmentMTF.setupCondition)}</p>`:''}</div><section class="oa-invalidation" aria-label="Invalidation"><h3>${review?'Invalidated if':'What would change this read'}</h3>${assessmentMTF?`<div><h4>${review?'Setup':'15m setup'}</h4><p>${esc(assessmentMTF.setupInvalidation)}</p></div><div><h4>${review?'Higher context':'4H context'}</h4><p>${esc(assessmentMTF.contextInvalidation)}</p></div>`:`<p>${esc(assessment.whatChanges)}</p>`}</section><button class="oa-link oa-discuss-link" data-oa="discuss">Discuss this reading ↓</button>`:reviewAction}
+        ${assessment?`<div class="oa-review-section"><h3>Why</h3><p>${esc(assessment.support)}</p></div><div class="oa-review-section oa-watch"><h3>Watch</h3><p>${esc(assessment.concern)}</p>${assessmentMTF?`<p class="oa-setup-condition"><strong>${review?'Setup condition':isSwing?'1H condition':'15m condition'}</strong> ${esc(assessmentMTF.setupCondition)}</p>`:''}</div><section class="oa-invalidation" aria-label="Invalidation"><h3>${review?'Invalidated if':'What would change this read'}</h3>${assessmentMTF?`<div><h4>${review?'Setup':isSwing?'1H setup':'15m setup'}</h4><p>${esc(assessmentMTF.setupInvalidation)}</p></div><div><h4>${review?'Higher context':isSwing?'1D context':'4H context'}</h4><p>${esc(assessmentMTF.contextInvalidation)}</p></div>`:`<p>${esc(assessment.whatChanges)}</p>`}</section><button class="oa-link oa-discuss-link" data-oa="discuss">Discuss this reading ↓</button>`:reviewAction}
         ${reviewing&&assessment?reviewAction:''}
         ${reviewError?`<p class="oa-error" role="alert">${esc(reviewError)}</p>`:''}
         ${p&&a.status!=='Data available'?`<p class="oa-method">${isMTF(p.snapshot)?'All four completed timeframe histories':'Both completed timeframes'} are needed before requesting a full review. Update evidence to retry.</p>`:''}
         ${!connection.configured&&!reviewing&&!automatic?`<p class="oa-method">${esc(connection.setupMessage||connection.reason||'The private text connection is not configured.')}</p>`:''}
       </section>
       ${mismatch}
-      ${!HIGHER[c.timeframe]?`<p class="oa-error">The ${esc(c.timeframe)} chart horizon is not supported. Choose 1m, 5m, 15m, 1h or 4h to capture a new review.</p>`:''}
-      <div class="oa-update"><span>${p?'Saved evidence · stays fixed during discussion':'Nothing is sent automatically'}</span><button class="oa-link" data-oa="refresh" ${busy||!HIGHER[c.timeframe]?'disabled':''}>${busy?'Reading histories…':p?'Update evidence':'Read current market'}</button></div>
+      ${!canCapture(c.timeframe)?`<p class="oa-error">The ${esc(c.timeframe)} chart horizon is not supported. Choose 1m, 5m, 15m, 1h or 4h (or switch to Swing for 1d) to capture a new review.</p>`:''}
+      <div class="oa-update"><span>${p?'Saved evidence · stays fixed during discussion':'Nothing is sent automatically'}</span><button class="oa-link" data-oa="refresh" ${busy||!canCapture(c.timeframe)?'disabled':''}>${busy?'Reading histories…':p?'Update evidence':'Read current market'}</button></div>
       <section class="oa-chat" aria-label="Discuss this reading"><h3>Discussion</h3>${transcriptHTML(p,matching,ready)}</section>
       <details class="oa-more" data-oa-section="more"><summary>More options</summary><div class="oa-more-body">
         ${p?`<p class="oa-method">Snapshot cutoff · ${esc(cutoff(p.snapshot.asOf))}. Evidence stays fixed during discussion.</p>`:''}
@@ -267,13 +326,47 @@
   function showReading(){for(const surface of [doc?.getElementById('oracle-panel'),dialog?.open?dialog:null]){const reader=surface?.querySelector?.('[data-oa-scroll]');if(reader)reader.scrollTop=0;}}
   async function refresh(){
     if(scopeBlocked)return;
-    cancelSubmission();cancelReview();settleReply('interrupted');const n=++seq,c=adapter.getContext(),h={symbol:c.symbol,label:c.label,timeframe:c.timeframe};controller?.abort();connectedSnapshot=null;await conversation?.disconnect();if(n!==seq)return;controller=new AbortController();busy=true;error='';notice='';render();
+    cancelSubmission();cancelReview();settleReply('interrupted');const n=++seq,c=adapter.getContext(),h={symbol:c.symbol,label:c.label,timeframe:c.timeframe},prof=activeProfile;controller?.abort();connectedSnapshot=null;await conversation?.disconnect();if(n!==seq)return;controller=new AbortController();busy=true;error='';notice='';render();
     let captured=false;
-    try{const snapshot=await adapter.captureSnapshot(h,{signal:controller.signal,profile:'intraday-v1'});if(n!==seq||controller.signal.aborted)return;
+    try{const snapshot=await adapter.captureSnapshot(h,{signal:controller.signal,profile:prof,useCache:true});if(n!==seq||controller.signal.aborted)return;
       if(adapter.getContext().symbol!==h.symbol||adapter.getContext().timeframe!==h.timeframe){error='The chart changed during capture. Update evidence for the selected market.';return;}
       remember(packet);continuedSelection='';packet={id:'oracle-read-'+snapshot.id,version:1,snapshot,analysis:analyze(snapshot,h.timeframe),questions:[],draft:packet?'':looseDraft,connectionCount:0,lessonRef:c.lessonRef||null};looseDraft='';notice=history.length?'New evidence, new discussion. Your earlier discussion and draft are retained below.':'';captured=true;persist();
     }catch(e){if(n===seq&&!controller.signal.aborted)error=e.message||'Market evidence is unavailable. Your previous discussion is retained.';}
     finally{if(n===seq){busy=false;render();if(captured)showReading();}}
+  }
+  async function syncCandleClose(){
+    if(scopeBlocked||busy||!packet||pendingReview||pendingReply||submission)return;
+    const p=packet,prof=isMTF(p.snapshot)?p.snapshot.profile:activeProfile,h={symbol:p.snapshot.symbol,label:p.snapshot.label,timeframe:p.analysis.timeframe};
+    const n=++seq;controller?.abort();controller=new AbortController();busy=true;error='';notice='';render();
+    try{
+      const nextSnapshot=await adapter.captureSnapshot(h,{signal:controller.signal,profile:prof,useCache:true});
+      if(n!==seq||controller.signal.aborted||packet!==p)return;
+      p.snapshot=nextSnapshot;
+      p.analysis=analyze(nextSnapshot,h.timeframe);
+      p.marketReview=null;
+      for(const q of p.questions){q.snapshotId=nextSnapshot.id;q.dataReference=nextSnapshot.dataReference;}
+      const hits=Array.isArray(nextSnapshot.cache?.hits)?nextSnapshot.cache.hits.length:(nextSnapshot.cache?.hits??0);
+      const refetched=Array.isArray(nextSnapshot.cache?.refetched)?nextSnapshot.cache.refetched.length:(nextSnapshot.cache?.refetched??4);
+      let syncNote=`Synced candle close (${refetched} updated, ${hits} cached). Continuing conversation.`;
+      if(connection.state==='connected'&&conversation){
+        connectedSnapshot=nextSnapshot.id;
+        const res=typeof conversation.updateEvidence==='function'?await conversation.updateEvidence():{updated:false,reconnectRequired:true};
+        if(res?.reconnectRequired){
+          connectedSnapshot=null;await conversation.disconnect();
+          syncNote=`Synced candle close (${refetched} updated, ${hits} cached). Reconnect to continue with updated evidence.`;
+        }
+      }
+      addMessage(p,{role:'session',text:syncNote});
+      notice=syncNote;persist();
+    }catch(e){if(n===seq&&!controller.signal.aborted)error=e.message||'Could not sync candle close. Your previous evidence and conversation remain intact.';}
+    finally{if(n===seq){busy=false;render();}}
+  }
+  function setProfile(next){
+    if(!PROFILES[next]||next===activeProfile||busy)return;
+    activeProfile=next;
+    try{storage?.setItem(PROFILE_KEY,next);}catch(_){}
+    if(packet&&packet.snapshot?.profile!==next&&canCapture(adapter.getContext().timeframe))refresh();
+    else render();
   }
   async function selectHistory(snapshotId){const scope=accountEpoch;const selected=history.find(p=>p.snapshot.id===snapshotId);if(!selected||busy||changingHistory)return;changingHistory=true;cancelSubmission();cancelReview();settleReply('interrupted');const n=++seq;controller?.abort();connectedSnapshot=null;render();try{await conversation?.disconnect();if(n!==seq)return;remember(packet);history=history.filter(p=>p.snapshot.id!==snapshotId);packet=clone(selected);continuedSelection='';error='';notice='Viewing a saved discussion under its original evidence. Reconnecting includes its review and recent sent messages.';persist();}finally{if(scope===accountEpoch){changingHistory=false;render({preserveFocus:false});}}}
   async function deliver(q){
@@ -326,7 +419,7 @@
       if(pendingReview!==r||packet!==p||!contextMatches())return;
       if(connection.state!=='connected'||connection.mode!=='text')throw Error('Oracle could not connect. The saved review and your draft are unchanged.');
       r.state='waiting';
-      const q=addMessage(p,{role:'user',text:isMTF(p.snapshot)?'Review the 4H, 1H, 15m and 5m hierarchy: conclusion, evidence, conflicts and separate setup/context invalidation.':'Review this saved market: the reading, supporting evidence, main concern, what would change it, and limits.',delivery:'sending',purpose:'market-review',reviewRequestId:r.id});
+      const q=addMessage(p,{role:'user',text:isMTF(p.snapshot)?(p.snapshot.profile==='swing-v1'?'Review the 1D, 4H, 1H and 15m hierarchy: conclusion, evidence, conflicts and separate setup/context invalidation.':'Review the 4H, 1H, 15m and 5m hierarchy: conclusion, evidence, conflicts and separate setup/context invalidation.'):'Review this saved market: the reading, supporting evidence, main concern, what would change it, and limits.',delivery:'sending',purpose:'market-review',reviewRequestId:r.id});
       r.timer=setTimeout(()=>{if(pendingReview===r){cancelReview('No complete review arrived. Your discussion is saved; request another review when ready.');persist();render();}},90000);r.timer?.unref?.();
       persist();render();
       try{await conversation.send(reviewPrompt(r.id),{purpose:'review'});q.delivery='sent';}catch(e){q.delivery='failed';throw e;}
@@ -337,7 +430,7 @@
     const epoch=accountEpoch,live=fn=>(...args)=>{if(epoch===accountEpoch&&!scopeBlocked)return fn(...args);};
     const current=()=>{if(epoch!==accountEpoch||scopeBlocked)throw Error('The account changed. Start a new conversation.');};
     if(!root.OracleConversation){connection.reason='Conversation connection module is unavailable.';return;}
-    conversation=root.OracleConversation.create({getEvidence:()=>{current();return root.OracleEvidence?.extract(packet?.snapshot,packet?.analysis.timeframe)||{available:false,unknowns:['No validated evidence extractor is available.']};},getDiscussionContext:()=>{current();return discussionContext();},
+    conversation=root.OracleConversation.create({getEvidence:()=>{current();return root.OracleEvidence?.extract(packet?.snapshot,packet?.analysis.timeframe)||{available:false,unknowns:['No validated evidence extractor is available.']};},getDiscussionContext:()=>{current();return discussionContext();},getLiveSpot:sym=>{try{return adapter?.getLiveSpot?.(sym)||null;}catch(_){return null;}},
       onStatus:live(status=>{
         const previous=connection.state,hadPending=!!pendingReply||!!submission;connection={...connection,...status,reason:status.reason||status.message||''};
         if(status.state==='connecting'&&previous!=='connecting'){activeSessionId=uid();voiceMode='listening';}
@@ -353,7 +446,7 @@
   function transcriptRevision(questions){let hash=2166136261;for(const c of JSON.stringify(questions.map(q=>[q.id,q.text,q.delivery,q.answerState,q.interrupted,q.corrected])))hash=Math.imul(hash^c.charCodeAt(0),16777619);return (hash>>>0).toString(16);}
   function journal(plan){if(!packet)return;try{const saved=adapter.saveToJournal(clone({...packet,id:packet.id+'-r'+(packet.marketReview?.reviewId||'facts')+'-m'+(packet.questions.at(-1)?.id||'none')+'-t'+transcriptRevision(packet.questions)}));dialog.close();adapter.openJournal(plan?{originReviewId:saved.id}:{savedAnalysisId:saved.id});}catch(e){error=e.message||'The review could not be saved. Your discussion remains here.';render();}}
   function readStorage(){
-    try{storage=root.localStorage;const raw=storage?.getItem(KEY);if(raw){const saved=JSON.parse(raw);packet=normalize(saved.version===2?saved.active:saved);history=(saved.version===2&&Array.isArray(saved.history)?saved.history:[]).map(normalize).filter(Boolean).filter(p=>p.snapshot.id!==packet?.snapshot.id).slice(0,MAX_HISTORY);looseDraft=typeof saved.looseDraft==='string'?saved.looseDraft.slice(0,2000):'';if(!packet&&!history.length)warning='Saved discussion is unreadable; it has been left untouched.';}}catch(_){warning='Preview storage is unavailable. Save/export through Journal before closing.';}
+    try{storage=root.localStorage;const savedProf=storage?.getItem(PROFILE_KEY);if(PROFILES[savedProf])activeProfile=savedProf;const raw=storage?.getItem(KEY);if(raw){const saved=JSON.parse(raw);packet=normalize(saved.version===2?saved.active:saved);history=(saved.version===2&&Array.isArray(saved.history)?saved.history:[]).map(normalize).filter(Boolean).filter(p=>p.snapshot.id!==packet?.snapshot.id).slice(0,MAX_HISTORY);looseDraft=typeof saved.looseDraft==='string'?saved.looseDraft.slice(0,2000):'';if(!packet&&!history.length)warning='Saved discussion is unreadable; it has been left untouched.';}}catch(_){warning='Preview storage is unavailable. Save/export through Journal before closing.';}
   }
   function clearForAccountChange(){
     // Invalidate callbacks before disconnect: old-account events must not persist into the next scope.
@@ -374,9 +467,9 @@
     readStorage();
     dialog=doc.createElement('dialog');dialog.className='oa-dialog';dialog.id='oracleAnalystDialog';dialog.setAttribute('aria-label','Expanded Oracle market review');doc.body.appendChild(dialog);
     const handle=e=>{const button=e.target.closest('[data-oa]');if(!button||button.disabled)return;const a=button.dataset.oa,container=button.closest('.oa-dialog-body,.oa-panel')||dialog;
-      if(a==='open')open();else if(a==='close'){dialog.close();returnFocus?.focus?.({preventScroll:true});}else if(a==='refresh')refresh();else if(a==='ask')ask(container);else if(a==='keep')ask(container,{saveOnly:true});
+      if(a==='open')open();else if(a==='close'){dialog.close();returnFocus?.focus?.({preventScroll:true});}else if(a==='refresh')refresh();else if(a==='sync-close')syncCandleClose();else if(a==='profile')setProfile(button.dataset.profile);else if(a==='ask')ask(container);else if(a==='keep')ask(container,{saveOnly:true});
       else if(a==='continue-saved'){if(!packet||busy)return;continuedSelection=packet.snapshot.id+'|'+selectionKey();error='';render();}
-      else if(a==='frame'&&INTRADAY.includes(button.dataset.timeframe)){expandedFrame=expandedFrame===button.dataset.timeframe?null:button.dataset.timeframe;render();}
+      else if(a==='frame'&&profileFrames(packet?.snapshot).includes(button.dataset.timeframe)){expandedFrame=expandedFrame===button.dataset.timeframe?null:button.dataset.timeframe;render();}
       else if(a==='stop-reply'){settleReply('interrupted');connectedSnapshot=null;conversation?.disconnect();notice='Stopped waiting. Your question is saved; choose Ask again when ready.';persist();render();}
       else if(a==='discuss'){const field=container.querySelector('[data-oa-question]');field?.focus?.({preventScroll:true});field?.scrollIntoView?.({block:'center',behavior:'auto'});}
       else if(a==='idea'){const input=container.querySelector('[data-oa-question]');if(!input.value.trim()){input.value='My idea is: ';setDraft(input.value);persist();}notice='Describe what you see, what you expect and what would change your mind. Then choose Ask Oracle.';render();const field=doc.getElementById(input.id)||container.querySelector('[data-oa-question]');field?.focus({preventScroll:true});field?.setSelectionRange(field.value.length,field.value.length);}
@@ -390,7 +483,8 @@
     const keydown=e=>{if(!e.target.matches?.('[data-oa-question]'))return;e.stopPropagation();if(e.key!=='Enter'||e.shiftKey||e.isComposing||e.keyCode===229)return;e.preventDefault();if(e.repeat)return;const container=e.target.closest('.oa-dialog-body,.oa-panel');if(container)ask(container);};
     dialog.addEventListener('keydown',e=>{keydown(e);e.stopPropagation();});dialog.addEventListener('click',handle);dialog.addEventListener('change',imageChange);dialog.addEventListener('input',input);
     const panel=doc.getElementById('oracle-panel');panel?.addEventListener('click',handle);panel?.addEventListener('change',imageChange);panel?.addEventListener('input',input);panel?.addEventListener('keydown',keydown);initializeConversation();render();
+    if(!closeTimer&&typeof setInterval==='function'){closeTimer=setInterval(()=>{if(!doc||busy||!packet||uploading||pendingReply||pendingReview||submission)return;const visible=dialog?.open||doc.getElementById('oraclePane')?.classList?.contains?.('active');if(visible)render();},30000);closeTimer?.unref?.();}
   }
   function contextChanged(){const key=selectionKey();if(key===observedSelection)return;observedSelection=key;continuedSelection='';cancelSubmission();cancelReview();settleReply('interrupted');seq++;controller?.abort();busy=false;connectedSnapshot=null;conversation?.disconnect();render();}
-  return{mount,render,open,refresh,analyze,contextChanged,clearForAccountChange,reloadStorage,storageKey:KEY,getPacket:()=>packet?clone(packet):null,getHistory:()=>clone(history)};
+  return{mount,render,open,refresh,syncCandleClose,setProfile,analyze,contextChanged,clearForAccountChange,reloadStorage,storageKey:KEY,getProfile:()=>activeProfile,getPacket:()=>packet?clone(packet):null,getHistory:()=>clone(history)};
 });

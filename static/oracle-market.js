@@ -4,8 +4,31 @@
   const HIGHER=Object.freeze({'1m':'15m','5m':'1h','15m':'1h','1h':'4h','4h':'1d'});
   const SECONDS=Object.freeze({'1m':60,'5m':300,'15m':900,'1h':3600,'4h':14400,'1d':86400});
   const INTRADAY_TIMEFRAMES=Object.freeze(['4h','1h','15m','5m']);
+  const SWING_TIMEFRAMES=Object.freeze(['1d','4h','1h','15m']);
+  const PROFILES=Object.freeze({'intraday-v1':INTRADAY_TIMEFRAMES,'swing-v1':SWING_TIMEFRAMES});
   const copy=v=>JSON.parse(JSON.stringify(v));
   function freeze(v){if(v&&typeof v==='object'){Object.values(v).forEach(freeze);Object.freeze(v);}return v;}
+  function lastClosedTime(candles,tf,asOf){
+    const sec=SECONDS[tf];if(!sec||!Array.isArray(candles))return null;
+    let latest=null;
+    for(const c of candles)if(c&&Number.isInteger(c.time)&&c.time+sec<=asOf&&(latest===null||c.time>latest))latest=c.time;
+    return latest;
+  }
+  function nextBarClose(lc,sec,asOf){
+    if(lc===null||!sec)return null;
+    const raw=lc+sec*2;
+    return raw>asOf?raw:(Math.floor(asOf/sec)+1)*sec;
+  }
+  function nextCloseAt(snapshot){
+    if(!snapshot||!snapshot.series)return null;
+    let soonest=null;
+    for(const [tf,row] of Object.entries(snapshot.series)){
+      const sec=SECONDS[tf];if(!sec||!row||row.status!=='ready')continue;
+      const t=Number.isInteger(row.nextCloseAt)?row.nextCloseAt:nextBarClose(lastClosedTime(row.candles,tf,snapshot.asOf),sec,snapshot.asOf);
+      if(t!==null&&(soonest===null||t<soonest))soonest=t;
+    }
+    return soonest;
+  }
   function reference(v){
     const text=JSON.stringify(v);let h=2166136261;
     for(let i=0;i<text.length;i++){h^=text.charCodeAt(i);h=Math.imul(h,16777619);}
@@ -46,11 +69,20 @@
     result.notes.push('This comparison is frozen. The live ARIA panel can differ because its current candle, session or data has changed.');
     return freeze(result);
   }
-  function createService({getContext,loadRow,captureExecution,captureAria,lessonRef=()=>null,now=Date.now,id=()=>crypto.randomUUID()}){
-    async function captureSnapshot(h,{signal,profile}={}){
-      if(!HIGHER[h.timeframe])throw Error('Choose a supported horizon: 1m, 5m, 15m, 1h or 4h.');
-      if(profile!==undefined&&profile!=='intraday-v1')throw Error('Choose a supported Oracle evidence profile.');
-      const intraday=profile==='intraday-v1';
+  function createService({getContext,loadRow,captureExecution,captureAria,lessonRef=()=>null,now=Date.now,id=()=>crypto.randomUUID(),cache:defaultCache=false}){
+    // Per-(symbol, provider, timeframe) candle-close cache: holds completed bars
+    // until the next bar close so higher timeframes are never refetched mid-bar.
+    const frameCache=new Map();
+    const cacheKey=(sym,prov,tf)=>`${sym}|${prov}|${tf}`;
+    function clearCache(sym){
+      if(!sym){frameCache.clear();return;}
+      for(const k of frameCache.keys())if(k.startsWith(sym+'|'))frameCache.delete(k);
+    }
+    async function captureSnapshot(h,{signal,profile,useCache=defaultCache,forceRefresh=false}={}){
+      const profileFrames=profile!==undefined?PROFILES[profile]:null;
+      if(profile!==undefined&&!profileFrames)throw Error('Choose a supported Oracle evidence profile.');
+      const mtf=!!profileFrames;
+      if(!HIGHER[h.timeframe]&&!(profile==='swing-v1'&&h.timeframe==='1d'))throw Error('Choose a supported horizon: 1m, 5m, 15m, 1h or 4h.');
       if(signal?.aborted)throw Error('Evidence capture cancelled.');
       const asOf=now()/1000,context=getContext(h.symbol);
       if(context.symbol!==h.symbol)throw Error('The selected instrument is unavailable.');
@@ -66,25 +98,43 @@
       const snapshot={version:1,id:id(),asOf,capturedAt:asOf,symbol:h.symbol,label:context.label,
         provider:context.provider,series:{},...execution,lessonRef:copy(lessonRef()),
         unsupported:['news','macro events','order flow','hidden liquidity','validated edge']};
-      if(intraday)snapshot.profile=profile;
-      for(const tf of intraday?INTRADAY_TIMEFRAMES:[h.timeframe,HIGHER[h.timeframe]]){
+      if(mtf)snapshot.profile=profile;
+      const cacheHits=[],refetched=[];
+      for(const tf of mtf?profileFrames:[h.timeframe,HIGHER[h.timeframe]]){
         if(signal?.aborted)throw Error('Evidence capture cancelled.');
+        const key=cacheKey(h.symbol,context.provider,tf),cached=useCache&&!forceRefresh?frameCache.get(key):null;
+        if(cached&&cached.nextCloseAt>asOf){
+          const stamp=now()/1000;
+          snapshot.series[tf]={status:'ready',candles:copy(cached.candles),source:context.provider,capturedAt:stamp,
+            fromCache:true,cachedAt:cached.cachedAt,nextCloseAt:cached.nextCloseAt};
+          cacheHits.push(tf);
+          continue;
+        }
         try{
           const candles=await loadRow(context,tf,signal);
           if(signal?.aborted)throw Error('Evidence capture cancelled.');
-          const error=intervalError(candles,tf,{requireObservedInterval:intraday});
-          snapshot.series[tf]={status:error?'unavailable':'ready',candles:copy(candles),source:context.provider,capturedAt:now()/1000,...(error?{error}:{})};
+          const error=intervalError(candles,tf,{requireObservedInterval:mtf});
+          const stamp=now()/1000,sec=SECONDS[tf],lc=error?null:lastClosedTime(candles,tf,asOf);
+          const nextClose=nextBarClose(lc,sec,asOf);
+          snapshot.series[tf]={status:error?'unavailable':'ready',candles:copy(candles),source:context.provider,capturedAt:stamp,
+            ...(nextClose!==null?{nextCloseAt:nextClose}:{}),...(error?{error}:{})};
+          if(!error&&nextClose!==null&&nextClose>asOf){
+            frameCache.set(key,{candles:copy(candles),cachedAt:stamp,nextCloseAt:nextClose});
+          }
+          refetched.push(tf);
         }catch(e){
           if(signal?.aborted)throw Error('Evidence capture cancelled.');
           snapshot.series[tf]={status:'unavailable',candles:[],source:context.provider,capturedAt:now()/1000,error:e.message||'History unavailable'};
+          refetched.push(tf);
         }
       }
+      if(useCache)snapshot.cache={hits:cacheHits,refetched,nextCloseAt:nextCloseAt(snapshot)};
       snapshot.capturedAt=now()/1000;
       snapshot.dataReference=reference(snapshot);
       return freeze(snapshot);
     }
-    return {getContext:()=>freeze(copy(getContext())),captureSnapshot,
+    return {getContext:()=>freeze(copy(getContext())),captureSnapshot,clearCache,
       captureAria:(s,h)=>freeze(copy(captureAria(s,h))),compare};
   }
-  return {HIGHER,SECONDS,INTRADAY_TIMEFRAMES,freeze,reference,intervalError,compare,createService};
+  return {HIGHER,SECONDS,INTRADAY_TIMEFRAMES,SWING_TIMEFRAMES,PROFILES,nextCloseAt,freeze,reference,intervalError,compare,createService};
 });

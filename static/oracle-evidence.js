@@ -13,13 +13,121 @@
   const SECONDS=Object.freeze({'1m':60,'5m':300,'15m':900,'1h':3600,'4h':14400,'1d':86400});
   const HIGHER=Object.freeze({'1m':'15m','5m':'1h','15m':'1h','1h':'4h','4h':'1d'});
   const INTRADAY_TIMEFRAMES=Object.freeze(['4h','1h','15m','5m']);
+  const SWING_TIMEFRAMES=Object.freeze(['1d','4h','1h','15m']);
+  const PROFILES=Object.freeze({'intraday-v1':INTRADAY_TIMEFRAMES,'swing-v1':SWING_TIMEFRAMES});
+  const PROFILE_ROLES=Object.freeze({
+    'intraday-v1':Object.freeze({'4h':'Context','1h':'Active structure','15m':'Setup','5m':'Timing'}),
+    'swing-v1':Object.freeze({'1d':'Bias & context','4h':'Active structure','1h':'Setup','15m':'Timing'})
+  });
   const SWING_LOOKBACK=120,CONFIRMATION_BARS=2;
   const SOURCES=Object.freeze({Deriv:'Deriv',Yahoo:'Yahoo Finance'});
   const finite=n=>typeof n==='number'&&Number.isFinite(n);
   const positive=n=>finite(n)&&n>0;
+  const roundSig=(n,digits=6)=>finite(n)?Number(n.toPrecision(digits)):null;
   const identifier=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(v)?v:null;
   const symbol=v=>typeof v==='string'&&/^[A-Za-z0-9^][A-Za-z0-9_.^:/=-]{0,47}$/.test(v)?v:null;
   function freeze(v){if(v&&typeof v==='object'){Object.values(v).forEach(freeze);Object.freeze(v);}return v;}
+  function calcEMA(values,period){
+    if(values.length<period)return [];
+    const k=2/(period+1),out=new Array(values.length).fill(null);
+    let ema=0;for(let i=0;i<period;i++)ema+=values[i]/period;
+    out[period-1]=ema;
+    for(let i=period;i<values.length;i++){ema=values[i]*k+ema*(1-k);out[i]=ema;}
+    return out;
+  }
+  function calcRSISeries(closes,period=14){
+    const out=new Array(closes.length).fill(null);
+    if(closes.length<=period)return out;
+    let avgG=0,avgL=0;
+    for(let i=1;i<=period;i++){const d=closes[i]-closes[i-1];if(d>0)avgG+=d/period;else avgL+=(-d)/period;}
+    out[period]=avgL===0?(avgG===0?50:100):100-100/(1+avgG/avgL);
+    for(let i=period+1;i<closes.length;i++){
+      const d=closes[i]-closes[i-1],g=d>0?d:0,l=d<0?-d:0;
+      avgG=(avgG*(period-1)+g)/period;avgL=(avgL*(period-1)+l)/period;
+      out[i]=avgL===0?(avgG===0?50:100):100-100/(1+avgG/avgL);
+    }
+    return out;
+  }
+  function calcATR14(closed,period=14){
+    if(closed.length<=period)return null;
+    let atr=0;
+    for(let i=1;i<=period;i++){
+      const b=closed[i],p=closed[i-1];
+      atr+=Math.max(b.high-b.low,Math.abs(b.high-p.close),Math.abs(b.low-p.close))/period;
+    }
+    for(let i=period+1;i<closed.length;i++){
+      const b=closed[i],p=closed[i-1];
+      const tr=Math.max(b.high-b.low,Math.abs(b.high-p.close),Math.abs(b.low-p.close));
+      atr=(atr*(period-1)+tr)/period;
+    }
+    return finite(atr)?atr:null;
+  }
+  function calcMACD(closes){
+    if(closes.length<35)return null;
+    const e12=calcEMA(closes,12),e26=calcEMA(closes,26),line=[];
+    for(let i=0;i<closes.length;i++)if(finite(e12[i])&&finite(e26[i]))line.push(e12[i]-e26[i]);
+    if(line.length<9)return null;
+    const sig=calcEMA(line,9),l=line.at(-1),s=sig.at(-1);
+    return finite(l)&&finite(s)?{line:roundSig(l,5),signal:roundSig(s,5),histogram:roundSig(l-s,5)}:null;
+  }
+  function technicalContext(closed,seconds){
+    const closes=closed.map(b=>b.close),last=closed.at(-1),lastClose=last.close;
+    const e20=calcEMA(closes,20).at(-1),e50=calcEMA(closes,50).at(-1),e200=closed.length>=200?calcEMA(closes,200).at(-1):null;
+    const rsiSeries=calcRSISeries(closes,14),rsi14=rsiSeries.at(-1),atr14=calcATR14(closed,14),macd=calcMACD(closes);
+    const emaStack=finite(e20)&&finite(e50)?(lastClose>e20&&e20>e50&&(!finite(e200)||e50>e200)?'bullish':lastClose<e20&&e20<e50&&(!finite(e200)||e50<e200)?'bearish':'mixed'):'unknown';
+    // Cluster all confirmed 2x2 swing pivots in the lookback window into touch-based S/R zones.
+    const offset=Math.max(0,closed.length-SWING_LOOKBACK),win=closed.slice(offset);
+    const highs=[],lows=[];
+    for(let i=CONFIRMATION_BARS;i<win.length-CONFIRMATION_BARS;i++){
+      const b=win[i],nb=[win[i-2],win[i-1],win[i+1],win[i+2]],gIdx=offset+i;
+      if(nb.every(x=>b.high>x.high))highs.push({idx:gIdx,time:b.time,price:b.high,rsi:rsiSeries[gIdx]});
+      if(nb.every(x=>b.low<x.low))lows.push({idx:gIdx,time:b.time,price:b.low,rsi:rsiSeries[gIdx]});
+    }
+    const tol=finite(atr14)&&atr14>0?atr14*0.35:lastClose*0.002;
+    const cluster=pts=>{
+      const zones=[];
+      for(const p of pts){
+        const hit=zones.find(z=>Math.abs(z.price-p.price)<=tol);
+        if(hit){hit.sum+=p.price;hit.touches++;hit.price=hit.sum/hit.touches;if(p.time>hit.lastTime)hit.lastTime=p.time;}
+        else zones.push({sum:p.price,price:p.price,touches:1,lastTime:p.time});
+      }
+      return zones;
+    };
+    const allZones=cluster([...highs,...lows]);
+    const formatZone=z=>({price:roundSig(z.price,6),touches:z.touches,distanceAtr:finite(atr14)&&atr14>0?Number((Math.abs(z.price-lastClose)/atr14).toFixed(2)):null});
+    const resistance=allZones.filter(z=>z.price>lastClose).sort((a,b)=>a.price-b.price).slice(0,2).map(formatZone);
+    const support=allZones.filter(z=>z.price<lastClose).sort((a,b)=>b.price-a.price).slice(0,2).map(formatZone);
+    // Pivot trendline from the latest 2 rising swing lows (uptrend) or falling swing highs (downtrend).
+    let trendline=null;
+    const lastIdx=closed.length-1;
+    const project=(p1,p2,dir)=>{
+      if(!p1||!p2||p2.idx<=p1.idx)return null;
+      const slope=(p2.price-p1.price)/(p2.idx-p1.idx),proj=p2.price+slope*(lastIdx-p2.idx);
+      if(!positive(proj))return null;
+      return {direction:dir,from:{time:p1.time,price:roundSig(p1.price,6)},to:{time:p2.time,price:roundSig(p2.price,6)},
+        currentValue:roundSig(proj,6),relation:lastClose>proj?'above':lastClose<proj?'below':'at'};
+    };
+    if(lows.length>=2&&lows.at(-1).price>lows.at(-2).price)trendline=project(lows.at(-2),lows.at(-1),'rising');
+    else if(highs.length>=2&&highs.at(-1).price<highs.at(-2).price)trendline=project(highs.at(-2),highs.at(-1),'falling');
+    // RSI(14) divergence across the latest 2 confirmed swing highs or swing lows.
+    let divergence='none';
+    if(highs.length>=2&&finite(highs.at(-1).rsi)&&finite(highs.at(-2).rsi)){
+      const h1=highs.at(-2),h2=highs.at(-1);
+      if(h2.price>h1.price&&h2.rsi<h1.rsi-2)divergence='regular-bearish';
+      else if(h2.price<h1.price&&h2.rsi>h1.rsi+2)divergence='hidden-bearish';
+    }
+    if(divergence==='none'&&lows.length>=2&&finite(lows.at(-1).rsi)&&finite(lows.at(-2).rsi)){
+      const l1=lows.at(-2),l2=lows.at(-1);
+      if(l2.price<l1.price&&l2.rsi>l1.rsi+2)divergence='regular-bullish';
+      else if(l2.price>l1.price&&l2.rsi<l1.rsi-2)divergence='hidden-bullish';
+    }
+    return {
+      ema20:roundSig(e20,6),ema50:roundSig(e50,6),ema200:roundSig(e200,6),emaStack,
+      rsi14:finite(rsi14)?Number(rsi14.toFixed(1)):null,
+      atr14:roundSig(atr14,5),macd,
+      keyLevels:{resistance,support},trendline,divergence
+    };
+  }
   function trustedSource(value,provider,tf){
     // The capture service writes known provider names. Accept its controlled
     // interval descriptor as well, but construct the exported label ourselves:
@@ -50,9 +158,11 @@
   }
   function extract(snapshot,timeframe){
     const s=snapshot&&typeof snapshot==='object'?snapshot:{};
-    const intraday=s.profile==='intraday-v1';
-    const tf=Object.hasOwn(HIGHER,timeframe)?timeframe:null,higher=!intraday&&tf?HIGHER[tf]:null;
-    const out={version:intraday?2:VERSION,available:false,snapshotId:identifier(s.id),symbol:symbol(s.symbol),
+    const profileFrames=s.profile!==undefined?PROFILES[s.profile]:null;
+    const mtf=!!profileFrames;
+    const tf=(Object.hasOwn(HIGHER,timeframe)||(s.profile==='swing-v1'&&timeframe==='1d'))?timeframe:null;
+    const higher=!mtf&&tf?HIGHER[tf]:null;
+    const out={version:mtf?2:VERSION,available:false,snapshotId:identifier(s.id),symbol:symbol(s.symbol),
       timeframe:tf,higherTimeframe:higher,asOf:positive(s.asOf)?s.asOf:null,
       capturedAt:positive(s.capturedAt)?s.capturedAt:null,dataReference:identifier(s.dataReference),
       frames:{},facts:[],unknowns:[],scope:'Completed-candle market observations only; no execution signal or probability estimate.',
@@ -62,14 +172,14 @@
         'Prior price bounds and close displacement describe a saved sample, not hidden orders, a universal trading rule or future direction.',
         'The historical cutoff is pinned. A new capture is required for new evidence; later wall time cannot complete a saved forming bar.'
       ]};
-    if(intraday){
-      out.profile='intraday-v1';out.requiredTimeframes=[...INTRADAY_TIMEFRAMES];
+    if(mtf){
+      out.profile=s.profile;out.requiredTimeframes=[...profileFrames];
       out.limitations.push('Intraday structure uses strict two-left/two-right confirmed swing pivots within at most 120 completed candles per interval. A pivot is unavailable until the second right-hand candle closes; equal highs or lows are not pivots.');
       out.limitations.push('Swing structure describes this bounded sample. A higher timeframe supplies context, not an automatic veto or a guarantee; disagreement between intervals is retained.');
     }
     const unknown=(code,interval,message)=>out.unknowns.push({code,timeframe:interval,message,essential:true});
-    if(s.profile!==undefined&&!intraday)unknown('unsupported-profile',null,'The saved evidence profile is unsupported.');
-    if(!tf)unknown('unsupported-timeframe',null,intraday?'A supported chart interval is required to identify this intraday review.':'A supported primary interval and mapped higher interval are required.');
+    if(s.profile!==undefined&&!mtf)unknown('unsupported-profile',null,'The saved evidence profile is unsupported.');
+    if(!tf)unknown('unsupported-timeframe',null,mtf?'A supported chart interval is required to identify this intraday review.':'A supported primary interval and mapped higher interval are required.');
     if(!out.snapshotId||!out.symbol)unknown('snapshot-identity',null,'A valid snapshot identifier and instrument identifier are required.');
     if(!out.asOf||!out.capturedAt||out.asOf>out.capturedAt)unknown('snapshot-cutoff',null,'The saved decision cutoff and capture time are missing or inconsistent.');
     const provider=Object.hasOwn(SOURCES,s.provider)?s.provider:null;
@@ -101,10 +211,11 @@
       // Integer-multiple gaps alone could accept hourly candles relabelled as
       // 5m. Require one observed native interval among completed candles while
       // still allowing aligned gaps across market sessions.
-      if(intraday&&!closed.some((bar,i)=>i>0&&bar.time-closed[i-1].time===seconds))
+      if(mtf&&!closed.some((bar,i)=>i>0&&bar.time-closed[i-1].time===seconds))
         return fail('interval-integrity','No consecutive completed candles establish the requested interval.');
       const last=closed.at(-1),closedAt=last.time+seconds;
-      if(out.asOf-closedAt>Math.max(180,seconds*2))return fail('history-stale','The last completed candle is stale at the saved cutoff or the market is closed.');
+      const staleLimit=interval==='1d'?seconds*4:Math.max(180,seconds*2);
+      if(out.asOf-closedAt>staleLimit)return fail('history-stale','The last completed candle is stale at the saved cutoff or the market is closed.');
       const prior=closed.slice(-21,-1),window=closed.slice(-20);
       const prior20Low=Math.min(...prior.map(b=>b.low)),prior20High=Math.max(...prior.map(b=>b.high));
       const closeDisplacement20=last.close-window[0].close;
@@ -121,13 +232,16 @@
           last.close===prior20High||last.close===prior20Low?'at-boundary':'inside',
         structureFrom:prior[0].time,structureThrough:prior.at(-1).time+seconds,
         displacementFrom:window[0].time+seconds,refs};
-      if(intraday)facts.structure=confirmedStructure(closed,seconds);
+      if(mtf){
+        facts.structure=confirmedStructure(closed,seconds);
+        facts.technicals=technicalContext(closed,seconds);
+      }
       out.frames[interval]=facts;
       out.facts.push({id:`closed-structure-${interval}`,...facts});
       return facts;
     }
-    if(intraday){
-      const frames=INTRADAY_TIMEFRAMES.map(frame);
+    if(mtf){
+      const frames=profileFrames.map(frame);
       out.available=frames.every(Boolean);
     }else{
       const primary=frame(tf),higherContext=frame(higher);
@@ -139,8 +253,11 @@
   // deliberately separate from an authenticated conversational agent review.
   // Hierarchy follows timeframe roles; direction is never a majority vote.
   function interpret(evidence){
-    const e=evidence?.profile==='intraday-v1'?evidence:null;
-    const roles={'4h':'Context','1h':'Active structure','15m':'Setup','5m':'Timing'};
+    const prof=evidence&&PROFILES[evidence.profile]?evidence.profile:'intraday-v1';
+    const e=evidence&&PROFILES[evidence.profile]?evidence:null;
+    const tfs=PROFILES[prof],roles=PROFILE_ROLES[prof];
+    const [tfCtx,tfAct,tfSet,tfTim]=tfs;
+    const lbl=tf=>tf==='1d'?'1D':tf==='4h'?'4H':tf==='1h'?'1H':tf;
     const price=n=>n.toLocaleString('en-US',{maximumSignificantDigits:10});
     const direction=bias=>bias==='bullish'?'bullish':bias==='bearish'?'bearish':null;
     const frame=tf=>{
@@ -178,10 +295,11 @@
       if(f.lastClosePosition==='above'||f.lastClosePosition==='below')row.evidence+=` The close is ${f.lastClosePosition} the prior 20-bar ${f.lastClosePosition==='above'?'high':'low'} (${price(f.lastClosePosition==='above'?f.prior20High:f.prior20Low)}). This range break does not by itself confirm continuation.`;
       return row;
     };
-    const frames=INTRADAY_TIMEFRAMES.map(frame),[context,active,setup,timing]=frames;
+    const frames=tfs.map(frame),[context,active,setup,timing]=frames;
     const available=!!e?.available&&frames.every(f=>f.bias!=='unavailable');
-    const out={version:1,source:'calculated-rules',method:'intraday-structure-hierarchy-v1',profile:'intraday-v1',available,relationship:'incomplete',frames,
-      reading:'',support:'',concern:'',governing:'4H sets context; 1H describes active structure; 15m describes the setup; 5m refines timing. Lower frames do not replace higher context.',setupCondition:'',setupInvalidation:'',contextInvalidation:'',
+    const cL=lbl(tfCtx),aL=lbl(tfAct),sL=lbl(tfSet),tL=lbl(tfTim);
+    const out={version:1,source:'calculated-rules',method:prof==='swing-v1'?'swing-structure-hierarchy-v1':'intraday-structure-hierarchy-v1',profile:prof,available,relationship:'incomplete',frames,
+      reading:'',support:'',concern:'',governing:`${cL} sets context; ${aL} describes active structure; ${sL} describes the setup; ${tL} refines timing. Lower frames do not replace higher context.`,setupCondition:'',setupInvalidation:'',contextInvalidation:'',
       limits:'Calculated from completed candles at the saved cutoff using confirmed two-left/two-right swings within 120 bars. Swing confirmation lags price. This is a structure assessment, not a connected AI response, entry signal or probability of profit.'};
     const c=direction(context.bias),a=direction(active.bias),s=direction(setup.bias),t=direction(timing.bias);
     if(!available){
@@ -191,38 +309,38 @@
       out.concern='Available timeframe readings remain useful individually, but missing context or timing must not be treated as agreement.';
     }else if(!c){
       out.relationship=context.bias==='mixed'?'mixed':'undetermined';
-      out.reading=context.bias==='mixed'?'Mixed 4H context. Lower-timeframe direction does not establish a clear higher-timeframe trend.':'4H trend is not established. The overall direction remains undetermined.';
-      out.support=`4H: ${context.verdict.toLowerCase()}. 1H: ${active.verdict.toLowerCase()}; 15m: ${setup.verdict.toLowerCase()}; 5m: ${timing.verdict.toLowerCase()}.`;
+      out.reading=context.bias==='mixed'?`Mixed ${cL} context. Lower-timeframe direction does not establish a clear higher-timeframe trend.`:`${cL} trend is not established. The overall direction remains undetermined.`;
+      out.support=`${cL}: ${context.verdict.toLowerCase()}. ${aL}: ${active.verdict.toLowerCase()}; ${sL}: ${setup.verdict.toLowerCase()}; ${tL}: ${timing.verdict.toLowerCase()}.`;
       out.concern='A directional move on a lower timeframe can exist inside unresolved higher structure; it is not enough to call the whole hierarchy aligned.';
     }else if(a&&a!==c){
       out.relationship='conflicting';
-      out.reading=`${c[0].toUpperCase()+c.slice(1)} 4H context conflicts with ${a} 1H structure. Treat the active move as counter to context.`;
-      out.support=`4H remains ${c}; 1H is ${a}. The 15m setup is ${setup.verdict.toLowerCase()} and 5m timing is ${timing.verdict.toLowerCase()}.`;
-      out.concern='The lower frames cannot resolve this higher-timeframe conflict by outnumbering 4H. Neither a completed reversal nor continuation is established by this relationship alone.';
+      out.reading=`${c[0].toUpperCase()+c.slice(1)} ${cL} context conflicts with ${a} ${aL} structure. Treat the active move as counter to context.`;
+      out.support=`${cL} remains ${c}; ${aL} is ${a}. The ${sL} setup is ${setup.verdict.toLowerCase()} and ${tL} timing is ${timing.verdict.toLowerCase()}.`;
+      out.concern=`The lower frames cannot resolve this higher-timeframe conflict by outnumbering ${cL}. Neither a completed reversal nor continuation is established by this relationship alone.`;
     }else if(!a){
-      out.relationship='mixed';out.reading=`${c[0].toUpperCase()+c.slice(1)} 4H context, unresolved 1H structure. The setup has only partial support.`;
-      out.support=`4H: ${context.verdict.toLowerCase()}. 1H: ${active.verdict.toLowerCase()}.`;
-      out.concern=`The active 1H structure needs clarification before calling the hierarchy aligned. 15m is ${setup.verdict.toLowerCase()}; 5m is ${timing.verdict.toLowerCase()}.`;
+      out.relationship='mixed';out.reading=`${c[0].toUpperCase()+c.slice(1)} ${cL} context, unresolved ${aL} structure. The setup has only partial support.`;
+      out.support=`${cL}: ${context.verdict.toLowerCase()}. ${aL}: ${active.verdict.toLowerCase()}.`;
+      out.concern=`The active ${aL} structure needs clarification before calling the hierarchy aligned. ${sL} is ${setup.verdict.toLowerCase()}; ${tL} is ${timing.verdict.toLowerCase()}.`;
     }else if(s===c&&t===c){
-      out.relationship='aligned';out.reading=`${c[0].toUpperCase()+c.slice(1)} across 4H, 1H, 15m and 5m. Structure aligns; an entry is not established.`;
-      out.support=`4H context and 1H active structure are ${c}. The 15m setup and 5m timing agree with that direction.`;
+      out.relationship='aligned';out.reading=`${c[0].toUpperCase()+c.slice(1)} across ${cL}, ${aL}, ${sL} and ${tL}. Structure aligns; an entry is not established.`;
+      out.support=`${cL} context and ${aL} active structure are ${c}. The ${sL} setup and ${tL} timing agree with that direction.`;
       out.concern='Alignment describes the saved structure. It does not establish follow-through, a valid strategy trigger or acceptable execution risk.';
     }else if(s&&s!==c){
-      out.relationship='compatible-pullback';out.reading=`Possible ${s} pullback within ${c} 4H and 1H structure. Continuation is unconfirmed.`;
-      out.support=`4H context and 1H active structure remain ${c}, while 15m points ${s}.`;
-      out.concern=t===s?`5m agrees with the countertrend 15m move. It could deepen or become a reversal attempt; a pullback resolution is not confirmed.`:t===c?`5m points back toward ${c} context, but the 15m structure has not aligned. Timing alone does not confirm a recovery.`:`5m timing is unresolved. The lower move could remain a pullback or develop further against context.`;
+      out.relationship='compatible-pullback';out.reading=`Possible ${s} pullback within ${c} ${cL} and ${aL} structure. Continuation is unconfirmed.`;
+      out.support=`${cL} context and ${aL} active structure remain ${c}, while ${sL} points ${s}.`;
+      out.concern=t===s?`${tL} agrees with the countertrend ${sL} move. It could deepen or become a reversal attempt; a pullback resolution is not confirmed.`:t===c?`${tL} points back toward ${c} context, but the ${sL} structure has not aligned. Timing alone does not confirm a recovery.`:`${tL} timing is unresolved. The lower move could remain a pullback or develop further against context.`;
     }else{
-      out.relationship='mixed';out.reading=s===c?`${c[0].toUpperCase()+c.slice(1)} context and setup, but 5m timing ${t?'opposes them':'is unresolved'}. Alignment is partial.`:`${c[0].toUpperCase()+c.slice(1)} 4H and 1H structure, but the 15m setup is unresolved. Alignment is partial.`;
-      out.support=`4H context and 1H active structure agree: ${c}. 15m: ${setup.verdict.toLowerCase()}; 5m: ${timing.verdict.toLowerCase()}.`;
+      out.relationship='mixed';out.reading=s===c?`${c[0].toUpperCase()+c.slice(1)} context and setup, but ${tL} timing ${t?'opposes them':'is unresolved'}. Alignment is partial.`:`${c[0].toUpperCase()+c.slice(1)} ${cL} and ${aL} structure, but the ${sL} setup is unresolved. Alignment is partial.`;
+      out.support=`${cL} context and ${aL} active structure agree: ${c}. ${sL}: ${setup.verdict.toLowerCase()}; ${tL}: ${timing.verdict.toLowerCase()}.`;
       out.concern='A timing difference or unresolved setup must stay visible. It does not automatically invalidate higher-timeframe structure.';
     }
     out.setupInvalidation=setup.changeCondition;out.contextInvalidation=context.changeCondition;
-    const setupFacts=e?.frames?.['15m'];
+    const setupFacts=e?.frames?.[tfSet];
     if(s&&setupFacts){
       const up=s==='bullish',bound=up?setupFacts.prior20High:setupFacts.prior20Low,met=up?setupFacts.lastClose>bound:setupFacts.lastClose<bound;
-      out.setupCondition=`The completed 15m close ${met?'has already cleared':'has not cleared'} the prior 20-bar ${up?'high':'low'} at ${price(bound)}. ${met?'This is an observed range break':'A close beyond that bound is a reference to watch'}, not a validated entry trigger.`;
-    }else out.setupCondition=`No directional 15m trigger is established: ${setup.verdict.toLowerCase()}. Reassess with new completed candles rather than infer an entry from lower timing.`;
+      out.setupCondition=`The completed ${sL} close ${met?'has already cleared':'has not cleared'} the prior 20-bar ${up?'high':'low'} at ${price(bound)}. ${met?'This is an observed range break':'A close beyond that bound is a reference to watch'}, not a validated entry trigger.`;
+    }else out.setupCondition=`No directional ${sL} trigger is established: ${setup.verdict.toLowerCase()}. Reassess with new completed candles rather than infer an entry from lower timing.`;
     return freeze(out);
   }
-  return {extract,interpret,version:VERSION,minimumBars:MINIMUM_BARS};
+  return {extract,interpret,version:VERSION,minimumBars:MINIMUM_BARS,PROFILES,SWING_TIMEFRAMES,INTRADAY_TIMEFRAMES};
 });

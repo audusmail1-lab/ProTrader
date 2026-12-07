@@ -2198,7 +2198,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 </style>
 <link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/>
 <link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/>
-<link rel="stylesheet" href="/static/oracle-analyst.css?v=intraday-read-20261029-r2"/>
+<link rel="stylesheet" href="/static/oracle-analyst.css?v=candle-cache-20261207"/>
 <script defer src="/static/lesson-practice.js?v=no-blank-save-20261207"></script>
 </head>
 <body>
@@ -2781,12 +2781,12 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 
 <script src="/vendor/lightweight-charts.standalone.production.js?v=5.0.9"></script>
 <script src="/static/mtf-analysis.js?v=readiness-20261022-final"></script>
-<script src="/static/oracle-market.js?v=2"></script>
+<script src="/static/oracle-market.js?v=candle-cache-20261207"></script>
 <script src="/static/oracle-review.js?v=1"></script>
 <script defer src="/static/oracle-workspace.js?v=intraday-read-20261029-r2"></script>
-<script defer src="/static/oracle-evidence.js?v=intraday-read-20261029-r2"></script>
-<script defer src="/static/oracle-conversation.js?v=gemini-interactions-20261207"></script>
-<script defer src="/static/oracle-analyst.js?v=intraday-read-20261029-r2"></script>
+<script defer src="/static/oracle-evidence.js?v=candle-cache-20261207"></script>
+<script defer src="/static/oracle-conversation.js?v=candle-cache-20261207"></script>
+<script defer src="/static/oracle-analyst.js?v=candle-cache-20261207"></script>
 <script defer src="/static/ctrader-trade.js?v=1"></script>
 
 <script src="/vendor/lightweight-charts-drawing.umd.js?v=0.2.5"></script>
@@ -6760,11 +6760,28 @@ function oracleAriaOnSnapshot(snapshot,hypothesis) {
     limitations:['This is an ARIA snapshot calculation, not the live panel endorsement. Its score counts checklist agreement, not win probability.',
       'The current main ARIA panel may include a forming candle; this saved comparison excludes it.']};
 }
+function oracleLiveSpot(symbol) {
+  try {
+    const q = typeof otQuote === 'function' ? otQuote(symbol) : null;
+    const now = Math.floor(Date.now() / 1000);
+    let price = q && q.ok && Number.isFinite(q.last) && q.last > 0 ? q.last : null;
+    let forming = null;
+    if (S.sym === symbol && Array.isArray(S.candles) && S.candles.length && TF_SEC[S.tf]) {
+      const bar = S.candles[S.candles.length - 1];
+      if (bar && Number.isFinite(bar.time) && bar.time + TF_SEC[S.tf] > now && Number.isFinite(bar.close) && bar.close > 0) {
+        forming = { timeframe: S.tf, open: bar.open, high: bar.high, low: bar.low, close: bar.close };
+        if (price == null) price = bar.close;
+      }
+    }
+    if (price == null) return null;
+    return { symbol, price, asOf: now, ...(forming ? { forming } : {}) };
+  } catch (_) { return null; }
+}
 function oracleAdapter() {
   if(!_oracleService)_oracleService=OracleMarket.createService({getContext:oracleContext,
     loadRow:(context,tf,signal)=>fetchMTFRow(context,tf,signal||new AbortController().signal),
-    captureExecution:oracleExecution,captureAria:oracleAriaOnSnapshot,lessonRef:oracleLessonRef});
-  return {..._oracleService,getTrades:()=>JSON.parse(JSON.stringify(S.trades||[])),captureSnapshot:(h,options)=>_oracleService.captureSnapshot(h,options)};
+    captureExecution:oracleExecution,captureAria:oracleAriaOnSnapshot,lessonRef:oracleLessonRef,cache:true});
+  return {..._oracleService,getTrades:()=>JSON.parse(JSON.stringify(S.trades||[])),getLiveSpot:oracleLiveSpot,captureSnapshot:(h,options)=>_oracleService.captureSnapshot(h,options)};
 }
 function openOracleLearning(lessonLink=null) {
   openLearningJournal(lessonLink?{lessonLink}:{});

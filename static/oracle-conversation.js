@@ -7,7 +7,9 @@
   const SDK_INTEGRITY='sha384-mInCClZWQbJIaDMZrLVzIBlTlQ6ua0aoWU8oDxD3BINiqsKYEttOx3lX95xUqA1a';
   const TIMEFRAMES=new Set(['1m','5m','15m','1h','4h','1d']);
   const INTRADAY_FRAMES=Object.freeze(['4h','1h','15m','5m']);
-  const FRAME_SECONDS=Object.freeze({'4h':14400,'1h':3600,'15m':900,'5m':300});
+  const SWING_FRAMES=Object.freeze(['1d','4h','1h','15m']);
+  const PROFILE_FRAMES=Object.freeze({'intraday-v1':INTRADAY_FRAMES,'swing-v1':SWING_FRAMES});
+  const FRAME_SECONDS=Object.freeze({'1d':86400,'4h':14400,'1h':3600,'15m':900,'5m':300});
   const METRIC_DEFINITIONS=Object.freeze({
     timestamps:'Numeric timestamps are Unix seconds. asOfUtc is the same frozen evidence cutoff as asOf, in ISO 8601 UTC. Each frame closedAt is its latest completed bar close time; these are not live quote timestamps.',
     lastClose:'The close of the latest completed bar at the saved cutoff.',
@@ -119,21 +121,53 @@
     if(raw.trend!==trend||raw.lastCloseVsHigh!==lastCloseVsHigh||raw.lastCloseVsLow!==lastCloseVsLow)throw invalidFrame();
     return{method:raw.method,confirmationBars:2,maximumLookbackBars:120,lookbackBars:raw.lookbackBars,from:raw.from,through:raw.through,swingHighs,swingLows,trend,lastCloseVsHigh,lastCloseVsLow};
   }
+  function prepareTechnicals(raw){
+    if(!object(raw))return null;
+    const num=v=>Number.isFinite(v)&&Math.abs(v)<=1e15?v:null;
+    const zone=z=>object(z)&&boundedPrice(z.price)&&Number.isInteger(z.touches)&&z.touches>=1&&z.touches<=200
+      ?{price:z.price,touches:z.touches,...(num(z.distanceAtr)!=null?{distanceAtr:z.distanceAtr}:{})}:null;
+    const out={};
+    for(const k of ['ema20','ema50','ema200','atr14'])if(boundedPrice(raw[k]))out[k]=raw[k];
+    if(Number.isFinite(raw.rsi14)&&raw.rsi14>=0&&raw.rsi14<=100)out.rsi14=raw.rsi14;
+    if(['bullish','bearish','mixed','unknown'].includes(raw.emaStack))out.emaStack=raw.emaStack;
+    if(object(raw.macd)&&['line','signal','histogram'].every(k=>num(raw.macd[k])!==null))
+      out.macd={line:raw.macd.line,signal:raw.macd.signal,histogram:raw.macd.histogram};
+    if(object(raw.keyLevels)){
+      const resistance=(Array.isArray(raw.keyLevels.resistance)?raw.keyLevels.resistance:[]).slice(0,3).map(zone).filter(Boolean);
+      const support=(Array.isArray(raw.keyLevels.support)?raw.keyLevels.support:[]).slice(0,3).map(zone).filter(Boolean);
+      out.keyLevels={resistance,support};
+    }
+    if(object(raw.trendline)&&['rising','falling'].includes(raw.trendline.direction)&&['above','below','at'].includes(raw.trendline.relation)&&boundedPrice(raw.trendline.currentValue))
+      out.trendline={direction:raw.trendline.direction,currentValue:raw.trendline.currentValue,relation:raw.trendline.relation};
+    if(['none','regular-bearish','regular-bullish','hidden-bullish','hidden-bearish'].includes(raw.divergence))out.divergence=raw.divergence;
+    return Object.keys(out).length?out:null;
+  }
+  function prepareLiveSpot(raw,symbol){
+    if(!object(raw)||raw.symbol!==symbol||!boundedPrice(raw.price))return null;
+    const out={symbol,price:raw.price,note:'Live forming-candle spot (not yet closed; do not treat as confirmed close).'};
+    if(timestamp(raw.asOf))out.asOfUtc=new Date(raw.asOf*1000).toJSON();
+    if(object(raw.forming)&&['open','high','low','close'].every(k=>boundedPrice(raw.forming[k])))
+      out.forming={timeframe:TIMEFRAMES.has(raw.forming.timeframe)?raw.forming.timeframe:null,open:raw.forming.open,high:raw.forming.high,low:raw.forming.low,close:raw.forming.close};
+    return freeze(out);
+  }
   function prepareIntradayEvidence(input){
-    if(!object(input)||input.profile!=='intraday-v1'||!Array.isArray(input.requiredTimeframes)
-      ||JSON.stringify(input.requiredTimeframes)!==JSON.stringify(INTRADAY_FRAMES)
+    const reqFrames=object(input)?PROFILE_FRAMES[input.profile]:null;
+    const prof=reqFrames?input.profile:null;
+    if(!object(input)||!reqFrames||!Array.isArray(input.requiredTimeframes)
+      ||JSON.stringify(input.requiredTimeframes)!==JSON.stringify(reqFrames)
       ||typeof input.available!=='boolean'||!identifier(input.snapshotId)||!identifier(input.dataReference)
       ||typeof input.symbol!=='string'||!/^[A-Za-z0-9^][A-Za-z0-9_.^:/=-]{0,47}$/.test(input.symbol)
-      ||!TIMEFRAMES.has(input.timeframe)||input.timeframe==='1d'||input.higherTimeframe!==null
+      ||!TIMEFRAMES.has(input.timeframe)||(prof==='intraday-v1'&&input.timeframe==='1d')||input.higherTimeframe!==null
       ||!timestamp(input.asOf)||!timestamp(input.capturedAt)||input.capturedAt<input.asOf||!object(input.frames))
       throw Error('Capture validated market evidence before starting a live conversation.');
     const frames={};
-    for(const tf of INTRADAY_FRAMES){
+    for(const tf of reqFrames){
       const f=input.frames[tf];if(f==null)continue;
       const seconds=FRAME_SECONDS[tf];
       const source=f?.source===`Deriv · ${tf} candle history`?`Deriv · ${tf} candle history`:f?.source===`Yahoo Finance · ${tf} candle history`?`Yahoo Finance · ${tf} candle history`:null;
+      const staleLimit=tf==='1d'?4*seconds:Math.max(180,2*seconds);
       if(!object(f)||!source||!Number.isSafeInteger(f.closedAt)||!timestamp(f.closedAt)||f.closedAt>input.asOf
-        ||input.asOf-f.closedAt>Math.max(180,2*seconds)||!Number.isInteger(f.closedBars)||f.closedBars<30||f.closedBars>5000
+        ||input.asOf-f.closedAt>staleLimit||!Number.isInteger(f.closedBars)||f.closedBars<30||f.closedBars>5000
         ||!boundedPrice(f.lastClose)||!boundedPrice(f.prior20Low)||!boundedPrice(f.prior20High)||f.prior20High<f.prior20Low
         ||!Number.isFinite(f.closeDisplacement20)||Math.abs(f.closeDisplacement20)>1e15
         ||!Number.isFinite(f.meanRange20)||f.meanRange20<0||f.meanRange20>1e15
@@ -147,21 +181,26 @@
         closeDisplacement20:f.closeDisplacement20,meanRange20:f.meanRange20,lastClosePosition:position,
         structureFrom:f.structureFrom,structureThrough:f.structureThrough,displacementFrom:f.displacementFrom,
         refs:[`${input.snapshotId}:${tf}:${f.closedAt-seconds}`,`${input.snapshotId}:${tf}:${f.structureFrom}`]};
-      frame.structure=prepareStructure(f.structure,frame,tf,input.asOf);frames[tf]=frame;
+      frame.structure=prepareStructure(f.structure,frame,tf,input.asOf);
+      const tech=prepareTechnicals(f.technicals);
+      if(tech)frame.technicals=tech;
+      frames[tf]=frame;
     }
-    if(input.available&&INTRADAY_FRAMES.some(tf=>!frames[tf]))throw Error('Available evidence must include all four completed intraday intervals.');
+    if(input.available&&reqFrames.some(tf=>!frames[tf]))throw Error('Available evidence must include all four completed intraday intervals.');
     const unknowns=[];
     for(const raw of (Array.isArray(input.unknowns)?input.unknowns:[]).slice(0,30)){
       if(!object(raw)||!Object.hasOwn(INTRADAY_UNKNOWNS,raw.code))continue;
-      const timeframe=INTRADAY_FRAMES.includes(raw.timeframe)?raw.timeframe:null;
+      const timeframe=reqFrames.includes(raw.timeframe)?raw.timeframe:null;
       if(!unknowns.some(row=>row.code===raw.code&&row.timeframe===timeframe))unknowns.push({code:raw.code,timeframe,message:INTRADAY_UNKNOWNS[raw.code],essential:raw.essential===true});
     }
-    for(const timeframe of INTRADAY_FRAMES)if(!frames[timeframe]&&!unknowns.some(row=>row.timeframe===timeframe))unknowns.push({code:'history-unavailable',timeframe,message:INTRADAY_UNKNOWNS['history-unavailable'],essential:true});
+    for(const timeframe of reqFrames)if(!frames[timeframe]&&!unknowns.some(row=>row.timeframe===timeframe))unknowns.push({code:'history-unavailable',timeframe,message:INTRADAY_UNKNOWNS['history-unavailable'],essential:true});
     if(input.available&&unknowns.some(row=>row.essential))throw Error('Available evidence cannot contain an essential missing-data condition.');
-    const facts=INTRADAY_FRAMES.filter(tf=>frames[tf]).map(tf=>({id:`closed-structure-${tf}`,...frames[tf]}));
-    return freeze({version:2,profile:'intraday-v1',requiredTimeframes:[...INTRADAY_FRAMES],available:input.available,snapshotId:input.snapshotId,symbol:input.symbol,
+    const facts=reqFrames.filter(tf=>frames[tf]).map(tf=>({id:`closed-structure-${tf}`,...frames[tf]}));
+    const defs=prof==='swing-v1'?Object.freeze({...INTRADAY_DEFINITIONS,
+      timeframeHierarchy:'1d supplies higher-timeframe bias and context, 4h active structure, 1h the setup and 15m timing. Explain conflicts and the governing timeframe for each decision; do not collapse these roles into a score or count votes.'}):INTRADAY_DEFINITIONS;
+    return freeze({version:2,profile:prof,requiredTimeframes:[...reqFrames],available:input.available,snapshotId:input.snapshotId,symbol:input.symbol,
       timeframe:input.timeframe,higherTimeframe:null,asOf:input.asOf,asOfUtc:new Date(input.asOf*1000).toJSON(),capturedAt:input.capturedAt,dataReference:input.dataReference,
-      metricDefinitions:INTRADAY_DEFINITIONS,frames,facts,unknowns,
+      metricDefinitions:defs,frames,facts,unknowns,
       notAssessed:['news','macro events','order flow','hidden liquidity','institutional intent','execution signals','broker fills and costs','account exposure','validated trading edge'],
       limitations:['Source identity is capture-service metadata; this transport cannot authenticate a provider or establish predictive validity.',
         'Confirmed swings lag by two completed bars and describe at most 120 bars. Equal extremes are not pivots; missing pivot pairs leave structure undetermined.',
@@ -172,10 +211,11 @@
   function prepareReviewMtf(raw,bound){
     const relations=['aligned','compatible-pullback','conflicting','mixed','undetermined','incomplete'];
     const fields=['governing','setupCondition','setupInvalidation','contextInvalidation'];
-    if(!object(raw)||raw.profile!=='intraday-v1'||!relations.includes(raw.relationship)
+    const reqFrames=object(raw)?PROFILE_FRAMES[raw.profile]:null;
+    if(!object(raw)||!reqFrames||!relations.includes(raw.relationship)
       ||!fields.every(key=>typeof raw[key]==='string'&&raw[key].trim())||!Array.isArray(raw.frames)||raw.frames.length!==4
-      ||!raw.frames.every((frame,i)=>object(frame)&&frame.timeframe===INTRADAY_FRAMES[i]&&['reading','evidence'].every(key=>typeof frame[key]==='string'&&frame[key].trim())))return null;
-    return{profile:'intraday-v1',relationship:raw.relationship,...Object.fromEntries(fields.map(key=>[key,bound(raw[key],700)])),
+      ||!raw.frames.every((frame,i)=>object(frame)&&frame.timeframe===reqFrames[i]&&['reading','evidence'].every(key=>typeof frame[key]==='string'&&frame[key].trim())))return null;
+    return{profile:raw.profile,relationship:raw.relationship,...Object.fromEntries(fields.map(key=>[key,bound(raw[key],700)])),
       frames:raw.frames.map(frame=>({timeframe:frame.timeframe,reading:bound(frame.reading,700),evidence:bound(frame.evidence,700)}))};
   }
   function prepareDiscussionContext(input,pack){
@@ -229,7 +269,7 @@
       Promise.resolve(value).then(result=>{signal.removeEventListener('abort',cancel);if(settled||signal.aborted){if(disposeLate)Promise.resolve().then(()=>disposeLate(result)).catch(()=>{});if(!settled)cancel();return;}settled=true;resolve(result);},error=>{signal.removeEventListener('abort',cancel);if(!settled){settled=true;reject(error);}});
     });
   }
-  function create({getEvidence,getDiscussionContext,onMessage=()=>{},onStatus=()=>{},onError=()=>{},onModeChange=()=>{},onInterruption=()=>{},onResponseCorrection=()=>{}}={},dependencies={}){
+  function create({getEvidence,getDiscussionContext,getLiveSpot,onMessage=()=>{},onStatus=()=>{},onError=()=>{},onModeChange=()=>{},onInterruption=()=>{},onResponseCorrection=()=>{}}={},dependencies={}){
     if(typeof getEvidence!=='function')throw Error('A validated market-evidence callback is required.');
     if(getDiscussionContext!=null&&typeof getDiscussionContext!=='function')throw Error('The saved discussion callback must be a function.');
     const request=dependencies.fetch||root.fetch?.bind(root),sdkLoader=dependencies.loadSDK||loadSDK;
@@ -314,9 +354,10 @@
               sendMultimodalMessage:()=>{},
               async postTurn({text:qText,purpose:qPurpose='discussion',fileId=null}){
                 if(!active||seq!==generation)throw Error('The conversation has ended.');
+                const spot=typeof getLiveSpot==='function'?prepareLiveSpot(getLiveSpot(latestPack.symbol),latestPack.symbol):null;
                 const res=await json('/api/oracle/conversation/'+encodeURIComponent(convId)+'/message',{
                   method:'POST',headers:{'Content-Type':'application/json'},
-                  body:JSON.stringify({text:qText,purpose:qPurpose,evidence:latestPack,discussion_context:latestContext,...(fileId?{file_id:fileId}:{})})
+                  body:JSON.stringify({text:qText,purpose:qPurpose,evidence:latestPack,discussion_context:latestContext,...(spot?{live_spot:spot}:{}),...(fileId?{file_id:fileId}:{})})
                 });
                 if(!active||seq!==generation||!contextReady)return;
                 if(typeof res?.text==='string'&&res.text.trim()){
@@ -415,7 +456,17 @@
       }).catch(error=>{throw seq===generation?report(error):Error(safeError(error));});
       sendTail=task;return task;
     }
-    return{status,connect,send,disconnect,sendAttachment,get attachments(){return attachmentInfo();},getState:()=>({state,mode,verification:{...verified,attachments:false},attachments:attachmentInfo()})};
+    async function updateEvidence(){
+      if(!conversation||state!=='connected')return{updated:false,reconnectRequired:false};
+      if(!conversation.isHttpGemini)return{updated:false,reconnectRequired:true};
+      const nextPack=await evidence();
+      if(!sessionEvidence||nextPack.symbol!==sessionEvidence.symbol)return{updated:false,reconnectRequired:true};
+      sessionEvidence=nextPack;
+      const nextCtx=await discussion(nextPack,'discussion');
+      conversation.setEvidenceContext(nextPack,nextCtx);
+      return{updated:true,reconnectRequired:false,snapshotId:nextPack.snapshotId};
+    }
+    return{status,connect,send,disconnect,sendAttachment,updateEvidence,get attachments(){return attachmentInfo();},getState:()=>({state,mode,verification:{...verified,attachments:false},attachments:attachmentInfo()})};
   }
   return{create,prepareEvidence,prepareDiscussionContext,SDK_VERSION,SDK_PATH,SDK_INTEGRITY,attachments:attachmentCapability};
 });
