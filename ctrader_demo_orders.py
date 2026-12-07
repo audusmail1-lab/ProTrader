@@ -11,9 +11,9 @@ from decimal import Decimal
 from urllib.parse import parse_qs
 
 from fastapi import HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from ctrader_demo_risk import Blocked, ID, Intent
+from ctrader_demo_risk import Blocked, ChartIntent, ID, Intent, stored_intent
 from ctrader_demo_wire import DemoBroker
 
 ORDERS = "/broker-connections/ctrader/demo-orders"
@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS live_owner_gate(
 CREATE TABLE IF NOT EXISTS demo_order_audit(
  seq INTEGER PRIMARY KEY, at REAL NOT NULL, intent TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL
 );"""
-DONE = {"blocked","filled","rejected","verify_required"}
+DONE = {"blocked","filled","rejected","verify_required","working"}
 UNRESOLVED = "An earlier order has not been reconciled. Check cTrader order and deal history; do not retry."
 
 
@@ -123,7 +123,7 @@ class OrderStore:
             return row["state"] if row else None
 
     def confirm_recovered(self,key,account,uid,encrypted,result):
-        if result not in ("filled","filled_closed"):
+        if result not in ("filled","filled_closed","working"):
             return False
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -138,6 +138,15 @@ class OrderStore:
                 return False
             self._audit(db,key,"broker_reconciled",result)
             return True
+
+    def chart_items(self,account):
+        with self.store.db() as db:
+            rows=db.execute("""SELECT o.id,o.body,o.plan,b.broker_order_id FROM demo_orders o
+                JOIN demo_broker_refs b ON b.intent=o.id AND b.account=o.account WHERE o.account=?
+                AND o.state IN ('working','filled','verify_required','dispatching') AND o.body LIKE ?
+                ORDER BY o.created DESC LIMIT 12""",(account,'%"chart_entry"%')).fetchall()
+        return [(stored_intent(json.loads(row["body"]),Decimal(1)),json.loads(row["plan"]),
+                 row["id"],row["broker_order_id"]) for row in rows]
 
     def get(self, key, account, session):
         with self.store.db() as db:
@@ -273,6 +282,7 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
     broker=DemoBroker(cfg,state)
     serial=asyncio.Lock()
     previous=0.0
+    chart_previous=0.0
     form_headers={**headers,"Referrer-Policy":"same-origin"}
     hosted_smoke=bool(getattr(cfg,"hosted_smoke_until",0))
     account=str(cfg.pilot_account)
@@ -313,7 +323,7 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
     def go(key):
         return RedirectResponse(orders_path+"?intent="+key,303,headers=headers)
 
-    async def fields(req):
+    async def fields(req, max_fields=4):
         if req.headers.get("content-type","").split(";")[0]!="application/x-www-form-urlencoded":
             raise Blocked("Use the preview order form.")
         chunks=[]
@@ -325,7 +335,7 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
             chunks.append(chunk)
         try:
             p=parse_qs(b"".join(chunks).decode("ascii"),keep_blank_values=True,
-                        strict_parsing=True,max_num_fields=4,errors="strict")
+                        strict_parsing=True,max_num_fields=max_fields,errors="strict")
         except (ValueError,UnicodeError):
             raise Blocked("Invalid order form.") from None
         if any(len(v)!=1 for v in p.values()):
@@ -398,7 +408,11 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                 confirmation = (f'<form method="post" action="{orders_path}/send"><input type="hidden" name="intent" value="{key}">'
                                 f'<button>{"Send live order · Real money" if live else "Send one demo order"}</button></form>' if send_available(session) else "")
                 price = ""
-                if live:
+                stored = json.loads(row["body"])
+                if "chart_entry" in stored:
+                    price = (f'<p>Limit entry {html.escape(stored["chart_entry"])} · SL {html.escape(stored["chart_stop"])} '
+                             f'· TP {html.escape(stored["chart_target"])}. Working orders expire in five minutes.</p>')
+                elif live:
                     indicative=Decimal(plan["entry"])
                     distance=Decimal(plan["relative_stop"])/100000
                     target=Decimal(plan["relative_target"])/100000
@@ -412,6 +426,7 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                               f'{price}{confirmation}<a href="{orders_path}">Cancel</a>')
             msgs={"filled":open_text,
                   "filled_closed":closed_text,
+                  "working":"Broker accepted the protected limit order. It is working, not filled.",
                   "rejected":f"Broker rejected the {label} order.",
                   "blocked":"The order was not sent. A fresh, eligible review is required.",
                   "checking":"An order is being checked. Do not submit again.",
@@ -447,8 +462,39 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                       f'<p><label>Risk % (cap {cfg.risk_ceiling}) <input name="risk" inputmode="decimal" required></label></p>'
                       f'<button>Review {label} order</button></form><a href="{connection_path}">Broker connection</a>')
 
+    if cfg.chart_limit:
+        @app.get(orders_path+"/chart-positions",include_in_schema=False)
+        async def chart_positions(req:Request):
+            nonlocal chart_previous
+            uid,_=owner(req)
+            try:
+                _,token=access(uid)
+                items=state.chart_items(account)
+                if not items:
+                    return JSONResponse({"orders":[]},headers=headers)
+                # Do not use the submit/review limiter for background reads.
+                now=time.monotonic()
+                if serial.locked() or now-chart_previous<4:
+                    return JSONResponse({"orders":[],"error":"Broker chart check is busy."},
+                                        status_code=429,headers=headers)
+                chart_previous=now
+                async with serial:
+                    live_positions=await broker.chart_exposure(token,items)
+                return JSONResponse({"orders":live_positions},headers=headers)
+            except Blocked as exc:
+                return JSONResponse({"orders":[],"error":str(exc)},status_code=409,headers=headers)
+            except Exception:
+                return JSONResponse({"orders":[],"error":"Broker chart status is unavailable."},status_code=503,headers=headers)
+
+        @app.post(orders_path+"/review-preset",include_in_schema=False)
+        async def review_preset(req:Request):
+            return await prepare_review(req, chart=True)
+
     @app.post(orders_path+"/review",include_in_schema=False)
     async def review(req:Request):
+        return await prepare_review(req, chart=False)
+
+    async def prepare_review(req, *, chart):
         uid,session=owner(req,True)
         key=secrets.token_hex(16)
         state.audit(key,"review_requested")
@@ -459,7 +505,13 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                     raise Blocked(UNRESOLVED)
                 if live and not send_available(session):
                     raise Blocked("Unpause live trading and acknowledge risk before reviewing.")
-                intent=Intent.parse(await fields(req),cfg.risk_ceiling)
+                if chart:
+                    ticket=await fields(req, 7)
+                    if ticket.pop("symbol","") != cfg.pilot_symbol:
+                        raise Blocked("The selected chart symbol does not match the approved broker symbol.")
+                    intent=ChartIntent.parse(ticket,cfg.risk_ceiling)
+                else:
+                    intent=Intent.parse(await fields(req),cfg.risk_ceiling)
                 _,token=access(uid)
                 plan=await broker.review(token,intent)
                 state.review(account,session,key,intent,plan)
@@ -486,16 +538,20 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                     raise Blocked("There is no dispatched order awaiting verification.")
                 encrypted,token=access(uid)
                 # A later decrease in the risk cap must not prevent reading an earlier fill.
-                intent=Intent.parse(json.loads(row["body"]),Decimal(1))
+                intent=stored_intent(json.loads(row["body"]),Decimal(1))
                 plan=json.loads(row["plan"])
                 reason=[]
-                result=await broker.reconcile(token,intent,plan,row["id"],row["dispatched"],reason.append,
-                                              trusted_id=row["broker_order_id"],lookup_hint=int(hint) if hint else None)
+                if isinstance(intent,ChartIntent):
+                    positions=await broker.chart_exposure(token,[(intent,plan,row["id"],row["broker_order_id"])])
+                    result=positions[0]["state"] if len(positions)==1 else None
+                else:
+                    result=await broker.reconcile(token,intent,plan,row["id"],row["dispatched"],reason.append,
+                                                  trusted_id=row["broker_order_id"],lookup_hint=int(hint) if hint else None)
                 if not state.confirm_recovered(row["id"],account,uid,encrypted,result):
                     detail=reason[0] if reason else "No conclusive, currently authorized broker evidence."
                     state.audit(row["id"],"reconcile_pending",detail)
                     raise Blocked(f"{detail} Do not retry the order.")
-                msg=open_text if result=="filled" else closed_text
+                msg=("Broker confirmed a working protected limit order." if result=="working" else open_text if result=="filled" else closed_text)
                 return render(f'<h1>{title} order reconciled</h1><p>{msg}</p><a href="{orders_path}">Back to review</a>')
             except Blocked as exc:
                 return render('<h1>Broker result not verified</h1><p>'+html.escape(str(exc))+'</p>'
@@ -525,7 +581,9 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                     return go(key)
                 rate()
                 encrypted,token=access(uid)
-                intent=Intent.parse(json.loads(row["body"]),cfg.risk_ceiling)
+                intent=stored_intent(json.loads(row["body"]),cfg.risk_ceiling)
+                if isinstance(intent,ChartIntent) and not cfg.chart_limit:
+                    raise Blocked("Chart order sending is disabled.")
                 plan=json.loads(row["plan"])
                 def fence():
                     if live and owner(req,True)!=(uid,session):

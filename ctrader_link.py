@@ -76,6 +76,7 @@ class Config:
     production: bool = False
     live_view: bool = False
     live_execution: bool = False
+    chart_limit: bool = False
     hosted_preview: bool = False
     hosted_smoke_until: int = 0
     hosted_smoke_approval: str = ""

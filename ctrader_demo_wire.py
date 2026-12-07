@@ -10,7 +10,7 @@ import time
 
 import requests
 
-from ctrader_demo_risk import ARIA_PROFILES, Blocked, D, Snapshot, TICKS, size
+from ctrader_demo_risk import ARIA_PROFILES, Blocked, ChartIntent, D, Snapshot, TICKS, size
 from ctrader_proto import OpenApiMessages_pb2 as p, OpenApiModelMessages_pb2 as m
 from ctrader_proto import OpenApiCommonMessages_pb2 as c
 
@@ -204,6 +204,8 @@ class Wire:
                     broker_order_id=order.orderId
                 if e.executionType == m.ORDER_ACCEPTED:
                     acknowledged = True
+                    if req.orderType == m.LIMIT and verified_pending(order,req):
+                        return "working"
                     continue
                 if e.executionType in (m.ORDER_REJECTED,m.ORDER_CANCELLED,m.ORDER_EXPIRED):
                     # A cancel/rejection can carry contradictory evidence of execution.
@@ -217,6 +219,35 @@ class Wire:
                         return "verify_required"
                     return verified_fill(e,req)
         return "verify_required"
+
+
+def verified_pending(order,req):
+    return (order.orderType==m.LIMIT and order.orderStatus==m.ORDER_STATUS_ACCEPTED
+            and order.timeInForce==m.GOOD_TILL_DATE
+            and all(order.HasField(f) and getattr(order,f)==getattr(req,f)
+                    for f in ("limitPrice","stopLoss","takeProfit","expirationTimestamp")))
+
+
+def match_chart_exposure(exposure, intent, plan, reference, broker_id):
+    side=m.BUY if intent.direction=="buy" else m.SELL
+    for o in exposure.order:
+        if (broker_id and o.orderId==broker_id and not o.closingOrder and
+                reference in (o.clientOrderId,o.tradeData.label) and o.tradeData.symbolId==plan["symbol_id"]
+                and o.tradeData.tradeSide==side and o.tradeData.volume==plan["volume"]
+                and o.orderStatus==m.ORDER_STATUS_ACCEPTED and o.orderType==m.LIMIT
+                and all(o.HasField(f) and D(str(getattr(o,f)))==expected for f,expected in (
+                    ("limitPrice",intent.chart_entry),("stopLoss",intent.chart_stop),("takeProfit",intent.chart_target)))):
+            return dict(state="working",entry=str(intent.chart_entry),stop=str(intent.chart_stop),
+                        target=str(intent.chart_target))
+    for pos in exposure.position:
+        if (pos.positionStatus==m.POSITION_STATUS_OPEN and pos.tradeData.label==reference and
+                pos.tradeData.symbolId==plan["symbol_id"] and pos.tradeData.tradeSide==side and
+                pos.tradeData.volume==plan["volume"] and all(pos.HasField(x) for x in ("price","stopLoss","takeProfit"))):
+            price=D(str(pos.price))
+            if (price.is_finite() and price>0 and D(str(pos.stopLoss))==intent.chart_stop
+                    and D(str(pos.takeProfit))==intent.chart_target):
+                return dict(state="filled",entry=str(price),stop=str(intent.chart_stop),target=str(intent.chart_target))
+    return None
 
 
 def verified_fill(e,req):
@@ -236,6 +267,9 @@ def verified_fill(e,req):
     stop, take = D(str(pos.stopLoss)), D(str(pos.takeProfit))
     if not all(value.is_finite() and value > 0 for value in (base, stop, take)):
         return "verify_required"
+    if req.orderType == m.LIMIT:
+        return "filled" if stop==D(str(req.stopLoss)) and take==D(str(req.takeProfit)) and (
+                            (stop<base<take) if sign==1 else (take<base<stop)) else "verify_required"
     delta = (base-stop)*sign
     target = (take-base)*sign
     if (target > 0 and 0 < delta <= D(req.relativeStopLoss)/TICKS+D("0.00000001") and
@@ -370,7 +404,8 @@ class DemoBroker:
         max_volume = pilot_volume_cap(self.cfg.pilot_symbol, s)
         local = datetime.fromtimestamp(now/1000,ZoneInfo(s.scheduleTimeZone))
         sec = ((local.weekday()+1)%7)*86400 + local.hour*3600+local.minute*60+local.second
-        if not any(x.startSecond<=sec and sec+60<x.endSecond for x in s.schedule):
+        cushion=360 if isinstance(intent,ChartIntent) else 60
+        if not any(x.startSecond<=sec and sec+cushion<x.endSecond for x in s.schedule):
             raise Blocked("The market is outside a verified trading session.")
         positions=await w.request(p.ProtoOAReconcileReq(ctidTraderAccountId=a),p.ProtoOAReconcileRes)
         if positions.order or positions.position:
@@ -523,6 +558,17 @@ class DemoBroker:
                 note(messages[-1])
             return result
 
+    async def chart_exposure(self,token,items):
+        async with self.session(token) as w:
+            a=w.account
+            exposure=await w.request(p.ProtoOAReconcileReq(ctidTraderAccountId=a),p.ProtoOAReconcileRes)
+            output=[]
+            for intent,plan,ref,bid in items:
+                status=match_chart_exposure(exposure,intent,plan,ref,bid)
+                if status:
+                    output.append({**status,"direction":intent.direction,"symbol":self.cfg.pilot_symbol})
+            return output
+
     async def dispatch(self, token, intent, quote, order_id, fence, remember_order=None):
         async with self.session(token) as w:
             sid,plan,ts,day=await self.inspect(w,intent)
@@ -543,12 +589,16 @@ class DemoBroker:
             if (deadline_ms()-ts>3000 or datetime.now(timezone.utc).date().isoformat()!=day
                     or abs(D(plan["entry"])-D(quote["entry"])) > intent.stop/10):
                 raise Blocked("Price or session changed. Review the order again.")
-            req=p.ProtoOANewOrderReq(ctidTraderAccountId=w.account,symbolId=sid,
-                    orderType=m.MARKET_RANGE,tradeSide=m.BUY if buy else m.SELL,
-                    volume=plan["volume"],timeInForce=m.IMMEDIATE_OR_CANCEL,
+            common=dict(ctidTraderAccountId=w.account,symbolId=sid,tradeSide=m.BUY if buy else m.SELL,
+                        volume=plan["volume"],clientOrderId=order_id,label=order_id)
+            if isinstance(intent,ChartIntent):
+                req=p.ProtoOANewOrderReq(**common,orderType=m.LIMIT,timeInForce=m.GOOD_TILL_DATE,
+                    expirationTimestamp=deadline_ms()+300000,limitPrice=float(intent.chart_entry),
+                    stopLoss=float(intent.chart_stop),takeProfit=float(intent.chart_target))
+            else:
+                req=p.ProtoOANewOrderReq(**common,orderType=m.MARKET_RANGE,timeInForce=m.IMMEDIATE_OR_CANCEL,
                     baseSlippagePrice=float(D(plan["entry"])),slippageInPoints=plan["slippage"],
-                    relativeStopLoss=plan["relative_stop"],relativeTakeProfit=plan["relative_target"],
-                    clientOrderId=order_id,label=order_id)
+                    relativeStopLoss=plan["relative_stop"],relativeTakeProfit=plan["relative_target"])
             # Persist the uncertain dispatch boundary before the first socket write.
             def fence_with_quote():
                 if deadline_ms()-ts>3000 or datetime.now(timezone.utc).date().isoformat()!=day:

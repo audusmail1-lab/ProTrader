@@ -81,3 +81,27 @@ must reject unverified fees and open/pending exposure, not coerce settings.
 Missing or expired trading consent requires reconnecting; automatic refresh
 still needs separate verification for daily use. Run a minimum-size live pilot
 only after Joel reviews the preview. Never automate the real-money Send click.
+
+### Chart ticket parity candidate (disabled by default)
+
+The account chooser can opt into cTrader chart routing without reusing the
+Paper or MT5 order book. Current candidate supports BTCUSD **limit** entries
+only. It preserves the user's absolute entry, stop, and target, rejects the
+wrong side of the live broker quote, sizes on the server, and sends a protected
+broker-native limit with a five-minute expiration. Market and stop-entry
+tickets are not rerouted or silently converted. The existing Buy/Sell button
+opens the correctly scoped broker confirmation; only the owner can click Send.
+ARIA-generated ticket actions do not submit cTrader orders.
+
+The authenticated chart queries only matching cTrader records linked to this
+broker/account and audited request. An accepted working order is not a fill.
+The chart renders a working entry or a broker-confirmed fill and its verified
+protections, never a local Paper position. An unavailable or mismatched broker
+snapshot clears cTrader lines. The initial slice does not add chart amendments,
+cancellation controls, closed-trade history, or market/stop-entry parity.
+
+`CTRADER_PRODUCTION_DEMO_CHART_LIMIT` and `CTRADER_PRODUCTION_LIVE_CHART_LIMIT`
+are independent opt-in gates, both off by default. Do not enable on production
+until the exact chart path is rehearsed on a broker demo, including acceptance,
+actual entry and protection verification, expiry without a fill, working-to-fill
+transition, and pause behavior. Existing real-order approvals are unchanged.

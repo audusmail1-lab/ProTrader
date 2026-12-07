@@ -49,6 +49,32 @@ class Intent:
 
 
 @dataclass(frozen=True)
+class ChartIntent(Intent):
+    chart_entry: Decimal
+    chart_stop: Decimal
+    chart_target: Decimal
+
+    @classmethod
+    def parse(cls, fields, ceiling):
+        if set(fields)!={"direction","risk","chart_entry","chart_stop","chart_target","kind"} or fields["kind"]!="limit":
+            raise Blocked("Use a cTrader limit ticket with a preset entry, stop loss and take profit.")
+        side=fields["direction"]
+        entry,stop,target=map(number,(fields["chart_entry"],fields["chart_stop"],fields["chart_target"]))
+        if not ((side=="buy" and stop<entry<target) or (side=="sell" and target<entry<stop)):
+            raise Blocked("Preset stop loss and take profit must bracket the entry for this side.")
+        intent=Intent.parse({"direction":side,"stop":format(abs(entry-stop),"f"),
+                            "target":format(abs(target-entry),"f"),"risk":fields["risk"]},ceiling)
+        return cls(intent.direction,intent.stop,intent.target,intent.risk,entry,stop,target)
+
+
+def stored_intent(fields, ceiling):
+    if "chart_entry" not in fields:
+        return Intent.parse(fields, ceiling)
+    return ChartIntent.parse({**{k:fields[k] for k in
+                              ("direction","risk","chart_entry","chart_stop","chart_target")},"kind":"limit"},ceiling)
+
+
+@dataclass(frozen=True)
 class Snapshot:
     equity: Decimal
     start_equity: Decimal
@@ -96,6 +122,14 @@ def size(intent, s):
     if intent.target < s.target_min + spread + buffer:
         raise Blocked("The target is too close for the current spread or broker limit.")
     entry = s.ask if intent.direction == "buy" else s.bid
+    if isinstance(intent,ChartIntent):
+        if any(not aligned(x) for x in (intent.chart_entry,intent.chart_stop,intent.chart_target)):
+            raise Blocked("The preset entry and protection prices must align with the broker tick.")
+        gap=max(tick,spread)
+        if ((intent.direction=="buy" and intent.chart_entry> s.ask-gap)
+                or (intent.direction=="sell" and intent.chart_entry<s.bid+gap)):
+            raise Blocked("That limit entry is no longer on the resting side of the broker market.")
+        entry=intent.chart_entry
     if (intent.stop if intent.direction == "buy" else intent.target) + buffer >= entry:
         raise Blocked("The protective prices must be positive.")
     if s.fee_reserve < 0:
