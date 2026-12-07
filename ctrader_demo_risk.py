@@ -22,6 +22,13 @@ class Blocked(ValueError):
     """Only constant, non-sensitive error messages may be raised here."""
 
 
+class PriceRefreshRequired(Blocked):
+    """A verified replacement quote, raised before any broker order write."""
+    def __init__(self, plan):
+        super().__init__("The broker price moved beyond the reviewed range. Review the order again.")
+        self.plan=plan
+
+
 def number(raw):
     if not isinstance(raw, str) or not re.fullmatch(r"[0-9]{1,9}(\.[0-9]{1,5})?", raw):
         raise Blocked("Use a positive decimal with no more than five decimal places.")

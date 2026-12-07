@@ -13,7 +13,7 @@ from urllib.parse import parse_qs
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from ctrader_demo_risk import Blocked, ChartIntent, MarketChartIntent, ID, Intent, stored_intent
+from ctrader_demo_risk import Blocked, ChartIntent, MarketChartIntent, ID, Intent, PriceRefreshRequired, stored_intent
 from ctrader_demo_wire import DemoBroker, chart_smoke
 
 ORDERS = "/broker-connections/ctrader/demo-orders"
@@ -373,8 +373,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
     def error(msg):
         return render('<h1>Order not sent</h1><p>'+html.escape(msg)+'</p><a href="'+orders_path+'">Back to order review</a>',409)
 
-    def go(key):
-        return RedirectResponse(orders_path+"?intent="+key,303,headers=headers)
+    def go(key,*,refreshed=False):
+        return RedirectResponse(orders_path+"?intent="+key+("&refreshed=1" if refreshed else ""),303,headers=headers)
 
     async def fields(req, max_fields=4):
         if req.headers.get("content-type","").split(";")[0]!="application/x-www-form-urlencoded":
@@ -463,7 +463,10 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                 price = ""
                 stored = json.loads(row["body"])
                 if stored.get("chart_market") is True:
-                    price = '<p>Market execution uses the broker quote. Stop and target distances are measured from the fill.</p>'
+                    price = (f'<p>Reviewed broker entry: {html.escape(plan.get("entry",""))}. '
+                             'Market execution uses the broker quote. Stop and target distances are measured from the fill.</p>')
+                    if req.query_params.get("refreshed")=="1":
+                        price = '<p role="status">Price moved. Nothing was sent. Confirm this fresh quote if you still want to send.</p>'+price
                 elif "chart_entry" in stored:
                     price = (f'<p>Limit entry {html.escape(stored["chart_entry"])} · SL {html.escape(stored["chart_stop"])} '
                              f'· TP {html.escape(stored["chart_target"])}. Working orders expire in five minutes.</p>')
@@ -498,6 +501,25 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
         recent=state.last_recovered(account)
         previous_result=(f'<p>Last recovered {label} order: {open_text if recent=="filled" else closed_text}</p>'
                          if recent in ("filled","filled_closed") else "")
+        if chart_approval:
+            if not send_available(session):
+                return render('<h1>Demo chart test is paused</h1><p>The one-time approval was used or expired.</p>')
+            ticket=cfg.hosted_chart_ticket
+            if cfg.hosted_chart_market:
+                direction,risk,sl,tp=ticket
+                fields={"symbol":cfg.pilot_symbol,"kind":"market","direction":direction,
+                        "risk":str(risk),"stop":str(sl),"target":str(tp)}
+                desc=f'Fixed demo market {direction}. Stop distance {sl}; target distance {tp}.'
+            else:
+                direction,risk,entry,sl,tp=ticket
+                fields={"symbol":cfg.pilot_symbol,"kind":"limit","direction":direction,
+                        "risk":str(risk),"chart_entry":str(entry),"chart_stop":str(sl),"chart_target":str(tp)}
+                desc=f'Fixed demo limit {direction}. Entry {entry}; stop {sl}; target {tp}.'
+            inputs="".join(f'<input type="hidden" name="{k}" value="{html.escape(v,quote=True)}">'
+                           for k,v in fields.items())
+            return render('<h1>Review the approved BTCUSD demo ticket</h1><p>'+html.escape(desc)+'</p>'
+                          f'<form method="post" action="{orders_path}/review-preset">'+inputs+
+                          '<button>Review approved demo order</button></form>')
         if hosted_smoke and send_available():
             return render(previous_result+'<h1>Review the one-time BTCUSD test</h1>'
                 '<p>Buy 0.01 BTC on Deriv Demo only. Stop distance $100; target distance $150. '
@@ -584,6 +606,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
         state.audit(key,"review_requested")
         async with serial:
             try:
+                if chart_approval and not chart:
+                    raise Blocked("Use the approved chart ticket, not the generic demo form.")
                 rate()
                 if state.has_unresolved(account):
                     raise Blocked(UNRESOLVED)
@@ -690,6 +714,17 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                 status=await broker.dispatch(token,intent,plan,key,fence,
                                              lambda broker_id: state.remember_broker_order(key,account,broker_id))
                 state.finish(key,status)
+            except PriceRefreshRequired as exc:
+                current=state.get(key,account,session)
+                if current and current["state"]=="checking":
+                    state.finish(key,"blocked")
+                    state.audit(key,"send_blocked","reviewed_price_moved_before_dispatch")
+                    if chart_approval and isinstance(intent,MarketChartIntent) and send_available(session):
+                        fresh_key=secrets.token_hex(16)
+                        state.review(account,session,fresh_key,intent,exc.plan)
+                        state.audit(fresh_key,"refreshed_review","Fresh broker quote; explicit confirmation still required.")
+                        return go(fresh_key,refreshed=True)
+                return error(str(exc))
             except Blocked as exc:
                 current=state.get(key,account,session)
                 if current and current["state"] in ("checking","dispatching"):

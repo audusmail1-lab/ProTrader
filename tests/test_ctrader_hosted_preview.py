@@ -166,6 +166,67 @@ class HostedPreviewTests(TestCase):
         c2=self.client(); self.login(c2)
         self.assertNotIn("Send one demo order",c2.get(ORDERS).text)
 
+    def test_market_retry_stays_typed_and_moved_quote_never_sends_itself(self):
+        from ctrader_demo_orders import OrderStore
+        from ctrader_demo_risk import MarketChartIntent, PriceRefreshRequired
+        cfg=Config.read(self.config,allow_hosted_preview=True)
+        store=Store(cfg); orders=OrderStore(store)
+        store.start("hosted-owner","s","state","nonce")
+        self.assertTrue(store.claim("hosted-owner","s","state","nonce"))
+        self.assertTrue(store.finish("hosted-owner","state",
+             {"access":"fixture-demo","expires_at":int(time.time())+600},
+             [{"id":"147","name":"Deriv","display":"7609"}]))
+        enc,_=store.selection_grant("hosted-owner","147")
+        self.assertTrue(store.select("hosted-owner","147",enc))
+        prior="a"*32
+        with store.db() as db:
+            db.execute("INSERT INTO demo_orders VALUES(?,?,?,?,?,?,?)",
+                       (prior,"147","old","{}","{}",time.time(),"filled"))
+            db.execute("INSERT INTO demo_broker_refs VALUES(?,?,?)",(prior,"147",50987633))
+            orders._audit(db,prior,"dispatching","Fixture verified market predecessor")
+        approval="Sentinel_"+"c"*32
+        self.config.update(CTRADER_HOSTED_CHART_TEST_APPROVAL=approval,
+                           CTRADER_HOSTED_CHART_TICKET="buy:market:100:150",
+                           CTRADER_HOSTED_ONE_SEND_UNTIL=str(int(time.time())+600))
+        c=self.client(); self.login(c)
+        h={"origin":ORIGIN}
+        page=c.get(ORDERS)
+        self.assertIn(ORDERS+"/review-preset",page.text)
+        self.assertNotIn('action="'+ORDERS+'/review"',page.text)
+        plan=dict(entry="47000",symbol_id=11,volume=1,relative_stop=10000000,relative_target=15000000,risk_usd="1")
+        newer={**plan,"entry":"47025"}
+        body={"kind":"market","direction":"buy","symbol":"BTCUSD","stop":"100","target":"150","risk":"0.5"}
+        calls=[]
+        async def simulate(_b,t,i,p,key,fence,save):
+            self.assertIsInstance(i,MarketChartIntent)
+            if p["entry"]=="47000":
+                raise PriceRefreshRequired(newer)
+            fence()
+            self.assertTrue(save(1234))
+            calls.append(key)
+            return "filled"
+        with patch("ctrader_demo_orders.DemoBroker.review",return_value=plan), \
+             patch("ctrader_demo_orders.DemoBroker.dispatch",new=simulate), \
+             patch("ctrader_demo_orders.time.monotonic",side_effect=lambda:time.time_ns()/1e5):
+            self.assertEqual(c.post(ORDERS+"/review",data=body,headers=h).status_code,409)
+            z=c.post(ORDERS+"/review-preset",data=body,headers=h,follow_redirects=False)
+            self.assertEqual(z.status_code,303,z.text)
+            old=z.headers["location"].split("=")[1]
+            fresh=c.post(ORDERS+"/send",data={"intent":old},headers=h,follow_redirects=False)
+            self.assertEqual(fresh.status_code,303,fresh.text)
+            page=c.get(fresh.headers["location"])
+            self.assertIn("Reviewed broker entry: 47025",page.text)
+            self.assertIn("Nothing was sent",page.text)
+            self.assertEqual(calls,[])
+            self.assertTrue(orders.chart_test_available("147",approval))
+            c.post(ORDERS+"/send",data={"intent":old},headers=h)
+            self.assertEqual(calls,[])
+            new=fresh.headers["location"].split("=")[1].split("&")[0]
+            outcome=c.post(ORDERS+"/send",data={"intent":new},headers=h)
+            self.assertIn("Broker confirmed a demo fill",outcome.text)
+            self.assertEqual(calls,[new])
+            self.assertFalse(orders.chart_test_available("147",approval))
+
     def test_hosted_chart_review_does_not_reuse_existing_send_approval(self):
         self.config.update(CTRADER_HOSTED_CHART_REVIEW="1",
                            CTRADER_HOSTED_ONE_SEND_UNTIL=str(int(time.time())+600),

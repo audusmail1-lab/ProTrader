@@ -10,7 +10,7 @@ import time
 
 import requests
 
-from ctrader_demo_risk import ARIA_PROFILES, Blocked, ChartIntent, MarketChartIntent, D, Snapshot, TICKS, size
+from ctrader_demo_risk import ARIA_PROFILES, Blocked, ChartIntent, MarketChartIntent, D, PriceRefreshRequired, Snapshot, TICKS, size
 from ctrader_proto import OpenApiMessages_pb2 as p, OpenApiModelMessages_pb2 as m
 from ctrader_proto import OpenApiCommonMessages_pb2 as c
 
@@ -686,7 +686,7 @@ class DemoBroker:
             if deadline_ms()-ts>3000:
                 raise Blocked("The broker quote became stale before the order could be sent. Review again.")
             if abs(D(plan["entry"])-D(quote["entry"])) > intent.stop/10:
-                raise Blocked("The broker price moved beyond the reviewed range. Review the order again.")
+                raise PriceRefreshRequired({**plan,"symbol_id":sid})
             common=dict(ctidTraderAccountId=w.account,symbolId=sid,tradeSide=m.BUY if buy else m.SELL,
                         volume=plan["volume"],clientOrderId=order_id,label=order_id)
             if isinstance(intent,ChartIntent):
