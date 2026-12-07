@@ -333,7 +333,7 @@ class Mock(Spotware):
             raise ValueError("Invalid mock account")
 
 
-def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0, automatic_confirmation=False):
+def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0, automatic_confirmation=False, verify_predecessor_close=False):
     if cfg is None:
         return
     if cfg.hosted_chart_approval and (not cfg.hosted_preview or cfg.production or cfg.live_execution
@@ -513,7 +513,8 @@ def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0
     if cfg.pilot_account:
         from ctrader_demo_orders import install_orders
         install_orders(app,cfg,store,identity,mutate,view_html,HEADERS,allow_send=allow_send,
-                       hosted_once_until=hosted_once_until,automatic_confirmation=automatic_confirmation)
+                       hosted_once_until=hosted_once_until,automatic_confirmation=automatic_confirmation,
+                       verify_predecessor_close=verify_predecessor_close)
 
     if cfg.mock:
         @app.get(api + "/mock/consent", include_in_schema=False)

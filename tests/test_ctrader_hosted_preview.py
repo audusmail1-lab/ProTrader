@@ -204,6 +204,61 @@ class HostedPreviewTests(TestCase):
         with self.assertRaisesRegex(ValueError,"broker-verified"):
             orders.arm_chart_test("147",third,expiry,ticket,50989318,after_cancel=True)
 
+    def test_successor_after_a_fill_requires_broker_confirmed_close_before_review(self):
+        from ctrader_demo_orders import OrderStore
+        cfg=Config.read(self.config,allow_hosted_preview=True)
+        store=Store(cfg); orders=OrderStore(store)
+        store.start("hosted-owner","s","state","nonce")
+        self.assertTrue(store.claim("hosted-owner","s","state","nonce"))
+        self.assertTrue(store.finish("hosted-owner","state",
+             {"access":"fixture-demo","expires_at":int(time.time())+600},
+             [{"id":"147","name":"Deriv","display":"7609"}]))
+        encrypted,_=store.selection_grant("hosted-owner","147")
+        self.assertTrue(store.select("hosted-owner","147",encrypted))
+        before, opening="a"*32,"b"*32
+        first, successor=("Sentinel_"+x*32 for x in ("c","d"))
+        expiry=int(time.time())+600
+        ticket=("buy",Decimal(".5"),Decimal(100),Decimal(150))
+        form=dict(kind="market",direction="buy",stop="100",target="150",risk="0.5",symbol="BTCUSD")
+        plan=dict(entry="47000",volume=1,relative_stop=10000000,relative_target=15000000,risk_usd="1")
+        with store.db() as db:
+            db.execute("INSERT INTO demo_orders VALUES(?,?,?,?,?,?,?)",(before,"147","old","{}","{}",time.time(),"filled_closed"))
+            db.execute("INSERT INTO demo_broker_refs VALUES(?,?,?)",(before,"147",50987633))
+            orders._audit(db,before,"dispatching","fixture predecessor")
+        orders.arm_chart_test("147",first,expiry,ticket,50987633)
+        with store.db() as db:
+            db.execute("INSERT INTO demo_orders VALUES(?,?,?,?,?,?,?)",(opening,"147","old",
+                '{"direction":"buy","stop":"100","target":"150","risk":"0.5","chart_market":true}',
+                '{"volume":1,"relative_stop":10000000,"relative_target":15000000}',time.time(),"filled"))
+            db.execute("INSERT INTO demo_broker_refs VALUES(?,?,?)",(opening,"147",50990567))
+            orders._audit(db,opening,"dispatching","fixture previous test")
+            db.execute("UPDATE hosted_chart_approval SET used_by=? WHERE account=?",(opening,"147"))
+        with self.assertRaisesRegex(ValueError,"broker-verified fill"):
+            orders.arm_chart_test("147",successor,expiry,ticket,50990567,after_fill=True)
+        with store.db() as db:
+            orders._audit(db,opening,"broker_reconciled","filled")
+        self.config.update(CTRADER_HOSTED_CHART_TEST_APPROVAL=successor,
+                           CTRADER_HOSTED_CHART_FILLED_BROKER_ORDER="50990567",
+                           CTRADER_HOSTED_CHART_TICKET="buy:market:100:150",
+                           CTRADER_HOSTED_ONE_SEND_UNTIL=str(expiry))
+        c=self.client(); self.login(c)
+        with patch("ctrader_demo_orders.DemoBroker.reconcile",side_effect=["filled","filled_closed"]) as check, \
+             patch("ctrader_demo_orders.DemoBroker.review",return_value=plan) as review, \
+             patch("ctrader_demo_orders.DemoBroker.dispatch") as write, \
+             patch("ctrader_demo_orders.time",wraps=time) as clock:
+            clock.monotonic.side_effect=iter(range(10,1000,5))
+            blocked=c.post(ORDERS+"/review-preset",data=form,headers={"origin":ORIGIN})
+            self.assertEqual(blocked.status_code,409)
+            self.assertIn("could not be verified closed",blocked.text)
+            review.assert_not_called()
+            accepted=c.post(ORDERS+"/review-preset",data=form,headers={"origin":ORIGIN},follow_redirects=False)
+            self.assertEqual(accepted.status_code,303,accepted.text)
+            self.assertEqual(check.await_count,2)
+            self.assertEqual(check.await_args.kwargs["trusted_id"],50990567)
+            review.assert_awaited_once()
+            write.assert_not_called()
+            self.assertEqual(orders.chart_predecessor("147",successor)["state"],"filled_closed")
+
     def test_pending_market_auto_checks_read_only_then_renders_the_result(self):
         from ctrader_demo_orders import OrderStore
         for events,phrase,attempts in (

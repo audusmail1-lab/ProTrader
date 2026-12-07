@@ -146,6 +146,7 @@ def create_app(env, state_dir, *, require_mount=True):
     capp = "" if chart_review else env.get("CTRADER_HOSTED_CHART_TEST_APPROVAL","")
     if chart_review:
         cfg=replace(cfg,chart_limit=True,chart_review_only=True)
+    verify_predecessor_close = False
     preview_store = Store(cfg)
     if capp and until:
         parts=env["CTRADER_HOSTED_CHART_TICKET"].split(":")
@@ -169,11 +170,16 @@ def create_app(env, state_dir, *, require_mount=True):
         cfg=replace(cfg,chart_limit=True,hosted_chart_until=until,hosted_chart_approval=capp,
                     hosted_chart_ticket=ticket,hosted_chart_market=market)
         cancelled=env.get("CTRADER_HOSTED_CHART_CANCELLED_BROKER_ORDER","")
-        if cancelled and (not re.fullmatch(r"[1-9][0-9]{0,17}",cancelled) or not market
+        filled=env.get("CTRADER_HOSTED_CHART_FILLED_BROKER_ORDER","")
+        if cancelled and filled:
+            raise ValueError("Choose one predecessor for the demo")
+        previous=cancelled or filled
+        if previous and (not re.fullmatch(r"[1-9][0-9]{0,17}",previous) or not market
                           or ticket!=("buy",Decimal("0.5"),Decimal(100),Decimal(150))):
-            raise ValueError("A successor requires a verified cancelled order and the fixed protected market Buy")
+            raise ValueError("A successor requires a verified prior order and the fixed protected market Buy")
+        verify_predecessor_close=bool(filled)
         OrderStore(preview_store).arm_chart_test(str(cfg.pilot_account),capp,until,ticket,
-            int(cancelled) if cancelled else 50987633,after_cancel=bool(cancelled))
+            int(previous) if previous else 50987633,after_cancel=bool(cancelled),after_fill=bool(filled))
     approval = env.get("CTRADER_HOSTED_SMOKE_APPROVAL","")
     if approval and until:
         if capp:
@@ -187,7 +193,8 @@ def create_app(env, state_dir, *, require_mount=True):
             raise ValueError("Hosted strategy exception is only for the approved linked Deriv demo")
         cfg=replace(cfg,hosted_smoke_until=until,hosted_smoke_approval=approval)
     install(app, user, cfg, allow_send=lambda: time.time()<until, hosted_once_until=until,
-            automatic_confirmation=env.get("CTRADER_HOSTED_AUTO_CONFIRM")=="1")
+            automatic_confirmation=env.get("CTRADER_HOSTED_AUTO_CONFIRM")=="1",
+            verify_predecessor_close=verify_predecessor_close)
     restore_verified_baseline(env, cfg, preview_store, datetime.now(timezone.utc).date().isoformat())
     install_workspace_preview(app, user, cfg, preview_store, hosted=True)
     return app

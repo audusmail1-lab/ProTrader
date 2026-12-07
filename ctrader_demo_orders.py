@@ -236,7 +236,9 @@ class OrderStore:
         with self.store.db() as db:
             return self._chart_test_available(db,account,approval)
 
-    def arm_chart_test(self,account,approval,expires,ticket,prior_broker_id,*,after_cancel=False):
+    def arm_chart_test(self,account,approval,expires,ticket,prior_broker_id,*,after_cancel=False,after_fill=False):
+        if after_cancel and after_fill:
+            raise ValueError("Choose one verified predecessor outcome")
         if not re.fullmatch(r"Sentinel_[0-9a-f]{32}",approval) or not time.time()<expires<=time.time()+7200:
             raise ValueError("Invalid chart test approval")
         ticket_spec=json.dumps(ticket,default=str,separators=(",",":"))
@@ -254,14 +256,16 @@ class OrderStore:
             if db.execute("SELECT 1 FROM demo_order_audit WHERE action='hosted_chart_test_authorized' AND detail=?",
                           (approval,)).fetchone():
                 raise ValueError("A hosted chart approval cannot be reused")
-            if after_cancel:
+            if after_cancel or after_fill:
+                allowed=("cancelled_zero",) if after_cancel else ("filled","filled_closed")
                 if (not existing or not prior or existing["used_by"]!=prior["id"]
-                        or existing["ticket"]!=ticket_spec or prior["state"]!="cancelled_zero"
+                        or existing["ticket"]!=ticket_spec or prior["state"] not in allowed
                         or prior["broker_order_id"]!=prior_broker_id
                         or not db.execute("""SELECT 1 FROM demo_order_audit
-                              WHERE intent=? AND action='broker_reconciled' AND detail='cancelled_zero'""",
-                              (prior["id"],)).fetchone()):
-                    raise ValueError("Requires the exact used approval and broker-verified zero-fill cancellation")
+                              WHERE intent=? AND action='broker_reconciled' AND detail=?""",
+                              (prior["id"],prior["state"])).fetchone()):
+                    requirement=("broker-verified zero-fill cancellation" if after_cancel else "broker-verified fill")
+                    raise ValueError(f"Requires the exact used approval and {requirement}")
                 changed=db.execute("""UPDATE hosted_chart_approval SET approval=?,prior=?,expires=?,used_by=NULL
                                     WHERE account=? AND approval=? AND used_by=?""",
                                    (approval,prior["id"],expires,account,existing["approval"],prior["id"]))
@@ -273,6 +277,30 @@ class OrderStore:
                 db.execute("INSERT INTO hosted_chart_approval VALUES(?,?,?,?,?,NULL)",
                            (account,approval,prior["id"],expires,ticket_spec))
             self._audit(db,prior["id"],"hosted_chart_test_authorized",approval)
+
+    def chart_predecessor(self,account,approval):
+        with self.store.db() as db:
+            return db.execute("""SELECT o.*, a.at AS dispatched, b.broker_order_id
+                FROM hosted_chart_approval g JOIN demo_orders o ON g.prior=o.id AND g.account=o.account
+                JOIN demo_order_audit a ON a.intent=o.id AND a.action='dispatching'
+                JOIN demo_broker_refs b ON b.intent=o.id AND b.account=o.account
+                WHERE g.account=? AND g.approval=? AND g.used_by IS NULL""",(account,approval)).fetchone()
+
+    def confirm_chart_predecessor_closed(self,key,account,uid,encrypted,approval):
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            grant=db.execute("SELECT selected,encrypted,expires FROM grants WHERE uid=?",(uid,)).fetchone()
+            if (not grant or (grant["selected"],grant["encrypted"])!=(account,encrypted)
+                    or grant["expires"]<=time.time()):
+                return False
+            changed=db.execute("""UPDATE demo_orders SET state='filled_closed' WHERE id=? AND account=?
+                AND state='filled' AND EXISTS (SELECT 1 FROM hosted_chart_approval
+                WHERE account=? AND approval=? AND prior=? AND used_by IS NULL)""",
+                (key,account,account,approval,key))
+            if changed.rowcount!=1:
+                return False
+            self._audit(db,key,"broker_reconciled","filled_closed")
+            return True
 
     def live_enabled(self, account, session):
         with self.store.db() as db:
@@ -292,7 +320,7 @@ class OrderStore:
                 db.execute("DELETE FROM live_owner_gate WHERE account=?",(account,))
             self._audit(db,"live_gate","live_acknowledged" if enabled else "live_paused")
 
-    def fence(self,key,account,uid,encrypted,*,once_until=0,authorization="",hosted_approval="",live_session=None,chart_approval=""):
+    def fence(self,key,account,uid,encrypted,*,once_until=0,authorization="",hosted_approval="",live_session=None,chart_approval="",verify_predecessor_close=False):
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             row=db.execute("SELECT selected,encrypted,expires FROM grants WHERE uid=?",(uid,)).fetchone()
@@ -304,6 +332,11 @@ class OrderStore:
             if chart_approval:
                 if not self._chart_test_available(db,account,chart_approval):
                     raise Blocked("The hosted chart test is already used or expired.")
+                if verify_predecessor_close and not db.execute("""SELECT 1
+                        FROM hosted_chart_approval g JOIN demo_orders o ON g.prior=o.id AND g.account=o.account
+                        WHERE g.account=? AND g.approval=? AND o.state='filled_closed'""",
+                        (account,chart_approval)).fetchone():
+                    raise Blocked("The prior demo has not been verified closed. No order was sent.")
                 db.execute("UPDATE hosted_chart_approval SET used_by=? WHERE account=? AND approval=?",
                            (key,account,chart_approval))
                 self._audit(db,key,"hosted_chart_strategy_exception",chart_approval)
@@ -337,7 +370,7 @@ class OrderStore:
             return outcome
 
 
-def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_send=None,hosted_once_until=0,automatic_confirmation=False):
+def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_send=None,hosted_once_until=0,automatic_confirmation=False,verify_predecessor_close=False):
     if not cfg.pilot_account:
         return
     state=OrderStore(link_store)
@@ -656,7 +689,18 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                     intent=Intent.parse(await fields(req),cfg.risk_ceiling)
                 if chart_approval:
                     chart_smoke(cfg,intent,send_available(session))
-                _,token=access(uid)
+                encrypted,token=access(uid)
+                if chart_approval and verify_predecessor_close:
+                    prior=state.chart_predecessor(account,chart_approval)
+                    if not prior or prior["state"] not in ("filled","filled_closed"):
+                        raise Blocked("The prior demo could not be verified closed.")
+                    if prior["state"]=="filled":
+                        earlier=stored_intent(json.loads(prior["body"]),Decimal(1))
+                        result=await broker.reconcile(token,earlier,json.loads(prior["plan"]),prior["id"],
+                                                      prior["dispatched"],trusted_id=prior["broker_order_id"])
+                        if result!="filled_closed" or not state.confirm_chart_predecessor_closed(
+                                prior["id"],account,uid,encrypted,chart_approval):
+                            raise Blocked("The prior demo could not be verified closed.")
                 plan=await broker.review(token,intent)
                 state.review(account,session,key,intent,plan)
                 return go(key)
@@ -781,7 +825,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                     state.fence(key,account,uid,encrypted,once_until=hosted_once_until or cfg.btc_demo_once_until,
                                 authorization=cfg.btc_once_authorization,
                                 hosted_approval=getattr(cfg,"hosted_smoke_approval",""),
-                                live_session=session if live else None,chart_approval=chart_approval)
+                                live_session=session if live else None,chart_approval=chart_approval,
+                                verify_predecessor_close=verify_predecessor_close)
                 status=await broker.dispatch(token,intent,plan,key,fence,
                                              lambda broker_id: state.remember_broker_order(key,account,broker_id))
                 state.finish(key,status)
