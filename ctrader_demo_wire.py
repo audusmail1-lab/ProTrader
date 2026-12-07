@@ -38,7 +38,7 @@ def check_symbol_rules(details, direction):
         raise Blocked("The broker did not return a usable session schedule.")
 
 
-def protection_minimums(symbol, details, bid, ask):
+def protection_minimums(symbol, details, bid, ask, *, entry_cap=D(0)):
     """Decode only documented points or the corroborated BTC demo percentage tuple."""
     if not (0 <= details.digits <= 5 and bid.is_finite() and ask.is_finite()
             and 0 < bid <= ask):
@@ -57,7 +57,7 @@ def protection_minimums(symbol, details, bid, ask):
         raise Blocked("BTCUSD percentage fields differ from the reviewed 0.04% stop and target limits.")
     # Use the higher quote plus the same permitted entry-slippage buffer as
     # sizing, then round up to a tradable tick. Sizing also adds spread/buffer.
-    price_upper = ask + 2 * tick
+    price_upper = ask + (entry_cap or 2 * tick)
     return tuple((price_upper * D(raw) / 10000).quantize(tick, rounding=ROUND_CEILING)
                  for raw in (details.slDistance, details.tpDistance))
 
@@ -269,6 +269,8 @@ def match_chart_exposure(exposure, intent, plan, reference, broker_id):
                 valid=(isinstance(intent,MarketChartIntent) and
                        0<(price-stop)*sign<=intent.stop+D("0.00000001") and
                        abs((target-price)*sign-intent.target)<=D("0.00001"))
+            if plan.get("max_entry") is not None and price>D(plan["max_entry"])+D("0.00000001"):
+                valid=False
             if valid:
                 return dict(state="filled",entry=str(price),
                             stop=str(intent.chart_stop if isinstance(intent,ChartIntent) else stop),
@@ -312,7 +314,7 @@ def order_candidates(deals,req,start,end):
                    and not d.HasField("closePositionDetail")})
 
 
-def history_outcome(orders, deals, exposure, req, start, end, note=lambda _:None, trusted_id=None):
+def history_outcome(orders, deals, exposure, req, start, end, note=lambda _:None, trusted_id=None, *, max_entry=None):
     """Read-only recovery. Absence, truncated data and partial fills are inconclusive."""
     def unclear(reason):
         note(reason)
@@ -375,6 +377,11 @@ def history_outcome(orders, deals, exposure, req, start, end, note=lambda _:None
             or (order.HasField("positionId") and order.positionId!=deal.positionId)
             or (deal.label and deal.label!=req.clientOrderId)):
         return unclear("The opening deal does not match the submitted ticket.")
+    if max_entry is not None:
+        ceiling=D(max_entry)
+        price=D(str(deal.executionPrice)) if deal.HasField("executionPrice") else D(0)
+        if not (price.is_finite() and ceiling.is_finite() and 0<price<=ceiling+D("0.00000001")):
+            return unclear("The broker deal did not verify the approved maximum entry price.")
     if any(o.orderId==order.orderId or o.positionId==deal.positionId for o in exposure.order):
         return unclear("The broker still reports a pending order for this position.")
     pos=[x for x in exposure.position if x.positionId==deal.positionId]
@@ -542,7 +549,8 @@ class DemoBroker:
         await w.request(p.ProtoOASubscribeSpotsReq(ctidTraderAccountId=a,symbolId=[sid],
                          subscribeToSpotTimestamp=True),p.ProtoOASubscribeSpotsRes)
         bid,ask,quote_ts=await w.quote(sid)
-        stop_min,target_min=protection_minimums(self.cfg.pilot_symbol,s,bid,ask)
+        cap=D(getattr(self.cfg,"hosted_chart_entry_cap",0)) if (cactive and isinstance(intent,MarketChartIntent)) else D(0)
+        stop_min,target_min=protection_minimums(self.cfg.pilot_symbol,s,bid,ask,entry_cap=cap)
         if self.cfg.news_week is not False and not review_only:
             if not (once_active or cactive):
                 raise Blocked("The broker protection check passed; News Week clearance is still required.")
@@ -552,7 +560,7 @@ class DemoBroker:
                    s.digits,s.minVolume,max_volume,s.stepVolume,s.lotSize,
                    stop_min,target_min,self.cfg.fee_reserve,
                    smoke or review_only or bool(verdict and verdict["verdict"]=="EXEC_READY" and verdict["dir"]==intent.direction))
-        plan=size(intent,snapshot)
+        plan=size(intent,snapshot,entry_cap=cap)
         return sid,plan,quote_ts,day
 
     async def review(self,token,intent):
@@ -589,7 +597,7 @@ class DemoBroker:
                                     maxRows=200),p.ProtoOADealListRes)
             exposure=await w.request(p.ProtoOAReconcileReq(ctidTraderAccountId=a,returnProtectionOrders=False),p.ProtoOAReconcileRes)
             messages=[]
-            result=history_outcome(orders,deals,exposure,req,start,end,messages.append,trusted_id)
+            result=history_outcome(orders,deals,exposure,req,start,end,messages.append,trusted_id,max_entry=plan.get("max_entry"))
             # Some history lists omit the opening order or its client reference.
             # Order Details is a second read, never permission to infer the identity.
             if result is None and messages==["Broker history did not return one uniquely linked opening order."]:
@@ -632,7 +640,7 @@ class DemoBroker:
                             else:
                                 history_deals.deal.add().CopyFrom(d)
                     messages=[]
-                    result=history_outcome(detailed,history_deals,exposure,req,start,end,messages.append,trusted_id)
+                    result=history_outcome(detailed,history_deals,exposure,req,start,end,messages.append,trusted_id,max_entry=plan.get("max_entry"))
             if result is None and messages:
                 note(messages[-1])
             return result
@@ -710,6 +718,14 @@ class DemoBroker:
                 raise Blocked("The UTC trading day changed. Review the order again.")
             if deadline_ms()-ts>3000:
                 raise Blocked("The broker quote became stale before the order could be sent. Review again.")
+            approved_cap=D(getattr(self.cfg,"hosted_chart_entry_cap",0)) if isinstance(intent,MarketChartIntent) else D(0)
+            if approved_cap and (
+                not self.cfg.hosted_preview or self.cfg.live_execution or not buy
+                or quote.get("max_entry") is None or plan.get("max_entry") is None
+                or D(quote["max_entry"])-D(quote["entry"])!=approved_cap
+                or D(plan["max_entry"])-D(plan["entry"])!=approved_cap
+                or quote["slippage"]!=plan["slippage"]):
+                raise Blocked("Review the order with the approved broker price cap.")
             if abs(D(plan["entry"])-D(quote["entry"])) > intent.stop/10:
                 raise PriceRefreshRequired({**plan,"symbol_id":sid})
             common=dict(ctidTraderAccountId=w.account,symbolId=sid,tradeSide=m.BUY if buy else m.SELL,
@@ -720,11 +736,14 @@ class DemoBroker:
                     stopLoss=float(intent.chart_stop),takeProfit=float(intent.chart_target))
             else:
                 req=p.ProtoOANewOrderReq(**common,orderType=m.MARKET_RANGE,timeInForce=m.IMMEDIATE_OR_CANCEL,
-                    baseSlippagePrice=float(D(plan["entry"])),slippageInPoints=plan["slippage"],
+                    baseSlippagePrice=float(D(quote["entry"] if approved_cap else plan["entry"])),slippageInPoints=plan["slippage"],
                     relativeStopLoss=plan["relative_stop"],relativeTakeProfit=plan["relative_target"])
             # Persist the uncertain dispatch boundary before the first socket write.
             def fence_with_quote():
                 if deadline_ms()-ts>3000 or datetime.now(timezone.utc).date().isoformat()!=day:
                     raise Blocked("The quote or daily session expired before transmission.")
                 fence()
-            return await w.submit(req,fence_with_quote,remember_order)
+            result=await w.submit(req,fence_with_quote,remember_order)
+            # For the capped demo, independently verify the deal's actual fill
+            # price from broker history before displaying a confirmed fill.
+            return "verify_required" if approved_cap and result=="filled" else result

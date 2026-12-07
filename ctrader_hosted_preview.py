@@ -177,9 +177,14 @@ def create_app(env, state_dir, *, require_mount=True):
         if previous and (not re.fullmatch(r"[1-9][0-9]{0,17}",previous) or not market
                           or ticket!=("buy",Decimal("0.5"),Decimal(100),Decimal(150))):
             raise ValueError("A successor requires a verified prior order and the fixed protected market Buy")
+        cap=env.get("CTRADER_HOSTED_CHART_ENTRY_CAP","")
+        if cap:
+            if cap!="10" or not cancelled or not market or direction!="buy":
+                raise ValueError("Entry cap is only available for a new fixed demo Buy after verified cancellation")
+            cfg=replace(cfg,hosted_chart_entry_cap=10)
         verify_predecessor_close=bool(filled)
         OrderStore(preview_store).arm_chart_test(str(cfg.pilot_account),capp,until,ticket,
-            int(previous) if previous else 50987633,after_cancel=bool(cancelled),after_fill=bool(filled))
+            int(previous) if previous else 50987633,after_cancel=bool(cancelled),after_fill=bool(filled),entry_cap=int(cap) if cap else 0)
     approval = env.get("CTRADER_HOSTED_SMOKE_APPROVAL","")
     if approval and until:
         if capp:

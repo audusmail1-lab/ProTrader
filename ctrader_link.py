@@ -85,6 +85,7 @@ class Config:
     hosted_chart_approval: str = ""
     hosted_chart_ticket: tuple = ()
     hosted_chart_market: bool = False
+    hosted_chart_entry_cap: int = 0
 
     @classmethod
     def read(cls, env, *, allow_hosted_preview=False):

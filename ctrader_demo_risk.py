@@ -114,7 +114,7 @@ class Snapshot:
     aria_ready: bool
 
 
-def size(intent, s):
+def size(intent, s, *, entry_cap=D(0)):
     if not s.aria_ready:
         raise Blocked("ARIA did not confirm this direction in the current session.")
     if s.exposure:
@@ -136,7 +136,10 @@ def size(intent, s):
     if not aligned(intent.stop) or not aligned(intent.target):
         raise Blocked("Stop and target must align with the broker’s price increment.")
     spread = s.ask - s.bid
-    slippage_points = 2
+    if entry_cap and (not isinstance(intent,MarketChartIntent) or intent.direction!="buy"
+                      or not D(0)<entry_cap<=intent.stop/10 or entry_cap % tick):
+        raise Blocked("The approved market price cap could not be verified.")
+    slippage_points = int(entry_cap/tick) if entry_cap else 2
     buffer = slippage_points * tick
     if spread > intent.stop / 4 or intent.stop < s.stop_min + spread + buffer:
         raise Blocked("The stop is too close for the current spread or broker limit.")
@@ -165,6 +168,7 @@ def size(intent, s):
     reserve = (D(volume) / 100 * per_unit + s.fee_reserve).quantize(D(".01"), rounding=ROUND_CEILING)
     if reserve > budget:
         raise Blocked("Rounded risk exceeds the available budget.")
-    return {"volume": volume, "entry": str(entry), "slippage": slippage_points,
+    capped={"max_entry":str(entry+entry_cap)} if entry_cap else {}
+    return {**capped,"volume": volume, "entry": str(entry), "slippage": slippage_points,
             "relative_stop": int(intent.stop * TICKS), "relative_target": int(intent.target * TICKS),
             "risk_usd": str(reserve), "budget_usd": str(budget), "equity_usd": str(s.equity)}

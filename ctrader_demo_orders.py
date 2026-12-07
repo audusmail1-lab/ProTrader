@@ -236,12 +236,16 @@ class OrderStore:
         with self.store.db() as db:
             return self._chart_test_available(db,account,approval)
 
-    def arm_chart_test(self,account,approval,expires,ticket,prior_broker_id,*,after_cancel=False,after_fill=False):
+    def arm_chart_test(self,account,approval,expires,ticket,prior_broker_id,*,after_cancel=False,after_fill=False,entry_cap=0):
         if after_cancel and after_fill:
             raise ValueError("Choose one verified predecessor outcome")
         if not re.fullmatch(r"Sentinel_[0-9a-f]{32}",approval) or not time.time()<expires<=time.time()+7200:
             raise ValueError("Invalid chart test approval")
+        if entry_cap not in (0,10) or (entry_cap and (not after_cancel or
+                ticket!=("buy",Decimal("0.5"),Decimal(100),Decimal(150)))):
+            raise ValueError("Invalid demo price cap")
         ticket_spec=json.dumps(ticket,default=str,separators=(",",":"))
+        stored_spec=json.dumps((*ticket,"entry_cap",entry_cap),default=str,separators=(",",":")) if entry_cap else ticket_spec
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             prior=db.execute("""SELECT o.id,o.state,b.broker_order_id FROM demo_order_audit a
@@ -250,7 +254,7 @@ class OrderStore:
             existing=db.execute("SELECT approval,expires,ticket,used_by FROM hosted_chart_approval WHERE account=?",
                                 (account,)).fetchone()
             if existing and existing["approval"]==approval:
-                if (existing["expires"],existing["ticket"])!=(expires,ticket_spec):
+                if (existing["expires"],existing["ticket"])!=(expires,stored_spec):
                     raise ValueError("Cannot reset or alter the existing hosted chart approval")
                 return
             if db.execute("SELECT 1 FROM demo_order_audit WHERE action='hosted_chart_test_authorized' AND detail=?",
@@ -259,16 +263,16 @@ class OrderStore:
             if after_cancel or after_fill:
                 allowed=("cancelled_zero",) if after_cancel else ("filled","filled_closed")
                 if (not existing or not prior or existing["used_by"]!=prior["id"]
-                        or existing["ticket"]!=ticket_spec or prior["state"] not in allowed
+                        or tuple(json.loads(existing["ticket"])[:len(ticket)])!=tuple(json.loads(ticket_spec)) or prior["state"] not in allowed
                         or prior["broker_order_id"]!=prior_broker_id
                         or not db.execute("""SELECT 1 FROM demo_order_audit
                               WHERE intent=? AND action='broker_reconciled' AND detail=?""",
                               (prior["id"],prior["state"])).fetchone()):
                     requirement=("broker-verified zero-fill cancellation" if after_cancel else "broker-verified fill")
                     raise ValueError(f"Requires the exact used approval and {requirement}")
-                changed=db.execute("""UPDATE hosted_chart_approval SET approval=?,prior=?,expires=?,used_by=NULL
+                changed=db.execute("""UPDATE hosted_chart_approval SET approval=?,prior=?,expires=?,ticket=?,used_by=NULL
                                     WHERE account=? AND approval=? AND used_by=?""",
-                                   (approval,prior["id"],expires,account,existing["approval"],prior["id"]))
+                                   (approval,prior["id"],expires,stored_spec,account,existing["approval"],prior["id"]))
                 if changed.rowcount!=1:
                     raise ValueError("Hosted chart approval changed")
             else:
@@ -520,6 +524,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                 if stored.get("chart_market") is True:
                     price = (f'<p>Reviewed broker entry: {html.escape(plan.get("entry",""))}. '
                              'Market execution uses the broker quote. Stop and target distances are measured from the fill.</p>')
+                    if "max_entry" in plan:
+                        price+=f'<p>Maximum fill price: {html.escape(plan["max_entry"])}. The broker cancels rather than exceed this cap.</p>'
                     if req.query_params.get("refreshed")=="1":
                         price = '<p role="status">Price moved. Nothing was sent. Confirm this fresh quote if you still want to send.</p>'+price
                 elif "chart_entry" in stored:

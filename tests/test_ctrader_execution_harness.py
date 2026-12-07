@@ -182,6 +182,15 @@ class HistoryHarness(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(history_outcome(orders,deals,exposure,REQ,1,10),
                                  "cancelled_zero" if variant in (None,"explicit_zero") else None)
 
+    def test_capped_demo_fill_requires_a_broker_execution_price_within_cap(self):
+        for price in (None,46599.99,46600,46600.001):
+            with self.subTest(price=price):
+                orders,deals,exposure=self.evidence()
+                if price is not None:
+                    deals.deal[0].executionPrice=price
+                self.assertEqual(history_outcome(orders,deals,exposure,REQ,1,10,max_entry="46600"),
+                                 "filled" if price is not None and price<=46600 else None)
+
     def test_label_on_open_position_can_recover_omitted_order_id_field(self):
         orders,deals,exposure=self.evidence()
         orders.order[0].ClearField("clientOrderId")

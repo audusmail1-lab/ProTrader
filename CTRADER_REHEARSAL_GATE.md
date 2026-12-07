@@ -39,3 +39,10 @@ to this project. No framework dependency or permission changes are needed.
    duplicate clicks through the same order route. A background check must
    never call send, must stop after a bounded number of reads, and must
    leave uncertain orders blocked with read-only verification available.
+7. Order 50991455 verified the automatic zero-fill result. The broker's
+   match snapshot showed ask 47885.782 versus the displayed 47877.291;
+   the deal said “Rejected internally” without a price or detailed cause.
+   Do not retry the two-tick behavior blindly. The separately approved
+   demo cap is anchored to the displayed quote (maximum +10), never
+   recentered on a worse quote. Budget the whole cap and verify the actual
+   deal price and both broker-side protections before reporting a fill.
