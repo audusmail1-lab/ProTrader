@@ -4106,7 +4106,9 @@ const CH = {
 
     if (sym === 'cryBTCUSD' && typeof CT_CHART !== 'undefined' && CT_CHART.mode) {
       for (const p of CT_CHART.positions) {
-        const name = 'cTrader ' + (p.state === 'working' ? 'Working ' : 'Filled ') + p.direction.toUpperCase();
+        const pnl = p.unrealized_usd != null && Number.isFinite(+p.unrealized_usd)
+          ? ' · ' + otMoney(+p.unrealized_usd) : '';
+        const name = 'cTrader ' + (p.state === 'working' ? 'Working ' : 'Filled ') + p.direction.toUpperCase() + pnl;
         this.addLine(+p.entry, p.state === 'working' ? '#f59e0b' : '#38bdf8', name,
                      p.state === 'working' ? LWC.LineStyle.Dotted : LWC.LineStyle.Solid);
         this.addLine(+p.stop, '#f0564f', 'cTrader SL');
@@ -10462,11 +10464,13 @@ const CT_CHART = {
   positions: [], poll: null, pending: false,
   path() { return '/broker-connections/ctrader/' + (this.mode === 'live' ? 'live-trading/orders' : 'demo-orders'); },
   label() { return this.mode === 'live' ? 'cTrader real' : 'cTrader demo'; },
+  marketTest() { return this.mode === 'demo' && document.documentElement?.dataset.ctMarketTest === '1'; },
   route(mode) {
     this.mode = mode; this.positions = [];
+    if (this.marketTest()) { TK.type = "market"; TK.side = "buy"; }
     try { if (mode) sessionStorage.setItem(this.key, mode); else sessionStorage.removeItem(this.key); } catch (_) {}
     if (this.poll) clearInterval(this.poll);
-    this.poll = mode ? setInterval(() => this.refresh(), 12000) : null;
+    this.poll = mode ? setInterval(() => this.refresh(), this.marketTest() ? 5500 : 12000) : null;
     if (mode) this.refresh();
     renderAcctChip(); OT.render();
     if (CH.ready) CH.refreshLevels();
@@ -10474,6 +10478,11 @@ const CT_CHART = {
   risk() { const r=Number(S.riskPct); return Number.isFinite(r) && r>0 ? Math.min(0.5,r) : 0.5; },
   validate() {
     const errors = {};
+    if (this.marketTest()) {
+      if (S.sym !== 'cryBTCUSD' || TK.type !== 'market' || TK.side !== 'buy')
+        errors.general = 'This test is for a BTCUSD market Buy on the Deriv demo only.';
+      return errors;
+    }
     if (S.sym !== 'cryBTCUSD') errors.general = 'cTrader chart pilot supports BTCUSD only.';
     else if (TK.type !== 'limit') errors.general = 'Choose Limit to use your preset cTrader entry.';
     if (!Number.isFinite(TK.price) || TK.price <= 0) errors.price = 'Set an entry price.';
@@ -10485,8 +10494,10 @@ const CT_CHART = {
     return errors;
   },
   review() {
-    const fields = {symbol:'BTCUSD', direction:TK.side, kind:'limit', risk:String(this.risk()),
-                    chart_entry:String(TK.price), chart_stop:String(TK.sl), chart_target:String(TK.tp)};
+    const fields = this.marketTest()
+      ? {symbol:'BTCUSD', direction:'buy', kind:'market', risk:'0.5', stop:'100', target:'150'}
+      : {symbol:'BTCUSD', direction:TK.side, kind:'limit', risk:String(this.risk()),
+         chart_entry:String(TK.price), chart_stop:String(TK.sl), chart_target:String(TK.tp)};
     const form = document.createElement('form');
     form.method = 'post'; form.action = this.path() + '/review-preset';
     for (const [name,value] of Object.entries(fields)) {
@@ -12447,7 +12458,9 @@ const OT = {
            <div class="plan-sub">${TK.side === 'buy' ? 'Buy' : 'Sell'} ${lots} ${esc(s.label)} ${at}${rr ? ` · R:R 1 : ${rr.toFixed(2)}` : ''}</div>
            <div class="plan-out"><span>At stop <b class="neg">${otMoney(maxLoss)}</b></span>${atTarget != null ? `<span>At target <b class="${atTarget >= 0 ? 'pos' : 'neg'}">${atTarget > 0 ? '+' : ''}${otMoney(atTarget)}</b></span>` : '<span>No target set</span>'}</div>`;
     }
-    if (CT_CHART.mode && sum) sum.textContent = 'cTrader risk and size are confirmed by the broker review. Ticket risk cap: ' + CT_CHART.risk() + '%.';
+    if (CT_CHART.mode && sum) sum.textContent = CT_CHART.marketTest()
+      ? 'Protected BTCUSD demo market Buy. Stop $100 and target $150 from broker fill. Server calculates size.'
+      : 'cTrader risk and size are confirmed by the broker review. Ticket risk cap: ' + CT_CHART.risk() + '%.';
     // the rules as a coach: plain words, where the risk is, one-tap fixes
     const coach = el('otCoach');
     if (coach) {

@@ -84,6 +84,7 @@ class Config:
     hosted_chart_until: int = 0
     hosted_chart_approval: str = ""
     hosted_chart_ticket: tuple = ()
+    hosted_chart_market: bool = False
 
     @classmethod
     def read(cls, env, *, allow_hosted_preview=False):

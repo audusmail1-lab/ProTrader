@@ -67,7 +67,21 @@ class ChartIntent(Intent):
         return cls(intent.direction,intent.stop,intent.target,intent.risk,entry,stop,target)
 
 
+@dataclass(frozen=True)
+class MarketChartIntent(Intent):
+    chart_market: bool = True
+
+    @classmethod
+    def parse(cls,fields,ceiling):
+        if set(fields)!={"direction","risk","stop","target","kind"} or fields["kind"]!="market":
+            raise Blocked("Use a chart market ticket with both protection distances.")
+        intent=Intent.parse({k:fields[k] for k in ("direction","risk","stop","target")},ceiling)
+        return cls(intent.direction,intent.stop,intent.target,intent.risk)
+
+
 def stored_intent(fields, ceiling):
+    if fields.get("chart_market") is True:
+        return MarketChartIntent.parse({k:v for k,v in fields.items() if k!="chart_market"}|{"kind":"market"},ceiling)
     if "chart_entry" not in fields:
         return Intent.parse(fields, ceiling)
     return ChartIntent.parse({**{k:fields[k] for k in

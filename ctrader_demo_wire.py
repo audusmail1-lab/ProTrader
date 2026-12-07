@@ -10,7 +10,7 @@ import time
 
 import requests
 
-from ctrader_demo_risk import ARIA_PROFILES, Blocked, ChartIntent, D, Snapshot, TICKS, size
+from ctrader_demo_risk import ARIA_PROFILES, Blocked, ChartIntent, MarketChartIntent, D, Snapshot, TICKS, size
 from ctrader_proto import OpenApiMessages_pb2 as p, OpenApiModelMessages_pb2 as m
 from ctrader_proto import OpenApiCommonMessages_pb2 as c
 
@@ -94,11 +94,15 @@ def broker_fill_smoke(cfg, intent, once_active):
 def chart_smoke(cfg,intent,available):
     if not getattr(cfg,"hosted_chart_approval",""):
         return False
-    if (not available or not isinstance(intent,ChartIntent) or not cfg.hosted_preview
-            or cfg.live_execution or cfg.pilot_symbol!="BTCUSD" or not cfg.news_week
-            or (intent.direction,intent.risk,intent.chart_entry,intent.chart_stop,intent.chart_target)
-                !=cfg.hosted_chart_ticket):
-        raise Blocked("This approval is for the one specified BTCUSD demo limit ticket only.")
+    market=cfg.hosted_chart_market
+    actual=()
+    if market and isinstance(intent,MarketChartIntent):
+        actual=(intent.direction,intent.risk,intent.stop,intent.target)
+    elif not market and isinstance(intent,ChartIntent):
+        actual=(intent.direction,intent.risk,intent.chart_entry,intent.chart_stop,intent.chart_target)
+    if (not available or not cfg.hosted_preview or cfg.live_execution or cfg.pilot_symbol!="BTCUSD"
+            or not cfg.news_week or actual!=cfg.hosted_chart_ticket):
+        raise Blocked("This approval is for the one specified BTCUSD demo ticket only.")
     return True
 
 
@@ -242,7 +246,7 @@ def verified_pending(order,req):
 def match_chart_exposure(exposure, intent, plan, reference, broker_id):
     side=m.BUY if intent.direction=="buy" else m.SELL
     for o in exposure.order:
-        if (broker_id and o.orderId==broker_id and not o.closingOrder and
+        if (isinstance(intent,ChartIntent) and broker_id and o.orderId==broker_id and not o.closingOrder and
                 reference in (o.clientOrderId,o.tradeData.label) and o.tradeData.symbolId==plan["symbol_id"]
                 and o.tradeData.tradeSide==side and o.tradeData.volume==plan["volume"]
                 and o.orderStatus==m.ORDER_STATUS_ACCEPTED and o.orderType==m.LIMIT
@@ -255,9 +259,20 @@ def match_chart_exposure(exposure, intent, plan, reference, broker_id):
                 pos.tradeData.symbolId==plan["symbol_id"] and pos.tradeData.tradeSide==side and
                 pos.tradeData.volume==plan["volume"] and all(pos.HasField(x) for x in ("price","stopLoss","takeProfit"))):
             price=D(str(pos.price))
-            if (price.is_finite() and price>0 and D(str(pos.stopLoss))==intent.chart_stop
-                    and D(str(pos.takeProfit))==intent.chart_target):
-                return dict(state="filled",entry=str(price),stop=str(intent.chart_stop),target=str(intent.chart_target))
+            stop=D(str(pos.stopLoss)); target=D(str(pos.takeProfit))
+            if not all(x.is_finite() and x>0 for x in (price,stop,target)):
+                continue
+            if isinstance(intent,ChartIntent):
+                valid=stop==intent.chart_stop and target==intent.chart_target
+            else:
+                sign=1 if intent.direction=="buy" else -1
+                valid=(isinstance(intent,MarketChartIntent) and
+                       0<(price-stop)*sign<=intent.stop+D("0.00000001") and
+                       abs((target-price)*sign-intent.target)<=D("0.00001"))
+            if valid:
+                return dict(state="filled",entry=str(price),
+                            stop=str(intent.chart_stop if isinstance(intent,ChartIntent) else stop),
+                            target=str(intent.chart_target if isinstance(intent,ChartIntent) else target))
     return None
 
 
@@ -583,9 +598,21 @@ class DemoBroker:
             a=w.account
             exposure=await w.request(p.ProtoOAReconcileReq(ctidTraderAccountId=a),p.ProtoOAReconcileRes)
             output=[]
+            pnl=None
+            if any(isinstance(i[0],MarketChartIntent) for i in items) and exposure.position:
+                try:
+                    pnl=await w.request(p.ProtoOAGetPositionUnrealizedPnLReq(ctidTraderAccountId=a),
+                                        p.ProtoOAGetPositionUnrealizedPnLRes)
+                except Exception:
+                    pnl=None
             for intent,plan,ref,bid in items:
                 status=match_chart_exposure(exposure,intent,plan,ref,bid)
                 if status:
+                    if pnl is not None and pnl.ctidTraderAccountId==a and status["state"]=="filled":
+                        positions=[pos for pos in exposure.position if pos.tradeData.label==ref]
+                        matches=[v for v in pnl.positionUnrealizedPnL if len(positions)==1 and v.positionId==positions[0].positionId]
+                        if pnl.HasField("moneyDigits") and len(matches)==1 and pnl.moneyDigits<=10:
+                            status["unrealized_usd"]=str(money(matches[0].netUnrealizedPnL,pnl.moneyDigits))
                     output.append({**status,"direction":intent.direction,"symbol":self.cfg.pilot_symbol})
             return output
 

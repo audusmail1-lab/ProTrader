@@ -4,7 +4,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from ctrader_demo_orders import LIVE_ORDERS
-from ctrader_demo_risk import Blocked, ChartIntent, size
+from ctrader_demo_risk import Blocked, ChartIntent, MarketChartIntent, size
 from ctrader_demo_wire import match_chart_exposure, verified_pending
 from ctrader_proto import OpenApiMessages_pb2 as p, OpenApiModelMessages_pb2 as m
 import test_ctrader_live_pilot
@@ -45,6 +45,34 @@ class ChartWireTests(TestCase):
         self.assertEqual(match_chart_exposure(ex,intent,plan,"ref",123),
                          {"state":"filled","entry":"46999.1","stop":"46900","target":"47150"})
         ex.position[0].ClearField("takeProfit")
+        self.assertIsNone(match_chart_exposure(ex,intent,plan,"ref",123))
+
+    def test_market_strategy_exception_cannot_authorize_limit_or_changed_levels(self):
+        from types import SimpleNamespace
+        from ctrader_demo_wire import chart_smoke
+        cfg=SimpleNamespace(hosted_chart_approval="test",hosted_chart_market=True,hosted_preview=True,
+                            live_execution=False,pilot_symbol="BTCUSD",news_week=True,
+                            hosted_chart_ticket=("buy",D(".5"),D(100),D(150)))
+        market={"kind":"market","direction":"buy","stop":"100","target":"150","risk":"0.5"}
+        intent=MarketChartIntent.parse(market,D(".5"))
+        self.assertTrue(chart_smoke(cfg,intent,True))
+        for wrong,available in ((intent,False),(ChartIntent.parse(FIXED,D(".5")),True),
+                                 (MarketChartIntent.parse({**market,"target":"151"},D(".5")),True)):
+            with self.assertRaises(Blocked):
+                chart_smoke(cfg,wrong,available)
+
+    def test_market_chart_projects_only_verified_fill_and_actual_protections(self):
+        intent=MarketChartIntent.parse({"kind":"market","direction":"buy","stop":"100",
+                                        "target":"150","risk":"0.5"},D(".5"))
+        pos=m.ProtoOAPosition(positionId=50,tradeData=m.ProtoOATradeData(symbolId=19,volume=1,
+                             tradeSide=m.BUY,label="ref"),positionStatus=m.POSITION_STATUS_OPEN,
+                             swap=0,price=47010,stopLoss=46910,takeProfit=47160)
+        ex=p.ProtoOAReconcileRes(ctidTraderAccountId=11,position=[pos])
+        plan={"symbol_id":19,"volume":1}
+        self.assertEqual(match_chart_exposure(ex,intent,plan,"ref",123),
+                         {"state":"filled","entry":"47010.0","stop":"46910.0","target":"47160.0"})
+        self.assertIsNone(match_chart_exposure(ex,intent,plan,"another",123))
+        ex.position[0].stopLoss=46900
         self.assertIsNone(match_chart_exposure(ex,intent,plan,"ref",123))
 
     def test_bad_levels_and_stop_entry_never_fall_back_to_market(self):

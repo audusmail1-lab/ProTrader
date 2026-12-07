@@ -13,7 +13,7 @@ from urllib.parse import parse_qs
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from ctrader_demo_risk import Blocked, ChartIntent, ID, Intent, stored_intent
+from ctrader_demo_risk import Blocked, ChartIntent, MarketChartIntent, ID, Intent, stored_intent
 from ctrader_demo_wire import DemoBroker, chart_smoke
 
 ORDERS = "/broker-connections/ctrader/demo-orders"
@@ -146,8 +146,8 @@ class OrderStore:
         with self.store.db() as db:
             rows=db.execute("""SELECT o.id,o.body,o.plan,b.broker_order_id FROM demo_orders o
                 JOIN demo_broker_refs b ON b.intent=o.id AND b.account=o.account WHERE o.account=?
-                AND o.state IN ('working','filled','verify_required','dispatching') AND o.body LIKE ?
-                ORDER BY o.created DESC LIMIT 12""",(account,'%"chart_entry"%')).fetchall()
+                AND o.state IN ('working','filled','verify_required','dispatching') AND (o.body LIKE ? OR o.body LIKE ?)
+                ORDER BY o.created DESC LIMIT 12""",(account,'%"chart_entry"%','%"chart_market"%')).fetchall()
         return [(stored_intent(json.loads(row["body"]),Decimal(1)),json.loads(row["plan"]),
                  row["id"],row["broker_order_id"]) for row in rows]
 
@@ -355,7 +355,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
         banner=('<p>One-time BTCUSD fill test: strategy checks are skipped. Broker and risk protections stay on.</p>'
                 if cfg.btc_fill_smoke or hosted_smoke else "")
         if chart_approval:
-            banner = "<p>One approved BTCUSD demo limit test only. Broker and loss protections stay on.</p>"
+            kind="market" if cfg.hosted_chart_market else "limit"
+            banner = f"<p>One approved BTCUSD demo {kind} test only. Broker and loss protections stay on.</p>"
         elif cfg.chart_review_only:
             banner = "<p>Chart rehearsal only. Strategy gates are not evaluated for this review, and sending is disabled.</p>"
         elif live:
@@ -461,7 +462,9 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                                 f'<button>{"Send live order · Real money" if live else "Send one demo order"}</button></form>' if send_available(session) else "")
                 price = ""
                 stored = json.loads(row["body"])
-                if "chart_entry" in stored:
+                if stored.get("chart_market") is True:
+                    price = '<p>Market execution uses the broker quote. Stop and target distances are measured from the fill.</p>'
+                elif "chart_entry" in stored:
                     price = (f'<p>Limit entry {html.escape(stored["chart_entry"])} · SL {html.escape(stored["chart_stop"])} '
                              f'· TP {html.escape(stored["chart_target"])}. Working orders expire in five minutes.</p>')
                 elif live:
@@ -561,7 +564,10 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                     ticket=await fields(req, 7)
                     if ticket.pop("symbol","") != cfg.pilot_symbol:
                         raise Blocked("The selected chart symbol does not match the approved broker symbol.")
-                    intent=ChartIntent.parse(ticket,cfg.risk_ceiling)
+                    if ticket.get("kind")=="market" and cfg.hosted_chart_market:
+                        intent=MarketChartIntent.parse(ticket,cfg.risk_ceiling)
+                    else:
+                        intent=ChartIntent.parse(ticket,cfg.risk_ceiling)
                 else:
                     intent=Intent.parse(await fields(req),cfg.risk_ceiling)
                 if chart_approval:

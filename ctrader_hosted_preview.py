@@ -15,7 +15,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ctrader_demo_orders import OrderStore
-from ctrader_demo_risk import ChartIntent
+from ctrader_demo_risk import ChartIntent, MarketChartIntent
 from ctrader_link import CALLBACK, Config, FORM_HEADERS, HEADERS, Store, install, view_html
 from ctrader_workspace_preview import WORKSPACE, install_workspace_preview
 
@@ -152,15 +152,22 @@ def create_app(env, state_dir, *, require_mount=True):
         if len(parts)!=4 or not cfg.news_week:
             raise ValueError("Use a single fixed protected limit ticket for the approved demo")
         direction,entry,stop,target=parts
+        market=entry=="market"
         view=preview_store.view(cfg.pilot_user)
         if (view["selected"]!=str(cfg.pilot_account) or len(view["accounts"])!=1
                 or (view["accounts"][0]["id"],view["accounts"][0]["name"],view["accounts"][0]["display"])
                    !=(str(cfg.pilot_account),"Deriv","7609")):
             raise ValueError("Chart test requires the linked, exact Deriv demo")
-        intent=ChartIntent.parse(dict(direction=direction,chart_entry=entry,chart_stop=stop,
-                                      chart_target=target,kind="limit",risk="0.5"),cfg.risk_ceiling)
-        ticket=(intent.direction,intent.risk,intent.chart_entry,intent.chart_stop,intent.chart_target)
-        cfg=replace(cfg,chart_limit=True,hosted_chart_until=until,hosted_chart_approval=capp,hosted_chart_ticket=ticket)
+        if market:
+            intent=MarketChartIntent.parse(dict(direction=direction,stop=stop,target=target,
+                                                kind="market",risk="0.5"),cfg.risk_ceiling)
+            ticket=(intent.direction,intent.risk,intent.stop,intent.target)
+        else:
+            intent=ChartIntent.parse(dict(direction=direction,chart_entry=entry,chart_stop=stop,
+                                          chart_target=target,kind="limit",risk="0.5"),cfg.risk_ceiling)
+            ticket=(intent.direction,intent.risk,intent.chart_entry,intent.chart_stop,intent.chart_target)
+        cfg=replace(cfg,chart_limit=True,hosted_chart_until=until,hosted_chart_approval=capp,
+                    hosted_chart_ticket=ticket,hosted_chart_market=market)
         OrderStore(preview_store).arm_chart_test(str(cfg.pilot_account),capp,until,ticket,50987633)
     approval = env.get("CTRADER_HOSTED_SMOKE_APPROVAL","")
     if approval and until:

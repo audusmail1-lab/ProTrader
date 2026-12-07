@@ -29,6 +29,13 @@ vm.runInContext(code,ctx);
   assert.equal(submitted[0].action,'/broker-connections/ctrader/demo-orders/review-preset');
   assert.deepEqual(Object.fromEntries(submitted[0].kids.map(x=>[x.name,x.value])),
     {symbol:'BTCUSD',direction:'buy',kind:'limit',risk:'0.5',chart_entry:'47000',chart_stop:'46900',chart_target:'47150'});
+  ctx.document.documentElement={dataset:{ctMarketTest:'1'}};
+  ctx.TK.type='market';
+  assert.deepEqual(Object.keys(vm.runInContext('CT_CHART.validate()',ctx)),[]);
+  vm.runInContext('CT_CHART.review()',ctx);
+  assert.deepEqual(Object.fromEntries(submitted[1].kids.map(x=>[x.name,x.value])),
+    {symbol:'BTCUSD',direction:'buy',kind:'market',risk:'0.5',stop:'100',target:'150'});
+  delete ctx.document.documentElement;
   ctx.TK.type='stop';
   assert.match(vm.runInContext('CT_CHART.validate().general',ctx),/Choose Limit/);
   ctx.TK.type='limit';

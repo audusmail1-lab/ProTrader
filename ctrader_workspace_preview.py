@@ -27,7 +27,7 @@ HEADERS = {"Cache-Control":"no-store", "Content-Security-Policy":CSP,
            "Referrer-Policy":"same-origin","X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY"}
 
 
-def render_workspace(source, *, linked, chart_review=False, chart_test=False):
+def render_workspace(source, *, linked, chart_review=False, chart_test=False, chart_market=False):
     if source.count(ACCOUNT_MARK)!=1 or source.count(TICKET_MARK)!=1 or len(SHELL_MARK.findall(source))!=1:
         raise ValueError("Missing unique workspace preview controls")
     destination = ORDERS if linked else PAGE
@@ -48,9 +48,10 @@ def render_workspace(source, *, linked, chart_review=False, chart_test=False):
                  '<span class="acct-opt-b">Keep your preset entry, stop and target. This preview cannot send orders.</span></button>'
         if chart_test:
             chart_ct=chart_ct.replace("Review only","One demo test").replace(
-                "This preview cannot send orders.","One protected demo limit can be confirmed.")
+                "This preview cannot send orders.","One protected demo market order can be confirmed."
+                if chart_market else "One protected demo limit can be confirmed.")
         account = chart_ct + account if linked else account
-    return SHELL_MARK.sub('<html data-broker-demo-preview="1"',source,count=1).replace(
+    return SHELL_MARK.sub('<html data-broker-demo-preview="1"'+(' data-ct-market-test="1"' if chart_market else ''),source,count=1).replace(
         ACCOUNT_MARK,account).replace(TICKET_MARK,ticket)
 
 
@@ -75,7 +76,7 @@ def install_workspace_preview(app, user, cfg, store, root=ROOT, *, hosted=False)
         check(req)
         link_state=store.view(cfg.pilot_user)
         linked=link_state["connected"] and link_state["selected"]==str(cfg.pilot_account)
-        return HTMLResponse(render_workspace(source,linked=linked,chart_review=cfg.chart_review_only,chart_test=bool(cfg.hosted_chart_approval)),headers=HEADERS)
+        return HTMLResponse(render_workspace(source,linked=linked,chart_review=cfg.chart_review_only,chart_test=bool(cfg.hosted_chart_approval),chart_market=cfg.hosted_chart_market),headers=HEADERS)
 
     @app.get("/static/{asset}",include_in_schema=False)
     @app.get("/vendor/{asset}",include_in_schema=False)
