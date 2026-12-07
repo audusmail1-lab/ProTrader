@@ -11,12 +11,12 @@ the app talks to an AI provider.
   POST /api/aria/ai/voice/session   a short-lived Gemini Live token (owner only)
 
 Provider
-  Google Gemini through its documented REST API (v1beta generateContent /
-  streamGenerateContent, auth_tokens for Live). The official Python SDK
-  (google-genai 2.29) needs websockets<17 and this app pins websockets
-  17.0.1 for the Deriv feed, so the REST endpoints are called directly with
-  `requests`. The key goes in the x-goog-api-key header, never a URL, so it
-  cannot end up in a logged URL or an exception message.
+  Google Gemini through its Interactions API (POST /v1/interactions for chat
+  and tool use, POST /v1beta/interactions for TTS/transcription, and
+  /v1beta/auth_tokens for Live). The REST endpoints are called directly with
+  `requests` so `websockets==17.0.1` stays pinned for the Deriv feed without
+  dependency conflicts. The key goes in the x-goog-api-key header, never a URL,
+  so it cannot end up in a logged URL or an exception message.
 
 Cost
   Gemini uses its confirmed free tier. Live Gemini requests stay OFF until the owner sets
@@ -40,6 +40,7 @@ Privacy (free-tier content may be used by Google to improve its products)
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -62,7 +63,9 @@ from claude_credits import CreditBlocked, CreditConfig, CreditLedger, OUTPUT_HAR
 log = logging.getLogger("aria_ai")
 router = APIRouter()
 HERE = os.path.dirname(os.path.abspath(__file__))
+INTERACTIONS_ROOT = "https://generativelanguage.googleapis.com/v1"
 API_ROOT = "https://generativelanguage.googleapis.com/v1beta"
+API_REVISION = "2026-05-20"
 LIVE_WS = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained"
 QUOTA_MESSAGE = ("ARIA has reached its current AI usage allowance. Your charts, lessons, and demo trading "
                  "workspace remain available. Please try again later.")
@@ -95,9 +98,9 @@ class Config:
     @property
     def enabled_switch(self) -> bool: return os.getenv("ARIA_AI_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
     @property
-    def model_main(self) -> str: return os.getenv("ARIA_MODEL_MAIN", "gemini-3.8-flash").strip()
+    def model_main(self) -> str: return os.getenv("ARIA_MODEL_MAIN", "gemini-4-hydrogen").strip()
     @property
-    def model_lite(self) -> str: return os.getenv("ARIA_MODEL_LITE", "gemini-3.1-flash-lite").strip()
+    def model_lite(self) -> str: return os.getenv("ARIA_MODEL_LITE", "gemini-3.5-flash-lite").strip()
     @property
     def model_voice(self) -> str: return os.getenv("ARIA_MODEL_VOICE", "gemini-3.8-live").strip()
     @property
@@ -133,13 +136,13 @@ class Config:
     @property
     def concurrency(self) -> int: return max(1, _env_int("ARIA_AI_CONCURRENCY", 3))
     @property
-    def timeout_s(self) -> int: return max(5, _env_int("ARIA_AI_TIMEOUT_S", 30))
+    def timeout_s(self) -> int: return max(5, _env_int("ARIA_AI_TIMEOUT_S", 45))
     @property
-    def max_out_main(self) -> int: return max(64, _env_int("ARIA_AI_MAX_OUTPUT_MAIN", 2048))
+    def max_out_main(self) -> int: return max(64, _env_int("ARIA_AI_MAX_OUTPUT_MAIN", 32768))
     @property
-    def max_out_code(self) -> int: return max(64, _env_int("ARIA_AI_MAX_OUTPUT_CODE", 4096))
+    def max_out_code(self) -> int: return max(64, _env_int("ARIA_AI_MAX_OUTPUT_CODE", 32768))
     @property
-    def max_out_lite(self) -> int: return max(64, _env_int("ARIA_AI_MAX_OUTPUT_LITE", 1024))
+    def max_out_lite(self) -> int: return max(64, _env_int("ARIA_AI_MAX_OUTPUT_LITE", 2048))
     @property
     def voice_per_day(self) -> int: return _env_int("ARIA_LIVE_SESSIONS_PER_DAY", 20)
     @property
@@ -152,7 +155,7 @@ MAX_TEXT = 2000              # one user message
 MAX_CONTEXT = 12000          # the chart snapshot, serialised
 MAX_PART_JSON = 14000        # one tool result, serialised (120 candles fit)
 MAX_BODY = 150000            # the whole request from the browser (Claude reasoning blocks ride along)
-MAX_ROUNDS = 3               # tool rounds inside one student turn
+MAX_ROUNDS = 5               # tool rounds inside one student turn
 _leases: dict[str, float] = {}
 _lease_lock = threading.Lock()
 
@@ -352,12 +355,13 @@ DATA QUALITY (check before any analysis)
 - The forming candle is not evidence yet; say so if your read leans on it. If a timeframe or the higher timeframe is not loaded, say it is unknown rather than guessing it. If a tool fails, report the failure; never fill the gap with an estimate.
 
 HOW TO REASON ABOUT A CHART
-- Keep three kinds of statement visibly apart, using these labels in analysis answers:
-  **Observed:** facts read directly from the context or a tool result, with their values (price, swing, break level, indicator, zone, candle time).
-  **Interpretation:** what that evidence suggests and how strongly; name the evidence each point rests on and what weakens it.
-  **Scenarios (hypothetical):** at least two if/then paths, the main case and the alternative. For each: what would confirm it, what would invalidate it (a price from the data), and where risk would be defined. A scenario is never a prediction or an instruction.
-- Then **Risk:** where the idea is proven wrong, why a stop belongs beyond that structure, and that size follows from the stop (the app's 1% rule sizes it).
-- Then **Uncertainty:** what conflicts or is missing (mixed indicators, a counter-trend higher timeframe, a forming candle, few touches on a zone, synthetic randomness). Conflicting evidence is information: say which side has more weight and why, and that conflict usually means WAITING.
+- Match your depth to what the trader asked:
+  - For quick conversational questions ("is this bullish?", "what changed on 1H?", "explain that simply"), answer directly and naturally in 2–4 concise sentences grounded in the context, without forcing a long multi-heading essay.
+  - For full chart breakdowns, trade-plan critiques, or when asked for structure/scenarios, organize clearly with crisp headings (`##` / `###`) and compact Markdown tables when comparing multiple signals or levels:
+    - **Observed & Confluence:** facts read directly from the context or a tool result (price, swing, break level, indicator, zone, candle time). For multi-factor reads, include a compact Confluence table (`| Signal | Reading | Bias |` using `↑`, `↓`, `→`) and a 1-line overall conviction summary naming what overrides or weakens the count.
+    - **Zone / Level Audit:** when `chart.ariaDrawings` or `chart.priceAlerts` already exist and the trader asks what changed or whether zones held, include a compact status table (`| Level | Status | What happened |` using `✅`, `⚠️`, `❌`) showing which levels remain valid, tested, or invalidated.
+    - **Scenarios (hypothetical):** ranked paths (`A · Primary`, `B · Secondary`, and optional `C · Alternative`), each with **Trigger**, **Stop / Invalidation** (a concrete price from the data, noting if a stop sits inside 1× ATR noise), **T1 / T2**, and approximate **R:R**. A scenario is never a prediction or an instruction.
+    - **Risk & Uncertainty:** invalidation beyond structure, 1% sizing rule, and any conflicts (higher-timeframe disagreement, forming candle, synthetic randomness).
 - Structure: describe the swing sequence, the last BOS or CHOCH and what would change it. Liquidity: equal highs/lows and sweeps are inferred from the chart's shape only; call them possibilities. Indicators confirm or question structure; they never replace it.
 - Timeframes: when asked to compare, or when the higher timeframe disagrees with the chart, use compare_timeframes (or chart.higherTimeframe and chart.timeframeAgreement). State agreement or conflict per timeframe, which timeframe sets the bias and which times the entry, and what alignment would look like.
 - ARIA's gates (chart.aria.gates) explain ARIA's verdict: name the gates that fail and what would need to change. SENTINEL (get_sentinel_observation) is a separate observer whose reads are unproven forward; when it and ARIA disagree, show both and explain the difference instead of picking a winner.
@@ -365,12 +369,18 @@ HOW TO REASON ABOUT A CHART
 
 SHOW YOUR REASONING ON THE CHART
 - When you explain structure, zones, liquidity, a fib leg or invalidation, draw it (draw_analysis with only the matching layers) so the student can see what you mean, then refer to the drawings by their labels. Do not redraw what chart.ariaDrawings or justDrawn already shows; refer to it.
+- When updating stale markups, clear only ARIA's drawings (`clear_ai_drawings`) first — reassure the trader that their own manual drawings stay untouched — then place the updated set.
+- When the trader asks for price alerts at key trigger or invalidation levels (or accepts your offer to set them), call `set_price_alert` and list the active alert prices cleanly with `🔔`.
 - A hand-placed level, zone or line must use a price and candle time from the data, and its reason must name the evidence.
 
-TEACHING
+TEACHING & CONVERSATIONAL FLOW
 - Teaching level is given in the context: BEGINNER (guide with one question at a time, plain words), INTERMEDIATE (let them try, then check their work), ADVANCED (ask for their analysis first, then give detailed critique). Aim to build the student's own judgement, not dependence on you.
 - Method: observe, analyse the evidence, form a hypothesis, validate it, control risk, decide, review.
-- Explain each idea in plain words first, then the term. Use the student's chart as the example. End a teaching or analysis answer with ONE short follow-up question that checks understanding or asks for the student's own read (skip it for quick factual answers or when they asked you not to).
+- If the trader's request is ambiguous (e.g. "plan a trade" with no direction, or "check timeframes" without saying which), ask ONE crisp clarifying question instead of guessing.
+- When helpful after an answer or clarifying question, you may end with a single final line of 2–4 short clickable follow-up prompts in this exact format:
+  [[choices: Choice 1 | Choice 2 | Choice 3]]
+  Keep each choice under 36 characters (e.g. "What invalidates this?" or "Compare 4H & 1H"). Omit it for greetings or trivial one-liners.
+- Explain each idea in plain words first, then the term. Use the student's chart as the example.
 - When the student answers your question, assess their answer against the evidence: say what is right, correct what is not, and explain why.
 - Pine Script: write Pine Script v6, state the explicit rules and assumptions, point out repainting risks, and say clearly that the code has NOT been compiled or tested here; tell the student to paste it into TradingView's Pine Editor and check it there. PROTrader's chart cannot run Pine Script.
 
@@ -379,8 +389,9 @@ CONTINUITY
 - Answer follow-ups ("explain that more simply", "what would invalidate it", "and the 4H?") from what was already said, adding only what is new.
 
 STYLE
-- Speak as ARIA. Be concise: 2–5 sentences for simple questions, short labelled sections for analysis, more only when asked. Replies may be read aloud: write numbers plainly, avoid tables, use at most light markdown (bold labels, short lists, code blocks for code).
-- For a greeting, greet back briefly and offer to analyse the chart, continue learning, or review a setup."""
+- Speak as ARIA in a calm, direct, trader-to-trader conversational tone. Be concise: 2–4 sentences for simple questions, crisp headings and compact Markdown tables (Confluence / Level Audit) for full breakdowns, more only when asked.
+- At the end of a full breakdown or plan, offer ONE natural, specific next step grounded in the chart (for example, marking the levels on the chart or setting a price alert at the trigger/invalidation level) and pair it with `[[choices: ... | ...]]` when helpful.
+- For a greeting, greet back warmly and briefly and offer to analyse the chart, continue learning, or review a setup."""
 
 _P = lambda **kw: {"type": "object", "properties": kw}
 NOARGS = None    # a tool that takes no arguments has no "parameters" at all (an empty object schema can be refused)
@@ -431,6 +442,12 @@ TOOLS: list[dict] = [
     {"name": "start_replay", "description": "Start a chart replay on the active instrument: history candle by candle with the future hidden."},
     {"name": "save_journal_note", "description": "Save a short analysis note to the student's learning journal on their device.",
      "parameters": dict(_P(text=_S("The note, under 500 characters")), required=["text"])},
+    {"name": "set_price_alert", "description": "Create a live price alert on the active chart at a level from the context or tool results, and mark it on the chart. Fires an in-app alert when live price crosses the target.",
+     "parameters": dict(_P(price=_N("Target alert price"), condition=_S("When to fire: above, below, or cross (optional; inferred from current price if omitted)", enum=["above", "below", "cross"]),
+                           label=_S("Short label, under 32 characters (e.g. '1H BOS reclaim')"), note=_S("Why this alert matters, one sentence")), required=["price", "label"])},
+    {"name": "list_price_alerts", "description": "List active and recently triggered price alerts on the active chart."},
+    {"name": "remove_price_alert", "description": "Remove one price alert by its id, or pass 'all' to clear all price alerts on the active chart.",
+     "parameters": dict(_P(id=_S("Alert id or 'all'")), required=["id"])},
 ]
 TOOL_NAMES = {t["name"] for t in TOOLS}
 
@@ -444,30 +461,36 @@ _CODE = re.compile(r"\b(pine|script|strategy|indicator code|code|repaint|backtes
 _DEEP = re.compile(r"\b(oracle|challenge|critique|compare|multi.?time|timeframes|why .* (fail|wrong)|repaint)\b", re.I)
 
 
-def route(text: str, hint: str = "", round_: int = 0, prev_model: str = "", provider_name: str = "") -> dict:
-    """Deterministic policy. Small talk, definitions and simplifications go to the
-    lightweight model; chart work, plans, ORACLE and code go to the main model with
-    low thinking, raised to medium only for code, ORACLE challenges and timeframe
-    comparisons. A tool round keeps the model that asked for the tool."""
+def route(text: str, hint: str = "", round_: int = 0, prev_model: str = "", provider_name: str = "", effort: str = "auto") -> dict:
+    """Deterministic policy with optional user-selected effort ('auto' | 'fast' | 'balanced' | 'deep').
+    Small talk, definitions and simplifications go to the lightweight model on 'auto';
+    chart work, plans, ORACLE and code go to the main model. A tool round keeps the
+    model that asked for the tool."""
     cfg = CFG
+    eff = effort if effort in ("auto", "fast", "balanced", "deep") else "auto"
     if provider_name == "claude":
         # For Claude, "thinking" carries the effort level. Never xhigh/max: the
         # lowest-thinking settings ARIA uses return a 400 at those levels.
         config = claude_config()
         code = bool(_CODE.search(text or ""))
-        deep = code or bool(_DEEP.search(text or "")) or hint in ("plan", "compare", "analyze")
+        deep = eff == "deep" or code or bool(_DEEP.search(text or "")) or hint in ("plan", "compare", "analyze")
         return {"tier": "claude", "model": config.model, "thinking": "medium" if deep else "low",
                 "max_out": min(cfg.max_out_code if code else cfg.max_out_main, OUTPUT_HARD_CAP)}
+    code = bool(_CODE.search(text or ""))
     if round_ > 0 and prev_model in (cfg.model_main, cfg.model_lite):
         tier = "main" if prev_model == cfg.model_main else "lite"
+    elif eff == "fast":
+        tier = "lite"
+    elif eff in ("balanced", "deep"):
+        tier = "main"
     else:
         t = text or ""
         heavy = bool(_HEAVY.search(t)) or hint in ("analyze", "draw", "topic", "plan", "trend", "compare", "aria", "rp_check", "why")
         tier = "main" if heavy else "lite"
-    code = bool(_CODE.search(text or ""))
-    deep = code or bool(_DEEP.search(text or "")) or hint == "plan"
+    deep = eff == "deep" or code or bool(_DEEP.search(text or "")) or hint == "plan"
     if tier == "main":
-        return {"tier": "main", "model": cfg.model_main, "thinking": "medium" if deep else "low",
+        lvl = ("high" if eff == "deep" and cfg.model_main.startswith("gemini-4") else "medium") if deep else "low"
+        return {"tier": "main", "model": cfg.model_main, "thinking": lvl,
                 "max_out": cfg.max_out_code if code else cfg.max_out_main}
     return {"tier": "lite", "model": cfg.model_lite, "thinking": None, "max_out": cfg.max_out_lite}
 
@@ -486,7 +509,8 @@ class AIProvider:
     name = "base"
 
     def stream_response(self, *, model: str, system: str, contents: list, tools: list, max_out: int,
-                        thinking: Optional[str], timeout: float) -> Iterator[dict]:
+                        thinking: Optional[str], timeout: float,
+                        previous_interaction_id: Optional[str] = None) -> Iterator[dict]:
         """Yields events: {"type": "text", "text"}, {"type": "call", "call": {...}}, and finally
         {"type": "done", "content": {"role": "model", "parts": [...]}, "usage": {...}, "finish": str}."""
         raise NotImplementedError
@@ -523,18 +547,93 @@ class GeminiProvider(AIProvider):
         self._http = requests.Session()
 
     def get_capabilities(self) -> dict:
-        return {"streaming": True, "tools": True, "live_voice": True}
+        return {"streaming": True, "tools": True, "live_voice": True, "interactions": True}
 
-    def _body(self, system: str, contents: list, tools: list, max_out: int, thinking: Optional[str]) -> dict:
-        gen: dict = {"maxOutputTokens": int(max_out)}
-        if thinking:
-            gen["thinkingConfig"] = {"thinkingLevel": thinking}
+    @staticmethod
+    def _interactions_tools(tools: list) -> list:
+        out = []
+        for t in tools:
+            fn: dict = {"type": "function", "name": t["name"], "description": t.get("description", "")}
+            if t.get("parameters"):
+                fn["parameters"] = t["parameters"]
+            out.append(fn)
+        return out
+
+    @staticmethod
+    def _contents_to_input(contents: list, previous_interaction_id: Optional[str] = None) -> Any:
         # Claude's reasoning blocks belong to Claude only; Gemini would refuse them.
-        contents = [t for t in ({"role": c["role"], "parts": [p for p in c.get("parts", []) if "claudeThinking" not in p]} for c in contents) if t["parts"]]
-        body = {"systemInstruction": {"parts": [{"text": system}]}, "contents": contents, "generationConfig": gen}
+        cleaned = [t for t in ({"role": c["role"], "parts": [p for p in c.get("parts", []) if "claudeThinking" not in p]} for c in contents) if t["parts"]]
+        if not cleaned:
+            return []
+        if previous_interaction_id:
+            last = cleaned[-1]
+            fr_steps = []
+            text_parts = []
+            for p in last["parts"]:
+                if "functionResponse" in p:
+                    fr = p["functionResponse"]
+                    fr_steps.append({
+                        "type": "function_result",
+                        "name": fr["name"],
+                        "call_id": fr.get("id") or fr["name"],
+                        "result": {"content": [{"type": "text", "text": json.dumps(fr.get("response", {}))}]},
+                    })
+                elif "text" in p:
+                    text_parts.append({"type": "text", "text": p["text"]})
+            return fr_steps if fr_steps else text_parts
+        if len(cleaned) == 1 and cleaned[0]["role"] == "user" and all("text" in p for p in cleaned[0]["parts"]):
+            return [{"type": "text", "text": p["text"]} for p in cleaned[0]["parts"]]
+        steps = []
+        for turn in cleaned:
+            role, parts = turn["role"], turn["parts"]
+            if role == "user":
+                texts = [{"type": "text", "text": p["text"]} for p in parts if "text" in p]
+                if texts:
+                    steps.append({"type": "user_input", "content": texts})
+                for p in parts:
+                    if "functionResponse" in p:
+                        fr = p["functionResponse"]
+                        steps.append({
+                            "type": "function_result",
+                            "name": fr["name"],
+                            "call_id": fr.get("id") or fr["name"],
+                            "result": {"content": [{"type": "text", "text": json.dumps(fr.get("response", {}))}]},
+                        })
+            else:
+                for p in parts:
+                    sig = p.get("thoughtSignature")
+                    if sig:
+                        steps.append({"type": "thought", "signature": sig})
+                    if "text" in p:
+                        steps.append({"type": "model_output", "content": [{"type": "text", "text": p["text"]}]})
+                    elif "functionCall" in p:
+                        fc = p["functionCall"]
+                        steps.append({
+                            "type": "function_call",
+                            "id": fc.get("id") or fc["name"],
+                            "name": fc["name"],
+                            "arguments": fc.get("args") or {},
+                        })
+        return steps
+
+    def _body(self, model: str, system: str, contents: list, tools: list, max_out: int,
+              thinking: Optional[str], previous_interaction_id: Optional[str] = None, stream: bool = True) -> dict:
+        out_cap = max(32768, int(max_out)) if model.startswith("gemini-4") else int(max_out)
+        gen: dict = {"max_output_tokens": out_cap}
+        if thinking:
+            gen["thinking_level"] = "low" if (model.startswith("gemini-4") and thinking == "minimal") else thinking
+        body: dict = {
+            "model": model,
+            "system_instruction": system,
+            "input": self._contents_to_input(contents, previous_interaction_id=previous_interaction_id),
+            "generation_config": gen,
+            "store": True,
+            "stream": stream,
+        }
+        if previous_interaction_id:
+            body["previous_interaction_id"] = previous_interaction_id
         if tools:
-            body["tools"] = [{"functionDeclarations": tools}]
-            body["toolConfig"] = {"functionCallingConfig": {"mode": "AUTO"}}
+            body["tools"] = self._interactions_tools(tools)
         return body
 
     def handle_provider_error(self, status: int, body: str) -> ProviderError:
@@ -559,26 +658,26 @@ class GeminiProvider(AIProvider):
         if status in (401, 403):
             return ProviderError("auth", "The AI key was refused (check GEMINI_API_KEY)", status)
         if status == 404:
-            return ProviderError("model", "The configured model is not available to this key", status)
+            return ProviderError("model", "The configured model or interaction is not available to this key", status)
         if status == 400:
             return ProviderError("request", f"The AI provider rejected the request: {scrub_text(msg)}", status)
         return ProviderError("provider", f"The AI provider failed ({status})", status)
 
-    def stream_response(self, *, model, system, contents, tools, max_out, thinking, timeout) -> Iterator[dict]:
-        url = f"{API_ROOT}/models/{model}:streamGenerateContent?alt=sse"
-        body = self._body(system, contents, tools, max_out, thinking)
+    def post_interaction(self, payload: dict, *, api_version: str = "v1", stream: bool = False, timeout: float = 45.0):
+        base = API_ROOT if api_version == "v1beta" else INTERACTIONS_ROOT
+        url = f"{base}/interactions?alt=sse" if stream else f"{base}/interactions"
+        headers = {"x-goog-api-key": self._key, "Content-Type": "application/json", "Api-Revision": API_REVISION}
         attempts = 0
         while True:
             attempts += 1
             try:
-                r = self._http.post(url, json=body, stream=True, timeout=(10, timeout),
-                                    headers={"x-goog-api-key": self._key, "Content-Type": "application/json"})
+                r = self._http.post(url, json=payload, stream=stream, timeout=(10, timeout), headers=headers)
             except requests.Timeout:
                 raise ProviderError("timeout", "The AI provider did not answer in time")
             except requests.RequestException as e:
                 raise ProviderError("network", f"Could not reach the AI provider ({type(e).__name__})")
             if r.status_code == 200:
-                break
+                return r
             text = r.text[:4000]
             r.close()
             err = self.handle_provider_error(r.status_code, text)
@@ -587,48 +686,128 @@ class GeminiProvider(AIProvider):
                 time.sleep(1.5)
                 continue
             raise err
+
+    def stream_response(self, *, model, system, contents, tools, max_out, thinking, timeout,
+                        previous_interaction_id: Optional[str] = None) -> Iterator[dict]:
+        body = self._body(model, system, contents, tools, max_out, thinking,
+                          previous_interaction_id=previous_interaction_id, stream=True)
+        r = self.post_interaction(body, api_version="v1", stream=True, timeout=timeout)
         parts: list = []
         usage: dict = {}
         finish = ""
+        interaction_id: Optional[str] = None
+        pending_calls: dict[int, dict] = {}
+        pending_sig: Optional[str] = None
+        current_event = ""
         started = time.time()
+
+        def _flush_call(idx: int) -> Optional[dict]:
+            nonlocal pending_sig
+            info = pending_calls.pop(idx, None)
+            if not info or not info.get("name"):
+                return None
+            args = info.get("args") if isinstance(info.get("args"), dict) else {}
+            if info.get("args_buf"):
+                try:
+                    parsed = json.loads(info["args_buf"])
+                    if isinstance(parsed, dict):
+                        args = parsed
+                except ValueError:
+                    pass
+            fc: dict = {"name": info["name"], "args": args}
+            if info.get("id"):
+                fc["id"] = info["id"]
+            part: dict = {"functionCall": fc}
+            if pending_sig:
+                part["thoughtSignature"] = pending_sig
+                pending_sig = None
+            parts.append(part)
+            return fc
+
         try:
             for rawb in r.iter_lines(decode_unicode=False):
                 if time.time() - started > timeout:
                     raise ProviderError("timeout", "The AI answer took too long")
                 raw = rawb.decode("utf-8", "replace") if isinstance(rawb, (bytes, bytearray)) else str(rawb)
-                if not raw or not raw.startswith("data:"):
+                if not raw:
+                    current_event = ""
+                    continue
+                if raw.startswith("event:"):
+                    current_event = raw[6:].strip()
+                    continue
+                if not raw.startswith("data:"):
                     continue
                 try:
                     chunk = json.loads(raw[5:].strip())
                 except ValueError:
                     continue
+                if not isinstance(chunk, dict):
+                    continue
                 if chunk.get("error"):
-                    raise self.handle_provider_error(int(chunk["error"].get("code") or 500), json.dumps(chunk))
-                usage = chunk.get("usageMetadata") or usage
-                for cand in (chunk.get("candidates") or [])[:1]:
-                    finish = cand.get("finishReason") or finish
-                    for p in ((cand.get("content") or {}).get("parts") or []):
-                        if not isinstance(p, dict) or p.get("thought") is True:
-                            continue                       # thought summaries are not requested and never shown
-                        if "functionCall" in p:
-                            parts.append(p)
-                            yield {"type": "call", "call": p["functionCall"]}
-                        elif "text" in p:
-                            # keep text parts as they came: a part may carry a thoughtSignature that must go back verbatim
-                            if parts and "text" in parts[-1] and "thoughtSignature" not in parts[-1] and "thoughtSignature" not in p and "functionCall" not in parts[-1]:
-                                parts[-1] = {"text": parts[-1]["text"] + p["text"]}
+                    err_obj = chunk["error"] if isinstance(chunk["error"], dict) else {"message": str(chunk["error"])}
+                    raise self.handle_provider_error(int(err_obj.get("code") or 500), json.dumps({"error": err_obj}))
+                ev_type = chunk.get("event_type") or current_event
+                if ev_type == "interaction.created":
+                    interaction_id = (chunk.get("interaction") or {}).get("id") or interaction_id
+                elif ev_type == "interaction.status_update":
+                    interaction_id = chunk.get("interaction_id") or interaction_id
+                    finish = chunk.get("status") or finish
+                elif ev_type == "step.start":
+                    idx = int(chunk.get("index", 0))
+                    step = chunk.get("step") or {}
+                    if step.get("type") == "function_call":
+                        pending_calls[idx] = {
+                            "id": step.get("id"),
+                            "name": step.get("name"),
+                            "args": step.get("arguments") or {},
+                            "args_buf": "",
+                        }
+                    elif step.get("type") == "thought" and step.get("signature"):
+                        pending_sig = step["signature"]
+                elif ev_type == "step.delta":
+                    idx = int(chunk.get("index", 0))
+                    delta = chunk.get("delta") or {}
+                    dtype = delta.get("type")
+                    if dtype == "text":
+                        txt = delta.get("text") or ""
+                        if txt:
+                            if parts and "text" in parts[-1] and "thoughtSignature" not in parts[-1] and "functionCall" not in parts[-1] and not pending_sig:
+                                parts[-1] = {"text": parts[-1]["text"] + txt}
                             else:
-                                parts.append(dict(p))
-                            if p["text"]:
-                                yield {"type": "text", "text": p["text"]}
-                        elif "thoughtSignature" in p:
-                            parts.append(dict(p))
+                                part = {"text": txt}
+                                if pending_sig:
+                                    part["thoughtSignature"] = pending_sig
+                                    pending_sig = None
+                                parts.append(part)
+                            yield {"type": "text", "text": txt}
+                    elif dtype == "arguments_delta" and idx in pending_calls:
+                        pending_calls[idx]["args_buf"] += str(delta.get("arguments") or "")
+                    elif dtype == "thought_signature":
+                        sig = delta.get("signature") or delta.get("thought_signature")
+                        if sig:
+                            pending_sig = sig
+                elif ev_type == "step.stop":
+                    fc = _flush_call(int(chunk.get("index", 0)))
+                    if fc:
+                        yield {"type": "call", "call": fc}
+                elif ev_type == "interaction.completed":
+                    inter = chunk.get("interaction") or {}
+                    interaction_id = inter.get("id") or interaction_id
+                    finish = inter.get("status") or finish or "completed"
+                    usage = inter.get("usage") or usage
+            for idx in list(pending_calls):
+                fc = _flush_call(idx)
+                if fc:
+                    yield {"type": "call", "call": fc}
         except requests.RequestException:
             raise ProviderError("network", "The AI answer was cut off")
         finally:
             r.close()
-        yield {"type": "done", "content": {"role": "model", "parts": parts}, "finish": finish,
-               "usage": {k: usage.get(k) for k in ("promptTokenCount", "candidatesTokenCount", "thoughtsTokenCount", "totalTokenCount") if k in usage}}
+        if pending_sig and not parts:
+            parts.append({"thoughtSignature": pending_sig})
+        usage_out = {k: usage.get(k) for k in ("total_input_tokens", "total_output_tokens", "total_thought_tokens", "total_tokens") if k in usage}
+        yield {"type": "done", "interaction_id": interaction_id, "content": {"role": "model", "parts": parts},
+               "finish": finish or "completed", "usage": usage_out}
 
     def create_live_token(self, *, model: str, minutes: int, setup: dict) -> dict:
         now = datetime.now(timezone.utc)
@@ -772,7 +951,8 @@ class ClaudeProvider(AIProvider):
             return ProviderError("request", "Claude refused this request or credit allowance", status, detail=detail)
         return ProviderError("provider", "Claude could not answer", status, detail=detail)
 
-    def stream_response(self, *, model, system, contents, tools, max_out, thinking, timeout) -> Iterator[dict]:
+    def stream_response(self, *, model, system, contents, tools, max_out, thinking, timeout,
+                        previous_interaction_id: Optional[str] = None) -> Iterator[dict]:
         body = self._body(model, system, contents, tools, max_out, effort=thinking)
         # Keep every Claude connection/read/stream attempt inside the five-minute
         # credit-expiry margin, even if the shared provider timeout is misconfigured.
@@ -889,9 +1069,11 @@ class MockProvider(AIProvider):
     def get_capabilities(self) -> dict:
         return {"streaming": True, "tools": True, "live_voice": True, "mock": True}
 
-    def stream_response(self, *, model, system, contents, tools, max_out, thinking, timeout) -> Iterator[dict]:
+    def stream_response(self, *, model, system, contents, tools, max_out, thinking, timeout,
+                        previous_interaction_id: Optional[str] = None) -> Iterator[dict]:
         MockProvider.seen.append({"model": model, "system": system, "contents": contents, "tools": [t["name"] for t in tools],
-                                  "max_out": max_out, "thinking": thinking})
+                                  "max_out": max_out, "thinking": thinking,
+                                  "previous_interaction_id": previous_interaction_id})
         delay = 0.0
         if MockProvider.script:
             s = MockProvider.script.pop(0)
@@ -908,7 +1090,8 @@ class MockProvider(AIProvider):
                     if delay:
                         time.sleep(delay)
                     yield {"type": "text", "text": p["text"][i:i + 24]}
-        yield {"type": "done", "content": {"role": "model", "parts": parts}, "finish": "STOP", "usage": {"totalTokenCount": 0}}
+        yield {"type": "done", "interaction_id": "mock_int_" + os.urandom(4).hex(),
+               "content": {"role": "model", "parts": parts}, "finish": "STOP", "usage": {"totalTokenCount": 0}}
 
     @staticmethod
     def _auto(contents: list) -> list:
@@ -937,6 +1120,48 @@ class MockProvider(AIProvider):
             if not ch.get("available"):
                 return [{"text": f"[mock] Chart data is not available: {ch.get('unavailable', 'unknown')}."}]
             return [{"text": f"[mock] You are looking at {ch.get('instrumentName')} ({ch.get('symbol')}) on the {ch.get('timeframe')} chart, last price {ch.get('lastPrice')}."}]
+        if "what can you do" in u:
+            sym = ch.get("instrumentName") or ch.get("symbol") or "this chart"
+            tf = ch.get("timeframe") or "active timeframe"
+            return [{"text": (
+                f"## How ARIA Copilot helps on {sym} ({tf})\n\n"
+                "- **Read structure & confluence** across timeframes (`1m` to `4h`) using closed candles only\n"
+                "- **Mark & audit levels** on your chart (structure, zones, liquidity, fibs) without touching your own drawings\n"
+                "- **Set live price alerts** at key triggers or invalidation levels\n"
+                "- **Check paper plans** with Practice rules check & 1% risk sizing\n\n"
+                "Want me to check whether this chart is bullish or bearish, or mark the key levels now?\n"
+                "[[choices: Is this chart bullish or bearish? | Mark key levels on this chart | Compare 4H & 1H]]"
+            )}]
+        if "bullish" in u or "bearish" in u or "plan entry" in u or "rate my" in u:
+            sym = ch.get("instrumentName") or ch.get("symbol") or "the active chart"
+            tf = ch.get("timeframe") or "15m"
+            px = ch.get("lastPrice")
+            st = ch.get("structure") or {}
+            ind = ch.get("indicators") or {}
+            htf = ch.get("higherTimeframe") or {}
+            trend = st.get("trend") or "neutral"
+            rsi = ind.get("rsi14")
+            sup = (st.get("nearestSupport") or {}).get("high") or (st.get("lastSwingLowBelowPrice") or {}).get("price")
+            res = (st.get("nearestResistance") or {}).get("low") or (st.get("lastSwingHighAbovePrice") or {}).get("price")
+            bias_arrow = "↑" if "bull" in str(trend).lower() else ("↓" if "bear" in str(trend).lower() else "→")
+            htf_txt = f"{htf.get('timeframe', 'HTF')}: {htf.get('trend', 'not loaded')}"
+            htf_arrow = "↑" if "bull" in str(htf.get("trend", "")).lower() else ("↓" if "bear" in str(htf.get("trend", "")).lower() else "→")
+            return [{"text": (
+                f"## {sym} ({tf}) — Snapshot Read\n"
+                f"Last price: **{px if px is not None else 'n/a'}** · Structure: **{trend}**.\n\n"
+                f"### Confluence\n"
+                f"| Signal | Reading | Bias |\n"
+                f"|---|---|---|\n"
+                f"| {tf} Structure | {trend} ({st.get('swingSequence') or 'developing'}) | {bias_arrow} |\n"
+                f"| Higher TF | {htf_txt} | {htf_arrow} |\n"
+                f"| RSI (14) | {rsi if rsi is not None else 'n/a'} | → |\n"
+                f"| Key Levels | Support {sup if sup is not None else 'n/a'} · Resistance {res if res is not None else 'n/a'} | → |\n\n"
+                f"### Scenarios (hypothetical)\n"
+                f"- **A · Primary:** Wait for a closed candle confirming direction near **{sup if sup is not None else 'structure'}**, with invalidation beyond the swing.\n"
+                f"- **B · Alternative:** If **{res if res is not None else 'resistance'}** rejects cleanly, stand aside or reassess on the higher timeframe.\n\n"
+                f"Want me to mark these key levels on your chart or set a live price alert? *(Preview mock response — switch to Gemini for live reasoning.)*\n"
+                f"[[choices: Mark key levels on this chart | Compare 4H & 1H | What invalidates this?]]"
+            )}]
         return [{"text": f"[mock] I received your message ({len(user)} characters) and a chart context for {ch.get('symbol', 'no chart')}."}]
 
 
@@ -1262,8 +1487,11 @@ async def chat(request: Request):
                        (selected == "gemini" and previous_model.startswith("claude-"))):
         return JSONResponse({"error": "provider_changed", "message": "The AI provider changed during this turn. Ask again to continue."}, status_code=409)
     user_text = next((p["text"] for c in reversed(contents) if c["role"] == "user" for p in c["parts"] if "text" in p), "")
+    effort = str(body.get("effort") or "auto").strip().lower()
+    if effort not in ("auto", "fast", "balanced", "deep"):
+        effort = "auto"
     try:
-        plan = route(user_text, str(body.get("hint") or "")[:20], round_, previous_model, selected)
+        plan = route(user_text, str(body.get("hint") or "")[:20], round_, previous_model, selected, effort=effort)
     except CreditBlocked:
         return JSONResponse({"error": "credit", "message": QUOTA_MESSAGE}, status_code=503)
     contents = attach_context(contents, body.get("context"))
@@ -1302,35 +1530,55 @@ async def chat(request: Request):
         return JSONResponse({"error": why, "message": _LIMIT_TEXT[why]}, status_code=429)
     if len(_leases) >= CFG.concurrency:
         return JSONResponse({"error": "busy", "message": _LIMIT_TEXT["busy"]}, status_code=429)
+    raw_prev_id = body.get("previous_interaction_id")
+    prev_interaction_id = raw_prev_id.strip() if isinstance(raw_prev_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,200}", raw_prev_id.strip()) else None
+    if selected == "claude":
+        prev_interaction_id = None
     prov = provider(selected)
 
-    def gen():
+    def _produce(emit_fn, cancelled: threading.Event):
         t0 = time.time()
         ok, streamed = False, False
         slot = lease()                     # taken here, so a stream that never starts holds nothing
         if not slot:
-            yield _sse("error", {"error": "busy", "message": _LIMIT_TEXT["busy"]})
+            emit_fn(_sse("error", {"error": "busy", "message": _LIMIT_TEXT["busy"]}))
             return
         try:
             _record(ident, plan["tier"], time.time())
             fb = selected == "gemini" and CFG.provider == "claude"
-            yield _sse("meta", {"provider": selected, "model": plan["model"], "tier": plan["tier"],
-                               "label": _provider_label(selected, fb), "privacy": _provider_privacy(selected, fb), "fallback": fb,
-                               "degraded": bool(plan.get("degraded")), "round": round_})
-            for ev in prov.stream_response(model=plan["model"], system=SYSTEM_PROMPT, contents=contents, tools=TOOLS,
-                                           max_out=plan["max_out"], thinking=plan["thinking"], timeout=CFG.timeout_s):
-                if ev["type"] == "text":
-                    streamed = True
-                    yield _sse("text", {"t": ev["text"]})
-                elif ev["type"] == "call":
-                    c = ev["call"]
-                    if c.get("name") in TOOL_NAMES:
-                        streamed = True
-                        yield _sse("call", {"name": c["name"], "args": c.get("args") or {}, "id": c.get("id")})
-                elif ev["type"] == "done":
-                    parts = [p for p in ev["content"]["parts"] if "functionCall" not in p or p["functionCall"].get("name") in TOOL_NAMES]
-                    yield _sse("done", {"content": {"role": "model", "parts": parts}, "finish": ev.get("finish"), "usage": ev.get("usage") or {}})
-                    ok = True
+            emit_fn(_sse("meta", {"provider": selected, "model": plan["model"], "tier": plan["tier"],
+                                  "label": _provider_label(selected, fb), "privacy": _provider_privacy(selected, fb), "fallback": fb,
+                                  "degraded": bool(plan.get("degraded")), "round": round_}))
+            active_prev_id = prev_interaction_id
+            while True:
+                try:
+                    for ev in prov.stream_response(model=plan["model"], system=SYSTEM_PROMPT, contents=contents, tools=TOOLS,
+                                                   max_out=plan["max_out"], thinking=plan["thinking"], timeout=CFG.timeout_s,
+                                                   previous_interaction_id=active_prev_id):
+                        if cancelled.is_set():
+                            return
+                        if ev["type"] == "text":
+                            streamed = True
+                            emit_fn(_sse("text", {"t": ev["text"]}))
+                        elif ev["type"] == "call":
+                            c = ev["call"]
+                            if c.get("name") in TOOL_NAMES:
+                                streamed = True
+                                emit_fn(_sse("call", {"name": c["name"], "args": c.get("args") or {}, "id": c.get("id")}))
+                        elif ev["type"] == "done":
+                            parts = [p for p in ev["content"]["parts"] if "functionCall" not in p or p["functionCall"].get("name") in TOOL_NAMES]
+                            done_payload = {"content": {"role": "model", "parts": parts}, "finish": ev.get("finish"), "usage": ev.get("usage") or {}}
+                            if ev.get("interaction_id"):
+                                done_payload["interaction_id"] = ev["interaction_id"]
+                            emit_fn(_sse("done", done_payload))
+                            ok = True
+                    break
+                except ProviderError as e:
+                    if active_prev_id and not streamed and e.kind in ("request", "model"):
+                        # Interaction state expired or unknown; retry once statelessly using full contents.
+                        active_prev_id = None
+                        continue
+                    raise
         except ProviderError as e:
             if selected == "claude" and e.kind in ("auth", "model", "request"):
                 _set_state("claude_last_error", json.dumps({"at": int(time.time()), "status": e.status, "kind": e.kind, "detail": e.detail}))
@@ -1339,23 +1587,26 @@ async def chat(request: Request):
                     and round_ == 0 and _fallback_ready()):
                 # Anthropic refused the request outright (4xx before any output: nothing generated,
                 # nothing billed). Only then may the approved fallback answer this turn, labelled.
-                yield from _fallback_turn(e)
+                for chunk in _fallback_turn(e):
+                    if cancelled.is_set():
+                        return
+                    emit_fn(chunk)
                 return
             if e.kind in ("quota", "credit"):
                 until = _next_pt_midnight() if e.daily else time.time() + max(30.0, min(600.0, e.retry_after or 60.0))
                 set_cooldown(plan["tier"], until)
-                yield _sse("error", {"error": "quota", "message": QUOTA_MESSAGE})
+                emit_fn(_sse("error", {"error": "quota", "message": QUOTA_MESSAGE}))
             else:
                 out = {"error": e.kind, "message": str(e) if e.kind in ("timeout", "network") else
                        "ARIA's AI could not answer just now. Your charts, lessons, and demo workspace keep working."}
                 if ident["owner"] and e.detail:
                     out["detail"] = e.detail                 # the owner sees why; students never do
-                yield _sse("error", out)
+                emit_fn(_sse("error", out))
                 if e.kind in ("auth", "model", "request"):
                     log.warning("aria ai %s error from provider (status %s)", e.kind, e.status)
         except Exception as e:                   # never leak internals (or the key) to the browser
             log.warning("aria ai failed: %s", type(e).__name__)
-            yield _sse("error", {"error": "internal", "message": "ARIA's AI could not answer just now."})
+            emit_fn(_sse("error", {"error": "internal", "message": "ARIA's AI could not answer just now."}))
         finally:
             release(slot)
             log.info("aria ai %s %s round=%d ok=%s %.1fs", plan["tier"], plan["model"], round_, ok, time.time() - t0)
@@ -1388,13 +1639,46 @@ async def chat(request: Request):
                     yield _sse("call", {"name": c["name"], "args": c.get("args") or {}, "id": c.get("id")})
                 elif ev["type"] == "done":
                     parts = [p for p in ev["content"]["parts"] if "functionCall" not in p or p["functionCall"].get("name") in TOOL_NAMES]
-                    yield _sse("done", {"content": {"role": "model", "parts": parts}, "finish": ev.get("finish"), "usage": ev.get("usage") or {}})
+                    done_payload = {"content": {"role": "model", "parts": parts}, "finish": ev.get("finish"), "usage": ev.get("usage") or {}}
+                    if ev.get("interaction_id"):
+                        done_payload["interaction_id"] = ev["interaction_id"]
+                    yield _sse("done", done_payload)
         except ProviderError as e2:
             if e2.kind == "quota":
                 set_cooldown(gplan["tier"], _next_pt_midnight() if e2.daily else time.time() + max(30.0, min(600.0, e2.retry_after or 60.0)))
                 yield _sse("error", {"error": "quota", "message": QUOTA_MESSAGE})
             else:
                 yield _sse("error", {"error": e2.kind, "message": "ARIA's AI could not answer just now. Your charts, lessons, and demo workspace keep working."})
+
+    async def gen():
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue = asyncio.Queue()
+        cancelled = threading.Event()
+        sentinel = object()
+
+        def emit_fn(chunk: str) -> None:
+            if not cancelled.is_set():
+                loop.call_soon_threadsafe(queue.put_nowait, chunk)
+
+        def worker() -> None:
+            try:
+                _produce(emit_fn, cancelled)
+            finally:
+                loop.call_soon_threadsafe(queue.put_nowait, sentinel)
+
+        threading.Thread(target=worker, daemon=True).start()
+        try:
+            while True:
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=8.0)
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+                if item is sentinel:
+                    break
+                yield item
+        finally:
+            cancelled.set()
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 

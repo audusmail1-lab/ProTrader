@@ -110,8 +110,9 @@ def test_hello_streams_a_greeting_on_the_lightweight_model():
     r = ask(c, "Hello.")
     text, ev = reply(r)
     assert r.status_code == 200 and "Hello!" in text
-    assert ev[0] == ("meta", ev[0][1]) and ev[0][1]["model"] == "gemini-3.1-flash-lite"
+    assert ev[0] == ("meta", ev[0][1]) and ev[0][1]["model"] == "gemini-3.5-flash-lite"
     assert ev[-1][0] == "done" and ev[-1][1]["content"]["parts"][0]["text"].startswith("[mock] Hello")
+    assert ev[-1][1]["interaction_id"].startswith("mock_int_")
     assert sum(1 for e, _ in ev if e == "text") > 1, "the reply should arrive in pieces"
 
 
@@ -171,7 +172,7 @@ def test_model_turns_go_back_unchanged():
     c = client()
     body = {"contents": [{"role": "user", "parts": [{"text": "add rsi"}]},
                          {"role": "model", "parts": [{"functionCall": {"name": "set_indicator", "args": {"indicator": "rsi", "visible": True, "name": "kept"}}, "thoughtSignature": "c2ln"}]},
-                         {"role": "user", "parts": [{"functionResponse": {"name": "set_indicator", "response": {"ok": True}}}]}], "round": 1, "model": "gemini-3.8-flash",
+                         {"role": "user", "parts": [{"functionResponse": {"name": "set_indicator", "response": {"ok": True}}}]}], "round": 1, "model": "gemini-4-hydrogen",
             "context": {"chart": {"symbol": "R_75"}}}
     assert c.post("/api/aria/ai/chat", json=body).status_code == 200
     sent = aria_ai.MockProvider.seen[-1]["contents"]
@@ -191,11 +192,11 @@ def test_routing_policy():
     assert r("Hello.")["tier"] == "lite"
     assert r("what does that word mean, simpler please")["tier"] == "lite"
     a = r("Analyze the last 20 candles")
-    assert a["model"] == "gemini-3.8-flash" and a["thinking"] == "low"
+    assert a["model"] == "gemini-4-hydrogen" and a["thinking"] == "low"
     p = r("Create a Pine Script strategy using a 200 EMA trend filter")
     assert p["thinking"] == "medium" and p["max_out"] == aria_ai.CFG.max_out_code
     assert r("Ask ORACLE to challenge my sell idea")["thinking"] == "medium"
-    assert r("ok", round_=1, prev_model="gemini-3.8-flash")["model"] == "gemini-3.8-flash"
+    assert r("ok", round_=1, prev_model="gemini-4-hydrogen")["model"] == "gemini-4-hydrogen"
     assert r("hi", hint="analyze")["tier"] == "main"
 
 
@@ -220,12 +221,12 @@ def test_per_minute_and_per_day_caps(monkeypatch):
 def test_a_tool_round_is_not_cut_off_by_the_minute_gates(monkeypatch):
     c = client()
     monkeypatch.setenv("ARIA_AI_RPM_MAIN", "1")
-    assert events(ask(c, "analyze the chart").text)[0][1]["model"] == "gemini-3.8-flash"
+    assert events(ask(c, "analyze the chart").text)[0][1]["model"] == "gemini-4-hydrogen"
     assert ask(c, "analyze the chart").status_code == 429, "a new question waits for the minute"
     body = {"contents": [{"role": "user", "parts": [{"text": "draw it"}]},
                          {"role": "model", "parts": [{"functionCall": {"name": "clear_ai_drawings", "args": {}}}]},
                          {"role": "user", "parts": [{"functionResponse": {"name": "clear_ai_drawings", "response": {"ok": True}}}]}],
-            "round": 1, "model": "gemini-3.8-flash"}
+            "round": 1, "model": "gemini-4-hydrogen"}
     assert c.post("/api/aria/ai/chat", json=body, headers={"x-aria-device": "device-aaaaaaaaaaaaaaaa"}).status_code == 200, "the started answer finishes"
     monkeypatch.setenv("ARIA_AI_DAILY_MAIN", "1")
     assert c.post("/api/aria/ai/chat", json=body, headers={"x-aria-device": "device-aaaaaaaaaaaaaaaa"}).status_code == 429, "daily caps still apply"
@@ -235,9 +236,9 @@ def test_daily_model_caps_degrade_to_the_free_lite_model_then_stop(monkeypatch):
     c = client()
     monkeypatch.setenv("ARIA_AI_DAILY_MAIN", "1")
     monkeypatch.setenv("ARIA_AI_DAILY_LITE", "1")
-    assert events(ask(c, "analyze the chart").text)[0][1]["model"] == "gemini-3.8-flash"
+    assert events(ask(c, "analyze the chart").text)[0][1]["model"] == "gemini-4-hydrogen"
     meta = events(ask(c, "analyze the chart").text)[0][1]
-    assert meta["model"] == "gemini-3.1-flash-lite" and meta["degraded"] is True
+    assert meta["model"] == "gemini-3.5-flash-lite" and meta["degraded"] is True
     r = ask(c, "analyze the chart")
     assert r.status_code == 429 and r.json()["message"] == aria_ai.QUOTA_MESSAGE
 
@@ -252,7 +253,7 @@ def test_provider_quota_error_fails_safe_and_pauses_without_any_fallback():
     assert aria_ai.cooldown("main") > 3600, "a daily quota pauses until Pacific midnight"
     n = len(aria_ai.MockProvider.seen)
     meta = events(ask(c, "analyze the chart").text)[0][1]
-    assert meta["model"] == "gemini-3.1-flash-lite", "only the other FREE model may answer"
+    assert meta["model"] == "gemini-3.5-flash-lite", "only the other FREE model may answer"
     aria_ai.set_cooldown("lite", 9e12)
     r = ask(c, "analyze the chart")
     assert r.status_code == 429 and len(aria_ai.MockProvider.seen) == n + 1, "no provider call while paused"
@@ -327,38 +328,59 @@ def sse(obj):
 def test_gemini_request_and_stream_parsing():
     g = aria_ai.GeminiProvider(FAKE_KEY)
     chunks = [
-        sse({"candidates": [{"content": {"role": "model", "parts": [{"text": "The trend "}]}}]}),
-        sse({"candidates": [{"content": {"role": "model", "parts": [{"text": "is up.", "thought": False}]}}]}),
-        sse({"candidates": [{"content": {"role": "model", "parts": [{"text": "hidden", "thought": True}]}}]}),
-        sse({"candidates": [{"content": {"role": "model", "parts": [{"functionCall": {"name": "draw_analysis", "args": {"layers": ["zones"]}}, "thoughtSignature": "c2ln"}]}, "finishReason": "STOP"}],
-             "usageMetadata": {"promptTokenCount": 900, "candidatesTokenCount": 30, "totalTokenCount": 950}}),
+        sse({"event_type": "interaction.created", "interaction": {"id": "int_123", "model": "gemini-4-hydrogen", "status": "in_progress"}}),
+        sse({"event_type": "step.start", "index": 0, "step": {"type": "model_output"}}),
+        sse({"event_type": "step.delta", "index": 0, "delta": {"type": "text", "text": "The trend "}}),
+        sse({"event_type": "step.delta", "index": 0, "delta": {"type": "text", "text": "is up."}}),
+        sse({"event_type": "step.stop", "index": 0}),
+        sse({"event_type": "step.start", "index": 1, "step": {"type": "thought", "signature": "c2ln"}}),
+        sse({"event_type": "step.stop", "index": 1}),
+        sse({"event_type": "step.start", "index": 2, "step": {"type": "function_call", "id": "fc_1", "name": "draw_analysis", "arguments": {}}}),
+        sse({"event_type": "step.delta", "index": 2, "delta": {"type": "arguments_delta", "arguments": "{\"layers\": [\"zones\"]}"}}),
+        sse({"event_type": "step.stop", "index": 2}),
+        sse({"event_type": "interaction.completed", "interaction": {"id": "int_123", "status": "requires_action",
+                                                                 "usage": {"total_input_tokens": 900, "total_output_tokens": 30, "total_tokens": 950}}}),
     ]
     g._http = FakeSession([FakeResp(200, chunks)])
-    evs = list(g.stream_response(model="gemini-3.8-flash", system="SYS", contents=[{"role": "user", "parts": [{"text": "hi"}]}],
+    evs = list(g.stream_response(model="gemini-4-hydrogen", system="SYS", contents=[{"role": "user", "parts": [{"text": "hi"}]}],
                                  tools=aria_ai.TOOLS, max_out=1200, thinking="low", timeout=30))
     call = g._http.calls[0]
-    assert call["url"].endswith("/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse") and FAKE_KEY not in call["url"]
-    assert call["headers"]["x-goog-api-key"] == FAKE_KEY
+    assert call["url"].endswith("/v1/interactions?alt=sse") and FAKE_KEY not in call["url"]
+    assert call["headers"]["x-goog-api-key"] == FAKE_KEY and call["headers"]["Api-Revision"] == aria_ai.API_REVISION
     b = call["json"]
-    assert b["systemInstruction"]["parts"][0]["text"] == "SYS" and b["generationConfig"]["maxOutputTokens"] == 1200
-    assert b["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "low"}
-    assert {f["name"] for f in b["tools"][0]["functionDeclarations"]} == aria_ai.TOOL_NAMES
-    assert all("parameters" not in f or f["parameters"]["properties"] for f in b["tools"][0]["functionDeclarations"]), "no empty object schemas"
-    assert b["toolConfig"]["functionCallingConfig"]["mode"] == "AUTO"
+    assert b["system_instruction"] == "SYS" and b["generation_config"]["max_output_tokens"] == 32768
+    assert b["generation_config"]["thinking_level"] == "low" and b["store"] is True and b["stream"] is True
+    assert {f["name"] for f in b["tools"]} == aria_ai.TOOL_NAMES and all(f["type"] == "function" for f in b["tools"])
+    assert all("parameters" not in f or f["parameters"]["properties"] for f in b["tools"]), "no empty object schemas"
     assert "".join(e["text"] for e in evs if e["type"] == "text") == "The trend is up."
     done = evs[-1]
-    assert done["content"]["parts"] == [{"text": "The trend is up."}, {"functionCall": {"name": "draw_analysis", "args": {"layers": ["zones"]}}, "thoughtSignature": "c2ln"}]
-    assert done["usage"]["totalTokenCount"] == 950 and done["finish"] == "STOP"
-    # the lightweight model is sent without a thinking level
-    g._http = FakeSession([FakeResp(200, [sse({"candidates": [{"content": {"parts": [{"text": "ok"}]}}]})])])
-    list(g.stream_response(model="gemini-3.1-flash-lite", system="S", contents=[], tools=[], max_out=600, thinking=None, timeout=30))
-    assert "thinkingConfig" not in g._http.calls[0]["json"]["generationConfig"] and "tools" not in g._http.calls[0]["json"]
+    assert done["interaction_id"] == "int_123"
+    assert done["content"]["parts"] == [
+        {"text": "The trend is up."},
+        {"functionCall": {"name": "draw_analysis", "args": {"layers": ["zones"]}, "id": "fc_1"}, "thoughtSignature": "c2ln"},
+    ]
+    assert done["usage"]["total_tokens"] == 950 and done["finish"] == "requires_action"
+    # the lightweight model is sent without a thinking level and supports previous_interaction_id
+    g._http = FakeSession([FakeResp(200, [
+        sse({"event_type": "step.start", "index": 0, "step": {"type": "model_output"}}),
+        sse({"event_type": "step.delta", "index": 0, "delta": {"type": "text", "text": "ok"}}),
+        sse({"event_type": "interaction.completed", "interaction": {"id": "int_124", "status": "completed"}}),
+    ])])
+    list(g.stream_response(model="gemini-3.5-flash-lite", system="S",
+                           contents=[{"role": "user", "parts": [{"functionResponse": {"name": "draw_analysis", "id": "fc_1", "response": {"ok": True}}}]}],
+                           tools=[], max_out=600, thinking=None, timeout=30, previous_interaction_id="int_123"))
+    b2 = g._http.calls[0]["json"]
+    assert "thinking_level" not in b2["generation_config"] and "tools" not in b2
+    assert b2["previous_interaction_id"] == "int_123" and b2["input"][0]["type"] == "function_result"
 
 
 def test_gemini_retries_a_server_fault_once_but_never_a_quota_error(monkeypatch):
     monkeypatch.setattr(aria_ai.time, "sleep", lambda s: None)
     g = aria_ai.GeminiProvider(FAKE_KEY)
-    g._http = FakeSession([FakeResp(503, text="{}"), FakeResp(200, [sse({"candidates": [{"content": {"parts": [{"text": "ok"}]}}]})])])
+    g._http = FakeSession([FakeResp(503, text="{}"), FakeResp(200, [
+        sse({"event_type": "step.delta", "index": 0, "delta": {"type": "text", "text": "ok"}}),
+        sse({"event_type": "interaction.completed", "interaction": {"id": "int_ok", "status": "completed"}}),
+    ])])
     assert list(g.stream_response(model="m", system="s", contents=[], tools=[], max_out=10, thinking=None, timeout=5))[0]["text"] == "ok"
     q = json.dumps({"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "42s"}]}})
     g._http = FakeSession([FakeResp(429, text=q), FakeResp(200, [])])

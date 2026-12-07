@@ -387,3 +387,27 @@ test('real four-frame extractor output crosses the transport boundary without lo
   assert.deepEqual(Object.keys(pack.frames),['4h','1h','15m','5m']);assert.equal(pack.timeframe,'1m');
   for(const tf of pack.requiredTimeframes){assert.deepEqual(pack.frames[tf].structure,input.frames[tf].structure);assert.equal(pack.frames[tf].lastClose,input.frames[tf].lastClose);}
 });
+test('Gemini HTTP Oracle mode connects, sends grounded messages, and uploads chart images without ElevenLabs SDK',async()=>{
+  const requests=[],messages=[];let sdkLoaded=false;
+  const fetch=async(url,init)=>{
+    requests.push({url,init});
+    if(url.endsWith('/status'))return{ok:true,json:async()=>({provider:'Gemini',configured:true,transport:'http',image_upload_supported:true,message:'Ready'})};
+    if(url.endsWith('/session'))return{ok:true,json:async()=>({provider:'Gemini',transport:'http',conversation_id:'conv_gtest123',expires_in_seconds:7200})};
+    if(url.endsWith('/image'))return{ok:true,json:async()=>({file_id:'gfile_123',provider:'Gemini'})};
+    if(url.endsWith('/message')){
+      const body=JSON.parse(init.body);
+      return{ok:true,json:async()=>({provider:'Gemini',role:'assistant',text:'Observed close is 110.'+(body.file_id?' Image noted.':''),event_id:'evt_1',response_id:'int_1'})};
+    }
+    throw Error('unexpected url '+url);
+  };
+  const instance=Transport.create({getEvidence:evidence,onMessage:m=>messages.push(m)},{fetch,loadSDK:async()=>{sdkLoaded=true;return{};}});
+  const status=await instance.status();
+  assert.equal(status.provider,'Gemini');assert.equal(status.transport,'http');
+  await instance.connect();
+  assert.equal(sdkLoaded,false);
+  await instance.send('Read the snapshot.');
+  assert.equal(messages[0].text,'Observed close is 110.');
+  await instance.sendAttachment(image('image/png'),{text:'Check this chart'});
+  assert.equal(messages[1].text,'Observed close is 110. Image noted.');
+  assert.equal(requests.filter(r=>r.url.endsWith('/message')).length,2);
+});

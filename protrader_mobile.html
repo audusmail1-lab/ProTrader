@@ -190,8 +190,8 @@ html,body{height:100%;overflow:hidden;background:var(--bg-1);color:var(--tx-1);f
 .vx-settings[hidden],.vx-card[hidden]{display:none!important}
 .vx-sheet{position:absolute;right:12px;bottom:12px;width:min(420px,calc(100vw - 24px));max-height:min(720px,calc(100vh - 24px));pointer-events:auto;
   display:flex;flex-direction:column;gap:8px;padding:16px 12px 10px;border-radius:22px;
-  background:linear-gradient(180deg,rgba(17,24,39,.97),rgba(8,12,22,.98));border:1px solid rgba(148,163,184,.18);
-  box-shadow:0 30px 80px rgba(0,0,0,.55),0 0 0 1px rgba(79,140,255,.08) inset;color:var(--tx-1);animation:vxRise .26s cubic-bezier(.2,.9,.3,1.15)}
+  background:linear-gradient(180deg,#0f172a,#080c16);border:1px solid rgba(148,163,184,.2);
+  box-shadow:0 30px 80px rgba(0,0,0,.6),0 0 0 1px rgba(79,140,255,.1) inset;color:var(--tx-1);animation:vxRise .26s cubic-bezier(.2,.9,.3,1.15)}
 [data-theme="light"] .vx-sheet{background:linear-gradient(180deg,#fff,#f6f8fc);border-color:rgba(148,163,184,.3);box-shadow:0 24px 60px rgba(15,23,42,.22)}
 @keyframes vxRise{from{transform:translateY(24px) scale(.98);opacity:0}to{transform:none;opacity:1}}
 @keyframes vxFade{from{opacity:0}to{opacity:1}}
@@ -209,7 +209,29 @@ html,body{height:100%;overflow:hidden;background:var(--bg-1);color:var(--tx-1);f
 /* a dialog (the MT5 confirmation, a deposit, the terms) always sits above ARIA, which waits underneath */
 body:has(.modal-backdrop.open) .vx-wrap,body:has(dialog[open]) .vx-wrap{z-index:499}
 /* the header, the mode bar and the footer (status · chips · mic + field) always show; only the body scrolls */
-.cp-bar{display:flex;flex-direction:column;gap:6px;flex:0 0 auto}
+.cp-bar{display:flex;flex-direction:column;gap:6px;flex:0 0 auto;position:relative}
+.cp-top{display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:nowrap}
+.cp-act{display:inline-flex;align-items:center;gap:4px;min-height:24px;padding:0 8px;border-radius:999px;border:1px solid rgba(148,163,184,.22);background:rgba(148,163,184,.08);color:var(--tx-2);font:700 11px var(--font-display);cursor:pointer;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
+#cpThreadBtn{max-width:140px}
+#cpNewBtn{flex:0 0 auto;padding:0 8px}
+.cp-act:hover{border-color:rgba(91,140,255,.45);color:var(--tx-1)}
+.cp-eff{margin-left:auto;flex:0 0 auto;min-height:24px;padding:0 7px;border-radius:999px;border:1px solid rgba(148,163,184,.22);background:rgba(148,163,184,.08);color:var(--tx-2);font:700 11px var(--font-display);cursor:pointer}
+.cp-threads{position:absolute;top:30px;left:0;right:0;z-index:30;display:flex;flex-direction:column;gap:4px;padding:8px;border-radius:12px;border:1px solid rgba(148,163,184,.28);background:var(--bg-3,#0f1626);box-shadow:0 16px 36px rgba(0,0,0,.55);max-height:220px;overflow-y:auto;animation:vxFade .12s ease}
+.cp-threads[hidden]{display:none!important}
+.cp-th-head{font-size:10px;font-weight:800;letter-spacing:.7px;text-transform:uppercase;color:var(--tx-3);padding:4px 8px 2px}
+.cp-th{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--tx-2);font-size:12px;text-align:left;cursor:pointer}
+.cp-th.new{color:var(--blue-lt,#93c5fd);border-bottom:1px solid rgba(148,163,184,.12);border-radius:8px;margin-bottom:2px}
+.cp-th:hover,.cp-th.on{background:rgba(91,140,255,.12);border-color:rgba(91,140,255,.3);color:var(--tx-1)}
+.cp-th b{font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.cp-th small{font-size:10.5px;color:var(--tx-3);flex:0 0 auto}
+.vx-dock{display:none}
+@media (min-width:821px){
+  .vx-dock{display:grid}
+  body.vx-docked .app{padding-right:min(392px,calc(32vw + 12px))}
+  body.vx-docked #vxSheet .vx-sheet{top:54px!important;bottom:8px!important;right:8px!important;left:auto!important;width:min(380px,32vw)!important;max-height:none!important;height:calc(100dvh - 62px)!important;border-radius:16px}
+  body.vx-docked #vxSheet .vx-grip{display:none}
+  body.vx-docked #vxDock{background:rgba(91,140,255,.2);border-color:rgba(91,140,255,.5);color:#93c5fd}
+}
 .cp-prov{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:24px;padding:0 9px 0 8px;border-radius:999px;border:1px solid rgba(148,163,184,.22);background:rgba(148,163,184,.08);color:var(--tx-2);font:700 11.5px var(--font-display);cursor:pointer;letter-spacing:.1px}
 .cp-prov i{flex:0 0 7px;width:7px;height:7px;border-radius:50%;background:#94a3b8}
 .cp-prov.on i{background:#22c55e;box-shadow:0 0 0 3px rgba(34,197,94,.18)}
@@ -219,10 +241,19 @@ body:has(.modal-backdrop.open) .vx-wrap,body:has(dialog[open]) .vx-wrap{z-index:
 .cp-prov[hidden]{display:none!important}
 .vx-body{display:flex;flex-direction:column;gap:8px;flex:1 1 auto;min-height:56px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .vx-foot{display:flex;flex-direction:column;gap:8px;flex:0 0 auto}
-.vx-hint{font-size:13px;line-height:1.45;color:var(--tx-3);padding:0 2px}
+.vx-welcome{display:flex;flex-direction:column;gap:10px;padding:10px 2px 4px}
+.vx-welcome[hidden]{display:none!important}
+.vx-hint{font-size:15px;font-weight:800;line-height:1.35;color:var(--tx-1);padding:0 2px;letter-spacing:-.1px}
 .vx-hint[hidden]{display:none!important}
+.vx-starters{display:flex;flex-direction:column;align-items:flex-start;gap:7px}
+.vx-starter{display:inline-flex;align-items:center;gap:8px;max-width:100%;padding:8px 13px;border-radius:12px;border:1px solid rgba(148,163,184,.2);background:rgba(148,163,184,.08);color:var(--tx-1);font-size:13px;font-weight:600;line-height:1.3;text-align:left;cursor:pointer;transition:background .15s,border-color .15s,transform .12s}
+.vx-starter:hover{background:rgba(91,140,255,.14);border-color:rgba(91,140,255,.4);transform:translateX(2px)}
+.vx-starter i{font-style:normal;color:#7aa7ff;font-size:13px;flex:0 0 auto}
+[data-theme="light"] .vx-starter{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.12)}
+[data-theme="light"] .vx-starter:hover{background:rgba(79,140,255,.1);border-color:rgba(79,140,255,.35)}
+.vx-chips[hidden]{display:none!important}
 .vx-sheet.vx-tight{overflow-y:auto;overscroll-behavior:contain}
-.vx-sheet.vx-tight .vx-chips,.vx-sheet.vx-tight .vx-hint,.vx-sheet.vx-tight .cp-prov{display:none}   /* a short screen (a phone on its side): the conversation keeps its lines */
+.vx-sheet.vx-tight .vx-chips,.vx-sheet.vx-tight .vx-welcome,.vx-sheet.vx-tight .vx-hint,.vx-sheet.vx-tight .cp-prov{display:none}   /* a short screen (a phone on its side): the conversation keeps its lines */
 .vx-sheet.vx-tight .vx-log{min-height:4em}
 .vx-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 .vx-orb.vx-bub{position:absolute;right:12px;bottom:12px;width:60px;height:60px;display:none;pointer-events:auto;cursor:grab;touch-action:none;filter:drop-shadow(0 8px 18px rgba(0,0,0,.5));animation:vxPop .22s cubic-bezier(.2,.9,.3,1.2)}
@@ -305,9 +336,11 @@ body:has(.modal-backdrop.open) .vx-wrap,body:has(dialog[open]) .vx-wrap{z-index:
 .vx-chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 .vx-chips::-webkit-scrollbar{display:none}
 .vx-chip{flex:0 0 auto;min-height:34px;padding:0 12px;border-radius:999px;border:1px solid rgba(79,140,255,.3);background:rgba(79,140,255,.08);color:var(--tx-1);font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap}
-.vx-type{display:flex;align-items:center;gap:8px}
-.vx-type input{flex:1;min-width:0;min-height:44px;border-radius:14px;border:1px solid var(--bd-2,rgba(148,163,184,.25));background:var(--bg-3,#0f1626);color:var(--tx-1);padding:0 12px;font-size:16px}
-.vx-type button[type="submit"]{width:44px;height:44px;flex:0 0 44px;border-radius:14px;border:0;background:var(--blue,#4f8cff);color:#fff;font-size:16px;cursor:pointer}
+.vx-type{display:flex;align-items:flex-end;gap:8px}
+.vx-type input,.vx-type textarea{flex:1;min-width:0;min-height:44px;max-height:112px;border-radius:14px;border:1px solid var(--bd-2,rgba(148,163,184,.25));background:var(--bg-3,#0f1626);color:var(--tx-1);padding:10px 12px;font-size:15px;line-height:1.35;font-family:inherit;resize:none;overflow-y:auto}
+.vx-type .vx-send{width:44px;height:44px;flex:0 0 44px;border-radius:14px;border:0;background:var(--blue,#4f8cff);color:#fff;font-size:16px;cursor:pointer;display:grid;place-items:center;transition:background .15s}
+.vx-type .vx-send.stop{background:rgba(239,68,68,.9)}
+.vx-disclaimer{font-size:10.5px;color:var(--tx-3);text-align:center;opacity:.85;line-height:1.2}
 @media (max-width:820px){
   .vx-sheet{left:8px;right:8px;bottom:calc(var(--mobile-nav-h,64px) + var(--safe-bottom,0px) + 8px);width:auto;max-height:calc(100dvh - 160px);border-radius:20px;padding:16px 12px 10px}
 }
@@ -388,15 +421,33 @@ body:has(.modal-backdrop.open) .vx-wrap,body:has(dialog[open]) .vx-wrap{z-index:
 .vx-min{display:none}
 .vx-sheet.cp-on .vx-min{display:grid}
 .vx-sheet.cp-min .vx-min svg{transform:rotate(180deg)}
-.vx-sheet.cp-min .cp-panel,.vx-sheet.cp-min .cp-bar,.vx-sheet.cp-min .vx-settings,.vx-sheet.cp-min .vx-card,.vx-sheet.cp-min .cp-ai-note,.vx-sheet.cp-min .vx-hint{display:none!important}
+.vx-sheet.cp-min .cp-panel,.vx-sheet.cp-min .cp-bar,.vx-sheet.cp-min .vx-settings,.vx-sheet.cp-min .vx-card,.vx-sheet.cp-min .cp-ai-note,.vx-sheet.cp-min .vx-welcome,.vx-sheet.cp-min .vx-hint{display:none!important}
 .vx-sheet.cp-min .vx-log{max-height:5.2em!important;overflow-y:auto}
 .vx-sheet.cp-min .vx-log .vx-msg.you{display:none}
-.vx-msg.ai{max-width:94%}
+.vx-msg.ai{max-width:96%}
+.ai-h2{display:block;font-size:14.5px;font-weight:900;color:var(--tx-1);margin:8px 0 4px;line-height:1.3;letter-spacing:-.1px}
+.ai-h2:first-child{margin-top:0}
+.ai-h3{display:block;font-size:13px;font-weight:800;color:var(--blue-lt,#93c5fd);margin:7px 0 3px;line-height:1.3}
+.ai-tbl-wrap{margin:6px 0;overflow-x:auto;border-radius:10px;border:1px solid rgba(148,163,184,.2);background:rgba(15,23,42,.22);white-space:normal}
+[data-theme="light"] .ai-tbl-wrap{background:rgba(15,23,42,.025);border-color:rgba(15,23,42,.12)}
+.ai-tbl{width:100%;border-collapse:collapse;font-size:12px;line-height:1.35;font-variant-numeric:tabular-nums}
+.ai-tbl th{text-align:left;font-weight:800;font-size:11px;color:var(--tx-3);padding:6px 8px;border-bottom:1px solid rgba(148,163,184,.2);background:rgba(148,163,184,.08);white-space:nowrap}
+.ai-tbl td{padding:5px 8px;color:var(--tx-1);border-bottom:1px solid rgba(148,163,184,.1);vertical-align:top}
+.ai-tbl tr:last-child td{border-bottom:0}
+.ai-tbl tr:nth-child(even) td{background:rgba(148,163,184,.03)}
+.ai-hr{border:0;border-top:1px solid rgba(148,163,184,.18);margin:7px 0}
 .ai-st{display:flex;align-items:center;gap:7px;color:var(--tx-3);font-size:12px;font-weight:700}
 .ai-st i{width:10px;height:10px;border-radius:50%;border:2px solid rgba(91,140,255,.35);border-top-color:#5b8cff;animation:vxSpin .8s linear infinite}
 .ai-tools{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
 .ai-tools span{font-size:11px;font-weight:800;padding:2px 7px;border-radius:999px;background:rgba(34,197,94,.12);color:#86efac;border:1px solid rgba(34,197,94,.28)}
-.ai-by{margin-top:5px;font-size:10.5px;color:var(--tx-3);letter-spacing:.2px}
+.ai-by{margin-top:6px;padding-top:4px;border-top:1px solid rgba(148,163,184,.1);font-size:10.5px;color:var(--tx-3);letter-spacing:.2px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ai-fb{display:inline-flex;align-items:center;gap:4px}
+.ai-fb button{border:1px solid rgba(148,163,184,.2);background:transparent;color:var(--tx-3);border-radius:6px;padding:2px 6px;font-size:11px;cursor:pointer;line-height:1.3}
+.ai-fb button:hover{border-color:rgba(91,140,255,.45);color:var(--tx-1)}
+.ai-fb button.on{border-color:rgba(91,140,255,.55);color:var(--tx-1);background:rgba(91,140,255,.15)}
+.ai-choices{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.ai-choice{border:1px solid rgba(91,140,255,.35);background:rgba(91,140,255,.1);color:var(--tx-1);border-radius:999px;padding:4px 10px;font-size:12px;font-weight:700;cursor:pointer}
+.ai-choice:hover{background:rgba(91,140,255,.2)}
 .vx-msg code{font-family:'JetBrains Mono',monospace;font-size:12px;background:rgba(148,163,184,.14);padding:0 4px;border-radius:4px}
 .ai-code{margin:6px 0;border:1px solid rgba(148,163,184,.22);border-radius:10px;overflow:hidden;white-space:normal}
 .ai-code-h{display:flex;justify-content:space-between;align-items:center;padding:4px 8px;font-size:11px;color:var(--tx-3);background:rgba(148,163,184,.08)}
@@ -2734,7 +2785,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script src="/static/oracle-review.js?v=1"></script>
 <script defer src="/static/oracle-workspace.js?v=intraday-read-20261029-r2"></script>
 <script defer src="/static/oracle-evidence.js?v=intraday-read-20261029-r2"></script>
-<script defer src="/static/oracle-conversation.js?v=readiness-20261022-final"></script>
+<script defer src="/static/oracle-conversation.js?v=gemini-interactions-20261207"></script>
 <script defer src="/static/oracle-analyst.js?v=intraday-read-20261029-r2"></script>
 <script defer src="/static/ctrader-trade.js?v=1"></script>
 
@@ -6902,7 +6953,10 @@ const ELV = {
     return this.st;
   },
   ttsOn() { return !!(this.st && this.st.tts && VOICE.cfg && VOICE.cfg.natural !== false && Date.now() - this.failedAt > 120000); },
-  sttOn() { return !!(this.st && this.st.stt && VOICE.cfg && VOICE.cfg.elevenMic === true && !this.unsupported && navigator.mediaDevices && navigator.mediaDevices.getUserMedia && typeof AudioWorkletNode !== 'undefined'); },
+  sttOn() {
+    if (!(this.st && this.st.stt && VOICE.cfg && !this.unsupported && navigator.mediaDevices && navigator.mediaDevices.getUserMedia && typeof AudioWorkletNode !== 'undefined')) return false;
+    return this.st.provider === 'gemini' ? VOICE.cfg.geminiMic !== false : VOICE.cfg.elevenMic === true;
+  },
   // phones only let a page play sound it started from a tap: prime one audio element during a tap and reuse it
   unlock() {
     if (this.el) return;
@@ -7093,17 +7147,32 @@ const VOICE = {
           <header class="vx-head"><button type="button" class="vx-grip" id="vxGrip" aria-label="Move ARIA Copilot: drag, or use the arrow keys; Home and End dock it to a side" title="Drag to move"></button>
             <span class="vx-title">ARIA Copilot</span><span class="vx-pill" id="vxPill">Ready</span>
             <button type="button" class="vx-icon" onclick="VOICE.toggleSettings()" aria-label="Voice settings" title="Voice settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.6 1.6 0 00-2.7 1.1V21a2 2 0 11-4 0v-.1a1.6 1.6 0 00-2.7-1.1l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.6 1.6 0 00-1.1-2.7H3a2 2 0 110-4h.1a1.6 1.6 0 001.1-2.7l-.1-.1a2 2 0 112.8-2.8l.1.1a1.6 1.6 0 002.7-1.1V3a2 2 0 114 0v.1a1.6 1.6 0 002.7 1.1l.1-.1a2 2 0 112.8 2.8l-.1.1a1.6 1.6 0 001.1 2.7H21a2 2 0 110 4h-.1a1.6 1.6 0 00-1.5 1z"/></svg></button>
+            <button type="button" class="vx-icon vx-dock" id="vxDock" onclick="VXF.toggleDock()" aria-label="Dock ARIA side-by-side" title="Split-view dock"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg></button>
             <button type="button" class="vx-icon vx-min" id="vxMin" onclick="VOICE.toggleMin()" aria-label="Show the chart" title="Show the chart"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
             <button type="button" class="vx-icon" id="vxHide" onclick="VOICE.minimize(true)" aria-label="Minimise ARIA (the conversation keeps going)" title="Minimise"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
             <button type="button" class="vx-icon" onclick="VOICE.close()" aria-label="Close ARIA and end the conversation" title="Close">×</button></header>
           <div class="cp-bar">
-            <button type="button" class="cp-prov" id="cpAiChip" hidden onclick="AI.toggleNote()" aria-expanded="false" aria-controls="cpAiNote" title="Which AI answers, what it sees, and what happens when it is unavailable"><i></i><span id="cpAiChipTxt">AI</span><b>▾</b></button>
+            <div class="cp-top">
+              <button type="button" class="cp-prov" id="cpAiChip" hidden onclick="AI.toggleNote()" aria-expanded="false" aria-controls="cpAiNote" title="Which AI answers, what it sees, and what happens when it is unavailable"><i></i><span id="cpAiChipTxt">AI</span><b>▾</b></button>
+              <button type="button" class="cp-act" id="cpThreadBtn" onclick="AI.toggleThreads()" title="Switch or start a chat">New chat ▾</button>
+              <button type="button" class="cp-act" id="cpNewBtn" onclick="AI.newChat()" title="Start a new chat" aria-label="New chat">+</button>
+              <select class="cp-eff" id="cpEffort" aria-label="Reasoning effort" title="Reasoning depth" onchange="AI.setEffort(this.value)">
+                <option value="auto">Auto</option>
+                <option value="fast">Fast</option>
+                <option value="balanced">Balanced</option>
+                <option value="deep">Deep</option>
+              </select>
+            </div>
+            <div class="cp-threads" id="cpThreadMenu" hidden></div>
             <nav class="cp-modes" id="cpModes" aria-label="Copilot mode"></nav>
           </div>
           <div class="vx-body" id="vxBody">
             <div class="cp-ai-note" id="cpAiNote" hidden></div>
             <div class="vx-settings" id="vxSettings" hidden></div>
-            <div class="vx-hint" id="vxHint">Ask about this chart, your trades or your risk — tap the mic to talk, or type below.</div>
+            <div class="vx-welcome" id="vxWelcome">
+              <div class="vx-hint" id="vxHint">Hi trader, the charts are always waiting. How can I help?</div>
+              <div class="vx-starters" id="vxStarters"></div>
+            </div>
             <div class="vx-log" id="vxLog" aria-live="polite"></div>
             <div class="cp-panel" id="cpPanel" hidden></div>
             <div class="vx-card" id="vxCard" hidden></div>
@@ -7121,8 +7190,9 @@ const VOICE = {
             <form class="vx-type" onsubmit="event.preventDefault(); VOICE.typed()">
               <button type="button" class="vx-orb" id="vxOrb" data-state="idle" onclick="VOICE.listen()" aria-label="Tap to talk">
                 <i></i><i></i><i></i><span class="vx-core"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></span></button>
-              <input id="vxInput" type="text" autocomplete="off" enterkeyhint="send" placeholder="Ask ARIA… or: buy gold 1% risk, stop 2640" aria-label="Ask ARIA or type a command">
-              <button type="submit" aria-label="Send">➤</button></form>
+              <textarea id="vxInput" rows="1" autocomplete="off" enterkeyhint="send" placeholder="Ask anything about this chart…" aria-label="Ask ARIA or type a command" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();VOICE.typed()}" oninput="this.style.height='auto';this.style.height=Math.min(112,this.scrollHeight)+'px'"></textarea>
+              <button type="submit" id="vxSend" class="vx-send" onclick="if(typeof AI!=='undefined'&&AI.busy&&!document.getElementById('vxInput')?.value.trim()){event.preventDefault();AI.abort();}" aria-label="Send">➤</button></form>
+            <div class="vx-disclaimer">AI can make mistakes · Paper &amp; educational workspace only</div>
           </div>
         </section>
         <button type="button" class="vx-orb vx-bub" id="vxBub" data-state="idle" aria-label="Open ARIA Copilot" title="ARIA: tap to open, drag to move">
@@ -7143,8 +7213,9 @@ const VOICE = {
     VXF.place(); VXF.save();
     document.getElementById('voiceBtn')?.classList.add('on');
     if (typeof COPILOT !== 'undefined') { COPILOT.renderModes(); COPILOT.renderPanel(); }
-    if (typeof AI !== 'undefined') { AI.restoreLog(); AI.renderNote(); AI.refresh().then(() => this.renderChips()); }
+    if (typeof AI !== 'undefined') { AI.restoreLog(); AI.renderNote(); AI.syncEffortUI(); AI.renderThreads(); AI.refresh().then(() => this.renderChips()); }
     if (typeof ELV !== 'undefined') ELV.refresh().then(() => AI.renderNote());
+    this.syncChartPrompt();
     this.renderChips(); this.renderCard();
     if (!this.supported()) this.heard(this.isIOS && navigator.standalone
       ? 'Voice input is not available in the iPhone home-screen app. Type below, or open PROTrader in Safari to talk.'
@@ -7228,12 +7299,24 @@ const VOICE = {
   renderLog() {
     const box = document.getElementById('vxLog'); if (!box) return;
     const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    box.innerHTML = this.log.slice(-8).map(m => m.ai
-      ? `<div class="vx-msg vx ai">${m.status ? `<div class="ai-st"><i></i>${esc(m.status)}</div>` : ''}${m.html || (m.text ? esc(m.text) : '')}`
-        + `${m.tools && m.tools.length ? `<div class="ai-tools">${m.tools.map(t => `<span>${esc(t)}</span>`).join('')}</div>` : ''}${m.model ? `<div class="ai-by">ARIA · ${esc(m.model)}</div>` : ''}</div>`
-      : `<div class="vx-msg ${m.who}">${esc(m.text)}</div>`).join('');
+    const slice = this.log.slice(-8);
+    box.innerHTML = slice.map((m, i) => {
+      if (!m.ai) return `<div class="vx-msg ${m.who}">${esc(m.text)}</div>`;
+      const idx = this.log.length - slice.length + i;
+      const choices = Array.isArray(m.choices) && m.choices.length && !m.status
+        ? `<div class="ai-choices">${m.choices.map(c => `<button type="button" class="ai-choice" onclick="VOICE.handle(this.textContent)">${esc(c)}</button>`).join('')}</div>`
+        : '';
+      const fb = !m.status && m.text
+        ? `<span class="ai-fb"><button type="button" class="ai-copy" onclick="AI.copyMsg(${idx},this)" aria-label="Copy message" title="Copy">Copy</button><button type="button" class="${m.fb === 'up' ? 'on' : ''}" onclick="AI.rate(${idx},'up')" aria-label="Helpful" title="Helpful">👍</button><button type="button" class="${m.fb === 'down' ? 'on' : ''}" onclick="AI.rate(${idx},'down')" aria-label="Needs improvement" title="Needs improvement">👎</button></span>`
+        : '';
+      return `<div class="vx-msg vx ai">${m.status ? `<div class="ai-st"><i></i>${esc(m.status)}</div>` : ''}${m.html || (m.text ? esc(m.text) : '')}`
+        + `${m.tools && m.tools.length ? `<div class="ai-tools">${m.tools.map(t => `<span>${esc(t)}</span>`).join('')}</div>` : ''}${choices}`
+        + `${m.model || fb ? `<div class="ai-by"><span>${m.model ? `ARIA · ${esc(m.model)}` : 'ARIA'}</span>${fb}</div>` : ''}</div>`;
+    }).join('');
     box.scrollTop = box.scrollHeight;
-    const hint = document.getElementById('vxHint'); if (hint) hint.hidden = !!this.log.length || (typeof COPILOT !== 'undefined' && COPILOT.mode !== 'talk');
+    const showWelcome = !this.log.length && (typeof COPILOT === 'undefined' || COPILOT.mode === 'talk');
+    const welcome = document.getElementById('vxWelcome'); if (welcome) welcome.hidden = !showWelcome;
+    const hint = document.getElementById('vxHint'); if (hint) hint.hidden = !showWelcome;
     const body = document.getElementById('vxBody');
     if (body && (typeof COPILOT === 'undefined' || COPILOT.mode === 'talk')) body.scrollTop = body.scrollHeight;
     const last = this.log[this.log.length - 1];
@@ -7243,23 +7326,56 @@ const VOICE = {
       if (sr && this._said !== last) { this._said = last; sr.textContent = 'ARIA has a new reply. Open the ARIA bubble to read it.'; }
     }
   },
+  syncChartPrompt() {
+    const name = typeof S !== 'undefined' ? (this.name(S.sym) || S.symLabel || 'this chart') : 'this chart';
+    const lbl = typeof S !== 'undefined' ? ((S.symLabel || '').replace(/\s*\(1s\)/, ' 1s') || name) : name;
+    const tf = typeof S !== 'undefined' && S.tf ? String(S.tf).toUpperCase() : '';
+    const inp = document.getElementById('vxInput');
+    if (inp) inp.placeholder = `Ask anything about ${lbl}${tf ? ' (' + tf + ')' : ''}…`;
+    const hint = document.getElementById('vxHint');
+    if (hint) hint.textContent = `Hi trader — ${name}${tf ? ' (' + tf + ')' : ''} is ready. How can I help?`;
+    const st = document.getElementById('vxStarters');
+    if (st) {
+      const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+      const items = [
+        'What can you do?',
+        `Is ${lbl || 'this chart'} bullish or bearish?`,
+        'Plan entry and exit',
+        'Mark key levels on this chart',
+        'Rate my current setup',
+        'Compare 4H & 1H',
+      ];
+      st.innerHTML = items.map(t => `<button type="button" class="vx-starter" onclick="VOICE.handle(this.dataset.q)" data-q="${esc(t)}"><i>✦</i><span>${esc(t)}</span></button>`).join('');
+    }
+    if (this.open_) this.renderChips();
+  },
 
   /* ── chips: what you can say right now ── */
   renderChips() {
     const box = document.getElementById('vxChips'); if (!box) return;
     const lbl = (S.symLabel || '').replace(/\s*\(1s\)/, ' 1s');
     const pos = this.positions();
+    const ongoing = this.log.some(m => m.ai && !m.status && m.text);
+    const mode = typeof COPILOT !== 'undefined' ? COPILOT.mode : 'talk';
+    const lastMsg = this.log[this.log.length - 1];
+    const lastHasChoices = !!(lastMsg && lastMsg.ai && !lastMsg.status && Array.isArray(lastMsg.choices) && lastMsg.choices.length);
+    const hideBottomChips = mode === 'talk' && !this.pending && !(this.awaiting && this.awaiting.slot === 'stop') && !pos.length && (!this.log.length || lastHasChoices);
+    box.hidden = hideBottomChips;
+    if (hideBottomChips) { box.innerHTML = ''; return; }
     const list = this.pending ? []
       : this.awaiting && this.awaiting.slot === 'stop' ? ["Use ARIA's stop", 'Cancel']
       : pos.length ? ['How are my trades?', `Breakeven on ${pos[0].label}`, "What's my risk?", 'Brief me']
-      : typeof AI !== 'undefined' && AI.available() ? ['Analyze this chart', 'Read the candles', 'Draw key levels', 'Explain market structure', 'Check my plan', 'Start a lesson', 'Practice this setup', 'Review my last trade']
+      : typeof AI !== 'undefined' && AI.available()
+        ? (ongoing
+          ? (AI.lastChoices && AI.lastChoices.length ? AI.lastChoices : ['What invalidates this?', 'Compare 4H & 1H', 'Mark key levels', 'Explain more simply', 'Check my plan'])
+          : ['What can you do?', `Is ${lbl || 'this chart'} bullish or bearish?`, 'Mark key levels', 'Plan entry & stop', 'Compare 4H & 1H', 'Start a lesson'])
       : ['Brief me', 'Analyze this chart', 'What does ARIA say?', `Buy ${lbl} at 1% risk`, "What's my risk?", 'Teach me', 'Trend across timeframes', "What's Sentinel seeing?"];
     const cpl = !this.pending && !(this.awaiting && this.awaiting.slot === 'stop') && typeof COPILOT !== 'undefined' ? COPILOT.chips() : null;
-    box.innerHTML = (cpl || list).map(c => `<button type="button" class="vx-chip" onclick="VOICE.handle(this.textContent)">${c.replace(/[&<>]/g, '')}</button>`).join('');
+    box.innerHTML = (cpl || list).map(c => `<button type="button" class="vx-chip" onclick="VOICE.handle(this.textContent)">${c.replace(/[&<>]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]))}</button>`).join('');
   },
   typed() {
     const i = document.getElementById('vxInput'); if (!i) return;
-    const v = i.value.trim(); i.value = '';
+    const v = i.value.trim(); i.value = ''; i.style.height = 'auto';
     if (v) this.handle(v);
   },
 
@@ -7300,8 +7416,10 @@ const VOICE = {
       <label class="vx-set"><input type="checkbox" ${this.cfg.announce ? 'checked' : ''} onchange="VOICE.cfg.announce=this.checked;VOICE.save()"> Announce fills and ARIA signals</label>
       <label class="vx-set col">Voice<select onchange="VOICE.cfg.voice=this.value;VOICE.save();VOICE.say('This is how I sound.')">${opts || '<option>System voice</option>'}</select></label>
       <label class="vx-set col">I listen for<select onchange="VOICE.cfg.lang=this.value;VOICE.save()">${langs.map(([k, l]) => `<option value="${k}" ${this.cfg.lang === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      ${ELV.st && ELV.st.tts ? `<label class="vx-set"><input type="checkbox" id="vxNatural" ${this.cfg.natural !== false ? 'checked' : ''} onchange="VOICE.cfg.natural=this.checked;VOICE.save();AI.renderNote()"> ARIA's natural voice (ElevenLabs) for spoken replies and lessons</label>` : ''}
-      ${ELV.st && ELV.st.stt ? `<label class="vx-set"><input type="checkbox" id="vxElevenMic" ${this.cfg.elevenMic ? 'checked' : ''} onchange="VOICE.cfg.elevenMic=this.checked;VOICE.save();VOICE.renderSettings()"> Transcribe my speech with ElevenLabs (instructor account): it records only between your two taps on the orb</label>` : ''}
+      ${ELV.st && ELV.st.tts ? `<label class="vx-set"><input type="checkbox" id="vxNatural" ${this.cfg.natural !== false ? 'checked' : ''} onchange="VOICE.cfg.natural=this.checked;VOICE.save();AI.renderNote()"> ARIA's natural voice (${ELV.st.provider === 'gemini' ? 'Gemini' : 'ElevenLabs'}) for spoken replies and lessons</label>` : ''}
+      ${ELV.st && ELV.st.stt ? (ELV.st.provider === 'gemini'
+        ? `<label class="vx-set"><input type="checkbox" id="vxGeminiMic" ${this.cfg.geminiMic !== false ? 'checked' : ''} onchange="VOICE.cfg.geminiMic=this.checked;VOICE.save();VOICE.renderSettings()"> Transcribe my speech with Gemini: tap the orb to start and tap again to send</label>`
+        : `<label class="vx-set"><input type="checkbox" id="vxElevenMic" ${this.cfg.elevenMic ? 'checked' : ''} onchange="VOICE.cfg.elevenMic=this.checked;VOICE.save();VOICE.renderSettings()"> Transcribe my speech with ElevenLabs (instructor account): it records only between your two taps on the orb</label>`) : ''}
       ${typeof LIVEV !== 'undefined' && LIVEV.allowed() ? `<label class="vx-set"><input type="checkbox" ${LIVEV.wanted() ? 'checked' : ''} onchange="LIVEV.setWanted(this.checked)"> Gemini Live voice (instructor account, beta): natural spoken conversation; your voice is sent to Google's free tier</label>` : ''}
       <label class="vx-set col">Teaching level<select onchange="AI.setLevel(this.value)">${['beginner', 'intermediate', 'advanced'].map(l => `<option value="${l}" ${AI.level() === l ? 'selected' : ''}>${l.charAt(0).toUpperCase() + l.slice(1)}</option>`).join('')}</select></label>
       <button type="button" class="cp-btn sm" onclick="AI.clear()">Clear this conversation</button>
@@ -7400,7 +7518,7 @@ const VOICE = {
   },
   async sayNatural(text, o) {
     const n = ++this._sayN;
-    this.setState('speaking', 'Speaking · ElevenLabs');
+    this.setState('speaking', `Speaking · ${typeof ELV !== 'undefined' && ELV.st && ELV.st.provider === 'gemini' ? 'Gemini' : 'ElevenLabs'}`);
     try {
       await ELV.say(text);
       if (n === this._sayN && this.state === 'speaking') this.setState('idle');
@@ -7463,7 +7581,7 @@ const VOICE = {
     // managing open trades comes before new orders: "close the long" is a close, not a buy
     const all = has(/\b(?:all|everything|every|both)\b/);
     if (has(/\b(?:break ?even|risk free|protect (?:it|my))\b/)) return Object.assign(out, { intent: 'breakeven', all, side });
-    if (has(/\b(?:close|exit|get (?:me )?out|flatten|square off|bank (?:it|the profit))\b/) && !has(/\bclose to\b/)) {
+    if (has(/\b(?:close|exit|get (?:me )?out|flatten|square off|bank (?:it|the profit))\b/) && !has(/\bclose to\b/) && !has(/\b(?:plan|entry|target|stop|scenario)\b/)) {
       const half = has(/\b(?:half|50 percent|0\.5 of)\b/);
       return Object.assign(out, { intent: 'close', all, half, side });
     }
@@ -7499,7 +7617,7 @@ const VOICE = {
     if (has(/\b(?:aria|signal|setup|gates?|analy[sz]e|analysis)\b/)) return Object.assign(out, { intent: 'aria' });
     if (has(/\b(?:sentinel|scanner|scanning)\b/)) return { intent: 'sentinel' };
     if (has(/\bdrift\b/)) return { intent: 'drift' };
-    if (has(/\b(?:trend|timeframes|time frames|confluence|bias|mtf|direction)\b/)) return Object.assign(out, { intent: 'trend' });
+    if (has(/\b(?:trend|bullish|bearish|timeframes|time frames|confluence|bias|mtf|direction)\b/)) return Object.assign(out, { intent: 'trend' });
     if (has(/\b(?:risk|risking|exposure|room|limits?|rules)\b/)) return { intent: 'risk' };
     if (has(/\b(?:positions?|trades?|holding|exposed)\b/) || (has(/\bhow (?:is|are|s) my\b/) && sym)) return Object.assign(out, { intent: 'positions' });
     if (has(/\b(?:balance|equity|account|money|cash|funds|pnl|profit|losses|how am i doing|made today|lost today|today)\b/)) return { intent: 'balance' };
@@ -7508,7 +7626,8 @@ const VOICE = {
     if (has(/\b(?:dark|night) (?:mode|theme)\b/)) return { intent: 'theme', mode: 'dark' };
     if (has(/\b(?:light|day) (?:mode|theme)\b/)) return { intent: 'theme', mode: 'light' };
     const tf = vxTimeframe(t);
-    if (sym || (tf && (words.length <= 4 || has(/\b(?:chart|timeframe|time frame|switch|show|go|change)\b/)))) return Object.assign(out, { intent: 'switch', tf });
+    const shortSwitch = words.length <= 4 || has(/\b(?:chart|timeframe|time frame|switch|show|go|change|open|pull up)\b/);
+    if ((sym && shortSwitch) || (tf && shortSwitch)) return Object.assign(out, { intent: 'switch', tf });
     if (has(/\b(?:open|show|go to|take me to)\b/) && has(/\b(?:ticket|trade tab|positions tab|portfolio|sentinel tab|markets|laws|oracle)\b/)) return Object.assign(out, { intent: 'nav' });
     return Object.assign(out, { intent: 'unknown' });
   },
@@ -8051,6 +8170,12 @@ const VXF = {
   place() {
     const e = this.els(); if (!e || (this.drag && this.drag.moved) || this._gliding) return;
     const p = this.load(), b = this.bounds(), min = !!VOICE.min_, el = min ? e.bub : e.sheet; if (!el) return;
+    if (!min && !this.phone() && p.docked) {
+      el.style.maxHeight = '';
+      el.classList.remove('vx-tight');
+      this.dock();
+      return;
+    }
     const vw = window.innerWidth, vh = window.innerHeight, phone = this.phone() && !min;
     const availW = b.R - b.L, availH = b.B - b.T;
     const s = el.style;
@@ -8074,8 +8199,20 @@ const VXF = {
   // a card flush against a side on a laptop docks there (the replay makes room for it)
   dock() {
     const p = this.load(), on = !!VOICE.open_ && !VOICE.min_ && !this.phone() && p.ox === 0;
-    document.body.classList.toggle('vx-side-r', on && p.ax === 'r');
-    document.body.classList.toggle('vx-side-l', on && p.ax === 'l');
+    const docked = !!VOICE.open_ && !VOICE.min_ && !this.phone() && !!p.docked;
+    const was = document.body.classList.contains('vx-docked');
+    document.body.classList.toggle('vx-docked', docked);
+    document.body.classList.toggle('vx-side-r', on && p.ax === 'r' && !docked);
+    document.body.classList.toggle('vx-side-l', on && p.ax === 'l' && !docked);
+    if (was !== docked) setTimeout(() => { try { window.dispatchEvent(new Event('resize')); } catch (_) {} }, 60);
+  },
+  toggleDock() {
+    if (this.phone()) return;
+    const p = this.load();
+    p.docked = !p.docked;
+    this.pos = p;
+    this.save();
+    this.place();
   },
   // a new resting place from where the element was let go: nearest corner, snapped flush when near an edge
   settle(r, o = {}) {
@@ -8183,8 +8320,14 @@ const VXF = {
         this.settle({ left: x, top: y, width: r.width, height: r.height }, { snap: false, el: e.sheet });
       }
     });
-    // Escape inside ARIA tucks it away (the conversation keeps going)
-    e.sheet.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !ev.defaultPrevented) { ev.stopPropagation(); VOICE.minimize(true); } });
+    // Escape inside ARIA closes open thread menu first, otherwise tucks ARIA away (the conversation keeps going)
+    e.sheet.addEventListener('keydown', ev => {
+      if (ev.key === 'Escape' && !ev.defaultPrevented) {
+        const tm = document.getElementById('cpThreadMenu');
+        if (tm && !tm.hidden) { ev.stopPropagation(); ev.preventDefault(); tm.hidden = true; return; }
+        ev.stopPropagation(); VOICE.minimize(true);
+      }
+    });
     // content that changes the card's size, a rotation, a resize or the keyboard: re-place inside the screen
     let raf = 0;
     const again = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; this.place(); }); };
@@ -9722,13 +9865,83 @@ const CTX = {
       chart.shownIndicators = Object.assign({}, S.ind);
       try { const vr = CH.chart.timeScale().getVisibleRange(); if (vr) chart.visibleRange = { from: +vr.from, to: +vr.to }; } catch (_) {}
       const mine = COPILOT.ours();
-      chart.ariaDrawings = mine.slice(-12).map(d => ({ id: d.id, label: (d.aria && d.aria.label) || d.name }));
+      chart.ariaDrawings = mine.slice(-12).map(d => ({
+        id: d.id,
+        kind: d.kind || 'line',
+        label: (d.aria && d.aria.label) || d.name,
+        prices: Array.isArray(d.points) ? d.points.map(pt => r(pt.price)).filter(v => v != null) : [],
+        why: d.aria && d.aria.why ? String(d.aria.why).slice(0, 140) : undefined,
+      }));
+      if (typeof PALERT !== 'undefined') {
+        const als = PALERT.forSym(id);
+        if (als.length) chart.priceAlerts = als.slice(-12).map(a => ({ id: a.id, price: r(a.price), condition: a.condition, label: a.label, status: a.triggeredAt ? 'triggered' : 'active', triggeredAt: a.triggeredAt ? new Date(a.triggeredAt).toISOString() : undefined }));
+      }
       const selId = typeof DT !== 'undefined' ? DT.selectedId() : null, sel = selId && COPILOT.dm() ? COPILOT.dm().get(selId) : null;
       if (sel) chart.selectedDrawing = COPILOT.mine(sel) ? { id: sel.id, by: 'ARIA', label: sel.aria.label, reason: sel.aria.why } : { id: sel.id, by: 'student', kind: sel.kind };
     }
     return { chart, copilot, utcTime: new Date().toISOString() };
   },
 };
+
+/* ── Live price alerts (device-local, non-personal chart geometry) ── */
+const PALERT = {
+  KEY: 'protrader.aria.alerts.v1', items: [], _lastPx: {},
+  load() {
+    try {
+      const a = JSON.parse(localStorage.getItem(this.KEY) || '[]');
+      this.items = Array.isArray(a) ? a.filter(x => x && x.sym && Number.isFinite(x.price)).slice(-40) : [];
+    } catch (_) { this.items = []; }
+  },
+  save() { try { localStorage.setItem(this.KEY, JSON.stringify(this.items.slice(-40))); } catch (_) {} },
+  forSym(sym) { return this.items.filter(x => x.sym === sym); },
+  add({ sym, price, condition, label, note, currentPrice }) {
+    const p = Number(price);
+    if (!sym || !Number.isFinite(p)) return null;
+    const cond = ['above', 'below', 'cross'].includes(condition) ? condition : (Number.isFinite(currentPrice) ? (p >= currentPrice ? 'above' : 'below') : 'cross');
+    const a = {
+      id: 'al_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5),
+      sym, price: p, condition: cond,
+      label: String(label || 'Price alert').replace(/[\u0000-\u001f<>]/g, '').slice(0, 32),
+      note: String(note || '').replace(/[\u0000-\u001f]/g, ' ').slice(0, 180),
+      at: Date.now(), triggeredAt: null,
+    };
+    this.items.push(a);
+    this.save();
+    return a;
+  },
+  remove(sym, id) {
+    const before = this.items.length;
+    if (id === 'all') this.items = this.items.filter(x => x.sym !== sym);
+    else this.items = this.items.filter(x => x.id !== id);
+    this.save();
+    return before - this.items.length;
+  },
+  check(sym, price) {
+    if (!Number.isFinite(price)) return;
+    const prev = this._lastPx[sym];
+    this._lastPx[sym] = price;
+    let changed = false;
+    for (const a of this.items) {
+      if (a.sym !== sym || a.triggeredAt) continue;
+      const hit = a.condition === 'above' ? (price >= a.price && (prev == null || prev < a.price))
+        : a.condition === 'below' ? (price <= a.price && (prev == null || prev > a.price))
+        : (prev != null && ((prev < a.price && price >= a.price) || (prev > a.price && price <= a.price)));
+      if (hit) {
+        a.triggeredAt = Date.now();
+        changed = true;
+        const dp = typeof otSpec === 'function' ? otSpec(sym).dp : 2;
+        const msg = `🔔 Alert hit on ${VOICE.name(sym)}: ${a.label} @ ${a.price.toFixed(dp)}`;
+        if (typeof toast === 'function') toast(msg, 6000);
+        if (typeof VOICE !== 'undefined') VOICE.addLog('vx', msg + (a.note ? ` — ${a.note}` : ''));
+        if ('Notification' in window && Notification.permission === 'granted') {
+          try { new Notification('PROTrader Price Alert', { body: msg }); } catch (_) {}
+        }
+      }
+    }
+    if (changed) this.save();
+  },
+};
+PALERT.load();
 
 const AITOOLS = {
   ok(x) { return Object.assign({ ok: true }, x); },
@@ -9749,6 +9962,7 @@ const AITOOLS = {
     remove_ai_drawing: 'Removing a drawing', clear_ai_drawings: 'Clearing ARIA\'s drawings', set_indicator: 'Updating indicators', switch_chart: 'Switching chart',
     check_plan_with_oracle: 'Running Practice rules check', calculate_risk: 'Sizing the risk', propose_demo_order: 'Preparing a demo order', get_sentinel_observation: 'Asking SENTINEL',
     start_lesson: 'Opening a lesson', start_quiz: 'Preparing a question', set_copilot_mode: 'Switching tab', start_replay: 'Starting replay', save_journal_note: 'Saving a note',
+    set_price_alert: 'Setting a price alert', list_price_alerts: 'Checking active alerts', remove_price_alert: 'Removing a price alert',
   },
   async run(name, args) {
     args = args && typeof args === 'object' ? args : {};
@@ -9970,12 +10184,34 @@ const AITOOLS = {
       COPILOT.save(d);
       return this.ok({ saved: true, notes: d.notes.length });
     },
+    set_price_alert({ price, condition, label, note }) {
+      if (COPILOT.src().replay) return this.no('Price alerts are not available during a historical replay.');
+      const g = this.range(); if (!g) return this.no('Not enough candles loaded to validate this price level.');
+      const p = this.num(price); if (!this.inRange(p, g)) return this.no(`Price ${price} is outside the chart's range; use a level from the context.`);
+      const q = otQuote(S.sym), cur = q && q.ok ? q.last : g.R.price;
+      const a = PALERT.add({ sym: S.sym, price: p, condition, label: this.label(label || 'Alert', 32), note: this.why(note || ''), currentPrice: cur });
+      if (!a) return this.no('Could not save the alert.');
+      const drawLabel = '🔔 ' + a.label;
+      this.place({ rule: 'alert:' + a.id, kind: 'horizontal-line', label: drawLabel.slice(0, 30), text: drawLabel.slice(0, 30),
+                   points: [{ time: g.t1, price: p }], style: { color: '#38bdf8', width: 1.5, lineStyle: 'dotted' }, why: a.note || `Live alert (${a.condition} ${p})` });
+      return this.ok({ id: a.id, symbol: S.sym, price: a.price, condition: a.condition, label: a.label, status: 'active' });
+    },
+    list_price_alerts() {
+      const list = PALERT.forSym(S.sym).map(a => ({ id: a.id, price: a.price, condition: a.condition, label: a.label, status: a.triggeredAt ? 'triggered' : 'active' }));
+      return this.ok({ symbol: S.sym, alerts: list });
+    },
+    remove_price_alert({ id }) {
+      const n = PALERT.remove(S.sym, String(id || ''));
+      return n ? this.ok({ removed: n }) : this.no('No matching alert found on this chart.');
+    },
   },
 };
 
 const AI = {
-  KEY: 'protrader.aria.chat.v1', LKEY: 'protrader.aria.level.v1', DKEY: 'protrader.aria.device',
-  st: null, stAt: 0, convo: [], busy: false, ctrl: null, turn: null,
+  KEY: 'protrader.aria.chat.v1', TKEY: 'protrader.aria.threads.v1', EKEY: 'protrader.aria.effort.v1',
+  LKEY: 'protrader.aria.level.v1', DKEY: 'protrader.aria.device',
+  st: null, stAt: 0, convo: [], threads: [], threadId: null, effort: 'auto', interactionId: null,
+  lastChoices: [], busy: false, ctrl: null, turn: null,
   // what goes to the model when it is available; everything else (orders, account, trades, replay controls, quiz answers) stays local
   INTENTS: new Set(['unknown', 'help', 'analyze', 'topic', 'define', 'why', 'plan', 'aria', 'trend', 'compare', 'sentinel', 'drift', 'draw', 'lesson']),
   device() {
@@ -10007,33 +10243,159 @@ const AI = {
   owner() { try { return !!localStorage.getItem('protrader.sentinelKey') || (typeof ACCOUNT !== 'undefined' && ACCOUNT.isOwner()); } catch (_) { return false; } },
   shouldHandle(c) { return !!(c && this.INTENTS.has(c.intent) && this.available() && !c.local); },
 
-  /* ── conversation memory: on this device only ── */
+  /* ── conversation memory & multi-thread history: on this device only ── */
+  _uid() { return 'th_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6); },
+  _title(convo) {
+    const first = (convo || []).find(c => c.role === 'user' && Array.isArray(c.parts) && c.parts.some(p => typeof p.text === 'string'));
+    const raw = first ? first.parts.find(p => typeof p.text === 'string').text : 'New chat';
+    const sym = typeof S !== 'undefined' && S.symLabel ? S.symLabel + ' · ' : '';
+    return (sym + raw).replace(/\s+/g, ' ').trim().slice(0, 46);
+  },
   load() {
     try {
+      const e = localStorage.getItem(this.EKEY);
+      if (['auto', 'fast', 'balanced', 'deep'].includes(e)) this.effort = e;
+    } catch (_) {}
+    try {
+      const ts = JSON.parse(localStorage.getItem(this.TKEY) || 'null');
+      if (ts && Array.isArray(ts.threads)) {
+        this.threads = ts.threads.filter(t => t && Array.isArray(t.contents) && Date.now() - (t.at || 0) < 30 * 864e5).slice(0, 8);
+      }
+    } catch (_) { this.threads = []; }
+    try {
       const d = JSON.parse(localStorage.getItem(this.KEY) || 'null');
-      this.convo = d && Array.isArray(d.contents) && Date.now() - (d.at || 0) < 7 * 864e5 ? d.contents : [];
-    } catch (_) { this.convo = []; }
+      const fresh = d && Array.isArray(d.contents) && Date.now() - (d.at || 0) < 7 * 864e5;
+      this.convo = fresh ? d.contents : [];
+      this.threadId = (fresh && d.threadId) || this._uid();
+      this.interactionId = fresh && typeof d.interactionId === 'string' && Date.now() - (d.at || 0) < 20 * 3600 * 1000 ? d.interactionId : null;
+    } catch (_) { this.convo = []; this.threadId = this._uid(); this.interactionId = null; }
   },
   save() {
     if (this.convo.length > 24) this.convo = this.convo.slice(-24);
     while (this.convo.length && !(this.convo[0].role === 'user' && this.convo[0].parts.some(p => 'text' in p))) this.convo.shift();
-    try { localStorage.setItem(this.KEY, JSON.stringify({ at: Date.now(), contents: this.convo })); } catch (_) {}
+    if (!this.threadId) this.threadId = this._uid();
+    const now = Date.now();
+    try { localStorage.setItem(this.KEY, JSON.stringify({ at: now, threadId: this.threadId, contents: this.convo, interactionId: this.interactionId || null })); } catch (_) {}
+    if (this.convo.length) {
+      const entry = { id: this.threadId, title: this._title(this.convo), at: now, contents: this.convo, interactionId: this.interactionId || null };
+      this.threads = [entry, ...this.threads.filter(t => t.id !== this.threadId)].slice(0, 8);
+      try { localStorage.setItem(this.TKEY, JSON.stringify({ threads: this.threads })); } catch (_) {}
+    }
+    this.renderThreads();
+  },
+  newChat() {
+    if (this.busy) this.abort();
+    if (this.convo.length) this.save();
+    this.threadId = this._uid();
+    this.convo = []; this.interactionId = null; this.lastChoices = []; this._lastChart = null;
+    try { localStorage.setItem(this.KEY, JSON.stringify({ at: Date.now(), threadId: this.threadId, contents: [], interactionId: null })); } catch (_) {}
+    if (typeof COPILOT !== 'undefined' && COPILOT.mode !== 'talk') COPILOT.setMode('talk', true);
+    VOICE.log = []; VOICE.renderLog(); VOICE.syncChartPrompt();
+    const menu = document.getElementById('cpThreadMenu'); if (menu) menu.hidden = true;
+    this.renderThreads();
+    VOICE.heard('Started a new chat.');
+  },
+  switchThread(id) {
+    if (this.busy) this.abort();
+    const t = this.threads.find(x => x.id === id); if (!t) return;
+    if (this.convo.length) this.save();
+    this.threadId = t.id;
+    this.convo = JSON.parse(JSON.stringify(t.contents || []));
+    this.interactionId = typeof t.interactionId === 'string' && Date.now() - (t.at || 0) < 20 * 3600 * 1000 ? t.interactionId : null;
+    this.lastChoices = [];
+    try { localStorage.setItem(this.KEY, JSON.stringify({ at: t.at, threadId: this.threadId, contents: this.convo, interactionId: this.interactionId })); } catch (_) {}
+    VOICE.log = []; this.restoreLog(); VOICE.renderChips();
+    const menu = document.getElementById('cpThreadMenu'); if (menu) menu.hidden = true;
+    this.renderThreads();
+  },
+  toggleThreads(force) {
+    const menu = document.getElementById('cpThreadMenu'); if (!menu) return;
+    menu.hidden = typeof force === 'boolean' ? !force : !menu.hidden;
+    if (!menu.hidden) this.renderThreads();
+  },
+  renderThreads() {
+    const btn = document.getElementById('cpThreadBtn');
+    const cur = this.threads.find(t => t.id === this.threadId);
+    if (btn) {
+      const label = cur && cur.title ? (cur.title.length > 22 ? cur.title.slice(0, 21) + '…' : cur.title) : 'New chat';
+      btn.textContent = label + ' ▾';
+    }
+    const menu = document.getElementById('cpThreadMenu'); if (!menu) return;
+    const rows = this.threads.map(t => {
+      const mins = Math.max(1, Math.round((Date.now() - (t.at || Date.now())) / 60000));
+      const ago = mins < 60 ? `${mins}m` : mins < 1440 ? `${Math.round(mins / 60)}h` : `${Math.round(mins / 1440)}d`;
+      return `<button type="button" class="cp-th${t.id === this.threadId ? ' on' : ''}" onclick="AI.switchThread('${this.esc(t.id)}')"><b>${this.esc(t.title || 'Chat')}</b><small>${ago}</small></button>`;
+    }).join('');
+    menu.innerHTML = `<button type="button" class="cp-th new" onclick="AI.newChat()"><b>+ Create new chat</b></button>`
+      + (rows ? `<div class="cp-th-head">Recent chats</div>${rows}` : '<div class="vx-note">No saved chats yet.</div>');
+  },
+  setEffort(v) {
+    this.effort = ['auto', 'fast', 'balanced', 'deep'].includes(v) ? v : 'auto';
+    try { localStorage.setItem(this.EKEY, this.effort); } catch (_) {}
+    this.syncEffortUI();
+  },
+  syncEffortUI() {
+    const el = document.getElementById('cpEffort'); if (el) el.value = this.effort || 'auto';
+  },
+  setBusy(on) {
+    this.busy = !!on;
+    const b = document.getElementById('vxSend');
+    if (b) {
+      b.classList.toggle('stop', !!on);
+      b.textContent = on ? '■' : '➤';
+      b.setAttribute('aria-label', on ? 'Stop generating' : 'Send');
+      b.title = on ? 'Stop generating' : 'Send';
+    }
+  },
+  rate(idx, val) {
+    const m = VOICE.log[idx]; if (!m || !m.ai) return;
+    m.fb = m.fb === val ? '' : val;
+    VOICE.renderLog();
   },
   clear() {
-    this.convo = []; this._lastChart = null; try { localStorage.removeItem(this.KEY); } catch (_) {}
-    VOICE.log = []; VOICE.renderLog(); VOICE.heard('Conversation cleared.');
+    this.convo = []; this.interactionId = null; this.lastChoices = []; this._lastChart = null;
+    try { localStorage.removeItem(this.KEY); } catch (_) {}
+    VOICE.log = []; VOICE.renderLog(); VOICE.renderChips(); VOICE.heard('Conversation cleared.');
   },
   restoreLog() {
     if (VOICE.log.length || !this.convo.length) return;
     for (const c of this.convo.slice(-10)) {
       const t = c.parts.filter(p => typeof p.text === 'string' && !p.text.startsWith('[WORKSPACE')).map(p => p.text).join('');
-      if (t) VOICE.log.push(c.role === 'user' ? { who: 'you', text: t } : { who: 'vx', text: t, html: this.md(t), ai: true });
+      if (t) {
+        if (c.role === 'user') VOICE.log.push({ who: 'you', text: t });
+        else {
+          const parsed = this.extractChoices(t);
+          VOICE.log.push({ who: 'vx', text: parsed.clean, html: this.md(parsed.clean), choices: parsed.choices, ai: true });
+          if (parsed.choices.length) this.lastChoices = parsed.choices;
+        }
+      }
     }
     VOICE.renderLog();
+  },
+  extractChoices(t) {
+    const s = String(t || '');
+    const m = s.match(/\n?\[\[choices:\s*([^\]]+)\]\]\s*$/i);
+    if (!m) return { clean: s, choices: [] };
+    const clean = s.slice(0, m.index).trimEnd();
+    const choices = m[1].split('|').map(x => x.trim()).filter(Boolean).slice(0, 4).map(x => x.slice(0, 48));
+    return { clean, choices };
   },
 
   /* ── rendering ── */
   esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); },
+  _inline(s) {
+    return this.esc(s)
+      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
+      .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/g, '$1<em>$2</em>');
+  },
+  _tableHtml(lines) {
+    const split = ln => ln.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+    const head = split(lines[0]), rows = lines.slice(2).map(split);
+    const th = head.map(c => `<th>${this._inline(c)}</th>`).join('');
+    const tr = rows.map(r => `<tr>${head.map((_, i) => `<td>${this._inline(r[i] || '')}</td>`).join('')}</tr>`).join('');
+    return `<div class="ai-tbl-wrap"><table class="ai-tbl"><thead><tr>${th}</tr></thead><tbody>${tr}</tbody></table></div>`;
+  },
   md(t) {
     const out = [], parts = String(t).split(/```/);
     parts.forEach((seg, i) => {
@@ -10043,9 +10405,30 @@ const AI = {
         out.push(`<div class="ai-code"><div class="ai-code-h"><span>${this.esc(lang || 'code')}</span><button type="button" onclick="AI.copy(this)">Copy</button></div><pre><code>${this.esc(code)}</code></pre>`
           + (pine ? '<div class="ai-code-n">Not compiled or tested here. Paste it into TradingView\'s Pine Editor and check it there; PROTrader\'s chart cannot run Pine Script.</div>' : '') + '</div>');
       } else {
-        let h = this.esc(seg);
-        h = h.replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/^#{1,4} (.+)$/gm, '<b>$1</b>').replace(/^\s*[-*] /gm, '• ');
-        out.push(h);
+        const lines = seg.split('\n'), rendered = [];
+        for (let idx = 0; idx < lines.length; idx++) {
+          const ln = lines[idx], next = lines[idx + 1] || '';
+          if (ln.includes('|') && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(next)) {
+            const tbl = [ln, next];
+            idx += 2;
+            while (idx < lines.length && lines[idx].includes('|') && lines[idx].trim()) { tbl.push(lines[idx]); idx++; }
+            idx--;
+            rendered.push(this._tableHtml(tbl));
+            continue;
+          }
+          const hm = ln.match(/^\s*(#{1,4})\s+(.+)$/);
+          if (hm) {
+            const cls = hm[1].length <= 2 ? 'ai-h2' : 'ai-h3';
+            rendered.push(`<span class="${cls}">${this._inline(hm[2])}</span>`);
+          } else if (/^\s*---+\s*$/.test(ln)) {
+            rendered.push('<hr class="ai-hr">');
+          } else if (/^\s*[-*]\s+/.test(ln)) {
+            rendered.push('• ' + this._inline(ln.replace(/^\s*[-*]\s+/, '')));
+          } else {
+            rendered.push(this._inline(ln));
+          }
+        }
+        out.push(rendered.join('\n').replace(/\n(<div class="ai-tbl-wrap">|<span class="ai-h[23]">|<hr class="ai-hr">)/g, '$1').replace(/(<\/div>|<\/span>|<hr class="ai-hr">)\n/g, '$1'));
       }
     });
     return out.join('');
@@ -10054,8 +10437,18 @@ const AI = {
     const code = btn.closest('.ai-code').querySelector('code').innerText;
     (navigator.clipboard ? navigator.clipboard.writeText(code) : Promise.reject()).then(() => { btn.textContent = 'Copied'; }, () => { btn.textContent = 'Select and copy'; });
   },
+  copyMsg(idx, btn) {
+    const m = VOICE.log[idx]; if (!m || !m.text) return;
+    const text = this.extractChoices(m.text).clean;
+    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => {
+      if (btn) { const old = btn.textContent; btn.textContent = 'Copied ✓'; setTimeout(() => { btn.textContent = old; }, 1600); }
+    }, () => { if (btn) btn.textContent = 'Copy failed'; });
+  },
   speakable(t) {
-    return String(t).replace(/```[\s\S]*?```/g, ' I have put the code in the chat. ').replace(/[*_#`>]/g, '').replace(/^\s*• /gm, '').replace(/\s+/g, ' ').trim();
+    const clean = this.extractChoices(t).clean;
+    const noTables = String(clean).replace(/```[\s\S]*?```/g, ' I have put the code in the chat. ')
+      .split('\n').filter(ln => !/^\s*\|.*\|\s*$/.test(ln) && !/^\s*\|?\s*:?-{2,}:?\s*\|/.test(ln)).join(' ');
+    return noTables.replace(/[*_#`>]/g, '').replace(/^\s*• /gm, '').replace(/\s+/g, ' ').trim();
   },
   // The provider sits in a small chip beside the mode tabs ("● Claude Sonnet 5.5 · 15 left"); a tap opens the
   // details under it — which model answers, the voice, what it is sent, and what answers when it is unavailable.
@@ -10066,9 +10459,10 @@ const AI = {
     const s = this.st;
     if (!s) { box.hidden = true; if (chip) chip.hidden = true; return; }
     const voice = typeof ELV !== 'undefined' && ELV.ttsOn();
+    const voiceLabel = voice ? (ELV.st && ELV.st.provider === 'gemini' ? ' · voice: Gemini' : ' · voice: ElevenLabs') : '';
     if (s.enabled) {
       box.className = 'cp-ai-note on';
-      box.innerHTML = `<b>AI</b> ${this.esc(s.label || 'Gemini (free tier)')}${voice ? ' · voice: ElevenLabs' : ''} · ${s.remaining_today != null ? `${s.remaining_today} left today · ` : ''}<span>${this.esc(s.privacy || 'Don\'t share personal details.')}</span>`;
+      box.innerHTML = `<b>AI</b> ${this.esc(s.label || 'Gemini (free tier)')}${voiceLabel} · ${s.remaining_today != null ? `${s.remaining_today} left today · ` : ''}<span>${this.esc(s.privacy || 'Don\'t share personal details.')}</span>`;
     } else {
       box.className = 'cp-ai-note off';
       box.innerHTML = `<b>AI off</b> ${this.esc(this.owner() ? (s.reason || 'unavailable') : 'ARIA\'s conversational AI is not available right now.')} All chart tools, lessons and demo trading still work.`;
@@ -10081,12 +10475,14 @@ const AI = {
     }
   },
   bubble() {
-    const m = { who: 'vx', text: '', html: '', ai: true, tools: [], status: 'Thinking…', model: '' };
+    const m = { who: 'vx', text: '', html: '', ai: true, tools: [], choices: [], status: 'Thinking…', model: '' };
     VOICE.log.push(m); if (VOICE.log.length > 30) VOICE.log.shift();
     return m;
   },
   paint(m) {
-    m.html = this.md(m.text);
+    const parsed = this.extractChoices(m.text);
+    m.html = this.md(parsed.clean);
+    if (parsed.choices.length) m.choices = parsed.choices;
     clearTimeout(this._pt); this._pt = setTimeout(() => VOICE.renderLog(), 40);
   },
   setStatus(m, s) { m.status = s; VOICE.setState('thinking'); const p = document.getElementById('vxPill'); if (p) p.textContent = s ? s.replace(/…$/, '') : 'Working'; VOICE.renderLog(); },
@@ -10097,11 +10493,12 @@ const AI = {
   // after its next await and touches nothing again.
   abort() {
     const t = this.turn; if (!t) return;
-    this.turn = null; this.busy = false;
+    this.turn = null; this.setBusy(false);
     if (this.ctrl) { try { this.ctrl.abort(); } catch (_) {} this.ctrl = null; }
     this.convo.splice(t.start + 1);                     // never ends mid tool-call
     if (t.m && t.m.text) this.convo.push({ role: 'model', parts: [{ text: t.m.text + ' …' }] }); else this.convo.splice(t.start);
     if (t.m) { t.m.status = ''; t.m.text = t.m.text ? t.m.text + ' …' : '(interrupted)'; this.paint(t.m); }
+    VOICE.setState('idle');
     this.save();
   },
   async post(body, m) {
@@ -10112,34 +10509,39 @@ const AI = {
       return { error: j.error || 'http', message: j.message || j.detail || 'ARIA\'s AI could not answer just now.' };
     }
     const reader = res.body.getReader(), dec = new TextDecoder();
-    let buf = '', out = { text: '', calls: [], content: null, model: '', error: null };
+    let buf = '', out = { text: '', calls: [], content: null, model: '', error: null, done: false, interactionId: null };
+    const consumeBlock = block => {
+      if (!block.trim()) return;
+      let ev = '', data = null;
+      for (const line of block.split('\n')) { if (line.startsWith('event: ')) ev = line.slice(7); else if (line.startsWith('data: ')) { try { data = JSON.parse(line.slice(6)); } catch (_) {} } }
+      if (!data) return;
+      if (ev === 'meta') { out.model = data.model; m.model = (data.provider === 'claude' ? String(data.label || data.model).replace(/ \(.*$/, '') + ' · promotional credits' : data.model) + (data.fallback ? ' (Gemini free-tier fallback for Claude)' : data.degraded ? ' (lighter model: daily allowance)' : ''); if (this.st && data.label) { Object.assign(this.st, { provider: data.provider, label: data.label, privacy: data.privacy, fallback: !!data.fallback }); this.renderNote(); }
+        if (data.claude_refused) m.tools.push('Claude refused: ' + String(data.claude_refused).slice(0, 160)); }
+      else if (ev === 'text') { out.text += data.t; m.text += data.t; m.status = ''; this.paint(m); }
+      else if (ev === 'call') out.calls.push(data);
+      else if (ev === 'done') { out.done = true; out.content = data.content; out.interactionId = data.interaction_id || null; }
+      else if (ev === 'error') out.error = data;
+    };
     for (;;) {
       const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
+      if (value) buf += dec.decode(value, { stream: !done });
       let i;
       while ((i = buf.indexOf('\n\n')) >= 0) {
-        const block = buf.slice(0, i); buf = buf.slice(i + 2);
-        let ev = '', data = null;
-        for (const line of block.split('\n')) { if (line.startsWith('event: ')) ev = line.slice(7); else if (line.startsWith('data: ')) { try { data = JSON.parse(line.slice(6)); } catch (_) {} } }
-        if (!data) continue;
-        if (ev === 'meta') { out.model = data.model; m.model = (data.provider === 'claude' ? String(data.label || data.model).replace(/ \(.*$/, '') + ' · promotional credits' : data.model) + (data.fallback ? ' (Gemini free-tier fallback for Claude)' : data.degraded ? ' (lighter model: daily allowance)' : ''); if (this.st && data.label) { Object.assign(this.st, { provider: data.provider, label: data.label, privacy: data.privacy, fallback: !!data.fallback }); this.renderNote(); }
-          if (data.claude_refused) m.tools.push('Claude refused: ' + String(data.claude_refused).slice(0, 160)); }
-        else if (ev === 'text') { out.text += data.t; m.text += data.t; m.status = ''; this.paint(m); }
-        else if (ev === 'call') out.calls.push(data);
-        else if (ev === 'done') out.content = data.content;
-        else if (ev === 'error') out.error = data;
+        consumeBlock(buf.slice(0, i)); buf = buf.slice(i + 2);
       }
+      if (done) { if (buf.trim()) consumeBlock(buf); break; }
     }
     // the owner (only) is told why a provider refused, so a configuration problem can be fixed
     if (out.error) return { error: out.error.error || 'provider', message: out.error.message + (out.error.detail ? ` (Claude said: ${String(out.error.detail).slice(0, 200)})` : ''), partial: out.text };
+    if (!out.done && !out.text && !out.calls.length) return { error: 'stream', message: 'ARIA\'s AI connection closed before finishing. Please try again.' };
     return out;
   },
   async ask(c, o = {}) {
     const raw = String(o.raw || c.t || '').trim();
     if (this.busy) this.abort();
     const start = this.convo.length, turn = this.turn = { start, m: null }, live = () => this.turn === turn;
-    this.busy = true;
+    this.setBusy(true);
+    this.lastChoices = [];
     this.convo.push({ role: 'user', parts: [{ text: raw.slice(0, 2000) }] });
     const m = turn.m = this.bubble(); VOICE.renderLog();
     let context;
@@ -10162,15 +10564,18 @@ const AI = {
     try {
       for (;;) {
         if (!live()) return;
-        this.setStatus(m, round ? 'Thinking…' : 'Thinking…');
-        const r = await this.post({ contents: this.convo.slice(-16), context, round, model, hint: c.intent }, m);
+        const symName = (context && context.chart && (context.chart.instrumentName || context.chart.symbol)) || 'chart';
+        const tfLbl = (context && context.chart && context.chart.timeframe) ? ' ' + context.chart.timeframe : '';
+        this.setStatus(m, round ? 'Synthesizing updated read…' : `Inspecting ${symName}${tfLbl}…`);
+        const r = await this.post({ contents: this.convo.slice(-16), context, round, model, hint: c.intent, effort: this.effort || 'auto', previous_interaction_id: this.interactionId || undefined }, m);
         if (!live()) return;                                 // stopped or replaced meanwhile: abort() settled this turn
         if (r.error) { failed = r; break; }
         model = r.model || model;
+        if (r.interactionId) this.interactionId = r.interactionId;
         if (r.content) this.convo.push(r.content);
         final = r.text || final;
         if (!r.calls.length) break;
-        if (round >= 3) {
+        if (round >= 5) {
           // never leave a tool call without its result in the history: the next question would be refused
           const last = this.convo[this.convo.length - 1];
           if (last && last.role === 'model') { last.parts = last.parts.filter(p => !p.functionCall && !p.claudeThinking); if (!last.parts.some(p => p.text)) this.convo.pop(); }
@@ -10196,7 +10601,7 @@ const AI = {
       if (!live()) return;
       failed = { error: 'network', message: 'ARIA\'s AI could not be reached.' };
     }
-    this.turn = null; this.busy = false; this.ctrl = null;
+    this.turn = null; this.setBusy(false); this.ctrl = null;
     m.status = '';
     if (failed) {
       // drop the unfinished exchange so the history never ends mid tool-call
@@ -10214,6 +10619,10 @@ const AI = {
       return VOICE.reply(msg, o);
     }
     if (!m.text) { m.text = m.tools.length ? 'Done.' : 'I ran out of room before answering. Ask again, perhaps more narrowly.'; }
+    const finalParsed = this.extractChoices(m.text);
+    m.text = finalParsed.clean;
+    m.choices = finalParsed.choices;
+    this.lastChoices = finalParsed.choices;
     // a finished turn no longer needs Claude's reasoning blocks: they are not kept on the device
     for (const c of this.convo) if (c.role === 'model' && c.parts.some(p => p.claudeThinking)) c.parts = c.parts.filter(p => !p.claudeThinking);
     this.convo = this.convo.filter(c => c.parts.length);
@@ -10228,7 +10637,8 @@ const AI = {
     const n = { draw_analysis: () => res.ok ? `Drew ${res.verifiedOnChart || 0} ✓` : 'Drawing failed', check_plan_with_oracle: () => res.ok ? `Practice rules check: ${res.oracle}` : 'Practice rules check unavailable',
       set_indicator: () => res.ok ? `${String(res.indicator).toUpperCase()} ${res.visible ? 'on' : 'off'} ✓` : 'Indicator failed', compare_timeframes: () => 'Timeframes compared',
       propose_demo_order: () => res.ok ? 'Demo order ready to confirm' : 'Risk rules said no', switch_chart: () => res.ok ? `Now ${res.instrumentName} ${res.timeframe}` : 'Switch failed',
-      clear_ai_drawings: () => `Removed ${res.removed || 0}`, get_sentinel_observation: () => 'SENTINEL consulted', calculate_risk: () => res.ok ? `${res.lots} lots` : 'Sizing failed' }[name];
+      clear_ai_drawings: () => `Removed ${res.removed || 0}`, get_sentinel_observation: () => 'SENTINEL consulted', calculate_risk: () => res.ok ? `${res.lots} lots` : 'Sizing failed',
+      set_price_alert: () => res.ok ? `🔔 Alert @ ${res.price}` : 'Alert failed', list_price_alerts: () => `${(res.alerts || []).length} alerts`, remove_price_alert: () => `Removed ${res.removed || 0} alert${res.removed === 1 ? '' : 's'}` }[name];
     if (n) return n();
     if (/^draw_/.test(name)) return res.ok ? 'Drawn ✓' : 'Drawing refused';
     return (AITOOLS.status[name] || name) + (res.ok ? ' ✓' : ' ✕');
@@ -14477,6 +14887,7 @@ function setTF(tf, btn) {
   S.activePatterns = []; // patterns are tied to candle indices — invalidate immediately
   seedCandles(200);
   if (S.wsConnected) subscribeWS(S.sym);
+  if (typeof VOICE !== 'undefined' && VOICE.syncChartPrompt) VOICE.syncChartPrompt();
   setTimeout(() => { renderARIA(); renderMTF(); runPatternScanner(); requestChartRedraw(); }, 100);
 }
 
@@ -15162,7 +15573,7 @@ function subscribeTick(id){if(!isDerivStreamSymbol(id))return;sendWS({ticks:id,s
 function subscribeHistory(id){if(!isDerivStreamSymbol(id))return;const tfSec=TF_SEC[S.tf]||900;sendWS({ticks_history:id,adjust_start_time:1,count:300,end:'latest',granularity:tfSec,style:'candles',subscribe:1})}
 connectWS=function(){try{if(ws&&(ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING))return;ws=new WebSocket(DERIV_WS_URL);ws.onopen=()=>{S.wsConnected=true;wsRetry=0;setWsBadge(true);updateFeedBadge();subscribeHistory(S.sym);/* quotes: the order ticket's open listener subscribes them (core first, the rest when a list shows) */clearInterval(NEXUS.wsHeartbeat);NEXUS.wsHeartbeat=setInterval(()=>sendWS({ping:1}),25000)};ws.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch(_){return}if(FEEDX.route(d))return;if(d.req_id!=null&&!d.error)FEEDQ.ack(d.req_id);if(d.subscription?.id&&d.echo_req){const key=d.echo_req.ticks||d.echo_req.ticks_history;if(key)NEXUS.activeSubs.set(`${key}:${d.msg_type}:${d.echo_req.granularity||'tick'}`,d.subscription.id)}if(d.error){const key=d.echo_req?.ticks||d.echo_req?.ticks_history||'feed';const limited=d.error.code==='RateLimit'&&FEEDQ.refused(d);if(!limited&&d.req_id!=null)FEEDQ.ack(d.req_id);NEXUS.errors.set(key,d.error.message||'Feed error');const chartReq=d.echo_req?.ticks_history&&appSym(d.echo_req.ticks_history)===S.sym&&(!d.echo_req.granularity||d.echo_req.granularity===_histGran);if(chartReq&&d.error.code==='AlreadySubscribed'){/* the stream we want is already running (a quick flip back); if its bars never came, clear every candle stream and ask once more */if(!S.candles.length&&_chartAgain<2){_chartAgain++;sendWS({forget_all:'candles'},0);_histSubId=null;setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80)}}else if(chartReq&&!S.candles.length){const el=safeEl('chartLoading');if(el){el.textContent=limited?feedLimitText():String(d.error.message||'No candles for this market').replace(/\s*Market will open at \.$/,'');el.hidden=false}}updateFeedBadge();return}if(d.msg_type==='tick'&&d.tick){putQuote(d.tick.symbol,+d.tick.quote,null,'Deriv',true)}const _hs=d.echo_req&&d.echo_req.ticks_history,_hOk=_hs&&appSym(_hs)===S.sym&&(!d.echo_req.granularity||d.echo_req.granularity===_histGran)&&(d.req_id===_histRequestId || (d.req_id==null && d.subscription?.id===_histSubId));if(_hs && d.subscription?.id){if(_hOk){_histSubId=d.subscription.id;}else{sendWS({forget:d.subscription.id},0);for(const [k,v] of NEXUS.activeSubs)if(v===d.subscription.id)NEXUS.activeSubs.delete(k);}}/* the chart's own request carries a budget id; a one-shot reply (daily bar, older page, another timeframe) never repaints the chart */if(d.msg_type==='ohlc'&&d.ohlc&&_hOk){const o=d.ohlc;mergeLiveCandle({time:+o.open_time,open:+o.open,high:+o.high,low:+o.low,close:+o.close,vol:0});const _xq=XQ.q[S.sym];if(!_xq||Date.now()-_xq.ts>3000){XQ.put(S.sym,+o.close,+o.close,'Deriv');subscribeTick(S.sym)}}if(d.msg_type==='candles'&&d.candles&&_hOk){_chartAgain=0;const _cs=d.candles.map(c=>({time:+c.epoch,open:+c.open,high:+c.high,low:+c.low,close:+c.close,vol:0}));/* adjust_start_time can open the page with a fragment of a bar (an off-grid open time): drop it, it is not a candle of this timeframe */const _g=+d.echo_req.granularity||0;if(_g&&_cs.length>1&&_cs[0].time%_g!==0)_cs.shift();S.candles=aggregateCandles(_cs,S.tf);S.candleProvenance={symbol:S.sym,timeframe:S.tf,source:'Deriv',observedAt:Date.now()/1000,baseTime:_cs.at(-1)?.time,needsRefresh:false};NEXUS.errors.delete(S.sym);NEXUS.errors.delete(_hs);const last=S.candles[S.candles.length-1];if(last)putQuote(S.sym,last.close,null,'Deriv',true);drawChart();renderARIA();renderMTF();runPatternScanner();updateTopbar()}};ws.onclose=()=>{S.wsConnected=false;_histSubId=null;_histRequestId=null;if(S.candleProvenance)S.candleProvenance.needsRefresh=true;S.activePatterns=[];NEXUS.activeSubs.clear();FEEDQ.reset();FEEDX.reset();setWsBadge(false);updateFeedBadge();clearInterval(NEXUS.wsHeartbeat);wsRetry++;setTimeout(connectWS,Math.min(30000,1200*Math.pow(1.7,wsRetry)))};ws.onerror=()=>{try{ws.close()}catch(e){}}}catch(e){S.wsConnected=false;setWsBadge(false);setTimeout(connectWS,5000)}};
 subscribeWS=function(sym){if(!isDerivStreamSymbol(sym))return;clearDerivSubs();subscribeTick(sym);subscribeHistory(sym)};
-selectPair=function(id){const p=PAIR_MAP[id];if(!p)return;S.sym=id;S.symLabel=p.label;S.dp=p.dp;VIEW.save();if(typeof DT!=='undefined')DT.setSymbol(id);chartOffset=0;S.candles=[];S.activePatterns=[];const chip=safeEl('symChip');if(chip){chip.innerHTML=`<span class="sym-flag">${p.flag}</span><span id="symLabel">${p.label}</span>`;const accent=document.documentElement.getAttribute('data-theme')==='light'?'#3B82F6':'var(--neon-cyan)';chip.style.borderColor=accent;setTimeout(()=>chip.style.borderColor='',700)}if(pairPrices[id]?.price)SEEDS[id]=pairPrices[id].price;seedCandles(200);buildPairList(safeEl('pairSearch')?.value||'');updateFeedBadge();if(isDerivStreamSymbol(id))subscribeWS(id);setTimeout(()=>{renderARIA();renderMTF();runPatternScanner();requestChartRedraw()},80)};
+selectPair=function(id){const p=PAIR_MAP[id];if(!p)return;S.sym=id;S.symLabel=p.label;S.dp=p.dp;VIEW.save();if(typeof DT!=='undefined')DT.setSymbol(id);chartOffset=0;S.candles=[];S.activePatterns=[];const chip=safeEl('symChip');if(chip){chip.innerHTML=`<span class="sym-flag">${p.flag}</span><span id="symLabel">${p.label}</span>`;const accent=document.documentElement.getAttribute('data-theme')==='light'?'#3B82F6':'var(--neon-cyan)';chip.style.borderColor=accent;setTimeout(()=>chip.style.borderColor='',700)}if(pairPrices[id]?.price)SEEDS[id]=pairPrices[id].price;seedCandles(200);buildPairList(safeEl('pairSearch')?.value||'');updateFeedBadge();if(isDerivStreamSymbol(id))subscribeWS(id);if(typeof VOICE!=='undefined'&&VOICE.syncChartPrompt)VOICE.syncChartPrompt();setTimeout(()=>{renderARIA();renderMTF();runPatternScanner();requestChartRedraw()},80)};
 
 /* ── Favourites: a starred set of instruments, shown as the first group of
    every instrument list (desktop watchlist and the phone sheet). ── */
@@ -15309,7 +15720,7 @@ putQuote = function (id, price, chg = null, src = 'Deriv', live = true) {
     if (p) { delete p.sessionOpen; if (!p.live) { p.price = price; p.chg = 0; } }
     SEEDS[id] = price;
   }
-  if (live) { fetchDayStats(id); noteDayTick(id, price); }
+  if (live) { fetchDayStats(id); noteDayTick(id, price); if (typeof PALERT !== 'undefined') PALERT.check(id, price); }
   return _putQuoteOriginal(id, price, chg, src, live);
 };
 
