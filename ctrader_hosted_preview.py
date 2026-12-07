@@ -168,7 +168,12 @@ def create_app(env, state_dir, *, require_mount=True):
             ticket=(intent.direction,intent.risk,intent.chart_entry,intent.chart_stop,intent.chart_target)
         cfg=replace(cfg,chart_limit=True,hosted_chart_until=until,hosted_chart_approval=capp,
                     hosted_chart_ticket=ticket,hosted_chart_market=market)
-        OrderStore(preview_store).arm_chart_test(str(cfg.pilot_account),capp,until,ticket,50987633)
+        cancelled=env.get("CTRADER_HOSTED_CHART_CANCELLED_BROKER_ORDER","")
+        if cancelled and (not re.fullmatch(r"[1-9][0-9]{0,17}",cancelled) or not market
+                          or ticket!=("buy",Decimal("0.5"),Decimal(100),Decimal(150))):
+            raise ValueError("A successor requires a verified cancelled order and the fixed protected market Buy")
+        OrderStore(preview_store).arm_chart_test(str(cfg.pilot_account),capp,until,ticket,
+            int(cancelled) if cancelled else 50987633,after_cancel=bool(cancelled))
     approval = env.get("CTRADER_HOSTED_SMOKE_APPROVAL","")
     if approval and until:
         if capp:

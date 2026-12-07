@@ -233,7 +233,7 @@ class OrderStore:
         with self.store.db() as db:
             return self._chart_test_available(db,account,approval)
 
-    def arm_chart_test(self,account,approval,expires,ticket,prior_broker_id):
+    def arm_chart_test(self,account,approval,expires,ticket,prior_broker_id,*,after_cancel=False):
         if not re.fullmatch(r"Sentinel_[0-9a-f]{32}",approval) or not time.time()<expires<=time.time()+7200:
             raise ValueError("Invalid chart test approval")
         ticket_spec=json.dumps(ticket,default=str,separators=(",",":"))
@@ -242,17 +242,33 @@ class OrderStore:
             prior=db.execute("""SELECT o.id,o.state,b.broker_order_id FROM demo_order_audit a
              JOIN demo_orders o ON o.id=a.intent JOIN demo_broker_refs b ON b.intent=o.id
              WHERE o.account=? AND a.action='dispatching' ORDER BY a.seq DESC LIMIT 1""",(account,)).fetchone()
-            existing=db.execute("SELECT approval,expires,ticket FROM hosted_chart_approval WHERE account=?",
+            existing=db.execute("SELECT approval,expires,ticket,used_by FROM hosted_chart_approval WHERE account=?",
                                 (account,)).fetchone()
-            if existing:
-                if tuple(existing)!=(approval,expires,ticket_spec):
+            if existing and existing["approval"]==approval:
+                if (existing["expires"],existing["ticket"])!=(expires,ticket_spec):
                     raise ValueError("Cannot reset or alter the existing hosted chart approval")
                 return
-            if (not prior or prior["state"] not in ("filled","filled_closed") or
-                    prior["broker_order_id"]!=prior_broker_id):
-                raise ValueError("Requires the verified previous hosted demo fill")
-            db.execute("INSERT INTO hosted_chart_approval VALUES(?,?,?,?,?,NULL)",
-                       (account,approval,prior["id"],expires,ticket_spec))
+            if db.execute("SELECT 1 FROM demo_order_audit WHERE action='hosted_chart_test_authorized' AND detail=?",
+                          (approval,)).fetchone():
+                raise ValueError("A hosted chart approval cannot be reused")
+            if after_cancel:
+                if (not existing or not prior or existing["used_by"]!=prior["id"]
+                        or existing["ticket"]!=ticket_spec or prior["state"]!="cancelled_zero"
+                        or prior["broker_order_id"]!=prior_broker_id
+                        or not db.execute("""SELECT 1 FROM demo_order_audit
+                              WHERE intent=? AND action='broker_reconciled' AND detail='cancelled_zero'""",
+                              (prior["id"],)).fetchone()):
+                    raise ValueError("Requires the exact used approval and broker-verified zero-fill cancellation")
+                changed=db.execute("""UPDATE hosted_chart_approval SET approval=?,prior=?,expires=?,used_by=NULL
+                                    WHERE account=? AND approval=? AND used_by=?""",
+                                   (approval,prior["id"],expires,account,existing["approval"],prior["id"]))
+                if changed.rowcount!=1:
+                    raise ValueError("Hosted chart approval changed")
+            else:
+                if existing or not prior or prior["state"] not in ("filled","filled_closed") or prior["broker_order_id"]!=prior_broker_id:
+                    raise ValueError("Requires the verified previous hosted demo fill and no chart approval")
+                db.execute("INSERT INTO hosted_chart_approval VALUES(?,?,?,?,?,NULL)",
+                           (account,approval,prior["id"],expires,ticket_spec))
             self._audit(db,prior["id"],"hosted_chart_test_authorized",approval)
 
     def live_enabled(self, account, session):

@@ -1,3 +1,4 @@
+from decimal import Decimal
 from pathlib import Path
 import time
 from tempfile import TemporaryDirectory
@@ -165,6 +166,42 @@ class HostedPreviewTests(TestCase):
         self.assertFalse(orders.chart_test_available("147",self.config["CTRADER_HOSTED_CHART_TEST_APPROVAL"]))
         c2=self.client(); self.login(c2)
         self.assertNotIn("Send one demo order",c2.get(ORDERS).text)
+
+    def test_new_demo_approval_requires_exact_reconciled_cancel_and_cannot_replay_either_grant(self):
+        from ctrader_demo_orders import OrderStore
+        cfg=Config.read(self.config,allow_hosted_preview=True)
+        store=Store(cfg); orders=OrderStore(store)
+        before, cancelled="a"*32,"b"*32
+        first, second, third=("Sentinel_"+x*32 for x in ("c","d","e"))
+        ticket=("buy",Decimal(".5"),Decimal(100),Decimal(150))
+        expiry=int(time.time())+600
+        def insert(db,key,broker,status):
+            db.execute("INSERT INTO demo_orders VALUES(?,?,?,?,?,?,?)",
+                       (key,"147","old","{}","{}",time.time(),status))
+            db.execute("INSERT INTO demo_broker_refs VALUES(?,?,?)",(key,"147",broker))
+            orders._audit(db,key,"dispatching","fixture")
+        with store.db() as db:
+            insert(db,before,50987633,"filled_closed")
+        orders.arm_chart_test("147",first,expiry,ticket,50987633)
+        with store.db() as db:
+            insert(db,cancelled,50989318,"cancelled_zero")
+            db.execute("UPDATE hosted_chart_approval SET used_by=? WHERE account=?",(cancelled,"147"))
+        with self.assertRaisesRegex(ValueError,"broker-verified"):
+            orders.arm_chart_test("147",second,expiry,ticket,50989318,after_cancel=True)
+        with store.db() as db:
+            orders._audit(db,cancelled,"broker_reconciled","cancelled_zero")
+        with self.assertRaisesRegex(ValueError,"broker-verified"):
+            orders.arm_chart_test("147",second,expiry,ticket,50987633,after_cancel=True)
+        with self.assertRaisesRegex(ValueError,"broker-verified"):
+            orders.arm_chart_test("147",second,expiry,("sell",*ticket[1:]),50989318,after_cancel=True)
+        self.assertFalse(orders.chart_test_available("147",first))
+        orders.arm_chart_test("147",second,expiry,ticket,50989318,after_cancel=True)
+        orders.arm_chart_test("147",second,expiry,ticket,50989318,after_cancel=True)
+        self.assertTrue(orders.chart_test_available("147",second))
+        with self.assertRaisesRegex(ValueError,"cannot be reused"):
+            orders.arm_chart_test("147",first,expiry,ticket,50989318,after_cancel=True)
+        with self.assertRaisesRegex(ValueError,"broker-verified"):
+            orders.arm_chart_test("147",third,expiry,ticket,50989318,after_cancel=True)
 
     def test_market_retry_stays_typed_and_moved_quote_never_sends_itself(self):
         from ctrader_demo_orders import OrderStore
