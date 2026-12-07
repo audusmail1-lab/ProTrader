@@ -421,7 +421,9 @@
       const st = this.status || {};
       let head = 'Trade on my cTrader account', tag = '', body = '', acts = '';
       if (this.signedOut) {
-        body = 'Sign in to PROTrader first, then connect your own cTrader demo account.';
+        tag = 'Sign in';
+        body = 'Sign in to PROTrader first, then connect your own cTrader demo account here.';
+        acts = '<button type="button" class="ctr-link" onclick="location.href=\'/auth/academy/start\'">Sign in with Pro Trader Academy</button>';
       } else if (!st.connected) {
         tag = st.reconnect ? 'Connect again' : 'Connect';
         body = 'Send the trades you build here to your own cTrader demo account. cTrader holds your money and fills your orders; every order is checked and needs your Send tap.';
