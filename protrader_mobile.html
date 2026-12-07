@@ -14357,6 +14357,7 @@ async function loadCTraderAccountOptions() {
     const cfg = await res.json();
     CT_CHART.productionMarket = cfg.chartDemoMarket === true;
     const list = [
+      [cfg.demoConnectPreview, '/broker-connections/ctrader/demo-connect', 'Connect cTrader Demo', 'Connection preview', 'Link your own demo account. Order sending is not available in this preview.'],
       [cfg.demo, '/broker-connections/ctrader', 'cTrader Demo', 'Demo only', 'Connect and manage demo access.'],
       [cfg.chartDemo, 'demo', 'Use cTrader Demo on chart', 'Demo execution', cfg.chartDemoMarket
         ? 'BTCUSD market orders with a reviewed price bound and both protections.'

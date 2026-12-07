@@ -85,9 +85,10 @@ def install_production(app, session_user, env, *, data=Path("/var/data"), requir
                           live_execution=True,risk_ceiling=risk,
                           chart_limit=env.get("CTRADER_PRODUCTION_LIVE_CHART_LIMIT")=="1",
                           fee_reserve=number(env["CTRADER_PRODUCTION_TRADE_FEE_USD"]))
-    if not (demo or live):
+    multi = _multi_user_demo_config(env, data, require_mount)
+    if not (demo or live or multi):
         return
-    owner=(demo or live).pilot_user
+    owner=(demo or live).pilot_user if demo or live else None
     def permitted(req):
         if (req.headers.get("host", "").lower()!=PROD_HOST or
                 not req.cookies.get("pt_session")):
@@ -105,6 +106,8 @@ def install_production(app, session_user, env, *, data=Path("/var/data"), requir
             return now<deadline<=now+window
         except (OSError,ValueError):
             return False
+    if multi:
+        install(app, session_user, multi)
     if demo:
         install(app,session_user,demo,allow_send=lambda:permit_file("demo-send-until",86400),
                 automatic_confirmation=automatic_demo)
@@ -118,8 +121,14 @@ def install_production(app, session_user, env, *, data=Path("/var/data"), requir
     def workspace_options(req: Request):
         headers={"Cache-Control":"private, no-store","Vary":"Cookie"}
         if not permitted(req):
+            if (multi and req.headers.get("host", "").lower() == PROD_HOST and
+                    req.cookies.get("pt_session") and session_user(req)):
+                return JSONResponse({"demoConnectPreview":True,"demo":False,
+                                     "liveView":False,"livePilot":False},headers=headers)
             return JSONResponse({"demo":False,"liveView":False,"livePilot":False},status_code=404,headers=headers)
         opts={"demo":demo is not None,"liveView":live is not None,"livePilot":execution is not None}
+        if multi:
+            opts["demoConnectPreview"]=True
         if demo and (demo.chart_limit or demo.production_demo_market):
             opts["chartDemo"]=True
         if demo and demo.production_demo_market:
@@ -127,6 +136,35 @@ def install_production(app, session_user, env, *, data=Path("/var/data"), requir
         if execution and execution.chart_limit:
             opts["chartLive"]=True
         return JSONResponse(opts,headers=headers)
+
+def _multi_user_demo_config(env, data, require_mount):
+    prefix = "CTRADER_MULTI_USER_DEMO_"
+    if env.get(prefix+"CONNECT_PREVIEW") != "1":
+        return None
+    if env.get("CTRADER_PRODUCTION_CALLBACK_LOGS_VERIFIED") != "1":
+        raise ValueError("Production callback logging must be independently verified")
+    if not data.is_dir() or data.is_symlink() or (require_mount and not data.is_mount()):
+        raise ValueError("Multi-user cTrader needs persistent disk")
+    directory = data / "ctrader-multi-demo"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    if directory.is_symlink() or stat.S_IMODE(directory.stat().st_mode) & 0o077:
+        raise ValueError("Multi-user cTrader state directory must be private")
+    db = directory / "connections.sqlite"
+    if db.is_symlink():
+        raise ValueError("Multi-user cTrader database may not be a symlink")
+    client = env.get(prefix+"CLIENT_ID", "")
+    secret = env.get(prefix+"CLIENT_SECRET", "")
+    key = env.get(prefix+"TOKEN_KEY", "").encode("ascii")
+    Fernet(key)
+    if not client or not secret:
+        raise ValueError("Multi-user cTrader needs dedicated authorized credentials")
+    if any(client == env.get("CTRADER_PRODUCTION_"+kind+"_CLIENT_ID") or
+           key.decode() == env.get("CTRADER_PRODUCTION_"+kind+"_TOKEN_KEY")
+           for kind in ("DEMO", "LIVE", "TRADE")):
+        raise ValueError("Keep multi-user OAuth credentials separate from owner pilots")
+    return Config(ORIGIN, str(db), key, False, client, secret,
+                  production=True, multi_user_demo_link=True)
+
 
 def install_demo_release(app, session_user, env, *, data=Path("/var/data"), require_mount=True):
     """Install only the everyday demo integration in the standard app.
@@ -138,5 +176,13 @@ def install_demo_release(app, session_user, env, *, data=Path("/var/data"), requ
                "CTRADER_PRODUCTION_CALLBACK_LOGS_VERIFIED", "CTRADER_PRODUCTION_NEWS_WEEK"}
     allowed.update("CTRADER_PRODUCTION_DEMO_"+key for key in (
         "CLIENT_ID", "CLIENT_SECRET", "TOKEN_KEY", "ACCOUNT_ID", "FEE_USD", "RISK_PCT", "CHART_MARKET"))
+    allowed.update("CTRADER_MULTI_USER_DEMO_"+key for key in (
+        "CONNECT_PREVIEW", "CLIENT_ID", "CLIENT_SECRET", "TOKEN_KEY"))
+    if env.get("CTRADER_MULTI_USER_DEMO_CONNECT_PREVIEW") == "1":
+        for kind in ("LIVE", "TRADE"):
+            if any(env.get("CTRADER_MULTI_USER_DEMO_"+field) and
+                   env.get("CTRADER_MULTI_USER_DEMO_"+field) == env.get("CTRADER_PRODUCTION_"+kind+"_"+field)
+                   for field in ("CLIENT_ID", "TOKEN_KEY")):
+                raise ValueError("Keep multi-user OAuth credentials separate from live credentials")
     install_production(app, session_user, {k:env[k] for k in allowed if k in env},
                        data=data, require_mount=require_mount, automatic_demo=True)
