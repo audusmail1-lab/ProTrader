@@ -2538,7 +2538,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
           <!-- the rules, as a coach: where the risk is and one-tap ways to fit -->
           <div class="ot-coach" id="otCoach" style="display:none"></div>
 
-          <button class="ot-submit buy" id="otSubmit" onclick="OT.submit()">Buy Market</button>
+          <!-- CTRADER_DEMO_WORKSPACE_TICKET -->
+          <button class="ot-submit buy" id="otSubmit" onclick="OT.submit(true)">Buy Market</button>
           <div class="ot-status" id="otStatus"></div>
 
           <!-- the broker's numbers, for when you want them -->
@@ -2716,6 +2717,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
       <span class="acct-opt-h"><span>Paper account</span><span class="acct-opt-tag" id="acctTagDemo"></span></span>
       <span class="acct-opt-b">Practice with <b>$<span id="depDemoBal">10,000.00</span></b> of paper money at live prices. Nothing real is sent.</span>
     </button>
+    <!-- CTRADER_DEMO_WORKSPACE_ACCOUNT -->
+    <div id="ctProductionAccounts" hidden></div>
     <button class="acct-opt live" id="acctOptLive" onclick="chooseAccount('live')">
       <span class="acct-opt-h"><span>Trade live on my MT5</span><span class="acct-opt-tag" id="acctTagLive"></span></span>
       <span class="acct-opt-b" id="acctLiveTxt">Send trades to your own Deriv MT5 account through the PROTrader Bridge. Every order asks you to confirm first.</span>
@@ -3423,6 +3426,7 @@ function seedCandles() {
   const el = document.getElementById('chartLoading');
   if (el) { el.textContent = S.wsConnected ? 'Loading candles…' : 'Connecting to the market feed…'; el.hidden = false; }
   if (typeof CH !== 'undefined' && CH.ready) CH.sig = '';
+  if (typeof CT_CHART !== 'undefined' && CT_CHART.previewFeed()) void CT_CHART.refreshCandles(true);
 }
 function hideChartLoading() { const el = document.getElementById('chartLoading'); if (el) el.hidden = true; }
 
@@ -4035,6 +4039,7 @@ const CH = {
   refreshLevels() {
     if (!this.ready) return;
     const sym = S.sym;
+    const cTraderMode = typeof CT_CHART !== "undefined" && !!CT_CHART.mode;
     if (typeof LEVELS !== 'undefined') { LEVELS.init(); LEVELS.sync(); }
 
     // Rebuilding price lines is cheap but not free, and this runs twice a
@@ -4043,6 +4048,7 @@ const CH = {
     const ticketActive = typeof OT !== 'undefined' && OT.ticketVisible();
     const sig = JSON.stringify([
       sym, ticketActive, tk.side, tk.type, tk.price, tk.slOn && tk.sl, tk.tpOn && tk.tp,
+      (typeof CT_CHART !== 'undefined' ? [CT_CHART.mode,CT_CHART.positions] : []),
       (typeof TR !== 'undefined' ? TR.positions.filter(p => p.symbol === sym).map(p => [p.id, p.entry, p.sl, p.tp, p.volume]) : []),
       (typeof TR !== 'undefined' ? TR.orders.filter(o => o.symbol === sym).map(o => [o.id, o.price, o.volume]) : []),
       (typeof LIVE !== 'undefined' && LIVE.on && LIVE.snap() ? (LIVE.snap().positions || []).filter(p => p.symbol === LIVE.mt5Symbol(sym)).map(p => [p.ticket, p.entry, p.sl, p.tp, p.volume]) : []),
@@ -4069,11 +4075,11 @@ const CH = {
       if (eSl != null) this.addLine(eSl, 'rgba(240,86,79,.85)', '', d && d.sl.intent === 'set' ? LWC.LineStyle.Dashed : LWC.LineStyle.Solid);
       if (eTp != null) this.addLine(eTp, 'rgba(47,191,155,.85)', '', d && d.tp.intent === 'set' ? LWC.LineStyle.Dashed : LWC.LineStyle.Solid);
     };
-    if (typeof LIVE !== 'undefined' && LIVE.on && LIVE.snap()) {
+    if (!cTraderMode && typeof LIVE !== 'undefined' && LIVE.on && LIVE.snap()) {
       const name = LIVE.mt5Symbol(sym);
       (LIVE.snap().positions || []).filter(p => p.symbol === name).forEach(p => levelLines('mt5:' + p.ticket, p.side, +p.entry, p.sl > 0 ? +p.sl : null, p.tp > 0 ? +p.tp : null));
     }
-    if (typeof TR !== 'undefined') {
+    if (!cTraderMode && typeof TR !== 'undefined') {
       TR.positions.filter(p => p.symbol === sym).forEach(p => {
         levelLines('paper:' + p.id, p.side, p.entry, p.sl, p.tp);
         marks.push({
@@ -4092,11 +4098,23 @@ const CH = {
         this.addLine(od ? od.price : o.price, 'rgba(245,158,11,.9)', '', LWC.LineStyle.Dotted, id);
       });
     }
-    if (typeof LIVE !== 'undefined' && LIVE.on && LIVE.snap()) {
+    if (!cTraderMode && typeof LIVE !== 'undefined' && LIVE.on && LIVE.snap()) {
       const name = LIVE.mt5Symbol(sym);
       (LIVE.snap().orders || []).filter(o => o.symbol === name).forEach(o => {
         if (Number.isFinite(+o.price)) this.addLine(+o.price, 'rgba(245,158,11,.9)', '', LWC.LineStyle.Dotted, 'mt5ord:' + o.ticket);
       });
+    }
+
+    if (sym === 'cryBTCUSD' && typeof CT_CHART !== 'undefined' && CT_CHART.mode) {
+      for (const p of CT_CHART.positions) {
+        const pnl = p.unrealized_usd != null && Number.isFinite(+p.unrealized_usd)
+          ? ' · ' + otMoney(+p.unrealized_usd) : '';
+        const name = 'cTrader ' + (p.state === 'working' ? 'Working ' : 'Filled ') + p.direction.toUpperCase() + pnl;
+        this.addLine(+p.entry, p.state === 'working' ? '#f59e0b' : '#38bdf8', name,
+                     p.state === 'working' ? LWC.LineStyle.Dotted : LWC.LineStyle.Solid);
+        this.addLine(+p.stop, '#f0564f', 'cTrader SL');
+        this.addLine(+p.target, '#2fbf9b', 'cTrader TP');
+      }
     }
 
     // the ticket being composed — drawn after positions so a live position's
@@ -6147,6 +6165,14 @@ window.addEventListener('keydown',event=>{
 function renderAcctChip() {
   const chip = document.getElementById('acctChip'), lbl = document.getElementById('acctLbl'), bal = document.getElementById('balDisplay');
   if (!chip) return;
+  if (typeof CT_CHART !== 'undefined' && CT_CHART.mode) {
+    chip.className = 'acct-chip ' + (CT_CHART.mode === 'live' ? 'real' : 'demo');
+    if (lbl) lbl.textContent = CT_CHART.label();
+    if (bal) bal.textContent = '—';
+    const port = document.getElementById('portBalLbl');
+    if (port) port.textContent = 'cTrader · broker-sized';
+    return;
+  }
   const live = LIVE && LIVE.routing(), a = live ? LIVE.acct() : null;
   const real = live && LIVE.isReal && LIVE.isReal();
   chip.className = 'acct-chip' + (live ? (real ? ' real' : ' demo') : '');
@@ -10437,6 +10463,128 @@ const STOP_OUT_LEVEL = 50;
 // Ticket state. Symbol and volume survive order-type switches.
 const TK = { side: 'buy', type: 'market', volume: 0.10, price: null, sl: null, tp: null, slOn: false, tpOn: false, auto: true };
 
+// cTrader stays separate from the Paper and MT5 books. The browser never
+// fabricates broker fills, confirms a real-money order, or sizes a broker order.
+const CT_CHART = {
+  key: 'protrader.ctrader.chart-mode',
+  mode: (() => { try { const v = sessionStorage.getItem('protrader.ctrader.chart-mode');
+    return v === 'demo' || v === 'live' ? v : ''; } catch (_) { return ''; } })(),
+  positions: [], poll: null, pending: false, candlesPending: false, candleKey: "", candleAt: 0,
+  path() { return '/broker-connections/ctrader/' + (this.mode === 'live' ? 'live-trading/orders' : 'demo-orders'); },
+  label() { return this.mode === 'live' ? 'cTrader real' : 'cTrader demo'; },
+  marketTest() { return this.mode === 'demo' && document.documentElement?.dataset.ctMarketTest === '1'; },
+  productionMarket: false, lastCloseConfirmed: false,
+  demoMarket() { return this.mode === 'demo' && this.productionMarket; },
+  previewFeed() { return this.mode === 'demo' && (this.productionMarket || document.documentElement?.dataset.brokerDemoPreview === '1'); },
+  route(mode) {
+    this.mode = mode; this.positions = []; this.candleKey = ""; this.lastCloseConfirmed = false;
+    if (this.demoMarket()) TK.type = "market";
+    if (this.marketTest()) { TK.type = "market"; TK.side = "buy"; }
+    try { if (mode) sessionStorage.setItem(this.key, mode); else sessionStorage.removeItem(this.key); } catch (_) {}
+    if (this.poll) clearInterval(this.poll);
+    this.poll = mode ? setInterval(() => this.refresh(), this.marketTest() ? 5500 : 12000) : null;
+    if (mode) this.refresh();
+    renderAcctChip(); OT.render();
+    if (CH.ready) CH.refreshLevels();
+  },
+  risk() { const r=Number(S.riskPct); return Number.isFinite(r) && r>0 ? Math.min(0.5,r) : 0.5; },
+  validate() {
+    const errors = {};
+    if (this.marketTest()) {
+      if (S.sym !== 'cryBTCUSD' || TK.type !== 'market' || TK.side !== 'buy')
+        errors.general = 'This test is for a BTCUSD market Buy on the Deriv demo only.';
+      return errors;
+    }
+    if (S.sym !== 'cryBTCUSD') errors.general = 'cTrader chart pilot supports BTCUSD only.';
+    else if (this.demoMarket() && TK.type !== 'market') errors.general = 'Only Market is enabled for this cTrader demo.';
+    else if (!this.demoMarket() && TK.type !== 'limit') errors.general = 'Choose Limit to use your preset cTrader entry.';
+    const price = this.demoMarket() ? OT.entryRef() : TK.price;
+    if (!Number.isFinite(price) || price <= 0) errors.price = 'Wait for a valid entry price.';
+    if (!TK.slOn || !Number.isFinite(TK.sl) || TK.sl <= 0) errors.sl = 'Set the stop loss price.';
+    if (!TK.tpOn || !Number.isFinite(TK.tp) || TK.tp <= 0) errors.tp = 'Set the take profit price.';
+    if (!errors.price && !errors.sl && !errors.tp &&
+        !(TK.side === 'buy' ? TK.sl < price && TK.tp > price : TK.sl > price && TK.tp < price))
+      errors.general = 'Put the stop and target on the correct sides of the entry.';
+    return errors;
+  },
+  review() {
+    const entry = this.demoMarket() ? OT.entryRef() : null;
+    const distance = level => Math.abs(entry-level).toFixed(otSpec(S.sym).dp);
+    const fields = this.marketTest()
+      ? {symbol:'BTCUSD', direction:'buy', kind:'market', risk:'0.5', stop:'100', target:'150'}
+      : this.demoMarket() ? {symbol:'BTCUSD', direction:TK.side, kind:'market', risk:String(this.risk()),
+         stop:distance(TK.sl), target:distance(TK.tp)}
+      : {symbol:'BTCUSD', direction:TK.side, kind:'limit', risk:String(this.risk()),
+         chart_entry:String(TK.price), chart_stop:String(TK.sl), chart_target:String(TK.tp)};
+    const form = document.createElement('form');
+    form.method = 'post'; form.action = this.path() + '/review-preset';
+    for (const [name,value] of Object.entries(fields)) {
+      const field = document.createElement('input');
+      field.type = 'hidden'; field.name = name; field.value = value;
+      form.appendChild(field);
+    }
+    document.body.appendChild(form); form.submit();
+  },
+  async refreshCandles(force = false) {
+    if (!this.previewFeed() || S.sym !== 'cryBTCUSD' || this.candlesPending || document.hidden) return;
+    const tf = S.tf, key = S.sym + '|' + tf;
+    if (!force && this.candleKey === key && Date.now() - this.candleAt < 15000) return;
+    this.candlesPending = true;
+    this.candleAt = Date.now();
+    const box = document.getElementById('chartLoading');
+    try {
+      const res = await fetch(this.path() + '/chart-candles?tf=' + encodeURIComponent(tf),
+              {cache:'no-store',credentials:'same-origin'});
+      const data = await res.json();
+      if (!res.ok || !Array.isArray(data.candles) || !data.candles.length) throw new Error('candles unavailable');
+      if (!this.previewFeed() || S.sym !== 'cryBTCUSD' || S.tf !== tf) return;
+      this.candleKey=key;
+      S.candles = data.candles;
+      if (box) box.hidden = true;
+      requestChartRedraw();
+    } catch (_) {
+      if (box && S.sym === 'cryBTCUSD' && !S.candles.length) {
+        box.textContent = 'Waiting for cTrader demo candles…'; box.hidden = false;
+      }
+    } finally { this.candlesPending=false; }
+  },
+  async refresh() {
+    if (!this.mode || this.pending || document.hidden) return;
+    this.pending = true; const mode = this.mode;
+    let next = [], closed = false;
+    try {
+      await this.refreshCandles();
+      if (mode !== this.mode) return;
+      const r = await fetch(this.path() + '/chart-positions', {cache:'no-store',credentials:'same-origin'});
+      if (r.ok) {
+        const data = await r.json();
+        closed = data.lastCloseConfirmed === true;
+        next = (Array.isArray(data.orders) ? data.orders : []).filter(p =>
+          p.symbol === 'BTCUSD' && ['working','filled'].includes(p.state)
+          && ['buy','sell'].includes(p.direction)
+          && [p.entry,p.stop,p.target].every(x => Number.isFinite(+x) && +x>0));
+      }
+    } catch (_) {}
+    finally { this.pending = false; }
+    if (mode !== this.mode) return;
+    const changed = closed !== this.lastCloseConfirmed;
+    this.positions = next; this.lastCloseConfirmed = closed;
+    if (CH.ready) CH.refreshLevels();
+    if (changed && typeof OT !== 'undefined') OT.render();
+  },
+};
+window.addEventListener('load', async () => {
+  if (!CT_CHART.mode) return;
+  if (document.documentElement.dataset.brokerDemoPreview === '1') {
+    CT_CHART.route(CT_CHART.mode);
+    return;
+  }
+  const cfg = await loadCTraderAccountOptions();
+  if ((CT_CHART.mode === 'demo' && cfg?.chartDemo === true) || (CT_CHART.mode === 'live' && cfg?.chartLive === true))
+    CT_CHART.route(CT_CHART.mode);
+  else CT_CHART.route('');
+});
+
 // Real bid/ask straight off the Deriv tick stream, and instrument status
 // from active_symbols. Kept separate so the quote layer never guesses.
 const otBook = {};
@@ -10650,6 +10798,7 @@ const LIVE_STORE_KEY = 'protrader.mt5bridge.v1';
    sign-in with the owner role (read from the account's saved copy first, so
    this works before the ACCOUNT module has started). */
 function mt5Allowed() {
+  if (document.documentElement.dataset.brokerDemoPreview === '1') return false;
   try {
     if (localStorage.getItem('protrader.sentinelKey')) return true;
     const m = JSON.parse(localStorage.getItem('protrader.account.v1') || '{}');
@@ -11583,6 +11732,7 @@ const OT = {
 
   /* -- validation -- */
   validate() {
+    if (CT_CHART.mode) return CT_CHART.validate();
     const id = S.sym, s = otSpec(id), q = otQuote(id), e = {};
     const v = TK.volume;
 
@@ -11711,7 +11861,11 @@ const OT = {
   },
 
   /* -- submission -- */
-  async submit() {
+  async submit(fromChart = false) {
+    if (CT_CHART.mode && fromChart !== true) {
+      this.status('cTrader orders require your own Buy or Sell click on the chart ticket.', 'bad');
+      return;
+    }
     if (TR.busy) return;
     if (Date.now() - TR.lastSubmit < 700) return;      // double-click guard
     const e = this.validate();
@@ -11723,6 +11877,11 @@ const OT = {
     TR.busy = true; TR.lastSubmit = Date.now();
     this.render();
     this.status('Submitting…', 'pend');
+    if (CT_CHART.mode) {
+      // Navigation only reviews. The separate confirmation page authorizes Send.
+      CT_CHART.review();
+      return;
+    }
 
     const order = {
       symbol: S.sym,
@@ -12256,7 +12415,7 @@ const OT = {
       if (b) b.className = 'ot-seg-btn' + (TK.type === t ? ' on' : '');
     });
 
-    set('otVolHint', `min ${s.minLot} · step ${s.lotStep} · max ${s.maxLot}`);
+    set('otVolHint', CT_CHART.mode ? 'Size calculated by server using cTrader equity' : `min ${s.minLot} · step ${s.lotStep} · max ${s.maxLot}`);
     el('otVolDown').disabled = !Number.isFinite(TK.volume) || TK.volume <= s.minLot;
     el('otVolUp').disabled = !Number.isFinite(TK.volume) || TK.volume >= s.maxLot;
 
@@ -12313,7 +12472,7 @@ const OT = {
 
     // metrics
     const margin = Number.isFinite(entry) ? otMarginFor(id, TK.volume, entry) : null;
-    set('otMargin', otMoney(margin));
+    set('otMargin', CT_CHART.mode ? 'Broker review' : otMoney(margin));
     set('otPipLbl', s.isForex ? 'Pip Value' : 'Point Value');
     set('otPipVal', otMoneyAuto(pipVal));
     const maxLoss = TK.slOn && Number.isFinite(TK.sl) && Number.isFinite(entry)
@@ -12355,6 +12514,13 @@ const OT = {
            <div class="plan-sub">${TK.side === 'buy' ? 'Buy' : 'Sell'} ${lots} ${esc(s.label)} ${at}${rr ? ` · R:R 1 : ${rr.toFixed(2)}` : ''}</div>
            <div class="plan-out"><span>At stop <b class="neg">${otMoney(maxLoss)}</b></span>${atTarget != null ? `<span>At target <b class="${atTarget >= 0 ? 'pos' : 'neg'}">${atTarget > 0 ? '+' : ''}${otMoney(atTarget)}</b></span>` : '<span>No target set</span>'}</div>`;
     }
+    if (CT_CHART.mode && sum) sum.textContent = CT_CHART.lastCloseConfirmed
+      ? 'cTrader confirmed the previous demo position closed.'
+      : CT_CHART.demoMarket()
+      ? 'Market entry uses the cTrader quote. Stop and target distances are measured from the fill. Review before sending.'
+      : CT_CHART.marketTest()
+      ? 'Protected BTCUSD demo market Buy. Stop $100 and target $150 from broker fill. Server calculates size.'
+      : 'cTrader risk and size are confirmed by the broker review. Ticket risk cap: ' + CT_CHART.risk() + '%.';
     // the rules as a coach: plain words, where the risk is, one-tap fixes
     const coach = el('otCoach');
     if (coach) {
@@ -12369,7 +12535,7 @@ const OT = {
     const btn = el('otSubmit');
     if (btn) {
       btn.className = 'ot-submit ' + TK.side;
-      btn.textContent = TR.busy ? 'Working…' : ((LIVE && LIVE.routing()) ? 'MT5 · ' + verb : verb);
+      btn.textContent = TR.busy ? 'Working…' : (CT_CHART.mode ? CT_CHART.label() + ' · ' + (TK.side === 'buy' ? 'Buy' : 'Sell') : ((LIVE && LIVE.routing()) ? 'MT5 · ' + verb : verb));
       btn.disabled = TR.busy || Object.keys(errs).length > 0;
       btn.title = errs.general || '';
     }
@@ -14188,13 +14354,53 @@ function pushSignal(type, price) {
 /* ════════════════════════════════════════════════════════════
    DEPOSIT / FLUTTERWAVE
 ════════════════════════════════════════════════════════════ */
+async function loadCTraderAccountOptions() {
+  const slot = document.getElementById('ctProductionAccounts');
+  if (!slot || document.documentElement.dataset.brokerDemoPreview === '1') return;
+  slot.replaceChildren(); slot.hidden = true;
+  try {
+    const res = await fetch('/api/brokers/ctrader/workspace-options', {cache: 'no-store', credentials: 'same-origin'});
+    if (!res.ok) return;
+    const cfg = await res.json();
+    CT_CHART.productionMarket = cfg.chartDemoMarket === true;
+    const list = [
+      [cfg.demoConnectPreview, '/broker-connections/ctrader/demo-connect', 'Connect cTrader Demo', 'Connection preview', 'Link your own demo account. Order sending is not available in this preview.'],
+      [cfg.demo, '/broker-connections/ctrader', 'cTrader Demo', 'Demo only', 'Connect and manage demo access.'],
+      [cfg.chartDemo, 'demo', 'Use cTrader Demo on chart', 'Demo execution', cfg.chartDemoMarket
+        ? 'BTCUSD market orders with a reviewed price bound and both protections.'
+        : 'Use the chart entry and both protection levels.'],
+      [cfg.liveView, '/broker-connections/ctrader/live', 'Live cTrader account', 'View only', 'Link your real account without trading permission.'],
+      [cfg.livePilot, '/broker-connections/ctrader/live-trading', 'Connect for real cTrader orders', 'Real money', 'Owner pilot. An explicit confirmation is required.'],
+      [cfg.chartLive, 'live', 'Use live cTrader on chart', 'Real money', 'Requires your review and final Send click.']
+    ];
+    for (const [enabled, path, label, badge, detail] of list) {
+      if (enabled !== true) continue;
+      const mode = path === 'demo' || path === 'live' ? path : '';
+      const a = document.createElement(mode ? 'button' : 'a');
+      if (mode) {
+        a.type = 'button';
+        a.addEventListener('click', () => { closeDeposit(); CT_CHART.route(mode); });
+      } else a.href = path;
+      a.className = 'acct-opt' + (mode && CT_CHART.mode === mode ? ' current' : '');
+      a.style.cssText = 'text-decoration:none;display:block';
+      const head = document.createElement('span'); head.className = 'acct-opt-h';
+      const name = document.createElement('span'); name.textContent = label;
+      const tag = document.createElement('span'); tag.className = 'acct-opt-tag'; tag.textContent = badge;
+      const desc = document.createElement('span'); desc.className = 'acct-opt-b'; desc.textContent = detail;
+      head.append(name, tag); a.append(head, desc); slot.append(a);
+    }
+    slot.hidden = slot.childElementCount === 0;
+    return cfg;
+  } catch (_) { /* Trading-account chooser still works without cTrader. */ }
+}
 function openDeposit() {
+  void loadCTraderAccountOptions();
   const el = id => document.getElementById(id);
   const live = LIVE.shown, routing = LIVE.routing(), allowed = mt5Allowed();
   el('acctOptLive').hidden = !allowed;            // students: paper only
-  el('acctOptDemo').classList.toggle('current', !routing);
-  el('acctOptLive').classList.toggle('current', routing);
-  el('acctTagDemo').textContent = routing ? '' : 'Active';
+  el('acctOptDemo').classList.toggle('current', !routing && !CT_CHART.mode);
+  el('acctOptLive').classList.toggle('current', routing && !CT_CHART.mode);
+  el('acctTagDemo').textContent = routing || CT_CHART.mode ? '' : 'Active';
   el('acctTagLive').textContent = routing ? 'Active' : (live && LIVE.online() ? 'Connected' : live && LIVE.key ? 'MT5 offline' : 'Set up');
   const a = LIVE.acct();
   el('acctLiveTxt').textContent = live && LIVE.online() && a
@@ -14205,6 +14411,7 @@ function openDeposit() {
 function closeDeposit() { document.getElementById('depositModal').classList.remove('open'); }
 function chooseAccount(mode) {
   closeDeposit();
+  if (CT_CHART.mode) CT_CHART.route('');
   if (mode === 'live') LIVE.goLive(); else LIVE.goDemo();
 }
 
@@ -14508,7 +14715,7 @@ setInterval(() => { const sh = document.getElementById('pairSheet'); if (sh && s
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v71-qa-fixes';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v74-ctrader-multi-demo';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },

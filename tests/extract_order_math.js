@@ -49,7 +49,7 @@ globalThis.__orderMath = {
 `;
 
   const code = shim + stateBlock + '\n' + mathBlock + '\n' + exportLine;
-  const sandbox = { console };
+  const sandbox = { console, window: { addEventListener() {} } };  // CT_CHART's load hook
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox, { filename: 'protrader_mobile.html (extracted order math)' });
   return sandbox.__orderMath;

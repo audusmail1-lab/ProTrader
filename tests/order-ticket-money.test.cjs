@@ -23,7 +23,7 @@ function setup(over={}){
   };
   const context=vm.createContext(Object.assign({
     PAIR_MAP, LIVE:{routing:()=>false}, NEXUS:{staleMs:12000},
-    pairPrices:{}, S:{balance:10000,riskPct:1}, console,
+    pairPrices:{}, S:{balance:10000,riskPct:1}, console, window:{addEventListener(){}},
   },over));
   const positions=JSON.stringify(over.positions||[]);
   vm.runInContext(`${source};TR.positions=${positions};globalThis.X={otSpec,otConv,otPnl,otPipValue,otMarginFor,otAccount,riskLots};`,context);

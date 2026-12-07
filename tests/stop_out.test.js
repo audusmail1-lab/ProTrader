@@ -63,7 +63,8 @@ function loadOT() {
   `;
 
   const code = shim + stateBlock + '\n' + otBlock + '\n' + exportLine;
-  const sandbox = { console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {} };
+  const sandbox = { console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
+    window: { addEventListener() {} } };  // CT_CHART's load hook
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox, { filename: 'protrader_mobile.html (extracted OT)' });
   return sandbox.__stopOut;
