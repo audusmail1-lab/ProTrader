@@ -27,22 +27,21 @@ a browser test drives: those suites take about 25 minutes.
   `test_aria_claude_voice_browser`, `test_aria_live_browser`, `test_copilot_browser`
   and `test_voice_browser` (Deriv's host gets a 403 from the proxy). Record them as
   "not run: needs Deriv", not as passes or regressions.
-- Unexplained on `main` at 6071dcd (7 Dec 2026), failing alone and together, cause
-  not yet known: `test_account_paper_choice_browser` (waits for balance 9782.69),
-  `test_aria_float_browser` (phone check: card has a zero-size box),
-  `test_mobile_forest_browser` (Insights header row check) and
-  `test_order_levels_browser` (an order's label has no position next to its pill).
-- `test_feed_budget_browser` failed once in the full run (EPIPE from its replay
-  server) and passed alone: suspect a port or process left over from the previous
-  suite.
-- Passing here: cancel-order race, drawing, Drift, feed, paper rules, position
-  updates.
+- The other 11 browser suites pass here (fixed 7 Dec 2026: order levels, phone
+  shell, ARIA bubble, paper-account choice). `test_feed_budget_browser` once failed
+  in a full run (EPIPE from its replay server) and passed alone: suspect a port or
+  process left over from the previous suite.
 
 ## On a failure
 
 1. Rerun that one suite alone. A pass alone and a fail together means shared state
    between suites: fix the isolation, never the assertion.
-2. Reproduce on `origin/main` before calling it pre-existing.
-3. Report the exact failing check and output. Never skip, disable or loosen a test.
+2. Reproduce on `origin/main` before calling it pre-existing. Run it several times:
+   a failure that comes and goes is a race to find, not a flake to rerun.
+3. Find the commit that broke it: put a worktree in the scratchpad and
+   `git bisect run` a script that runs today's test file against older code.
+4. When a test "passed" before, check it really tested something: after fixing it,
+   break the behaviour on purpose (a mutation) and confirm the test fails.
+5. Report the exact failing check and output. Never skip, disable or loosen a test.
 
 If `protrader_mobile.html` changed, check `CACHE_VERSION` in `static/sw.js` was bumped.

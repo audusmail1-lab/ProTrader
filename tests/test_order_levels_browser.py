@@ -86,10 +86,16 @@ def check_label_at_the_order_price(page):
     """With five other labels within a few pixels, the order's axis label and
     its pill still sit at the order's own price (no library re-stacking)."""
     run(page, SETUP)
+    # The five crowding labels exist before the order is drawn, as other levels
+    # would, and outside CH.lines so the order's rebuild keeps them. Added after
+    # the order instead, they are painted over its tag and hide it; until Oct
+    # 2026 a spurious rebuild wiped them, so the crowding was never really tested.
+    run(page, """(() => { window.__crowd = [44285, 44292, 44306, 44313, 44320].map((p, i) =>
+        CH.candle.createPriceLine({ price: p, color: 'rgba(59,130,246,.9)', lineWidth: 1, axisLabelVisible: true, title: 'ABCDE'[i] })); })()""")
     oid = place(page, "sell", "limit", "44300")
-    run(page, """(() => { CH.addLine(44285, 'rgba(59,130,246,.9)', 'A'); CH.addLine(44292, 'rgba(59,130,246,.9)', 'B');
-        CH.addLine(44306, 'rgba(59,130,246,.9)', 'C'); CH.addLine(44313, 'rgba(59,130,246,.9)', 'D'); CH.addLine(44320, 'rgba(59,130,246,.9)', 'E'); })()""")
     page.wait_for_timeout(500)
+    prices = run(page, "CH.candle.priceLines().map(l => l.options().price)")
+    assert all(p in prices for p in (44285, 44292, 44306, 44313, 44320, 44300)), ("the crowding labels and the order must all be on the chart", prices)
     r = run(page, f"""(() => {{ const y = CH.toY(44300); const e = LEVELS.els.get('ord:{oid}');
         const lay = LEVELS.layer.getBoundingClientRect(), b = e.getBoundingClientRect();
         return {{ y, pillY: b.top + b.height / 2 - lay.top, want: parseFloat(e.style.top), text: e.textContent, align: CH.chart.priceScale('right').options().alignLabels }}; }})()""")
@@ -98,7 +104,7 @@ def check_label_at_the_order_price(page):
     assert label_y is not None and abs(label_y - r["y"]) <= 3, (label_y, r)        # the library's tag: at the price
     assert abs(r["want"] - r["y"]) <= 1, r                                         # the pill wants the same y
     assert "SELL LIMIT" in r["text"] and "44300" in r["text"], r
-    run(page, "CH._levelSig = null; CH.refreshLevels()")
+    run(page, "window.__crowd.forEach(l => CH.candle.removePriceLine(l)); CH._levelSig = null; CH.refreshLevels()")
 
 
 def check_pointer_drag_moves_the_order(page):

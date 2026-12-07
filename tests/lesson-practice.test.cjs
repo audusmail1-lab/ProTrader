@@ -28,6 +28,21 @@ test('switching accounts clears lesson writing without overwriting either record
  }finally{global.window=oldWindow;delete require.cache[require.resolve('../static/lesson-practice.js')];}
 });
 
+test('opening the app stores nothing until the learner writes, so a fresh browser has no work of its own at sign-in',()=>{
+ const oldWindow=global.window;let raw=null,writes=0;const elements=new Map();
+ const dialog={open:false,events:{},addEventListener(k,f){this.events[k]=f;},showModal(){this.open=true;},close(){this.open=false;},scrollTop:0};
+ elements.set('lessonPracticeDialog',dialog);
+ for(const id of ['lessonPracticeContent','lessonEntry','lpSave','lpStepTitle','lpPlanMath'])elements.set(id,{innerHTML:'',textContent:'',classList:{toggle(){}},focus(){}});
+ global.window={localStorage:{getItem:()=>raw,setItem:(_k,v)=>{raw=v;writes++;}}};
+ try{
+  delete require.cache[require.resolve('../static/lesson-practice.js')];const api=require('../static/lesson-practice.js');
+  api.mount({getElementById:id=>elements.get(id)||null});
+  assert.equal(writes,0);assert.equal(raw,null);assert.equal(elements.get('lessonEntry').textContent,'Learn');
+  api.open();dialog.events.input({target:{dataset:{field:'observation'},type:'textarea',value:'A closed candle above 102.'}});
+  assert.ok(writes>=1);assert.match(raw,/closed candle above 102/);
+ }finally{global.window=oldWindow;delete require.cache[require.resolve('../static/lesson-practice.js')];}
+});
+
 function attempt(overrides={}) {
   return {...lesson.blankAttempt(),observation:'The last closed candle closes at 104.',idea:'The recovery above 102 may mean buyers defended the level.',evidence:['last','level'],invalidation:'A closed candle below 102 would challenge the recovery idea.',invalidationPrice:'102',action:'wait',waitReason:'There is not yet enough evidence to act on this idea.',waitTrigger:'I will review a closed candle above the previous high.',waitPrice:'106',agreement:'checks',process:'discipline',...overrides};
 }

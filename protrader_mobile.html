@@ -2148,7 +2148,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/>
 <link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/>
 <link rel="stylesheet" href="/static/oracle-analyst.css?v=intraday-read-20261029-r2"/>
-<script defer src="/static/lesson-practice.js?v=readiness-20261022-final"></script>
+<script defer src="/static/lesson-practice.js?v=no-blank-save-20261207"></script>
 </head>
 <body>
 <div class="app">
@@ -6508,6 +6508,8 @@ function runPatternScanner() {
   const results = runPatternScanSilent();
   // Trigger chart redraw to refresh pattern overlay
   if (typeof requestChartRedraw === 'function') requestChartRedraw();
+  // the phone's Insights list reads the same scan: refresh it now, not on its 5 s timer
+  if (typeof MOB !== 'undefined' && MOB.on()) MOB.insights.render();
   if (!results.length) {
     pane.innerHTML = '<div class="pos-empty">'+(ariaHistoryStatus().available?'No patterns detected. Refreshes every 30s.':checkEscape(ariaHistoryStatus().message))+'</div>';
     return;
@@ -8104,7 +8106,11 @@ const VXF = {
       const d = this.drag; if (!d || ev.pointerId !== d.id) return;
       this.drag = null; e.w.classList.remove('vx-dragging');
       try { d.el.releasePointerCapture(d.id); } catch (_) {}
-      if (!d.moved) return;                          // a tap: buttons and the bubble do their own thing
+      if (!d.moved) {                                // a tap: buttons do their own thing; the bubble opens here,
+        // because the browser does not always follow a touch tap with a click (seen after a drag)
+        if (d.bub && ev.type === 'pointerup') { this._tapAt = Date.now(); VOICE.restore(false); }
+        return;
+      }
       this._dragEnd = Date.now();
       const r = d.el.getBoundingClientRect();
       // minimised, restored or closed mid-drag: the element is gone; keep the last resting place
@@ -8118,6 +8124,7 @@ const VXF = {
     // the bubble: a tap brings ARIA back, a drag only moves it
     e.bub.addEventListener('click', ev => {
       if (this._dragEnd && Date.now() - this._dragEnd < 400) { this._dragEnd = 0; ev.preventDefault(); return; }   // the click that ends a drag
+      if (this._tapAt && Date.now() - this._tapAt < 700) { this._tapAt = 0; ev.preventDefault(); return; }         // the tap already opened ARIA
       VOICE.restore(ev.detail === 0);                // detail 0: Enter or Space, so the keyboard lands in the card
     });
     // the grip from the keyboard: arrows move it (Shift: further), Home/End dock it left/right, PageUp/PageDown top/bottom
@@ -14501,7 +14508,7 @@ setInterval(() => { const sh = document.getElementById('pairSheet'); if (sh && s
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v70-preview-intraday-read';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v71-qa-fixes';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },

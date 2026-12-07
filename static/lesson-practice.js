@@ -124,10 +124,11 @@
   let doc, dialog, state, warning='', storage, storageReadable=true, accountChanging=false;
   const current = () => state.attempts[state.caseIndex];
   function persistenceLabel(){try{return window.ProTraderStorageStatus?.()||'Saved in this browser on this site. No cloud sync; export a copy before clearing site data.';}catch(_){return'Saved in this browser on this site. No cloud sync; export a copy before clearing site data.';}}
-  function save() {
+  // write=false only refreshes the labels: opening the app must not store a blank
+  // lesson, or a fresh browser looks as if it had its own work at sign-in
+  function save(write=true) {
     if(accountChanging)return;
-    state.updatedAt=new Date().toISOString();
-    if (storageReadable) warning=writeState(storage,state);
+    if(write){state.updatedAt=new Date().toISOString();if (storageReadable) warning=writeState(storage,state);}
     const status=doc.getElementById('lpSave');
     if(status) {status.textContent=warning||persistenceLabel();status.classList.toggle('lp-warning',!!warning);}
     const button=doc.getElementById('lessonEntry');
@@ -218,7 +219,7 @@
       else if(action==='oracle'){dialog.close();if(typeof window.openOracleLearning==='function')window.openOracleLearning({key:KEY,title:'Explain your trade idea before acting',completedCases:state.attempts.filter(a=>a.completedAt).length,updatedAt:state.updatedAt});}
       else if(action==='showFirst'||action==='showSecond'){state.caseIndex=action==='showFirst'?0:1;state.step=5;render();}
     });
-    save();
+    save(false);
   }
   function open() {
     if(!dialog||accountChanging)return;
