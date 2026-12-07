@@ -186,7 +186,8 @@ def create_app(env, state_dir, *, require_mount=True):
                    (str(cfg.pilot_account),"Deriv","7609")):
             raise ValueError("Hosted strategy exception is only for the approved linked Deriv demo")
         cfg=replace(cfg,hosted_smoke_until=until,hosted_smoke_approval=approval)
-    install(app, user, cfg, allow_send=lambda: time.time()<until, hosted_once_until=until)
+    install(app, user, cfg, allow_send=lambda: time.time()<until, hosted_once_until=until,
+            automatic_confirmation=env.get("CTRADER_HOSTED_AUTO_CONFIRM")=="1")
     restore_verified_baseline(env, cfg, preview_store, datetime.now(timezone.utc).date().isoformat())
     install_workspace_preview(app, user, cfg, preview_store, hosted=True)
     return app

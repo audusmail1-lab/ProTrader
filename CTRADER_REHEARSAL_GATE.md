@@ -30,3 +30,12 @@ to this project. No framework dependency or permission changes are needed.
    ambiguous/partial results blocked, and preserve the consumed approval.
    Do not blame slippage without a broker reason or loosen the price guard
    to turn a single demo attempt into a fill.
+
+6. Order 50990567 exposed a different gap: cTrader filled the demo market
+   Buy and the protected position was visible on the chart after manual
+   reconciliation. The immediate event was not sufficient proof. Keep the
+   strict fill check and recover from broker history automatically. Test
+   late fills, closed results, zero-fill cancellation, missing evidence and
+   duplicate clicks through the same order route. A background check must
+   never call send, must stop after a bounded number of reads, and must
+   leave uncertain orders blocked with read-only verification available.

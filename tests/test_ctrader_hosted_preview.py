@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import AsyncMock, patch
 
+import httpx
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
@@ -202,6 +203,82 @@ class HostedPreviewTests(TestCase):
             orders.arm_chart_test("147",first,expiry,ticket,50989318,after_cancel=True)
         with self.assertRaisesRegex(ValueError,"broker-verified"):
             orders.arm_chart_test("147",third,expiry,ticket,50989318,after_cancel=True)
+
+    def test_pending_market_auto_checks_read_only_then_renders_the_result(self):
+        from ctrader_demo_orders import OrderStore
+        for events,phrase,attempts in (
+            (["filled"], "Broker confirmed a demo fill with stop loss and take profit.", 1),
+            ([TimeoutError(), None, "filled_closed"], "Broker confirmed the demo fill and full close.", 3),
+            (["cancelled_zero"], "Broker cancelled the order. Zero filled; no position opened.", 1),
+            ([None,None,None], "Broker outcome needs verification", 3),
+        ):
+            with self.subTest(events=events), TemporaryDirectory() as tmp:
+                cfg_env={**self.config,"CTRADER_LINK_DB_PATH":str(Path(tmp)/"ctrader-preview.sqlite"),
+                         "CTRADER_HOSTED_AUTO_CONFIRM":"1","CTRADER_HOSTED_ONE_SEND_UNTIL":str(int(time.time())+600),
+                         "CTRADER_HOSTED_CHART_TICKET":"buy:market:100:150",
+                         "CTRADER_HOSTED_CHART_TEST_APPROVAL":"Sentinel_"+"b"*32}
+                cfg=Config.read(cfg_env,allow_hosted_preview=True)
+                store=Store(cfg); orders=OrderStore(store)
+                store.start("hosted-owner","s","state","nonce")
+                self.assertTrue(store.claim("hosted-owner","s","state","nonce"))
+                self.assertTrue(store.finish("hosted-owner","state",
+                     {"access":"fixture-demo","expires_at":int(time.time())+600},
+                     [{"id":"147","name":"Deriv","display":"7609"}]))
+                encrypted,_=store.selection_grant("hosted-owner","147")
+                self.assertTrue(store.select("hosted-owner","147",encrypted))
+                prior="a"*32
+                with store.db() as db:
+                    db.execute("INSERT INTO demo_orders VALUES(?,?,?,?,?,?,?)",
+                               (prior,"147","old","{}","{}",time.time(),"filled_closed"))
+                    db.execute("INSERT INTO demo_broker_refs VALUES(?,?,?)",(prior,"147",50987633))
+                    orders._audit(db,prior,"dispatching","Fixture predecessor")
+                app=create_app(cfg_env,Path(tmp),require_mount=False)
+                with TestClient(app,base_url=ORIGIN) as c:
+                    self.login(c)
+                    plan=dict(entry="47000",volume=1,relative_stop=10000000,relative_target=15000000,risk_usd="1")
+                    form=dict(kind="market",symbol="BTCUSD",direction="buy",stop="100",target="150",risk="0.5")
+                    writes=[]; reads=[]
+                    async def write(_b,token,intent,quote,key,fence,remember):
+                        fence()
+                        self.assertTrue(remember(123))
+                        writes.append(key)
+                        return "verify_required"
+                    async def read(_b,token,intent,plan,key,dispatched,note,*,trusted_id,lookup_hint):
+                        self.assertEqual(trusted_id,123)
+                        self.assertEqual(key,writes[0])
+                        self.assertEqual(plan["volume"],1)
+                        self.assertIsNone(lookup_hint)
+                        if not reads:
+                            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                                         base_url=ORIGIN,cookies=c.cookies) as viewer:
+                                auto=await viewer.get(url)
+                                self.assertEqual(auto.headers.get("Refresh"),"2")
+                                self.assertIn("Checking cTrader automatically",auto.text)
+                                self.assertNotIn("Send one demo order",auto.text)
+                        answer=events[len(reads)]
+                        reads.append(True)
+                        if isinstance(answer,Exception):
+                            raise answer
+                        return answer
+                    with patch("ctrader_demo_orders.DemoBroker.review",return_value=plan), \
+                         patch("ctrader_demo_orders.DemoBroker.dispatch",new=write), \
+                         patch("ctrader_demo_orders.DemoBroker.reconcile",new=read), \
+                         patch("ctrader_demo_orders.AUTO_DELAYS",(0,0,0)), \
+                         patch("ctrader_demo_orders.time",wraps=time) as clock:
+                        clock.monotonic.side_effect=iter(range(10,1000,5))
+                        review=c.post(ORDERS+"/review-preset",data=form,headers={"origin":ORIGIN},follow_redirects=False)
+                        self.assertEqual(review.status_code,303,review.text)
+                        url=review.headers["location"]
+                        key=url.split("=")[-1]
+                        done=c.post(ORDERS+"/send",data={"intent":key},headers={"origin":ORIGIN})
+                        self.assertIn(phrase,done.text)
+                        self.assertIsNone(done.headers.get("Refresh"))
+                        self.assertEqual("Check broker result" in done.text,events[-1] is None)
+                        duplicate=c.post(ORDERS+"/send",data={"intent":key},headers={"origin":ORIGIN})
+                        self.assertIn(phrase,duplicate.text)
+                        self.assertEqual(writes,[key])
+                        self.assertEqual(len(reads),attempts)
+                        self.assertEqual(orders.has_unresolved("147"),events[-1] is None)
 
     def test_market_retry_stays_typed_and_moved_quote_never_sends_itself(self):
         from ctrader_demo_orders import OrderStore

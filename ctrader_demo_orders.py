@@ -12,6 +12,7 @@ from urllib.parse import parse_qs
 
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.background import BackgroundTask
 
 from ctrader_demo_risk import Blocked, ChartIntent, MarketChartIntent, ID, Intent, PriceRefreshRequired, stored_intent
 from ctrader_demo_wire import DemoBroker, chart_smoke
@@ -45,6 +46,8 @@ CREATE TABLE IF NOT EXISTS demo_order_audit(
 );"""
 DONE = {"blocked","filled","rejected","verify_required","working"}
 UNRESOLVED = "An earlier order has not been reconciled. Check cTrader order and deal history; do not retry."
+AUTO_DELAYS = (0, 2, 4)
+AUTO_READ_TIMEOUT = 6
 
 
 class OrderStore:
@@ -334,7 +337,7 @@ class OrderStore:
             return outcome
 
 
-def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_send=None,hosted_once_until=0):
+def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_send=None,hosted_once_until=0,automatic_confirmation=False):
     if not cfg.pilot_account:
         return
     state=OrderStore(link_store)
@@ -347,6 +350,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
     chart_approval=cfg.hosted_chart_approval
     account=str(cfg.pilot_account)
     live = bool(cfg.live_execution)
+    automatic_confirmation = bool(automatic_confirmation and not live)
+    automatic_pending = set()  # Single-process preview; the dispatch fence itself is durable.
     orders_path = LIVE_ORDERS if live else ORDERS
     connection_path = "/broker-connections/ctrader/live-trading" if live else "/broker-connections/ctrader"
     label = "live" if live else "demo"
@@ -367,7 +372,7 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
             raise HTTPException(404,headers=headers)
         return uid,session
 
-    def render(body, status=200):
+    def render(body, status=200, *, refresh=False):
         banner=('<p>One-time BTCUSD fill test: strategy checks are skipped. Broker and risk protections stay on.</p>'
                 if cfg.btc_fill_smoke or hosted_smoke else "")
         if chart_approval:
@@ -384,13 +389,14 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
         back = '<p><a href="/">Back to workspace</a></p>' if cfg.production else '<p><a href="/workspace-preview">Back to workspace preview</a></p>'
         heading = "LIVE · REAL MONEY" if live else "DEMO ONLY · NO REAL MONEY"
         return HTMLResponse(view_html(f'<span class="pill">{heading}</span>'+banner+body+back),
-                            status_code=status,headers=form_headers)
+                            status_code=status,headers={**form_headers,"Refresh":"2"} if refresh else form_headers)
 
     def error(msg):
         return render('<h1>Order not sent</h1><p>'+html.escape(msg)+'</p><a href="'+orders_path+'">Back to order review</a>',409)
 
-    def go(key,*,refreshed=False):
-        return RedirectResponse(orders_path+"?intent="+key+("&refreshed=1" if refreshed else ""),303,headers=headers)
+    def go(key,*,refreshed=False,background=None):
+        return RedirectResponse(orders_path+"?intent="+key+("&refreshed=1" if refreshed else ""),
+                                303,headers=headers,background=background)
 
     async def fields(req, max_fields=4):
         if req.headers.get("content-type","").split(";")[0]!="application/x-www-form-urlencoded":
@@ -507,14 +513,20 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                   "checking":"An order is being checked. Do not submit again.",
                   "dispatching":"Broker result is pending. Check cTrader; do not retry.",
                   "verify_required":"Broker outcome needs verification. Check cTrader; new orders are blocked."}
-            return render(gate+f'<h1>{title} order status</h1><p>{msgs[s]}</p>'
-                          +(reconcile_button if s in ("dispatching","verify_required") else "")
-                          +f'<a href="{orders_path}">Back to review</a>')
+            pending=s in ("dispatching","verify_required")
+            auto=pending and key in automatic_pending
+            message="Checking cTrader automatically. Do not submit again." if auto else msgs[s]
+            return render(gate+f'<h1>{title} order status</h1><p role="status">{message}</p>'
+                          +(reconcile_button if pending and not auto else "")
+                          +f'<a href="{orders_path}">Back to review</a>',refresh=auto)
         if state.has_unresolved(account):
-            return render(gate+f'<h1>{title} orders paused</h1><p>'+UNRESOLVED+'</p>'
+            pending=state.pending_dispatch(account)
+            auto=bool(pending and pending["id"] in automatic_pending)
+            return render(gate+f'<h1>{title} orders paused</h1><p role="status">'+
+                          ("Checking cTrader automatically. Do not submit again." if auto else UNRESOLVED)+'</p>'
                           '<p>No open positions does not prove the order never filled.</p>'
-                          +(reconcile_button if state.pending_dispatch(account) else "")
-                          +f'<a href="{connection_path}">Broker connection</a>',409)
+                          +(reconcile_button if pending and not auto else "")
+                          +f'<a href="{connection_path}">Broker connection</a>',200 if auto else 409,refresh=auto)
         recent=state.last_recovered(account)
         previous_result=(f'<p>Last recovered {label} order: {open_text if recent=="filled" else closed_text}</p>'
                          if recent in ("filled","filled_closed") else "")
@@ -655,6 +667,51 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                 state.audit(key,"blocked","Broker data could not be verified.")
                 return error("Broker data could not be verified.")
 
+    async def recover(row,uid,hint=None):
+        encrypted,token=access(uid)
+        # Read the originally dispatched ticket, even after a risk-cap change.
+        intent=stored_intent(json.loads(row["body"]),Decimal(1))
+        plan=json.loads(row["plan"])
+        reason=[]
+        if isinstance(intent,ChartIntent):
+            positions=await broker.chart_exposure(token,[(intent,plan,row["id"],row["broker_order_id"])])
+            result=positions[0]["state"] if len(positions)==1 else None
+        else:
+            result=await broker.reconcile(token,intent,plan,row["id"],row["dispatched"],reason.append,
+                                          trusted_id=row["broker_order_id"],lookup_hint=hint)
+        if state.confirm_recovered(row["id"],account,uid,encrypted,result):
+            return result,None
+        detail=reason[0] if reason else "No conclusive, currently authorized broker evidence."
+        state.audit(row["id"],"reconcile_pending",detail)
+        return None,detail
+
+    async def automatic_recover(key,uid):
+        async def once():
+            async with serial:
+                row=state.pending_dispatch(account)
+                if row is None or row["id"]!=key:
+                    return True
+                result,_=await recover(row,uid)
+                return result is not None
+
+        try:
+            for delay in AUTO_DELAYS:
+                if delay:
+                    await asyncio.sleep(delay)
+                try:
+                    if await asyncio.wait_for(once(),timeout=AUTO_READ_TIMEOUT):
+                        return
+                except Blocked:
+                    state.audit(key,"automatic_reconcile_stopped","Access or broker verification is unavailable.")
+                    return
+                except Exception:
+                    # Report a bounded read failure; never submit a second order
+                    # or expose a raw broker error/token to the page or logs.
+                    state.audit(key,"automatic_reconcile_pending","Broker history request failed or timed out.")
+            state.audit(key,"automatic_reconcile_stopped","No conclusive broker evidence; manual verification remains available.")
+        finally:
+            automatic_pending.discard(key)
+
     @app.post(orders_path+"/reconcile",include_in_schema=False)
     async def reconcile(req:Request):
         uid,_=owner(req,True)
@@ -668,20 +725,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                 row=state.pending_dispatch(account)
                 if row is None:
                     raise Blocked("There is no dispatched order awaiting verification.")
-                encrypted,token=access(uid)
-                # A later decrease in the risk cap must not prevent reading an earlier fill.
-                intent=stored_intent(json.loads(row["body"]),Decimal(1))
-                plan=json.loads(row["plan"])
-                reason=[]
-                if isinstance(intent,ChartIntent):
-                    positions=await broker.chart_exposure(token,[(intent,plan,row["id"],row["broker_order_id"])])
-                    result=positions[0]["state"] if len(positions)==1 else None
-                else:
-                    result=await broker.reconcile(token,intent,plan,row["id"],row["dispatched"],reason.append,
-                                                  trusted_id=row["broker_order_id"],lookup_hint=int(hint) if hint else None)
-                if not state.confirm_recovered(row["id"],account,uid,encrypted,result):
-                    detail=reason[0] if reason else "No conclusive, currently authorized broker evidence."
-                    state.audit(row["id"],"reconcile_pending",detail)
+                result,detail=await recover(row,uid,int(hint) if hint else None)
+                if not result:
                     raise Blocked(f"{detail} Do not retry the order.")
                 msg=("Broker cancelled the order. Zero filled; no position opened. The original order will not be retried."
                      if result=="cancelled_zero" else "Broker confirmed a working protected limit order."
@@ -708,6 +753,11 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
         async with serial:
             try:
                 state.audit(key,"send_requested")
+                if automatic_confirmation:
+                    current=state.get(key,account,session)
+                    if current is not None and current["state"]!="review":
+                        state.audit(key,"duplicate_suppressed","Returning the original ticket status.")
+                        return go(key)
                 if not send_available(session):
                     state.audit(key,"send_blocked","Hosted dispatch is paused.")
                     return error("Live dispatch is paused. No order was sent." if live else "Hosted demo dispatch is paused. No order was sent.")
@@ -762,4 +812,8 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                     state.finish(key,"verify_required")
                 else:
                     return error("The order status could not be confirmed. Check cTrader before retrying.")
+            pending=state.pending_dispatch(account) if automatic_confirmation else None
+            if pending is not None and pending["id"]==key and key not in automatic_pending:
+                automatic_pending.add(key)
+                return go(key,background=BackgroundTask(automatic_recover,key,uid))
             return go(key)
