@@ -232,6 +232,17 @@ test('OracleAnalyst UI supports Swing profile toggle, technicals pills, and in-p
     assert.notEqual(after.snapshot.id,beforeId);
     assert.equal(after.snapshot.profile,'swing-v1');
     assert.ok(after.questions.some(q=>q.role==='session'&&/Synced candle close/.test(q.text)));
+
+    // Lightweight markdown formatting + strict XSS escaping
+    const mdHtml=Analyst.renderMarkdown('### Observed Facts\n* **1D Bias:** `bearish` (RSI 26.8)\n  * Resistance at **1.08812**\n---\n| TF | Bias |\n|---|---|\n| 1D | Bearish |\n<script>alert(1)</script>');
+    assert.match(mdHtml,/<h4 class="oa-md-h">Observed Facts<\/h4>/);
+    assert.match(mdHtml,/<strong>1D Bias:<\/strong>/);
+    assert.match(mdHtml,/<code class="oa-md-code">bearish<\/code>/);
+    assert.match(mdHtml,/<li class="oa-md-sub">Resistance at <strong>1\.08812<\/strong><\/li>/);
+    assert.match(mdHtml,/<hr class="oa-md-hr"\/>/);
+    assert.match(mdHtml,/<table class="oa-md-tbl">/);
+    assert.doesNotMatch(mdHtml,/<script>/);
+    assert.match(mdHtml,/&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   }finally{
     globalThis.OracleEvidence=origEv;globalThis.OracleMarket=origMkt;globalThis.OracleConversation=origConv;globalThis.localStorage=origLS;
   }

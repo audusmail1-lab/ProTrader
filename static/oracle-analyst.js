@@ -236,11 +236,64 @@
       ${m?`<p class="oa-governing">${esc(m.governing)}</p>`:'<p class="oa-method">Completed candles · context → structure → setup → timing. Tap a timeframe for its evidence.</p>'}
       ${frames.map(tf=>{const {f,r}=frameInfo(tf);return `<div class="oa-frame-detail" id="${prefix}${tf}" data-oa-frame="${tf}" ${expandedFrame===tf?'':'hidden'}><h4>${tf.toUpperCase()} · ${roles[tf]}</h4>${r?`<p>${esc(r.reading)}</p>${f?`<p>${esc(r.evidence)}</p>`:''}${automatic?`<p class="oa-frame-change">${esc(r.changeCondition)}</p>`:''}`:''}${f?`${technicalsHTML(f.technicals)}<p class="oa-frame-fact">Last close ${fmt(f.close)} · Prior 20-bar range ${fmt(f.low)}–${fmt(f.high)}</p><small>Last completed close · ${esc(cutoff(f.closedAt))}${f.structure?`<br/>Swing window · ${f.structure.lookbackBars} bars · ${esc(cutoff(f.structure.from))} to ${esc(cutoff(f.structure.through))}<br/>Swings require 2 completed bars on either side.`:''}${!r?.bias?'<br/>Chip describes calculated swing structure; it is not an agent direction rating.':''}</small>`:!r?`<p>${esc(a.unknowns.find(u=>u.startsWith(tf+':'))||'No verified completed history for this timeframe. Update evidence to retry.')}</p>`:''}</div>`;}).join('')}</section>`;
   }
+  function inlineMd(text){
+    const codes=[];
+    let s=esc(text).replace(/`([^`\n]+)`/g,(_,c)=>{codes.push(c);return `\x00C${codes.length-1}\x00`;});
+    s=s.replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>');
+    s=s.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\*)/g,'$1<em>$2</em>');
+    return s.replace(/\x00C(\d+)\x00/g,(_,i)=>`<code class="oa-md-code">${codes[Number(i)]}</code>`);
+  }
+  function renderMarkdown(raw){
+    const lines=String(raw??'').replace(/\r\n?/g,'\n').split('\n');
+    const out=[];let i=0;
+    const isTableSep=l=>/^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$/.test(l.trim());
+    const splitRow=l=>l.trim().replace(/^\|/,'').replace(/\|$/,'').split('|').map(c=>inlineMd(c.trim()));
+    while(i<lines.length){
+      const line=lines[i],trimmed=line.trim();
+      if(!trimmed){i++;continue;}
+      if(/^-{3,}$|^\*{3,}$/.test(trimmed)){out.push('<hr class="oa-md-hr"/>');i++;continue;}
+      const hm=trimmed.match(/^#{1,4}\s+(.+)$/);
+      if(hm){out.push(`<h4 class="oa-md-h">${inlineMd(hm[1])}</h4>`);i++;continue;}
+      if(trimmed.includes('|')&&i+1<lines.length&&isTableSep(lines[i+1])){
+        const head=splitRow(line);i+=2;const rows=[];
+        while(i<lines.length&&lines[i].trim().includes('|')&&lines[i].trim()){rows.push(splitRow(lines[i]));i++;}
+        out.push(`<div class="oa-md-tbl-wrap"><table class="oa-md-tbl"><thead><tr>${head.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+        continue;
+      }
+      if(/^\s*[-*•]\s+/.test(line)){
+        const items=[];
+        while(i<lines.length&&/^\s*[-*•]\s+/.test(lines[i])){
+          const m=lines[i].match(/^(\s*)[-*•]\s+(.+)$/);
+          items.push(`<li${m[1].length>=2?' class="oa-md-sub"':''}>${inlineMd(m[2])}</li>`);
+          i++;
+        }
+        out.push(`<ul class="oa-md-list">${items.join('')}</ul>`);
+        continue;
+      }
+      if(/^\s*\d+\.\s+/.test(line)){
+        const items=[];
+        while(i<lines.length&&/^\s*\d+\.\s+/.test(lines[i])){
+          const m=lines[i].match(/^\s*\d+\.\s+(.+)$/);
+          items.push(`<li>${inlineMd(m[1])}</li>`);
+          i++;
+        }
+        out.push(`<ol class="oa-md-list">${items.join('')}</ol>`);
+        continue;
+      }
+      const para=[];
+      while(i<lines.length&&lines[i].trim()&&!/^#{1,4}\s+/.test(lines[i].trim())&&!/^-{3,}$|^\*{3,}$/.test(lines[i].trim())&&!/^\s*[-*•]\s+/.test(lines[i])&&!/^\s*\d+\.\s+/.test(lines[i])&&!(lines[i].trim().includes('|')&&i+1<lines.length&&isTableSep(lines[i+1]))){
+        para.push(inlineMd(lines[i]));i++;
+      }
+      out.push(`<p>${para.join('<br/>')}</p>`);
+    }
+    return out.join('')||'<p></p>';
+  }
   function messageHTML(q,matching,ready){
     if(q.role==='session')return `<p class="oa-session-break">${esc(q.text)}</p>`;
     const labels={saved:'Saved locally · not sent',connecting:'Connecting before sending…',sending:'Sending…',sent:q.answerState==='waiting'?'Waiting for Oracle’s reply…':q.answerState==='delayed'?'Sent · no reply received yet':q.answerState==='interrupted'?'Sent · conversation interrupted':'Sent',failed:'Not sent · retry available'};
     const retry=q.role==='user'&&!q.attachment&&(['saved','failed'].includes(q.delivery)||q.delivery==='sent'&&['delayed','interrupted'].includes(q.answerState));
-    return `<article class="oa-message ${q.role==='assistant'?'oa-agent':'oa-user'}"><strong>${q.role==='assistant'?'Oracle':'You'}</strong><p>${esc(q.text??q.question)}</p>${q.role==='assistant'&&q.interrupted?`<small>${q.corrected?'Transcript corrected after interruption.':'Speech interrupted; this text may include words you did not hear.'}</small>`:''}${q.role==='user'?`<small role="status">${labels[q.delivery]||'Saved with this evidence'}</small>${q.answerState==='waiting'?'<button class="oa-link" data-oa="stop-reply">Stop waiting</button>':''}${q.attachment&&(q.delivery==='failed'||['interrupted','delayed'].includes(q.answerState))?'<small>Select the image again to retry; image files are not restored.</small>':''}${retry?`<button class="oa-link" data-oa="retry" data-id="${esc(q.id)}" ${!matching||busy||pendingReview||pendingReply||submission||(!ready&&!connection.configured)?'disabled':''}>${q.delivery==='sent'?'Ask again':!ready?'Connect &amp; send':q.delivery==='saved'?'Send now':'Retry question'}</button>`:''}`:''}</article>`;
+    const body=q.role==='assistant'?`<div class="oa-md">${renderMarkdown(q.text??q.question)}</div>`:`<p>${esc(q.text??q.question)}</p>`;
+    return `<article class="oa-message ${q.role==='assistant'?'oa-agent':'oa-user'}"><strong>${q.role==='assistant'?'Oracle':'You'}</strong>${body}${q.role==='assistant'&&q.interrupted?`<small>${q.corrected?'Transcript corrected after interruption.':'Speech interrupted; this text may include words you did not hear.'}</small>`:''}${q.role==='user'?`<small role="status">${labels[q.delivery]||'Saved with this evidence'}</small>${q.answerState==='waiting'?'<button class="oa-link" data-oa="stop-reply">Stop waiting</button>':''}${q.attachment&&(q.delivery==='failed'||['interrupted','delayed'].includes(q.answerState))?'<small>Select the image again to retry; image files are not restored.</small>':''}${retry?`<button class="oa-link" data-oa="retry" data-id="${esc(q.id)}" ${!matching||busy||pendingReview||pendingReply||submission||(!ready&&!connection.configured)?'disabled':''}>${q.delivery==='sent'?'Ask again':!ready?'Connect &amp; send':q.delivery==='saved'?'Send now':'Retry question'}</button>`:''}`:''}</article>`;
   }
   function blockedSend(){
     if(scopeBlocked)return 'Wait for your account data to finish loading.';
@@ -486,5 +539,5 @@
     if(!closeTimer&&typeof setInterval==='function'){closeTimer=setInterval(()=>{if(!doc||busy||!packet||uploading||pendingReply||pendingReview||submission)return;const visible=dialog?.open||doc.getElementById('oraclePane')?.classList?.contains?.('active');if(visible)render();},30000);closeTimer?.unref?.();}
   }
   function contextChanged(){const key=selectionKey();if(key===observedSelection)return;observedSelection=key;continuedSelection='';cancelSubmission();cancelReview();settleReply('interrupted');seq++;controller?.abort();busy=false;connectedSnapshot=null;conversation?.disconnect();render();}
-  return{mount,render,open,refresh,syncCandleClose,setProfile,analyze,contextChanged,clearForAccountChange,reloadStorage,storageKey:KEY,getProfile:()=>activeProfile,getPacket:()=>packet?clone(packet):null,getHistory:()=>clone(history)};
+  return{mount,render,open,refresh,syncCandleClose,setProfile,analyze,renderMarkdown,contextChanged,clearForAccountChange,reloadStorage,storageKey:KEY,getProfile:()=>activeProfile,getPacket:()=>packet?clone(packet):null,getHistory:()=>clone(history)};
 });
