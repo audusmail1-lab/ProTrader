@@ -81,8 +81,7 @@ class Config:
             raise ValueError("Real demo linking needs HTTPS and a reviewed no-query-log deployment")
         if hosted and (not re.fullmatch(r"protrader-ctrader-demo(?:-[a-z0-9]+)?\.onrender\.com", uri.netloc)
                        or env.get("CTRADER_DEMO_ORDERS") != "1"
-                       or env.get("CTRADER_DEMO_SYMBOL") != "BTCUSD"
-                       or env.get("CTRADER_DEMO_NEWS_WEEK") == "clear"):
+                       or env.get("CTRADER_DEMO_SYMBOL") != "BTCUSD"):
             raise ValueError("Hosted preview needs its dedicated Render origin and restricted BTCUSD configuration")
         origin = f"{uri.scheme}://{uri.netloc}"
         pilot = {}
@@ -303,9 +302,11 @@ class Mock(Spotware):
             raise ValueError("Invalid mock account")
 
 
-def install(app, user_from_request, cfg, *, allow_send=None):
+def install(app, user_from_request, cfg, *, allow_send=None, hosted_once_until=0):
     if cfg is None:
         return
+    if hosted_once_until and (not cfg.hosted_preview or not 0 < hosted_once_until <= time.time()+7200):
+        raise ValueError("Hosted send deadline is only for the temporary independent preview")
     if cfg.hosted_preview and (allow_send is None or cfg.btc_demo_once_until or cfg.btc_fill_smoke
                                or cfg.btc_once_authorization):
         raise ValueError("Hosted pilot requires an independent send gate and no local overrides")
@@ -446,7 +447,8 @@ def install(app, user_from_request, cfg, *, allow_send=None):
 
     if cfg.pilot_account:
         from ctrader_demo_orders import install_orders
-        install_orders(app,cfg,store,identity,mutate,view_html,HEADERS,allow_send=allow_send)
+        install_orders(app,cfg,store,identity,mutate,view_html,HEADERS,allow_send=allow_send,
+                       hosted_once_until=hosted_once_until)
 
     if cfg.mock:
         @app.get(API + "/mock/consent", include_in_schema=False)

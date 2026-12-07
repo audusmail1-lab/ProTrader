@@ -86,3 +86,17 @@ serves only health and the inert callback path. Do not register the callback or
 grant consent until a synthetic query canary is verified absent from request
 logs and telemetry. The owner-locked preview has a separate sign-in, not Academy SSO.
 The send fence intentionally stays off regardless of environment variables.
+
+### Hosted candidate, pass two (normal risk gates still enforced)
+
+`CTRADER_HOSTED_ONE_SEND_UNTIL` unset means send is disabled. Set an absolute
+UTC epoch-seconds deadline no more than two hours ahead only after an expressly
+approved owner demo smoke window, and never past hosting teardown. The allowance
+is consumed at the first audited dispatch boundary even if the broker result
+is uncertain. It cannot be renewed on that account by restarting, reviewing a
+new order, or changing the deadline. Do not purge the audit to enable another
+order. Do not use local smoke exceptions in hosted preview. The broker still
+checks exposure, USD equity, loss limits, position size, stop/target, quote,
+margin, and executed result. Only set `CTRADER_DEMO_NEWS_WEEK=clear` if independently
+confirmed clear under PROTrader's strategy rules. An active News Week is not
+permission to trade, even if the independent send gate is armed.

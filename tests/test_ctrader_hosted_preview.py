@@ -1,4 +1,5 @@
 from pathlib import Path
+import time
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import AsyncMock, patch
@@ -6,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
-from ctrader_hosted_preview import create_app, preflight_app, restore_verified_baseline
+from ctrader_hosted_preview import create_app, hosted_send_deadline, preflight_app, restore_verified_baseline
 from ctrader_link import CALLBACK, Config, Store
 
 ORIGIN = "https://protrader-ctrader-demo.onrender.com"
@@ -48,6 +49,14 @@ class HostedPreviewTests(TestCase):
         for flag in ("httponly","secure","samesite=lax"):
             self.assertIn(flag,r.headers["set-cookie"].lower())
 
+    def test_hosted_window_expires_and_does_not_clear_news(self):
+        self.assertEqual(hosted_send_deadline({},1000),0)
+        self.assertEqual(hosted_send_deadline({"CTRADER_HOSTED_ONE_SEND_UNTIL":"999"},1000),0)
+        self.assertEqual(hosted_send_deadline({"CTRADER_HOSTED_ONE_SEND_UNTIL":"8200"},1000),8200)
+        with self.assertRaises(ValueError):
+            hosted_send_deadline({"CTRADER_HOSTED_ONE_SEND_UNTIL":"8201"},1000)
+        self.assertTrue(Config.read(self.config, allow_hosted_preview=True).news_week)
+
     def test_preflight_needs_no_secrets_and_cannot_dispatch(self):
         with TestClient(preflight_app()) as c:
             r=c.get(CALLBACK+"?code=synthetic-canary")
@@ -88,7 +97,6 @@ class HostedPreviewTests(TestCase):
                         {"CTRADER_REDIRECT_URI":"https://other.onrender.com"+CALLBACK},
                         {"CTRADER_CALLBACK_LOGS_REDACTED":"0"},
                         {"CTRADER_DEMO_ORDERS":"0"},
-                        {"CTRADER_DEMO_NEWS_WEEK":"clear"},
                         {"CTRADER_DEMO_SYMBOL":"EURUSD"},
                         {"CTRADER_DEMO_RISK_PCT":"0.51"}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
@@ -108,6 +116,39 @@ class HostedPreviewTests(TestCase):
         self.assertEqual(c.get(ORDERS).status_code,200)
         r=c.post("/api/brokers/ctrader/connect",headers={"origin": "https://other.test"})
         self.assertEqual(r.status_code,403)
+
+    def test_only_one_explicit_hosted_dispatch_survives_restart(self):
+        self.config["CTRADER_HOSTED_ONE_SEND_UNTIL"] = str(int(time.time())+600)
+        cfg = Config.read(self.config, allow_hosted_preview=True)
+        store = Store(cfg)
+        store.start("hosted-owner","session","state","nonce")
+        self.assertTrue(store.claim("hosted-owner","session","state","nonce"))
+        self.assertTrue(store.finish("hosted-owner","state",
+                                    {"access":"demo-fixture","expires_at":time.time()+1000},
+                                    [{"id":"147","name":"Demo","display":"0147"}]))
+        e,_ = store.selection_grant("hosted-owner","147")
+        self.assertTrue(store.select("hosted-owner","147",e))
+        calls = []
+        async def simulate(_broker, token, intent, plan, oid, fence, remember):
+            self.assertEqual(token,"demo-fixture")
+            fence()
+            calls.append(oid)
+            return "filled"
+        plan = dict(volume=1, relative_stop=10000000, relative_target=15000000, risk_usd="1")
+        with patch("ctrader_demo_orders.DemoBroker.review",return_value=plan), \
+             patch("ctrader_demo_orders.DemoBroker.dispatch",new=simulate), \
+             patch("ctrader_demo_orders.time.monotonic",side_effect=lambda:time.time_ns()/1e5):
+            for idx in range(2):
+                c=self.client()
+                self.login(c)
+                data={"direction":"buy","risk":"0.5","stop":"100","target":"150"}
+                confirm=c.post(ORDERS+"/review",data=data,headers={"origin":ORIGIN},follow_redirects=False)
+                self.assertEqual(confirm.status_code,303,confirm.text)
+                intent=confirm.headers["location"].split("intent=")[1]
+                self.assertEqual("Send one demo order" in c.get(confirm.headers["location"]).text,idx==0)
+                response=c.post(ORDERS+"/send",data={"intent":intent},headers={"origin":ORIGIN})
+                self.assertEqual(response.status_code,200 if idx==0 else 409,response.text)
+        self.assertEqual(len(calls),1)
 
     @patch("ctrader_demo_orders.DemoBroker.dispatch", new_callable=AsyncMock)
     def test_send_gate_is_closed_even_with_a_valid_owner(self, dispatch):

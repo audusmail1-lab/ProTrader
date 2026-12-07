@@ -240,7 +240,7 @@ class OrderStore:
             return outcome
 
 
-def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_send=None):
+def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_send=None,hosted_once_until=0):
     if not cfg.pilot_account:
         return
     state=OrderStore(link_store)
@@ -249,6 +249,9 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
     previous=0.0
     form_headers={**headers,"Referrer-Policy":"same-origin"}
     account=str(cfg.pilot_account)
+
+    def send_available():
+        return allow_send is None or (allow_send() and state.one_time_available(account,hosted_once_until))
 
     def owner(req,post=False):
         uid,session=(mutate if post else identity)(req)
@@ -259,6 +262,9 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
     def render(body, status=200):
         banner=('<p>One-time BTCUSD fill test: strategy checks are skipped. Broker and risk protections stay on.</p>'
                 if cfg.btc_fill_smoke else "")
+        if allow_send is not None:
+            banner += ("<p>One hosted demo send authorised. All risk and ARIA checks still apply.</p>"
+                       if send_available() else "<p>Hosted demo sending is paused.</p>")
         return HTMLResponse(view_html('<span class="pill">DEMO ONLY · NO REAL MONEY</span>'+banner+body
                             +'<p><a href="/workspace-preview">Back to workspace preview</a></p>'),
                             status_code=status,headers=form_headers)
@@ -319,13 +325,13 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
             if s=="review":
                 plan=json.loads(row["plan"])
                 direction=json.loads(row["body"])["direction"]
+                confirmation = (f'<form method="post" action="{ORDERS}/send"><input type="hidden" name="intent" value="{key}">'
+                                '<button>Send one demo order</button></form>' if send_available() else "")
                 return render(f'<h1>Confirm demo order</h1><p>{direction.upper()} {html.escape(cfg.pilot_symbol)} · '
                               f'{plan["volume"]/100:g} units · estimated risk reserve ${html.escape(plan["risk_usd"])}.</p>'
                               f'<p>Stop distance {plan["relative_stop"]/100000:g} · target distance '
                               f'{plan["relative_target"]/100000:g} in price units. The server checks price, risk and margin again.</p>'
-                              f'<form method="post" action="{ORDERS}/send"><input type="hidden" name="intent" value="{key}">'
-                              '<button>Send one demo order</button></form>'
-                              f'<a href="{ORDERS}">Cancel</a>')
+                              f'{confirmation}<a href="{ORDERS}">Cancel</a>')
             msgs={"filled":open_text,
                   "filled_closed":closed_text,
                   "rejected":"Broker rejected the demo order.",
@@ -422,7 +428,7 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
         async with serial:
             try:
                 state.audit(key,"send_requested")
-                if allow_send is not None and not allow_send():
+                if not send_available():
                     state.audit(key,"send_blocked","Hosted dispatch is paused.")
                     return error("Hosted demo dispatch is paused. No order was sent.")
                 if not (row:=state.claim(key,account,session)):
@@ -432,11 +438,11 @@ def install_orders(app,cfg,link_store,identity,mutate,view_html,headers,*,allow_
                 intent=Intent.parse(json.loads(row["body"]),cfg.risk_ceiling)
                 plan=json.loads(row["plan"])
                 def fence():
-                    if allow_send is not None and not allow_send():
+                    if not send_available():
                         raise Blocked("Hosted demo dispatch is paused.")
                     if time.time()-row["created"]>90:
                         raise Blocked("Review expired before dispatch.")
-                    state.fence(key,account,uid,encrypted,once_until=cfg.btc_demo_once_until,
+                    state.fence(key,account,uid,encrypted,once_until=hosted_once_until or cfg.btc_demo_once_until,
                                 authorization=cfg.btc_once_authorization)
                 status=await broker.dispatch(token,intent,plan,key,fence,
                                              lambda broker_id: state.remember_broker_order(key,account,broker_id))

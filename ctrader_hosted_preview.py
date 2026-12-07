@@ -53,6 +53,15 @@ def restore_verified_baseline(env, cfg, store, utc_day):
                       "Previously verified flat local demo baseline; account and UTC date matched")
 
 
+def hosted_send_deadline(env, now):
+    raw = env.get("CTRADER_HOSTED_ONE_SEND_UNTIL", "")
+    if not raw:
+        return 0
+    if not re.fullmatch(r"[0-9]{1,12}", raw) or int(raw) > now+7200:
+        raise ValueError("Hosted demo send authorization must expire within two hours")
+    return int(raw) if int(raw) > now else 0
+
+
 def create_app(env, state_dir, *, require_mount=True):
     cfg = Config.read(env, allow_hosted_preview=True)
     if cfg is None or not cfg.hosted_preview:
@@ -129,9 +138,9 @@ def create_app(env, state_dir, *, require_mount=True):
                             samesite="lax", max_age=TTL)
         return response
 
-    # Hosted pass one is intentionally read-only at the final send boundary.
-    # It supports consent, account verification and order review, never dispatch.
-    install(app, user, cfg, allow_send=lambda: False)
+    # The fixed deadline only enables one attempt, not a strategy or risk exception.
+    until = hosted_send_deadline(env,time.time())
+    install(app, user, cfg, allow_send=lambda: time.time()<until, hosted_once_until=until)
     preview_store = Store(cfg)
     restore_verified_baseline(env, cfg, preview_store, datetime.now(timezone.utc).date().isoformat())
     install_workspace_preview(app, user, cfg, preview_store, hosted=True)
