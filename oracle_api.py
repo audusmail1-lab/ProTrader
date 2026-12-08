@@ -613,7 +613,7 @@ async def oracle_conversation_message(conversation_id: str, request: Request):
             is_failover = cand_model != primary_model
             out_cap = 32768 if cand_model.startswith("gemini-4") else 4096
             cand_cfg: dict = {"max_output_tokens": out_cap}
-            if cand_model != aria_ai.CFG.model_lite:
+            if cand_model != aria_ai.CFG.model_lite and "flash-lite" not in cand_model:
                 cand_cfg["thinking_level"] = "medium" if purpose == "review" else "low"
             prev_id = sess.get("interaction_id") if (c_idx == 0 and not is_failover) else None
             for attempt in range(2):
@@ -637,9 +637,13 @@ async def oracle_conversation_message(conversation_id: str, request: Request):
                         prev_id = None
                         continue
                     has_next = c_idx + 1 < len(candidates)
-                    transient = exc.kind in ("provider", "timeout", "model") or (is_failover and exc.kind == "quota")
+                    transient = exc.kind in ("provider", "timeout", "model", "quota")
                     if has_next and transient:
-                        if exc.kind == "provider" and exc.status in (500, 502, 503, 504):
+                        if exc.kind == "model":
+                            aria_ai.mark_model_overloaded(cand_model, 600.0)
+                        elif exc.kind == "quota":
+                            aria_ai.mark_model_overloaded(cand_model, 120.0 if not exc.daily else 600.0)
+                        elif exc.kind == "provider" and exc.status in (500, 502, 503, 504):
                             aria_ai.mark_model_overloaded(cand_model)
                         break
                     raise

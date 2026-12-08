@@ -343,12 +343,12 @@ class GeminiUpgradeTests(unittest.TestCase):
         overload_body = json.dumps({"error": {"code": 503, "status": "UNAVAILABLE",
             "message": "gemini-4-hydrogen is currently experiencing high demand, spikes in demand are usually temporary."}})
 
-        # 1. ARIA Copilot: gemini-4-hydrogen 503 (x2 with retry), gemini-4-argon 503, falls over to gemini-3.5-flash-lite -> succeeds!
+        # 1. ARIA Copilot: gemini-4-hydrogen 503 (x2 with retry) -> falls over directly to gemini-3.5-flash-lite -> succeeds!
         seen_models = []
         def fake_aria_post(self_sess, url, headers=None, json=None, timeout=None, stream=False):
             m = json["model"]
             seen_models.append(m)
-            if m in ("gemini-4-hydrogen", "gemini-4-argon"):
+            if m == "gemini-4-hydrogen":
                 return FakeResp(503, text=overload_body)
             return FakeResp(200, lines=[
                 "event: interaction.created",
@@ -374,13 +374,13 @@ class GeminiUpgradeTests(unittest.TestCase):
         self.assertEqual(metas[-1]["model"], "gemini-3.5-flash-lite")
         self.assertTrue(metas[-1]["failover"])
         self.assertIn("All 4 timeframes align", "".join(d["t"] for e, d in evs if e == "text"))
-        self.assertEqual(seen_models, ["gemini-4-hydrogen", "gemini-4-hydrogen", "gemini-4-argon", "gemini-3.5-flash-lite"])
+        self.assertEqual(seen_models, ["gemini-4-hydrogen", "gemini-4-hydrogen", "gemini-3.5-flash-lite"])
 
         # Subsequent turn skips overloaded models immediately and uses gemini-3.5-flash-lite first!
         self.assertTrue(aria_ai.is_model_overloaded("gemini-4-hydrogen"))
         self.assertEqual(aria_ai.gemini_candidate_models("gemini-4-hydrogen")[0], "gemini-3.5-flash-lite")
 
-        # 2. Oracle: gemini-4-hydrogen 503 -> fails over seamlessly to gemini-4-argon
+        # 2. Oracle: gemini-4-hydrogen 503 -> fails over seamlessly to gemini-3.5-flash-lite
         aria_ai.clear_overload_state()
         sess_code, _, sess_raw = _asgi(app, "POST", "/api/oracle/conversation/session", b"{}", headers=headers)
         self.assertEqual(sess_code, 200)
@@ -403,10 +403,100 @@ class GeminiUpgradeTests(unittest.TestCase):
                 headers=headers)
         self.assertEqual(ocode, 200)
         ores = json.loads(oraw)
-        self.assertEqual(ores["model"], "gemini-4-argon")
+        self.assertEqual(ores["model"], "gemini-3.5-flash-lite")
         self.assertEqual(ores["text"], "Fallback Oracle read succeeded.")
-        self.assertEqual(oracle_models, ["gemini-4-hydrogen", "gemini-4-hydrogen", "gemini-4-argon"])
+        self.assertEqual(oracle_models, ["gemini-4-hydrogen", "gemini-4-hydrogen", "gemini-3.5-flash-lite"])
         aria_ai.clear_overload_state()
+
+    def test_v1_string_sse_error_code_and_429_main_failover_and_price_alert_tool(self):
+        aria_ai.clear_overload_state()
+        aria_ai.set_cooldown("main", 0)
+        aria_ai.set_cooldown("lite", 0)
+        app = FastAPI()
+        app.include_router(aria_ai.router)
+        headers = {"content-type": "application/json", "x-aria-device": "device-eeeeeeeeeeeeeeee"}
+
+        # 1. SSE ErrorEvent with string code ("unavailable") must NOT raise ValueError; fails over cleanly and streams set_price_alert tool call!
+        def fake_sse_error_then_alert(self_sess, url, headers=None, json=None, timeout=None, stream=False):
+            if json["model"] == "gemini-4-hydrogen":
+                return FakeResp(200, lines=[
+                    "event: error",
+                    'data: {"event_type":"error","error":{"code":"unavailable","message":"gemini-4-hydrogen is currently experiencing high demand"}}',
+                    "",
+                ])
+            return FakeResp(200, lines=[
+                "event: interaction.created",
+                'data: {"event_type":"interaction.created","interaction":{"id":"int_alert_1"}}',
+                "",
+                "event: step.start",
+                'data: {"event_type":"step.start","index":0,"step":{"type":"function_call","id":"call_al_1","name":"set_price_alert","arguments":{}}}',
+                "",
+                "event: step.delta",
+                'data: {"event_type":"step.delta","index":0,"delta":{"type":"arguments_delta","arguments":"{\\"price\\":82.49,\\"label\\":\\"Support 82.49\\"}"}}',
+                "",
+                "event: step.stop",
+                'data: {"event_type":"step.stop","index":0}',
+                "",
+                "event: interaction.completed",
+                'data: {"event_type":"interaction.completed","interaction":{"id":"int_alert_1","status":"requires_action"}}',
+                "",
+            ])
+
+        with patch.object(aria_ai.requests.Session, "post", autospec=True, side_effect=fake_sse_error_then_alert):
+            code, _, raw = _asgi(app, "POST", "/api/aria/ai/chat",
+                json.dumps({"contents": [{"role": "user", "parts": [{"text": "Set alert at support 82.49"}]}]}).encode(),
+                headers=headers)
+        self.assertEqual(code, 200)
+        evs = _sse_events(raw)
+        self.assertFalse(any(e == "error" for e, _ in evs), f"unexpected error: {evs}")
+        calls = [d for e, d in evs if e == "call"]
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["name"], "set_price_alert")
+        self.assertEqual(calls[0]["args"]["price"], 82.49)
+
+        # 2. HTTP 429 on gemini-4-hydrogen (main) pauses main AND fails over to free-tier gemini-3.5-flash-lite on the same turn!
+        aria_ai.clear_overload_state()
+        aria_ai.set_cooldown("main", 0)
+        aria_ai.set_cooldown("lite", 0)
+        quota_429 = json.dumps({"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded"}})
+        def fake_429_main_then_lite(self_sess, url, headers=None, json=None, timeout=None, stream=False):
+            if json["model"] == "gemini-4-hydrogen":
+                return FakeResp(429, text=quota_429)
+            return FakeResp(200, lines=[
+                "event: step.delta",
+                'data: {"event_type":"step.delta","index":0,"delta":{"type":"text","text":"Answered via free-tier lite."}}',
+                "",
+                "event: interaction.completed",
+                'data: {"event_type":"interaction.completed","interaction":{"id":"int_q_lite","status":"completed"}}',
+                "",
+            ])
+
+        with patch.object(aria_ai.requests.Session, "post", autospec=True, side_effect=fake_429_main_then_lite):
+            qcode, _, qraw = _asgi(app, "POST", "/api/aria/ai/chat",
+                json.dumps({"contents": [{"role": "user", "parts": [{"text": "Analyze the trend on Vol 50"}]}]}).encode(),
+                headers=headers)
+        self.assertEqual(qcode, 200)
+        qevs = _sse_events(qraw)
+        self.assertFalse(any(e == "error" for e, _ in qevs), f"unexpected error: {qevs}")
+        self.assertIn("Answered via free-tier lite.", "".join(d["t"] for e, d in qevs if e == "text"))
+        self.assertGreater(aria_ai.cooldown("main"), 0)
+
+        # 3. Non-daily 429 across ALL Gemini models emits short-wait "busy" instead of permanent QUOTA_MESSAGE!
+        aria_ai.clear_overload_state()
+        aria_ai.set_cooldown("main", 0)
+        aria_ai.set_cooldown("lite", 0)
+        with patch.object(aria_ai.requests.Session, "post", autospec=True, return_value=FakeResp(429, text=quota_429)):
+            bcode, _, braw = _asgi(app, "POST", "/api/aria/ai/chat",
+                json.dumps({"contents": [{"role": "user", "parts": [{"text": "Hello"}]}]}).encode(),
+                headers=headers)
+        self.assertEqual(bcode, 200)
+        bevs = _sse_events(braw)
+        errs = [d for e, d in bevs if e == "error"]
+        self.assertEqual(errs[0]["error"], "busy")
+        self.assertNotEqual(errs[0]["message"], aria_ai.QUOTA_MESSAGE)
+        aria_ai.clear_overload_state()
+        aria_ai.set_cooldown("main", 0)
+        aria_ai.set_cooldown("lite", 0)
 
 
 if __name__ == "__main__":

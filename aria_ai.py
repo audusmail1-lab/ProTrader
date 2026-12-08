@@ -140,7 +140,7 @@ class Config:
     def model_lite(self) -> str: return os.getenv("ARIA_MODEL_LITE", "gemini-3.5-flash-lite").strip()
     @property
     def model_fallbacks(self) -> list[str]:
-        raw = os.getenv("ARIA_MODEL_FALLBACKS", "gemini-4-argon,gemini-3.5-flash-lite").strip()
+        raw = os.getenv("ARIA_MODEL_FALLBACKS", "gemini-3.5-flash-lite,gemini-3.1-flash-lite").strip()
         items = [m.strip() for m in raw.split(",") if m.strip()]
         if self.model_lite and self.model_lite not in items:
             items.append(self.model_lite)
@@ -688,14 +688,50 @@ class GeminiProvider(AIProvider):
             body["tools"] = self._interactions_tools(tools)
         return body
 
+    @staticmethod
+    def _safe_int(val: Any, default: int = 0) -> int:
+        try:
+            return int(val)
+        except (TypeError, ValueError):
+            return default
+
+    @staticmethod
+    def _error_status_code(raw_code: Any, err_obj: dict) -> int:
+        try:
+            if raw_code is not None and str(raw_code).strip().isdigit():
+                return int(str(raw_code).strip())
+        except (TypeError, ValueError):
+            pass
+        code_s = str(raw_code or err_obj.get("status") or "").strip().lower()
+        msg_s = str(err_obj.get("message") or "").strip().lower()
+        for key, http_code in (
+            ("resource_exhausted", 429), ("too_many_requests", 429), ("quota", 429), ("rate_limit", 429),
+            ("unavailable", 503), ("overloaded", 503),
+            ("deadline_exceeded", 504), ("timeout", 504),
+            ("invalid_argument", 400), ("bad_request", 400),
+            ("not_found", 404), ("unauthenticated", 401), ("permission_denied", 403),
+        ):
+            if key in code_s:
+                return http_code
+        if "high demand" in msg_s or "overloaded" in msg_s or "unavailable" in msg_s:
+            return 503
+        if "quota" in msg_s or "rate limit" in msg_s or "resource_exhausted" in msg_s:
+            return 429
+        if "not found" in msg_s or "expired" in msg_s:
+            return 404
+        return 500
+
     def handle_provider_error(self, status: int, body: str) -> ProviderError:
         try:
             err = json.loads(body).get("error", {})
         except Exception:
             err = {}
+        if not isinstance(err, dict):
+            err = {"message": str(err)}
         msg = str(err.get("message", ""))[:300]
-        st = str(err.get("status", ""))
-        if status == 429 or st == "RESOURCE_EXHAUSTED":
+        st = str(err.get("status", "")).upper()
+        code_l = str(err.get("code", "")).lower()
+        if status == 429 or st == "RESOURCE_EXHAUSTED" or "resource_exhausted" in code_l or "quota" in code_l or "too_many_requests" in code_l:
             retry, daily = 0.0, False
             for d in err.get("details", []) or []:
                 t = str(d.get("@type", ""))
@@ -706,7 +742,7 @@ class GeminiProvider(AIProvider):
                     for v in d.get("violations", []) or []:
                         if "PerDay" in str(v.get("quotaId", "")) or "per day" in str(v.get("quotaMetric", "")).lower():
                             daily = True
-            return ProviderError("quota", "quota", 429, retry_after=retry, daily=daily)
+            return ProviderError("quota", "quota", 429, retry_after=retry, daily=daily, detail=scrub_text(msg))
         detail = scrub_text(msg) or scrub_text(body[:200])
         if status in (401, 403) or (status == 400 and ("API key not valid" in msg or "API_KEY_INVALID" in body)):
             return ProviderError("auth", "The AI key was refused (check GEMINI_API_KEY)", status, detail=detail)
@@ -799,7 +835,8 @@ class GeminiProvider(AIProvider):
                     continue
                 if chunk.get("error"):
                     err_obj = chunk["error"] if isinstance(chunk["error"], dict) else {"message": str(chunk["error"])}
-                    raise self.handle_provider_error(int(err_obj.get("code") or 500), json.dumps({"error": err_obj}))
+                    err_code = self._error_status_code(err_obj.get("code"), err_obj)
+                    raise self.handle_provider_error(err_code, json.dumps({"error": err_obj}))
                 ev_type = chunk.get("event_type") or current_event
                 if ev_type == "interaction.created":
                     interaction_id = (chunk.get("interaction") or {}).get("id") or interaction_id
@@ -807,7 +844,7 @@ class GeminiProvider(AIProvider):
                     interaction_id = chunk.get("interaction_id") or interaction_id
                     finish = chunk.get("status") or finish
                 elif ev_type == "step.start":
-                    idx = int(chunk.get("index", 0))
+                    idx = self._safe_int(chunk.get("index"), 0)
                     step = chunk.get("step") or {}
                     if step.get("type") == "function_call":
                         pending_calls[idx] = {
@@ -819,7 +856,7 @@ class GeminiProvider(AIProvider):
                     elif step.get("type") == "thought" and step.get("signature"):
                         pending_sig = step["signature"]
                 elif ev_type == "step.delta":
-                    idx = int(chunk.get("index", 0))
+                    idx = self._safe_int(chunk.get("index"), 0)
                     delta = chunk.get("delta") or {}
                     dtype = delta.get("type")
                     if dtype == "text":
@@ -835,13 +872,17 @@ class GeminiProvider(AIProvider):
                                 parts.append(part)
                             yield {"type": "text", "text": txt}
                     elif dtype == "arguments_delta" and idx in pending_calls:
-                        pending_calls[idx]["args_buf"] += str(delta.get("arguments") or "")
+                        raw_args = delta.get("arguments")
+                        if isinstance(raw_args, dict):
+                            pending_calls[idx]["args"] = raw_args
+                        elif raw_args is not None:
+                            pending_calls[idx]["args_buf"] += str(raw_args)
                     elif dtype == "thought_signature":
                         sig = delta.get("signature") or delta.get("thought_signature")
                         if sig:
                             pending_sig = sig
                 elif ev_type == "step.stop":
-                    fc = _flush_call(int(chunk.get("index", 0)))
+                    fc = _flush_call(self._safe_int(chunk.get("index"), 0))
                     if fc:
                         yield {"type": "call", "call": fc}
                 elif ev_type == "interaction.completed":
@@ -849,6 +890,14 @@ class GeminiProvider(AIProvider):
                     interaction_id = inter.get("id") or interaction_id
                     finish = inter.get("status") or finish or "completed"
                     usage = inter.get("usage") or usage
+                    if not parts and isinstance(inter.get("steps"), list):
+                        for s_item in inter["steps"]:
+                            if isinstance(s_item, dict) and s_item.get("type") == "function_call" and s_item.get("name"):
+                                fc = {"name": s_item["name"], "args": s_item.get("arguments") if isinstance(s_item.get("arguments"), dict) else {}}
+                                if s_item.get("id"):
+                                    fc["id"] = s_item["id"]
+                                parts.append({"functionCall": fc})
+                                yield {"type": "call", "call": fc}
             for idx in list(pending_calls):
                 fc = _flush_call(idx)
                 if fc:
@@ -1605,16 +1654,18 @@ async def chat(request: Request):
             candidates = gemini_candidate_models(plan["model"]) if (selected == "gemini" and prov.name == "gemini") else [plan["model"]]
             initial_model = candidates[0]
             initial_failover = initial_model != plan["model"]
+            is_lite_model = lambda m: (m == CFG.model_lite or "flash-lite" in (m or ""))
             used_model = initial_model
-            used_tier = "lite" if initial_model == CFG.model_lite else plan["tier"]
+            used_tier = "lite" if is_lite_model(initial_model) else plan["tier"]
             emit_fn(_sse("meta", {"provider": selected, "model": initial_model, "tier": used_tier,
                                   "label": _provider_label(selected, fb), "privacy": _provider_privacy(selected, fb), "fallback": fb,
                                   "degraded": bool(plan.get("degraded")), "failover": initial_failover, "round": round_}))
             for c_idx, cand_model in enumerate(candidates):
                 is_failover = cand_model != plan["model"]
-                cand_tier = "lite" if cand_model == CFG.model_lite else plan["tier"]
-                cand_thinking = None if cand_model == CFG.model_lite else plan["thinking"]
-                cand_max_out = CFG.max_out_lite if cand_model == CFG.model_lite else plan["max_out"]
+                cand_is_lite = is_lite_model(cand_model)
+                cand_tier = "lite" if cand_is_lite else plan["tier"]
+                cand_thinking = None if cand_is_lite else plan["thinking"]
+                cand_max_out = CFG.max_out_lite if cand_is_lite else plan["max_out"]
                 if c_idx > 0:
                     # Emit updated meta before streaming from the failover model so the badge matches.
                     used_model, used_tier = cand_model, cand_tier
@@ -1661,11 +1712,24 @@ async def chat(request: Request):
                     break
                 except ProviderError as e:
                     has_next = c_idx + 1 < len(candidates)
-                    transient = e.kind in ("provider", "timeout") or (e.kind == "model") or (is_failover and e.kind == "quota")
+                    next_model = candidates[c_idx + 1] if has_next else None
+                    next_tier = "lite" if next_model in (CFG.model_lite, "gemini-3.1-flash-lite") else plan["tier"]
+                    can_failover_quota = (
+                        e.kind == "quota" and has_next
+                        and (is_failover or (cand_tier == "main" and next_tier == "lite" and _limits_for(ident, "lite", time.time(), continuing=True) is None))
+                    )
+                    transient = e.kind in ("provider", "timeout", "model") or can_failover_quota
                     if selected == "gemini" and prov.name == "gemini" and not streamed and has_next and transient:
-                        if e.kind == "provider" and e.status in (500, 502, 503, 504):
+                        if e.kind == "quota":
+                            if not is_failover:
+                                until = _next_pt_midnight() if e.daily else time.time() + max(30.0, min(300.0, e.retry_after or 60.0))
+                                set_cooldown(cand_tier, until)
+                            mark_model_overloaded(cand_model, 120.0 if not e.daily else 600.0)
+                        elif e.kind == "model":
+                            mark_model_overloaded(cand_model, 600.0)
+                        elif e.kind == "provider" and e.status in (500, 502, 503, 504):
                             mark_model_overloaded(cand_model)
-                        log.warning("aria ai failing over from %s (%s %s) to %s", cand_model, e.kind, e.status, candidates[c_idx + 1])
+                        log.warning("aria ai failing over from %s (%s %s) to %s", cand_model, e.kind, e.status, next_model)
                         continue
                     raise
         except ProviderError as e:
@@ -1683,8 +1747,11 @@ async def chat(request: Request):
                 return
             if e.kind in ("quota", "credit"):
                 until = _next_pt_midnight() if e.daily else time.time() + max(30.0, min(600.0, e.retry_after or 60.0))
-                set_cooldown(plan["tier"], until)
-                emit_fn(_sse("error", {"error": "quota", "message": QUOTA_MESSAGE}))
+                set_cooldown(used_tier if prov.name == "gemini" else plan["tier"], until)
+                if prov.name == "gemini" and e.kind == "quota" and not e.daily:
+                    emit_fn(_sse("error", {"error": "busy", "message": "ARIA is catching its breath after a burst of requests. Give it about a minute and ask again."}))
+                else:
+                    emit_fn(_sse("error", {"error": "quota", "message": QUOTA_MESSAGE}))
             else:
                 out = {"error": e.kind, "message": str(e) if e.kind in ("timeout", "network") else
                        "ARIA's AI could not answer just now. Your charts, lessons, and demo workspace keep working."}
