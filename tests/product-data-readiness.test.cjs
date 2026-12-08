@@ -49,6 +49,10 @@ test('chart switch forgets its prior stream and rejects late subscriptions even 
  h.reply(a,'R_50',900,'A-late');assert.equal(h.S.candles,before);assert.ok(h.sent.some(x=>x.payload.forget==='A-late'));
  h.reply(b,'R_25',900,'B-late');assert.equal(h.S.candles,before);assert.ok(h.sent.some(x=>x.payload.forget==='B-late'));
  h.reply(newer,'R_50',900,'A2');assert.equal(h.c.getSubscription(),'A2');assert.equal(h.S.candleProvenance.source,'Deriv');
+ // Duplicate stale replies for an already-forgetting sub ID must not send duplicate forgets
+ const forgetCountBefore=h.sent.filter(x=>x.payload.forget==='A-late').length;
+ h.reply(a,'R_50',900,'A-late');
+ assert.equal(h.sent.filter(x=>x.payload.forget==='A-late').length,forgetCountBefore,'deduplicates repeated forgets for the same sub ID');
  h.ws.onclose();assert.equal(h.c.getSubscription(),null);assert.equal(h.S.candleProvenance.needsRefresh,true);assert.equal(h.c.NEXUS.activeSubs.size,0);
 });
 test('explanation dialog Escape restores the initiating control and traps Tab',()=>{

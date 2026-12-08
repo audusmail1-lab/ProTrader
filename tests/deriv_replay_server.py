@@ -10,6 +10,7 @@ import asyncio, json, time, sys, random, os
 import websockets
 SP=sys.argv[1]; PORT=int(sys.argv[2]); SPEED=float(sys.argv[3]) if len(sys.argv)>3 else 1.0
 LIMIT=int(os.environ.get("REPLAY_LIMIT") or 0); WINDOW=float(os.environ.get("REPLAY_WINDOW") or 60)
+SUB_LIMIT=int(os.environ.get("REPLAY_SUB_LIMIT") or 0)
 CLOSED=tuple(p for p in (os.environ.get("REPLAY_CLOSED") or "").split(",") if p)
 LOG=os.environ.get("REPLAY_LOG")
 REC=json.load(open(f"{SP}/fixtures_deriv_replay.json"))
@@ -54,6 +55,9 @@ async def handler(ws):
                 if shut(d["ticks"]):
                     rep=echo(d, "tick"); rep["error"]={"code":"MarketIsClosed","message":f"This market is presently closed. Market will open at {reopen_text()}."}
                     await ws.send(json.dumps(rep)); continue
+                if SUB_LIMIT and d["ticks"] not in subs and len(subs) >= SUB_LIMIT:
+                    rep=echo(d, "tick"); rep["error"]={"code":"SubscriptionLimitExceeded","message":"subscription limit exceeded"}
+                    await ws.send(json.dumps(rep)); continue
                 sid=f"sub-{d['ticks']}"; subs[d["ticks"]]=sid
             elif "active_symbols" in d:
                 rep=echo(d, "active_symbols")
@@ -79,13 +83,18 @@ async def handler(ws):
                     if any(v[0]==f"hist-{sym}-{g}" for k,v in subs.items() if isinstance(k,tuple)):
                         err=echo(d,"ticks_history"); err["error"]={"code":"AlreadySubscribed","message":f"You are already subscribed to {sym}"}
                         await ws.send(json.dumps(err)); continue
+                    if SUB_LIMIT and len(subs) >= SUB_LIMIT:
+                        err=echo(d,"ticks_history"); err["error"]={"code":"SubscriptionLimitExceeded","message":"subscription limit exceeded"}
+                        await ws.send(json.dumps(err)); continue
                     rep["subscription"]={"id":f"hist-{sym}-{g}"}; subs[("hist",sym,g)]=(f"hist-{sym}-{g}", g, d)
                 await ws.send(json.dumps(rep))
             elif "ping" in d: await ws.send(json.dumps({"msg_type":"ping","ping":"pong"}))
             elif "forget" in d:
+                removed=0
                 for k,v in list(subs.items()):
-                    if isinstance(k,tuple) and v[0]==d["forget"]: del subs[k]
-                rep=echo(d,"forget"); rep["forget"]=1; await ws.send(json.dumps(rep))
+                    if (isinstance(k,tuple) and v[0]==d["forget"]) or (not isinstance(k,tuple) and v==d["forget"]):
+                        del subs[k]; removed=1
+                rep=echo(d,"forget"); rep["forget"]=removed; await ws.send(json.dumps(rep))
             elif "forget_all" in d:
                 if d["forget_all"] in ("candles", ["candles"]):
                     for k in [k for k in subs if isinstance(k,tuple)]: del subs[k]

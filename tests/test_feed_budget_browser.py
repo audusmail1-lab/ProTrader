@@ -106,9 +106,18 @@ def scenario_budget(pg, log):
     pg.wait_for_function(f"S.tf==='4h' && S.candles[S.candles.length-1].close !== {close1!r}", timeout=20000)
     sub = pg.evaluate("_histSubId")
     assert sub and sub.endswith('-14400'), ('the one live candle stream is the 4h one', sub)
-    # the desktop Markets panel is on screen: every instrument gets quoted, two a second
-    rows = wait_rows(pg, log, lambda rows: sum(1 for r in rows if r['type'] == 'ticks') >= 89, 75)
-    print(f'ok  cold open: chart in {first_chart:.1f}s, its daily bar in {day_sym:.1f}s; 22 timeframe flips → {len(chart_reqs) - 1} chart requests, one candle stream, still live; '
+    # the desktop Markets panel is on screen: live ticks stay strictly capped under Deriv's 50-sub limit (<=38)
+    # while remaining instruments get 0-subscription daily-bar snapshots so every row still has real pricing
+    rows = wait_rows(pg, log, lambda rows: sum(1 for r in rows if r['type'] == 'ticks') >= 35, 35)
+    tick_count = sum(1 for r in rows if r['type'] == 'ticks')
+    assert tick_count <= 40, ('tick subscriptions must stay well below Deriv 50-sub limit', tick_count)
+    # repeated full-cycle timeframe switches (all 7 timeframes x 2 with pauses) must never hit SubscriptionLimitExceeded
+    for tf in ['1m', '5m', '15m', '1h', '4h', '1d', '1w', '1d', '4h', '1h', '15m', '5m', '1m', '4h']:
+        pg.evaluate("tf => setTF(tf, null)", tf)
+        pg.wait_for_function(f"S.tf==={tf!r} && S.candles.length>0 && document.getElementById('chartLoading').hidden", timeout=15000)
+    errs_now = pg.evaluate("[...NEXUS.errors.entries()]")
+    assert not any('subscription limit' in str(v).lower() for _, v in errs_now), errs_now
+    print(f'ok  cold open: chart in {first_chart:.1f}s, its daily bar in {day_sym:.1f}s; 22 rapid + 14 sequential full-TF switches → 0 sub-limit errors, {tick_count} bounded tick subs; '
           f'busiest minute {busiest} of 220 allowed; refused 0; {len(rows)} requests so far')
     # the lists' daily bars keep trickling in behind, never ahead of the chart
     pg.wait_for_function("Object.keys(DAY.st).length >= 60", timeout=200000)
@@ -177,10 +186,11 @@ def scenario_phone(pg, log):
     assert pg.evaluate("Object.keys(DAY.st).length") <= 30
     assert not [r for r in rows if r['refused']]
     core = pg.evaluate("coreQuoteIds().length")
-    # open the Markets sheet: the other instruments are quoted, three a second
+    # open the Markets sheet: bounded live ticks up to _maxTickSubs (<=38) + 0-sub day stats for the rest
     pg.evaluate("togglePairMenu()")
     pg.wait_for_function("document.getElementById('pairSheet') && document.getElementById('pairSheet').classList.contains('open')", timeout=5000)
-    rows = wait_rows(pg, log, lambda rows: sum(1 for r in rows if r['type'] == 'ticks') >= 89, 60)
+    rows = wait_rows(pg, log, lambda rows: sum(1 for r in rows if r['type'] == 'ticks') >= 35, 35)
+    assert sum(1 for r in rows if r['type'] == 'ticks') <= 40
     assert busiest_minute(rows) <= 180
     # pick Vol 75 from the sheet, close the app, open it again: it is still on Vol 75
     pg.evaluate("selectPair('R_75'); document.getElementById('pairSheet').classList.remove('open')")
@@ -191,8 +201,8 @@ def scenario_phone(pg, log):
     print(f'ok  phone: {len(ticks)} quotes at open ({core} core), {len(rows)} requests after the Markets sheet quoted all 89; Vol 75 remembered across a close and reopen')
 
 if __name__ == '__main__':
-    run('budget', {'REPLAY_LIMIT': '220'}, scenario_budget)
-    run('refused', {'REPLAY_LIMIT': '60'}, scenario_refused)
-    run('weekend', {'REPLAY_LIMIT': '220', 'REPLAY_CLOSED': 'frx,OTC_,WLD'}, scenario_weekend)
-    run('phone', {'REPLAY_LIMIT': '220'}, scenario_phone, viewport=(390, 844), mobile=True)
+    run('budget', {'REPLAY_LIMIT': '220', 'REPLAY_SUB_LIMIT': '50'}, scenario_budget)
+    run('refused', {'REPLAY_LIMIT': '60', 'REPLAY_SUB_LIMIT': '50'}, scenario_refused)
+    run('weekend', {'REPLAY_LIMIT': '220', 'REPLAY_CLOSED': 'frx,OTC_,WLD', 'REPLAY_SUB_LIMIT': '50'}, scenario_weekend)
+    run('phone', {'REPLAY_LIMIT': '220', 'REPLAY_SUB_LIMIT': '50'}, scenario_phone, viewport=(390, 844), mobile=True)
     print('all feed-budget checks passed')

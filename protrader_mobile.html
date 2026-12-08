@@ -3302,12 +3302,21 @@ const FEEDQ = (() => {
       const i = q.findIndex(x => x.key === opts.key);
       if (i >= 0) { if (opts.replace) q.splice(i, 1); else return 'twin'; }
     }
-    const item = { p, payload: Object.assign({}, payload), key: opts.key || null, wanted: opts.wanted || null, serial: !!opts.serial, onSent: opts.onSent || null, tries: 0, sentAt: 0 };
+    const item = { p, payload: Object.assign({}, payload), key: opts.key || null, group: opts.group || null, waitFor: opts.waitFor || null, wanted: opts.wanted || null, serial: !!opts.serial, onSent: opts.onSent || null, tries: 0, sentAt: 0 };
     if (item.payload.req_id == null) item.payload.req_id = 1000000 + (++seq);
     insert(item); drain();
     return true;
   }
   function blocked(item, now) {
+    if (item.waitFor) {
+      for (const [k, f] of flying) {
+        if (f.group === item.waitFor) {
+          if (now - f.at > FLY_MAX) flying.delete(k);
+          else return true;
+        }
+      }
+      if (q.some(x => x.group === item.waitFor)) return true;
+    }
     if (!item.serial) return false;
     const f = flying.get(item.key);
     if (!f) return false;
@@ -3330,7 +3339,7 @@ const FEEDQ = (() => {
       if (!raw(item.payload)) { q.splice(i, 0, item); break; }     // socket died mid-way; onclose resets
       sent.push(now); if (item.p >= 3) lowSent.push(now); item.tries++; item.sentAt = now;
       recent.set(item.payload.req_id, item);
-      if (item.serial) flying.set(item.key, { id: item.payload.req_id, at: now });
+      if (item.serial) flying.set(item.key, { id: item.payload.req_id, at: now, group: item.group });
       if (item.onSent) { try { item.onSent(item); } catch (_) {} }
     }
     for (const [id, it] of recent) if (now - it.sentAt > WINDOW * 2) recent.delete(id);
@@ -3371,10 +3380,16 @@ const FEEDQ = (() => {
   // The socket closed: what was waiting is gone (the new socket re-subscribes),
   // but the minute's count and any hold stay — if Deriv's budget followed the
   // client rather than the socket, a reconnect would otherwise double-spend it.
+  function dropWhere(pred) {
+    let n = 0;
+    for (let i = q.length - 1; i >= 0; i--) if (pred(q[i])) { q.splice(i, 1); n++; }
+    if (n) notify();
+    return n;
+  }
   function reset() { clearTimeout(timer); timer = null; q.length = 0; recent.clear(); flying.clear(); notify(); }
   function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
   function debug() { return { sent: sent.slice(), refusals: refusals.slice(), cap, queued: q.map(x => [x.p, x.key]) }; }
-  return { send, refused, ack, reset, status, onChange, drain, debug, CAP, WINDOW, RESERVE };
+  return { send, refused, ack, dropWhere, reset, status, onChange, drain, debug, CAP, WINDOW, RESERVE };
 })();
 
 /* Request/reply on the shared Deriv socket. Deriv echoes req_id and
@@ -3445,6 +3460,11 @@ function _fetchDayStatsNow(id) {
       const st = { open: +c.open, high: +c.high, low: +c.low, epoch: +c.epoch, fetchedDay: today };
       const p = pairPrices[id];
       if (p && Number.isFinite(p.price) && p.live) { st.high = Math.max(st.high, p.price); st.low = Math.min(st.low, p.price); p.sessionOpen = st.open; p.chg = (p.price - st.open) / st.open * 100; }
+      else if (Number.isFinite(+c.close) && +c.close > 0 && st.open > 0) {
+        const chg = (+c.close - st.open) / st.open * 100;
+        pairPrices[id] = { price: +c.close, chg: normalizeChg(id, chg), live: false, src: 'Deriv', ts: Date.now(), sessionOpen: st.open };
+        if (typeof scheduleQuoteUI === 'function') scheduleQuoteUI();
+      }
       DAY.st[id] = st;
       if (id === S.sym) { scheduleQuoteUI(); updateTopbar(); }
     })
@@ -11967,11 +11987,6 @@ const OT = {
     ws.addEventListener('message', e => {
       let d; try { d = JSON.parse(e.data); } catch (_) { return; }
 
-      if (d.subscription && d.subscription.id && d.echo_req && d.echo_req.ticks_history) {
-        if (_histSubId && _histSubId !== d.subscription.id) sendWS({ forget: _histSubId });
-        _histSubId = d.subscription.id;
-      }
-
       if (d.msg_type === 'tick' && d.tick) {
         const id = appSym(d.tick.symbol);
         // The venue is the authority on decimals; the app's table can disagree.
@@ -12005,6 +12020,8 @@ const OT = {
           const at = m ? Date.parse(m[1].replace(' ', 'T') + 'Z') : NaN;   // Deriv quotes the opening time in GMT
           info.reopenAt = Number.isFinite(at) ? at : null;
           _tickSubbed.delete(derivSym(id));      // allow a retry once it reopens
+        } else if (d.error.code === 'SubscriptionLimitExceeded') {
+          if (d.echo_req.ticks) _tickSubbed.delete(d.echo_req.ticks);
         } else if (/InvalidSymbol|invalid/i.test(d.error.code + d.error.message)) {
           DERIV_NON_QUOTED.add(id);          // let the bot keep this one
         }
@@ -12025,6 +12042,7 @@ const OT = {
 
     const onOpen = () => {
       _tickSubbed.clear(); _histSubId = null;      // fresh socket, fresh subscriptions
+      if (typeof _tickSubIds !== 'undefined') _tickSubIds.clear();
       sendWS({ active_symbols: 'brief' }, 1, { key: 'active_symbols' });
       // The charted instrument, favourites, ticker and working orders first;
       // every other instrument only when a market list shows them (see
@@ -12051,6 +12069,7 @@ const OT = {
       const w = working.has(id);
       if (onlyWorking && !w) return;
       if (!w && typeof quoteWanted === 'function' && !quoteWanted(id)) return;   // not on any screen: not quoted
+      if (!w && typeof tickPriority === 'function' && tickPriority(id) > 2 && !_tickSubbed.has(derivSym(id))) return;
       if (derivFresh(id, w ? 8000 : 90000)) return;
       const info = otInfo[id];
       if (info && info.closedMsg && now < (info.reopenAt || (info.closedAt || 0) + 600000)) return;
@@ -15604,7 +15623,7 @@ function clearDerivSubs(){if(!ws||ws.readyState!==WebSocket.OPEN)return;for(cons
 function sendWS(payload,priority=2,opts){const r=FEEDQ.send(payload,priority,opts);return r===true||r==='twin'}
 function subscribeTick(id){if(!isDerivStreamSymbol(id))return;sendWS({ticks:id,subscribe:1})}
 function subscribeHistory(id){if(!isDerivStreamSymbol(id))return;const tfSec=TF_SEC[S.tf]||900;sendWS({ticks_history:id,adjust_start_time:1,count:300,end:'latest',granularity:tfSec,style:'candles',subscribe:1})}
-connectWS=function(){try{if(ws&&(ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING))return;ws=new WebSocket(DERIV_WS_URL);ws.onopen=()=>{S.wsConnected=true;wsRetry=0;setWsBadge(true);updateFeedBadge();subscribeHistory(S.sym);/* quotes: the order ticket's open listener subscribes them (core first, the rest when a list shows) */clearInterval(NEXUS.wsHeartbeat);NEXUS.wsHeartbeat=setInterval(()=>sendWS({ping:1}),25000)};ws.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch(_){return}if(FEEDX.route(d))return;if(d.req_id!=null&&!d.error)FEEDQ.ack(d.req_id);if(d.subscription?.id&&d.echo_req){const key=d.echo_req.ticks||d.echo_req.ticks_history;if(key)NEXUS.activeSubs.set(`${key}:${d.msg_type}:${d.echo_req.granularity||'tick'}`,d.subscription.id)}if(d.error){const key=d.echo_req?.ticks||d.echo_req?.ticks_history||'feed';const limited=d.error.code==='RateLimit'&&FEEDQ.refused(d);if(!limited&&d.req_id!=null)FEEDQ.ack(d.req_id);NEXUS.errors.set(key,d.error.message||'Feed error');const chartReq=d.echo_req?.ticks_history&&appSym(d.echo_req.ticks_history)===S.sym&&(!d.echo_req.granularity||d.echo_req.granularity===_histGran);if(chartReq&&d.error.code==='AlreadySubscribed'){/* the stream we want is already running (a quick flip back); if its bars never came, clear every candle stream and ask once more */if(!S.candles.length&&_chartAgain<2){_chartAgain++;sendWS({forget_all:'candles'},0);_histSubId=null;setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80)}}else if(chartReq&&!S.candles.length){const el=safeEl('chartLoading');if(el){el.textContent=limited?feedLimitText():String(d.error.message||'No candles for this market').replace(/\s*Market will open at \.$/,'');el.hidden=false}}updateFeedBadge();return}if(d.msg_type==='tick'&&d.tick){putQuote(d.tick.symbol,+d.tick.quote,null,'Deriv',true)}const _hs=d.echo_req&&d.echo_req.ticks_history,_hOk=_hs&&appSym(_hs)===S.sym&&(!d.echo_req.granularity||d.echo_req.granularity===_histGran)&&(d.req_id===_histRequestId || (d.req_id==null && d.subscription?.id===_histSubId));if(_hs && d.subscription?.id){if(_hOk){_histSubId=d.subscription.id;}else{sendWS({forget:d.subscription.id},0);for(const [k,v] of NEXUS.activeSubs)if(v===d.subscription.id)NEXUS.activeSubs.delete(k);}}/* the chart's own request carries a budget id; a one-shot reply (daily bar, older page, another timeframe) never repaints the chart */if(d.msg_type==='ohlc'&&d.ohlc&&_hOk){const o=d.ohlc;mergeLiveCandle({time:+o.open_time,open:+o.open,high:+o.high,low:+o.low,close:+o.close,vol:0});const _xq=XQ.q[S.sym];if(!_xq||Date.now()-_xq.ts>3000){XQ.put(S.sym,+o.close,+o.close,'Deriv');subscribeTick(S.sym)}}if(d.msg_type==='candles'&&d.candles&&_hOk){_chartAgain=0;const _cs=d.candles.map(c=>({time:+c.epoch,open:+c.open,high:+c.high,low:+c.low,close:+c.close,vol:0}));/* adjust_start_time can open the page with a fragment of a bar (an off-grid open time): drop it, it is not a candle of this timeframe */const _g=+d.echo_req.granularity||0;if(_g&&_cs.length>1&&_cs[0].time%_g!==0)_cs.shift();S.candles=aggregateCandles(_cs,S.tf);S.candleProvenance={symbol:S.sym,timeframe:S.tf,source:'Deriv',observedAt:Date.now()/1000,baseTime:_cs.at(-1)?.time,needsRefresh:false};NEXUS.errors.delete(S.sym);NEXUS.errors.delete(_hs);const last=S.candles[S.candles.length-1];if(last)putQuote(S.sym,last.close,null,'Deriv',true);drawChart();renderARIA();renderMTF();runPatternScanner();updateTopbar()}};ws.onclose=()=>{S.wsConnected=false;_histSubId=null;_histRequestId=null;if(S.candleProvenance)S.candleProvenance.needsRefresh=true;S.activePatterns=[];NEXUS.activeSubs.clear();FEEDQ.reset();FEEDX.reset();setWsBadge(false);updateFeedBadge();clearInterval(NEXUS.wsHeartbeat);wsRetry++;setTimeout(connectWS,Math.min(30000,1200*Math.pow(1.7,wsRetry)))};ws.onerror=()=>{try{ws.close()}catch(e){}}}catch(e){S.wsConnected=false;setWsBadge(false);setTimeout(connectWS,5000)}};
+connectWS=function(){try{if(ws&&(ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING))return;ws=new WebSocket(DERIV_WS_URL);ws.onopen=()=>{S.wsConnected=true;wsRetry=0;setWsBadge(true);updateFeedBadge();subscribeHistory(S.sym);/* quotes: the order ticket's open listener subscribes them (core first, the rest capped under Deriv's 50-sub limit) */clearInterval(NEXUS.wsHeartbeat);NEXUS.wsHeartbeat=setInterval(()=>sendWS({ping:1}),25000)};ws.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch(_){return}if(FEEDX.route(d))return;if(d.msg_type==='forget'||d.msg_type==='forget_all'){if(d.echo_req?.forget)_forgettingSubs.delete(d.echo_req.forget);if(d.req_id!=null)FEEDQ.ack(d.req_id);return}if(d.subscription?.id&&d.echo_req&&!_forgettingSubs.has(d.subscription.id)){const key=d.echo_req.ticks||d.echo_req.ticks_history;if(key)NEXUS.activeSubs.set(`${key}:${d.msg_type}:${d.echo_req.granularity||'tick'}`,d.subscription.id);if(d.echo_req.ticks&&typeof _recordTickSub==='function')_recordTickSub(d.echo_req.ticks,d.subscription.id)}if(d.error){if(d.echo_req?.forget)_forgettingSubs.delete(d.echo_req.forget);const key=d.echo_req?.ticks||d.echo_req?.ticks_history||'feed';const limited=d.error.code==='RateLimit'&&FEEDQ.refused(d);const subLimit=d.error.code==='SubscriptionLimitExceeded';const chartReq=d.echo_req?.ticks_history&&appSym(d.echo_req.ticks_history)===S.sym&&(!d.echo_req.granularity||d.echo_req.granularity===_histGran);if(subLimit&&d.echo_req?.ticks){if(typeof _onTickSubLimit==='function')_onTickSubLimit(d.echo_req.ticks);if(d.req_id!=null)FEEDQ.ack(d.req_id);updateFeedBadge();return}if(chartReq&&subLimit){if(typeof _onTickSubLimit==='function')_onTickSubLimit(null);if(!S.candles.length&&_chartAgain<2){_chartAgain++;if(typeof _evictTickSub==='function')_evictTickSub(5,0);_forgetAllCandleSubs();sendWS({forget_all:'candles'},0,{key:'forget:all-candles',group:'chart:forget',serial:true});if(d.req_id!=null)FEEDQ.ack(d.req_id);const el=safeEl('chartLoading');if(el){el.textContent='Freeing feed slots…';el.hidden=false}setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80);updateFeedBadge();return}if(!S.candles.length&&!_histOneShot){_histOneShot=true;if(d.req_id!=null)FEEDQ.ack(d.req_id);_loadChartOneShot(d.echo_req.ticks_history,_histGran,_histGeneration);updateFeedBadge();return}}if(!limited&&d.req_id!=null)FEEDQ.ack(d.req_id);NEXUS.errors.set(key,d.error.message||'Feed error');if(chartReq&&d.error.code==='AlreadySubscribed'){/* the stream we want is already running (a quick flip back); if its bars never came, clear every candle stream and ask once more */if(!S.candles.length&&_chartAgain<2){_chartAgain++;_forgetAllCandleSubs();sendWS({forget_all:'candles'},0,{key:'forget:all-candles',group:'chart:forget',serial:true});setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80)}}else if(chartReq&&!S.candles.length){const el=safeEl('chartLoading');if(el){el.textContent=limited?feedLimitText():String(d.error.message||'No candles for this market').replace(/\s*Market will open at \.$/,'');el.hidden=false}}updateFeedBadge();return}if(d.msg_type==='tick'&&d.tick){putQuote(d.tick.symbol,+d.tick.quote,null,'Deriv',true)}const _hs=d.echo_req&&d.echo_req.ticks_history,_hOk=_hs&&appSym(_hs)===S.sym&&(!d.echo_req.granularity||d.echo_req.granularity===_histGran)&&(d.req_id===_histRequestId || (d.req_id==null && d.subscription?.id===_histSubId));if(_hs && d.subscription?.id){if(_hOk){_histSubId=d.subscription.id;_candleSubs.add(d.subscription.id);}else{_forgetCandleSub(d.subscription.id);}}if(d.req_id!=null)FEEDQ.ack(d.req_id);/* ack AFTER queueing any stale-sub forget so FEEDQ sends the forget BEFORE the next queued chart request *//* the chart's own request carries a budget id; a one-shot reply (daily bar, older page, another timeframe) never repaints the chart */if(d.msg_type==='ohlc'&&d.ohlc&&_hOk){const o=d.ohlc,bar={time:+o.open_time,open:+o.open,high:+o.high,low:+o.low,close:+o.close,vol:0};if(Array.isArray(_histRawCandles)&&_histRawCandles.length){const lastRaw=_histRawCandles[_histRawCandles.length-1];if(bar.time===lastRaw.time)_histRawCandles[_histRawCandles.length-1]=bar;else if(bar.time>lastRaw.time)_histRawCandles.push(bar);}mergeLiveCandle(bar);const _xq=XQ.q[S.sym];if(!_xq||Date.now()-_xq.ts>3000){XQ.put(S.sym,+o.close,+o.close,'Deriv');subscribeTick(S.sym)}}if(d.msg_type==='candles'&&d.candles&&_hOk){_chartAgain=0;_histOneShot=false;const _cs=d.candles.map(c=>({time:+c.epoch,open:+c.open,high:+c.high,low:+c.low,close:+c.close,vol:0}));/* adjust_start_time can open the page with a fragment of a bar (an off-grid open time): drop it, it is not a candle of this timeframe */const _g=+d.echo_req.granularity||0;if(_g&&_cs.length>1&&_cs[0].time%_g!==0)_cs.shift();_histRawCandles=_cs.slice();S.candles=aggregateCandles(_cs,S.tf);S.candleProvenance={symbol:S.sym,timeframe:S.tf,source:'Deriv',observedAt:Date.now()/1000,baseTime:_cs.at(-1)?.time,needsRefresh:false};NEXUS.errors.delete(S.sym);NEXUS.errors.delete(_hs);const last=S.candles[S.candles.length-1];if(last)putQuote(S.sym,last.close,null,'Deriv',true);drawChart();renderARIA();renderMTF();runPatternScanner();updateTopbar()}};ws.onclose=()=>{S.wsConnected=false;_histSubId=null;_histRequestId=null;_histSym='';_histRawCandles=null;_candleSubs.clear();_forgettingSubs.clear();if(typeof _tickSubIds!=='undefined')_tickSubIds.clear();if(S.candleProvenance)S.candleProvenance.needsRefresh=true;S.activePatterns=[];NEXUS.activeSubs.clear();FEEDQ.reset();FEEDX.reset();setWsBadge(false);updateFeedBadge();clearInterval(NEXUS.wsHeartbeat);wsRetry++;setTimeout(connectWS,Math.min(30000,1200*Math.pow(1.7,wsRetry)))};ws.onerror=()=>{try{ws.close()}catch(e){}}}catch(e){S.wsConnected=false;setWsBadge(false);setTimeout(connectWS,5000)}};
 subscribeWS=function(sym){if(!isDerivStreamSymbol(sym))return;clearDerivSubs();subscribeTick(sym);subscribeHistory(sym)};
 selectPair=function(id){const p=PAIR_MAP[id];if(!p)return;S.sym=id;S.symLabel=p.label;S.dp=p.dp;VIEW.save();if(typeof DT!=='undefined')DT.setSymbol(id);chartOffset=0;S.candles=[];S.activePatterns=[];const chip=safeEl('symChip');if(chip){chip.innerHTML=`<span class="sym-flag">${p.flag}</span><span id="symLabel">${p.label}</span>`;const accent=document.documentElement.getAttribute('data-theme')==='light'?'#3B82F6':'var(--neon-cyan)';chip.style.borderColor=accent;setTimeout(()=>chip.style.borderColor='',700)}if(pairPrices[id]?.price)SEEDS[id]=pairPrices[id].price;seedCandles(200);buildPairList(safeEl('pairSearch')?.value||'');updateFeedBadge();if(isDerivStreamSymbol(id))subscribeWS(id);if(typeof VOICE!=='undefined'&&VOICE.syncChartPrompt)VOICE.syncChartPrompt();setTimeout(()=>{renderARIA();renderMTF();runPatternScanner();requestChartRedraw()},80)};
 
@@ -15653,11 +15672,16 @@ const _initOriginal=init;init=function(){loadQuoteCache();_initOriginal();setInt
 // history near three days, so the bot's deeper series stays in charge there.
 isDerivStreamSymbol = function (id) { return !!derivSym(id); };
 
-// One tick stream per instrument, kept alive for the whole session so the
-// ticket and the watchlist always hold a live price. The feed budget orders
-// them: the charted instrument, then favourites, the ticker strip and
-// anything with a position or working order, then the rest.
+// Deriv's public gateway enforces a 50-subscription cap per WebSocket. Keep live
+// tick subscriptions strictly bounded at <= 38 (pinned: active chart, positions,
+// working orders, favourites, ticker strip + top watchlist rows) so the chart's
+// candle stream always has guaranteed headroom and switching timeframes never hits
+// SubscriptionLimitExceeded. Remaining watchlist rows get 0-slot snapshot prices
+// via fetchDayStats() and are promoted via LRU eviction if clicked.
+const MAX_TICK_SUBS_DEFAULT = 38;
+let _maxTickSubs = MAX_TICK_SUBS_DEFAULT;
 const _tickSubbed = new Set();
+const _tickSubIds = new Map();   // derivSym -> { subId, at }
 const TICKER_IDS = ['frxEURUSD', 'frxGBPUSD', 'frxUSDJPY', 'frxXAUUSD', 'cryBTCUSD', 'cryETHUSD', 'frxNAS100', 'R_50', '1HZ50V', 'CRASH500', 'BOOM500'];
 function tickPriority(id) {
   if (id === S.sym) return 1;
@@ -15665,59 +15689,156 @@ function tickPriority(id) {
   if (typeof TR !== 'undefined' && (TR.positions.some(p => p.symbol === id) || TR.orders.some(o => o.symbol === id))) return 2;
   return 3;
 }
+function _recordTickSub(dSym, subId) {
+  if (!dSym || !subId) return;
+  _tickSubIds.set(dSym, { subId, at: Date.now() });
+}
+function _evictTickSub(count = 1, priority = 1) {
+  let freed = 0;
+  // First drop any queued (not yet sent) low-priority tick subscriptions before forgetting active ones.
+  if (typeof FEEDQ !== 'undefined' && typeof FEEDQ.dropWhere === 'function') {
+    FEEDQ.dropWhere(x => {
+      if (freed >= count || x.p < 3 || !x.payload || !x.payload.ticks) return false;
+      _tickSubbed.delete(x.payload.ticks);
+      freed++;
+      return true;
+    });
+  }
+  if (freed >= count) return freed;
+  const victims = [..._tickSubIds.entries()]
+    .filter(([sym]) => tickPriority(appSym(sym)) > 2)
+    .sort((a, b) => a[1].at - b[1].at);
+  for (const [sym, info] of victims) {
+    if (freed >= count) break;
+    _tickSubIds.delete(sym);
+    _tickSubbed.delete(sym);
+    if (typeof _forgettingSubs !== 'undefined') _forgettingSubs.add(info.subId);
+    for (const [k, v] of NEXUS.activeSubs) if (v === info.subId) NEXUS.activeSubs.delete(k);
+    sendWS({ forget: info.subId }, priority, { key: 'forget:' + info.subId, group: priority === 0 ? 'chart:forget' : null, serial: priority === 0 });
+    freed++;
+  }
+  return freed;
+}
+function _onTickSubLimit(dSym) {
+  if (dSym) { _tickSubbed.delete(dSym); _tickSubIds.delete(dSym); }
+  const active = _tickSubIds.size;
+  _maxTickSubs = Math.max(12, Math.min(_maxTickSubs - 2, active > 12 ? active - 2 : 12));
+  if (typeof FEEDQ !== 'undefined' && typeof FEEDQ.dropWhere === 'function') {
+    FEEDQ.dropWhere(x => {
+      if (x.p >= 3 && x.payload && x.payload.ticks) { _tickSubbed.delete(x.payload.ticks); return true; }
+      return false;
+    });
+  }
+}
 subscribeTick = function (id) {
   const d = derivSym(id);
-  if (!d || _tickSubbed.has(d)) return;
+  if (!d) return;
+  if (_tickSubbed.has(d)) {
+    const cur = _tickSubIds.get(d);
+    if (cur) cur.at = Date.now();
+    return;
+  }
   // Deriv said this market is shut: not before the opening time it gave (ten minutes when it gave none)
   const info = typeof otInfo !== 'undefined' && otInfo[id];
   if (info && info.closedMsg && Date.now() < (info.reopenAt || (info.closedAt || 0) + 600000)) return;
-  if (sendWS({ ticks: d, subscribe: 1 }, tickPriority(id), { key: 'ticks:' + d })) _tickSubbed.add(d);
+  const prio = tickPriority(id);
+  if (_tickSubbed.size >= _maxTickSubs) {
+    if (prio <= 2) {
+      _evictTickSub(1, 1);
+    } else {
+      // Beyond the live tick cap: use a 0-subscription daily-bar snapshot so the
+      // watchlist still shows real pricing without breaching Deriv's 50-sub limit.
+      if (typeof fetchDayStats === 'function') fetchDayStats(id);
+      return;
+    }
+  }
+  if (sendWS({ ticks: d, subscribe: 1 }, prio, { key: 'ticks:' + d })) _tickSubbed.add(d);
 };
 
 // What gets a live quote at open: the charted instrument, favourites, the
 // ticker strip and anything with a position or working order — about twenty.
-// The other seventy are quoted once a market list that shows them is on
-// screen (the desktop Markets panel, the phone's Markets sheet), and stay
-// quoted for the session. A phone on the Chart tab has no use for seventy
-// quotes it cannot see, and Deriv's request budget has every use for them.
+// When a market list is visible, fill up to _maxTickSubs (<=38) with live ticks
+// and populate the remaining instruments via 0-subscription daily-bar snapshots.
 let _allQuotesWanted = false;
 function coreQuoteIds() { return derivQuotableIds().filter(id => tickPriority(id) <= 2); }
 function marketListVisible() {
   if (isMobile()) { const sh = document.getElementById('pairSheet'); return !!(sh && sh.classList.contains('open')); }
   const el = document.getElementById('pairList'); return !!(el && el.offsetParent !== null);
 }
-function ensureAllQuotes() { _allQuotesWanted = true; derivQuotableIds().forEach(id => subscribeTick(id)); }
+function ensureAllQuotes() {
+  _allQuotesWanted = true;
+  coreQuoteIds().forEach(id => subscribeTick(id));
+  derivQuotableIds().forEach(id => {
+    if (tickPriority(id) <= 2) return;
+    if (_tickSubbed.size < _maxTickSubs) subscribeTick(id);
+    else if (typeof fetchDayStats === 'function') fetchDayStats(id);
+  });
+}
 function quoteWanted(id) { return _allQuotesWanted || tickPriority(id) <= 2; }
 
-// Only the candle stream follows the chart. The previous one is dropped when
-// its replacement arrives; tick streams are never touched.
+// Only the candle stream follows the chart. Tick streams are bounded separately.
 let _histSubId = null;
 subscribeWS = function (sym) {
   subscribeTick(sym);
   subscribeHistory(sym);
 };
 
-let _histGran = 0, _chartAgain = 0, _histRequestId = null, _histGeneration = 0;
+let _histGran = 0, _chartAgain = 0, _histRequestId = null, _histGeneration = 0, _histSym = '', _histRawCandles = null, _histOneShot = false;
+const _candleSubs = new Set(), _forgettingSubs = new Set();
+function _forgetCandleSub(subId) {
+  if (!subId || _forgettingSubs.has(subId)) return;
+  _forgettingSubs.add(subId);
+  _candleSubs.delete(subId);
+  if (_histSubId === subId) _histSubId = null;
+  for (const [k, v] of NEXUS.activeSubs) if (v === subId) NEXUS.activeSubs.delete(k);
+  sendWS({ forget: subId }, 0, { key: 'forget:' + subId, group: 'chart:forget', serial: true });
+}
+function _forgetAllCandleSubs() {
+  if (_histSubId) _forgetCandleSub(_histSubId);
+  for (const sid of [..._candleSubs]) _forgetCandleSub(sid);
+}
+function _loadChartOneShot(d, tfSec, generation) {
+  if (typeof FEEDX === 'undefined' || typeof FEEDX.request !== 'function') return;
+  FEEDX.request({ ticks_history: d, adjust_start_time: 1, count: 1000, end: 'latest', granularity: tfSec, style: 'candles' }, 15000, 0, { key: 'chart:oneshot', replace: true })
+    .then(res => {
+      if (generation !== _histGeneration || derivSym(S.sym) !== d || (TF_SEC[tfBase(S.tf)] || 900) !== tfSec) return;
+      const _cs = (res.candles || []).map(c => ({ time: +c.epoch, open: +c.open, high: +c.high, low: +c.low, close: +c.close, vol: 0 }));
+      if (tfSec && _cs.length > 1 && _cs[0].time % tfSec !== 0) _cs.shift();
+      if (!_cs.length) return;
+      _histRawCandles = _cs.slice();
+      S.candles = aggregateCandles(_cs, S.tf);
+      S.candleProvenance = { symbol: S.sym, timeframe: S.tf, source: 'Deriv', observedAt: Date.now() / 1000, baseTime: _cs.at(-1)?.time, needsRefresh: false };
+      NEXUS.errors.delete(S.sym); NEXUS.errors.delete(d);
+      const last = S.candles[S.candles.length - 1];
+      if (last) putQuote(S.sym, last.close, null, 'Deriv', true);
+      drawChart(); renderARIA(); renderMTF(); runPatternScanner(); updateTopbar();
+    })
+    .catch(() => {});
+}
 subscribeHistory = function (id) {
   const d = derivSym(id);
   if (!d) return;
   const tfSec = TF_SEC[tfBase(S.tf)] || 900;
-  // Drop the previous candle stream *before* asking for the next one. The old
-  // code forgot it only when the replacement's first message arrived, so two
-  // quick switches could forget the live stream and merge a foreign
-  // granularity's ohlc as a bogus bar.
-  if (_histSubId) { sendWS({ forget: _histSubId }, 0); for(const [k,v] of NEXUS.activeSubs)if(v===_histSubId)NEXUS.activeSubs.delete(k); _histSubId = null; }
-  _histGran = tfSec;
-  const generation=++_histGeneration; _histRequestId=null;
-  if(S.candleProvenance)S.candleProvenance.needsRefresh=true;
-  // Head of the feed budget; one request however fast the timeframes are
-  // flipped (`replace`), and never sent for a chart that has since moved on
-  // (`wanted`). If Deriv refuses it, the budget sends it again by itself.
+  // Fast path: 1D <-> 1W share the exact same 86400s Deriv subscription; re-aggregate
+  // the already-loaded daily candles in memory with zero WebSocket churn.
+  if (_histSubId && _histSym === d && _histGran === tfSec && Array.isArray(_histRawCandles) && _histRawCandles.length) {
+    S.candles = aggregateCandles(_histRawCandles, S.tf);
+    S.candleProvenance = { symbol: S.sym, timeframe: S.tf, source: 'Deriv', observedAt: Date.now() / 1000, baseTime: _histRawCandles.at(-1)?.time, needsRefresh: false };
+    drawChart(); renderARIA(); renderMTF(); runPatternScanner(); updateTopbar();
+    return;
+  }
+  // Drop every previous candle stream BEFORE asking for the next one, and gate
+  // the new subscription on waitFor:'chart:forget' so Deriv processes the forget
+  // before the replacement ticks_history(subscribe:1) arrives.
+  _forgetAllCandleSubs();
+  _histGran = tfSec; _histSym = d; _histRawCandles = null; _histOneShot = false;
+  const generation = ++_histGeneration; _histRequestId = null;
+  if (S.candleProvenance) S.candleProvenance.needsRefresh = true;
   sendWS({ ticks_history: d, adjust_start_time: 1, count: 1000, end: 'latest',
            granularity: tfSec, style: 'candles', subscribe: 1 }, 0,
-         { key: 'chart', replace: true, serial: true,
-           wanted: () => generation===_histGeneration && derivSym(S.sym) === d && (TF_SEC[tfBase(S.tf)] || 900) === tfSec,
-           onSent: item => { _histRequestId=item.payload.req_id; const el = safeEl('chartLoading'); if (el && !el.hidden && !S.candles.length) el.textContent = 'Loading candles…'; } });
+         { key: 'chart', replace: true, serial: true, waitFor: 'chart:forget',
+           wanted: () => generation === _histGeneration && derivSym(S.sym) === d && (TF_SEC[tfBase(S.tf)] || 900) === tfSec,
+           onSent: item => { _histRequestId = item.payload.req_id; const el = safeEl('chartLoading'); if (el && !el.hidden && !S.candles.length) el.textContent = 'Loading candles…'; } });
 };
 
 // The chart says when Deriv's feed limit is holding its request, and counts

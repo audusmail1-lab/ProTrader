@@ -252,6 +252,23 @@ test('a refusal with little of our own in the window is another device\'s doing:
   assert.equal(Q.status().strikes, 2);
 });
 
+test('waitFor serializes chart ticks_history behind candle forget, and dropWhere clears low-priority ticks', () => {
+  const {Q, sock} = setup();
+  Q.send({forget: 'sub-old'}, 0, {key: 'forget:sub-old', group: 'chart:forget', serial: true});
+  Q.send({ticks_history: '1HZ25V', granularity: 3600, subscribe: 1}, 0, {key: 'chart', replace: true, serial: true, waitFor: 'chart:forget'});
+  Q.send({ticks_history: '1HZ25V', granularity: 14400, subscribe: 1}, 0, {key: 'chart', replace: true, serial: true, waitFor: 'chart:forget'});
+  assert.equal(sock.out.length, 1, 'ticks_history waits until forget is acknowledged');
+  assert.equal(sock.out[0].forget, 'sub-old');
+  Q.ack(sock.out[0].req_id);
+  assert.equal(sock.out.length, 2, 'only the latest replacement timeframe leaves after forget ack');
+  assert.equal(sock.out[1].granularity, 14400);
+
+  // dropWhere removes queued low-priority tick subscriptions
+  for (let i = 0; i < 10; i++) Q.send({ticks: 'S' + i, subscribe: 1}, 3, {key: 'ticks:S' + i});
+  const dropped = Q.dropWhere(x => x.p >= 3 && x.payload && x.payload.ticks);
+  assert.ok(dropped >= 6, 'queued priority-3 ticks dropped on SubscriptionLimitExceeded');
+});
+
 test('inline application JavaScript parses', () => {
   for (const script of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)) new vm.Script(script[1]);
 });
