@@ -1,7 +1,9 @@
-// Sentinel retains engine 7.1 independently of the newer UI checklist-v2.
+// Sentinel's engine (7.1b) stays independent of the newer UI checklist-v2.
 // Compare its Python implementation with the frozen, provenance-pinned legacy
-// JavaScript reference on identical candles; never migrate execution rules to
-// satisfy current educational checklist behavior.
+// 7.1 JavaScript reference on identical candles; never migrate execution rules
+// to satisfy current educational checklist behavior. The one deliberate 7.1b
+// delta: no 02:00-06:00 UTC dead zone (H22), so the reference is read at a
+// neutral hour for those cases.
 //
 //   node --test tests/*.test.cjs
 const {test} = require('node:test');
@@ -82,7 +84,9 @@ for (let k = 0; k < 60; k++) {
   }
 }
 
-test('Sentinel engine 7.1 matches its independent legacy JavaScript reference across 240 cases', () => {
+const legacyHour = h => (h >= 2 && h < 6 ? 12 : h);   // 7.1b removed the dead zone (H22)
+
+test('Sentinel engine 7.1b matches its legacy 7.1 JavaScript reference, minus the dead zone, across 240 cases', () => {
   const py = JSON.parse(execFileSync('python3', ['-c', `
 import json, sys
 sys.path.insert(0, ${JSON.stringify(root)})
@@ -98,7 +102,8 @@ print(json.dumps(out))
   let verdicts = {};
   const gatePass = new Array(10).fill(0);
   cases.forEach((k, i) => {
-    const js = JSON.parse(JSON.stringify(runJS(k.c, k.sym, k.hour, k.news))), p = py[i];
+    const js = JSON.parse(JSON.stringify(runJS(k.c, k.sym, legacyHour(k.hour), k.news))), p = py[i];
+    assert.notEqual(p.mcc, 'DEAD_ZONE', `case ${i}: 7.1b has no time pause`);
     verdicts[js.verdict] = (verdicts[js.verdict] || 0) + 1;
     js.gates.forEach((g, gi) => { if (g) gatePass[gi]++; });
     for (const f of ['dir', 'score', 'mcc', 'wyckoff', 'pattern', 'verdict']) {

@@ -262,9 +262,16 @@ def brake_checks():
         t = trade(f"p{i}", market=market, tf=tf); t.trend_4h = "up"; t.status = "win" if r > 0 else "loss"; t.r = r
         t.closed_at = int(time.time()) - 1000 + i; t.engine = core.eng.ENGINE_VERSION
         S._save_trade(t)
-    # 29 losing trades: not enough to act on, the bot still trades
+    # 29 losing trades: not enough to act on, the bot still trades. Half are from
+    # engine 7.1 (before the dead zone was removed): the brake keeps that record.
     for i in range(29):
         closed(i, -1.0)
+        if i % 2:
+            with S._lock, S._db() as con:
+                row = con.execute("SELECT data FROM trades WHERE id=?", (f"p{i}",)).fetchone()
+                d = json.loads(row[0]); d["engine"] = "7.1"
+                con.execute("UPDATE trades SET data=? WHERE id=?", (json.dumps(d), f"p{i}"))
+    assert len(S._current(S._load_trades())) == 15                      # research cohort: 7.1b only
     b = L.brake()
     assert not b["on"] and b["records"]["markets"]["n"] == 29, b
     # the 30th: 30 straight losses on gold 15m A setups is negative beyond chance

@@ -276,6 +276,13 @@ def _current(trades: list[dict]) -> list[dict]:
             and t.get("model", "fixed") == core.SENTINEL_MODEL]
 
 
+def _safety_record(trades: list[dict]) -> list[dict]:
+    """The evidence brake's record: the current engine plus SAFETY_PREDECESSORS, same model."""
+    engines = {core.eng.ENGINE_VERSION, *getattr(core.eng, "SAFETY_PREDECESSORS", ())}
+    return [t for t in trades if t.get("engine", "7.0") in engines
+            and t.get("model", "fixed") == core.SENTINEL_MODEL]
+
+
 _trend_cache: dict[str, tuple] = {}   # market -> (close_times, trends, next_refresh_epoch)
 
 

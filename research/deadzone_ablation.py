@@ -3,8 +3,8 @@
 Does ARIA's 02:00-06:00 UTC "dead zone" protect anything? (one year of Deriv bars)
 
 Replays the incumbent Sentinel model (research_lab.INCUMBENT_RULES) twice over the
-cached history: as is, and with the dead zone switched off (the bar's hour is
-treated as 12:00 when it falls in 02-06, nothing else changes). In the second run
+cached history: with the 7.1 dead zone (02-06 UTC bars classified DEAD_ZONE) and
+without it (engine 7.1b, which removed it after this study; nothing else changes). In the second run
 the trades opened 02-06 UTC are the ones the rule had been removing. They are
 compared with the trades opened at other hours, per market group, with a
 permutation test against random subsets of the same size.
@@ -22,14 +22,15 @@ data = lab.load_history(lab.FOCUS, TFS)
 slices = [(m, tf) for m in lab.FOCUS for tf in TFS if (m, tf) in data]
 print("slices", len(slices), file=sys.stderr)
 
-base = lab.replay(lab.INCUMBENT_RULES, data, slices, workers=4)
-
 orig = eng.aria_mcc
-def no_dead_zone(cdles, closes, e20, e50, atr, utc_hour):
-    return orig(cdles, closes, e20, e50, atr, 12 if 2 <= utc_hour < 6 else utc_hour)
-eng.aria_mcc = no_dead_zone
-free = lab.replay(lab.INCUMBENT_RULES, data, slices, workers=4)
+def with_dead_zone(cdles, closes, e20, e50, atr, utc_hour):      # engine 7.1's rule
+    if 2 <= utc_hour < 6:
+        return {"code": "DEAD_ZONE", "label": "Dead Zone"}
+    return orig(cdles, closes, e20, e50, atr, utc_hour)
+eng.aria_mcc = with_dead_zone
+base = lab.replay(lab.INCUMBENT_RULES, data, slices, workers=4)
 eng.aria_mcc = orig
+free = lab.replay(lab.INCUMBENT_RULES, data, slices, workers=4)
 
 done = lambda ts: [t for t in ts if t.get("status") in ("win", "loss", "timeout")]
 hour = lambda t: time.gmtime(t["opened_at"]).tm_hour

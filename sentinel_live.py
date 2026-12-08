@@ -171,7 +171,7 @@ def brake() -> dict:
     """Is the forward paper record of what this bot trades negative beyond chance?"""
     import sentinel_core as core
     try:
-        trades = _S._current(_S._load_trades())
+        trades = _S._safety_record(_S._load_trades())
     except Exception as e:                       # never block on a read error; say so
         return {"on": False, "reasons": [], "error": str(e), "min_n": BRAKE_MIN_N, "records": {}}
     markets = set((cfg().get("symbols") or DEFAULT_SYMBOLS).keys())

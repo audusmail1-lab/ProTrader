@@ -1,5 +1,10 @@
 """
-ARIA v7.1 engine — Python port for Sentinel.
+ARIA v7.1b engine — Python port for Sentinel.
+
+7.1b is 7.1 without the 02:00-06:00 UTC "dead zone" MCC pause (8 Dec 2026, the
+owner's decision after H22: in a one-year replay the trades the pause removed
+were no worse than the rest, +0.009 R against -0.013 R, permutation p 0.68).
+Everything else is 7.1, checked against the 7.1 reference with that one delta.
 
 This retains the legacy ARIA 7.1 signal rules used by Sentinel's versioned
 execution models. Current UI checklist-v2 has separate unknown/neutral handling
@@ -11,8 +16,7 @@ execution rules or reinterpret historical results.
 Deliberate differences from the terminal (documented, not accidental):
   * The caller decides which candles to pass. Sentinel passes CLOSED candles
     only (Law 7 — Confirmation Law); the terminal evaluates the forming one.
-  * ariaMCC takes the UTC hour as an argument instead of reading the clock,
-    so a historical replay classifies the dead zone by the bar's own time.
+  * aria_mcc still takes the UTC hour (callers pass it) but no longer uses it.
 
 Candles are dicts: {"time", "open", "high", "low", "close"}.
 """
@@ -25,7 +29,12 @@ from typing import Any, Optional
 Candle = dict[str, float]
 
 # Legacy ARIA v7.1 gate settings — independent of UI checklist-v2.
-ENGINE_VERSION = "7.1"
+ENGINE_VERSION = "7.1b"
+# Research cohorts stay strict (one engine each). The evidence brake on the live
+# demo bot also reads these earlier engines' paper record: the only change from
+# 7.1 is the removed time pause, measured as neutral, and a safety brake must
+# not lose its evidence (or release itself) because a version number moved.
+SAFETY_PREDECESSORS = ("7.1",)
 GATE_COUNT = 10
 EXEC_MIN, QUAL_MIN, WAIT_MIN = 9, 8, 6
 ATR_BAND = (0.6, 1.8)
@@ -127,8 +136,6 @@ def aria_mcc(cdles, closes, ema20v, ema50v, atrv, utc_hour: int) -> dict[str, st
     n = len(closes)
     last, e20, e50 = closes[n - 1], ema20v[n - 1], ema50v[n - 1]
     atr = atrv[n - 1] or last * 0.002
-    if 2 <= utc_hour < 6:
-        return {"code": "DEAD_ZONE", "label": "Dead Zone"}
     is_up = last > e20 and last > e50 and e20 > e50
     is_dn = last < e20 and last < e50 and e20 < e50
     r_atr = [v for v in atrv[-20:] if v]

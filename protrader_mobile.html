@@ -5663,7 +5663,7 @@ const ARIA_LAWS = [
   { n:5, name:'Velocity Law', body:'Slow grinding break = likely fake. Fast decisive break with body ≥ 1.5×ATR = real momentum.' },
   { n:6, name:'Fair Value Gap', body:'Fair Value Gaps (3-candle imbalances) fill 80% of the time. Use the FVG midpoint as a high-probability entry zone.' },
   { n:7, name:'Confirmation Law', body:'ALWAYS wait for candle close confirmation. NEVER enter on a breakout candle while it is still forming.' },
-  { n:8, name:'Session Law', body:'Know your market\'s session. Real markets are busiest in the London and New York sessions; in quiet hours stops are tighter, so check the spread against your stop. Synthetic indices run 24/7 with no sessions. A one-year PROTrader replay found 02:00–06:00 UTC signals no worse than any other hour, so the clock alone never pauses the check.' },
+  { n:8, name:'Cost Law', body:'Keep the spread small next to your stop. When the spread is more than 10% of the stop distance, costs eat the trade: take the higher timeframe and its structural stop, or skip it. This holds at any hour; quiet sessions only make tight stops more common. It replaces the old Session Law: a one-year PROTrader replay found no 02:00–06:00 UTC effect, only higher costs on tighter quiet-hour stops.' },
   { n:9, name:'Momentum Law', body:'A move must sustain for at least 3 consecutive candles in the same direction to be real momentum.' },
   { n:10, name:'Fibonacci Law', body:'Highest-probability zones: 50% and 61.8% retracement. Only trade Fib levels with ≥2 additional confluence factors.' },
   { n:11, name:'Iron Stop Law', body:'The stop loss is IRON — never move it against the trade. Set it before entry. Lock it. Never touch it.' },
@@ -6183,7 +6183,7 @@ function checkCostNote(entry) {
   const q = typeof otQuote === 'function' ? otQuote(S.sym) : null, stop = Math.abs(entry.entry - entry.slLevel);
   if (!q || !q.ok || !(q.ask > q.bid) || !(stop > 0)) return '';
   const share = (q.ask - q.bid) / stop;
-  return share > 0.10 ? `<p class="chk-score-meta chk-cost">Spread is ${Math.round(share * 100)}% of this stop: costs take a large share of the trade. A higher timeframe or a wider structural stop keeps more of it.</p>` : '';
+  return share > 0.10 ? `<p class="chk-score-meta chk-cost">Cost Law (Law 8): the spread is ${Math.round(share * 100)}% of this stop, so costs take a large share of the trade. Take the higher timeframe and its structural stop, or skip it.</p>` : '';
 }
 function checkPlanHTML(entry,dir,dp) {
   const lot=riskLots(S.sym,entry.entry,entry.slLevel,S.balance),risk=S.balance*S.riskPct/100;
