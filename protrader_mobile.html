@@ -2245,7 +2245,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
     <span class="stat-lbl">Range</span>
     <span class="stat-val" id="topSpread">—</span>
   </div>
-  <div class="topbar-stat" title="Trading session by UTC clock. Dead zone = avoid trading per ARIA Law.">
+  <div class="topbar-stat" title="Trading session for this market (UTC clock). Synthetic indices and crypto have none. Context only: it never pauses the check.">
     <span class="stat-lbl">Session · UTC</span>
     <span class="stat-val" id="topSession" style="font-weight:800">—</span>
   </div>
@@ -3483,11 +3483,14 @@ function seedCandles() {
 }
 function hideChartLoading() { const el = document.getElementById('chartLoading'); if (el) el.hidden = true; }
 
-function getSession() {
-  const h = new Date().getUTCHours();
-  // Standard FX session windows (UTC). Dead zone aligns with ARIA's MCC.
-  if (h >= 2 && h < 6) return { code:'DEAD', label:'DEAD', col:'#94A3B8', desc:'Dead zone — observer mode' };
-  if (h >= 0 && h < 8) return { code:'ASIA', label:'ASIA', col:'#FCD34D', desc:'Tokyo/Sydney' };
+function getSession() { return marketSession(S.sym); }
+// Context only: a session never pauses analysis, markups or the checklist.
+function marketSession(sym, t = Date.now() / 1000) {
+  const market = (typeof PAIR_MAP !== 'undefined' && PAIR_MAP[sym] || {}).market;
+  if (market === 'syn' || market === 'basket') return { code:'ALWAYS', label:'24/7', col:'#94A3B8', desc:'Synthetic index · generated around the clock, no sessions or news' };
+  if (market === 'crypto') return { code:'ALWAYS', label:'24/7', col:'#94A3B8', desc:'Crypto · trades around the clock' };
+  const h = new Date(t * 1000).getUTCHours();
+  if (h >= 0 && h < 7) return { code:'ASIA', label:'ASIA', col:'#FCD34D', desc:'Tokyo/Sydney · quieter for European and US markets, so spreads take a bigger share of a tight stop' };
   if (h >= 7 && h < 12) return { code:'LDN_OPEN', label:'LDN', col:'#34D399', desc:'London open · highest liquidity' };
   if (h >= 12 && h < 16) return { code:'LDN_NY', label:'LDN-NY', col:'#60A5FA', desc:'London/NY overlap · peak vol' };
   if (h >= 16 && h < 21) return { code:'NY', label:'NY', col:'#A78BFA', desc:'NY session' };
@@ -5660,7 +5663,7 @@ const ARIA_LAWS = [
   { n:5, name:'Velocity Law', body:'Slow grinding break = likely fake. Fast decisive break with body ≥ 1.5×ATR = real momentum.' },
   { n:6, name:'Fair Value Gap', body:'Fair Value Gaps (3-candle imbalances) fill 80% of the time. Use the FVG midpoint as a high-probability entry zone.' },
   { n:7, name:'Confirmation Law', body:'ALWAYS wait for candle close confirmation. NEVER enter on a breakout candle while it is still forming.' },
-  { n:8, name:'Session Law', body:'Dead zone (02:00–06:00 UTC) = 70% false moves. Peak quality: London open (07:00–10:00) and NY open (13:00–16:00).' },
+  { n:8, name:'Session Law', body:'Know your market\'s session. Real markets are busiest in the London and New York sessions; in quiet hours stops are tighter, so check the spread against your stop. Synthetic indices run 24/7 with no sessions. A one-year PROTrader replay found 02:00–06:00 UTC signals no worse than any other hour, so the clock alone never pauses the check.' },
   { n:9, name:'Momentum Law', body:'A move must sustain for at least 3 consecutive candles in the same direction to be real momentum.' },
   { n:10, name:'Fibonacci Law', body:'Highest-probability zones: 50% and 61.8% retracement. Only trade Fib levels with ≥2 additional confluence factors.' },
   { n:11, name:'Iron Stop Law', body:'The stop loss is IRON — never move it against the trade. Set it before entry. Lock it. Never touch it.' },
@@ -5683,8 +5686,13 @@ const ARIA_FIB_ZONE = [0.45, 0.668], ARIA_FIB_RECENT = 5, ARIA_FIB_MIN_LEG_ATR =
 function ariaMCC(cdles, closes, ema20v, ema50v, atrV, asOf = null) {
   const n = closes.length, last = closes[n-1], e20 = ema20v[n-1], e50 = ema50v[n-1];
   const atr = atrV[n-1] || last * 0.002;
-  const hr = (asOf == null ? new Date() : new Date(asOf * 1000)).getUTCHours();
-  if (hr >= 2 && hr < 6) return { code:'DEAD_ZONE', label:'Strategy time restriction', cls:'mcc-dz', desc:'This strategy pauses planning from 02:00 to 06:00 UTC for every instrument. This is a strategy restriction, not a universal market-quality claim.' };
+  // The time of day no longer pauses the checklist. A one-year replay of the
+  // ARIA engine on Deriv bars (Dec 2025 to Dec 2026, eight markets, 7,537
+  // signals) found the 02:00-06:00 UTC signals no worse than other hours:
+  // +0.01 R against -0.01 R, permutation p 0.68, stopped out before +0.5 R
+  // 33.6% against 33.5%. Synthetic indices have no sessions at all. Session
+  // is context (marketSession); its one real effect, a spread that is a larger
+  // share of a tight stop in quiet hours, is checked directly (checkCostNote).
   const isUp = last > e20 && last > e50 && e20 > e50;
   const isDn = last < e20 && last < e50 && e20 < e50;
   const rAtr = atrV.slice(-20).filter(Boolean);
@@ -6169,10 +6177,18 @@ function renderCheck() {
     <p class="chk-score-meta">${savedTime?'Oracle uses saved completed-candle evidence from '+checkEscape(savedTime)+'. Refresh there for a new reading.':'Oracle loads its own completed-candle evidence when opened.'}</p>
     ${canPlan?checkPlanHTML(entry,dir,dp):`<p class="chk-score-meta">${planReason}</p><button class="review-btn" disabled>Review a trade plan</button>`}`);
 }
+// The measured effect behind "quiet hours": the spread is a bigger share of a
+// tight stop. Shown at any hour when it is over 10% of the stop distance.
+function checkCostNote(entry) {
+  const q = typeof otQuote === 'function' ? otQuote(S.sym) : null, stop = Math.abs(entry.entry - entry.slLevel);
+  if (!q || !q.ok || !(q.ask > q.bid) || !(stop > 0)) return '';
+  const share = (q.ask - q.bid) / stop;
+  return share > 0.10 ? `<p class="chk-score-meta chk-cost">Spread is ${Math.round(share * 100)}% of this stop: costs take a large share of the trade. A higher timeframe or a wider structural stop keeps more of it.</p>` : '';
+}
 function checkPlanHTML(entry,dir,dp) {
   const lot=riskLots(S.sym,entry.entry,entry.slLevel,S.balance),risk=S.balance*S.riskPct/100;
   const rr=Math.abs(entry.tp2-entry.entry)/Math.abs(entry.entry-entry.slLevel);
-  return `<div class="chk-kv"><span>Illustrative entry</span><span class="num">${entry.entry.toFixed(dp)}</span><span>Stop</span><span class="num">${entry.slLevel.toFixed(dp)}</span><span>Target</span><span class="num">${entry.tp2.toFixed(dp)} · 1 : ${rr.toFixed(1)}</span><span>Price-risk budget</span><span class="num">${otMoney(risk)} · ${S.riskPct}% before costs</span><span>Size</span><span class="num">${lot&&lot.lots>=lot.min?lot.lots+' lots':'Below minimum size'}</span></div><div class="chk-cta"><button id="chkPlan" class="review-btn" onclick="reviewFromCheck()">Review a trade plan</button><small>Opens the ticket for your review. No order is placed by the checklist.</small></div>`;
+  return checkCostNote(entry)+`<div class="chk-kv"><span>Illustrative entry</span><span class="num">${entry.entry.toFixed(dp)}</span><span>Stop</span><span class="num">${entry.slLevel.toFixed(dp)}</span><span>Target</span><span class="num">${entry.tp2.toFixed(dp)} · 1 : ${rr.toFixed(1)}</span><span>Price-risk budget</span><span class="num">${otMoney(risk)} · ${S.riskPct}% before costs</span><span>Size</span><span class="num">${lot&&lot.lots>=lot.min?lot.lots+' lots':'Below minimum size'}</span></div><div class="chk-cta"><button id="chkPlan" class="review-btn" onclick="reviewFromCheck()">Review a trade plan</button><small>Opens the ticket for your review. No order is placed by the checklist.</small></div>`;
 }
 function showCheckBreakdown() {
   CHECK_UI.expanded=true;renderCheck();document.getElementById('chkMoreToggle')?.scrollIntoView({block:'nearest',behavior:'smooth'});document.getElementById('chkRule0')?.focus({preventScroll:true});

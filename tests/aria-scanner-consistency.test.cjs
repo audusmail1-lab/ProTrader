@@ -49,7 +49,9 @@ test('MCC preserves existing boundaries and blocks while naming the strategy hon
   const at=hour=>Date.UTC(2026,9,19,hour)/1000;
   const rejection=h.context.ariaMCC(...inputs,at(12));assert.equal(rejection.code,'FAKE_BREAK');assert.equal(rejection.label,'Closing-price rejection');
   assert.match(rejection.desc,/prior 14 closing prices/);assert.doesNotMatch(rejection.desc,/Reduce size|Expect mean reversion|False break detected/);
-  const restriction=h.context.ariaMCC(...inputs,at(3));assert.equal(restriction.code,'DEAD_ZONE');assert.match(restriction.desc,/strategy.*every instrument/);
-  assert.doesNotMatch(restriction.desc,/70%|fake moves/);
-  for(const mcc of [rejection,restriction])assert.equal(h.context.ariaVerdict(10,mcc,'R_50','buy',h.S,{available:true,unavailable:0}).v,'OBSERVER');
+  // The clock no longer pauses the check (one-year replay: 02:00-06:00 UTC signals no worse than other hours).
+  for(const hr of [0,2,3,5,6,12,23]){const r=h.context.ariaMCC(...inputs,at(hr));assert.equal(r.code,rejection.code,`hour ${hr}`);assert.notEqual(r.code,'DEAD_ZONE');}
+  const calm=candles(30).map((b,i)=>({...b,open:100+i,high:101.5+i,low:99.5+i,close:100.8+i}));
+  for(const hr of [3,12])assert.notEqual(h.context.ariaMCC(calm,calm.map(b=>b.close),Array(30).fill(110),Array(30).fill(105),Array(30).fill(1),at(hr)).code,'DEAD_ZONE');
+  assert.equal(h.context.ariaVerdict(10,rejection,'R_50','buy',h.S,{available:true,unavailable:0}).v,'OBSERVER');
 });
