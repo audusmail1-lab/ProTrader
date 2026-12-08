@@ -15486,7 +15486,14 @@ function init() {
 
   // Keyboard shortcuts
   window.addEventListener('keydown', e => {
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') {
+      // Every other shortcut is suppressed while typing, but Escape must still
+      // close an open sheet/modal — otherwise the Markets sheet's auto-focused
+      // search box traps the key and Escape silently does nothing.
+      if (e.key !== 'Escape' || !document.querySelector('.modal-backdrop.open,#depositModal.open,dialog[open]')) return;
+      closeAllModals();
+      return;
+    }
     if (e.metaKey || e.ctrlKey) return;
     const k = e.key.toLowerCase();
     const tfMap = { '1':'1m', '2':'5m', '3':'15m', '4':'1h', '5':'4h', '6':'1d', '7':'1w' };
