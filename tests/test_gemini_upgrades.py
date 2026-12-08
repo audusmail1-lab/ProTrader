@@ -98,6 +98,7 @@ class GeminiUpgradeTests(unittest.TestCase):
         self.addCleanup(self.env.stop)
         aria_ai._minute.clear()
         aria_ai._leases.clear()
+        aria_ai.clear_overload_state()
         oracle_api._GEMINI_ORACLE_SESSIONS.clear()
 
     def test_aria_interactions_api_streaming_and_previous_id_fallback(self):
@@ -332,6 +333,80 @@ class GeminiUpgradeTests(unittest.TestCase):
         self.assertEqual(turn_calls[1]["previous_interaction_id"], "int_oracle_sync_1")
         self.assertTrue(any("[UPDATED CANDLE-CLOSE EVIDENCE" in item.get("text", "") for item in c2))
         self.assertTrue(any("[LIVE FORMING-CANDLE SPOT" in item.get("text", "") for item in c2))
+
+    def test_aria_and_oracle_503_high_demand_auto_failover(self):
+        aria_ai.clear_overload_state()
+        app = FastAPI()
+        app.include_router(aria_ai.router)
+        app.include_router(oracle_api.router)
+        headers = {"content-type": "application/json", "x-aria-device": "device-dddddddddddddddd"}
+        overload_body = json.dumps({"error": {"code": 503, "status": "UNAVAILABLE",
+            "message": "gemini-4-hydrogen is currently experiencing high demand, spikes in demand are usually temporary."}})
+
+        # 1. ARIA Copilot: gemini-4-hydrogen 503 (x2 with retry), gemini-4-argon 503, falls over to gemini-3.5-flash-lite -> succeeds!
+        seen_models = []
+        def fake_aria_post(self_sess, url, headers=None, json=None, timeout=None, stream=False):
+            m = json["model"]
+            seen_models.append(m)
+            if m in ("gemini-4-hydrogen", "gemini-4-argon"):
+                return FakeResp(503, text=overload_body)
+            return FakeResp(200, lines=[
+                "event: interaction.created",
+                'data: {"event_type":"interaction.created","interaction":{"id":"int_fb_lite"}}',
+                "",
+                "event: step.delta",
+                'data: {"event_type":"step.delta","index":0,"delta":{"type":"text","text":"All 4 timeframes align when 4H breaks down."}}',
+                "",
+                "event: interaction.completed",
+                'data: {"event_type":"interaction.completed","interaction":{"id":"int_fb_lite","status":"completed"}}',
+                "",
+            ])
+
+        with patch.object(aria_ai.time, "sleep", lambda _s: None), \
+             patch.object(aria_ai.requests.Session, "post", autospec=True, side_effect=fake_aria_post):
+            code, _, raw = _asgi(app, "POST", "/api/aria/ai/chat",
+                json.dumps({"contents": [{"role": "user", "parts": [{"text": "Analyze what would align the timeframes?"}]}]}).encode(),
+                headers=headers)
+        self.assertEqual(code, 200)
+        evs = _sse_events(raw)
+        self.assertFalse(any(e == "error" for e, _ in evs), f"unexpected error event: {evs}")
+        metas = [d for e, d in evs if e == "meta"]
+        self.assertEqual(metas[-1]["model"], "gemini-3.5-flash-lite")
+        self.assertTrue(metas[-1]["failover"])
+        self.assertIn("All 4 timeframes align", "".join(d["t"] for e, d in evs if e == "text"))
+        self.assertEqual(seen_models, ["gemini-4-hydrogen", "gemini-4-hydrogen", "gemini-4-argon", "gemini-3.5-flash-lite"])
+
+        # Subsequent turn skips overloaded models immediately and uses gemini-3.5-flash-lite first!
+        self.assertTrue(aria_ai.is_model_overloaded("gemini-4-hydrogen"))
+        self.assertEqual(aria_ai.gemini_candidate_models("gemini-4-hydrogen")[0], "gemini-3.5-flash-lite")
+
+        # 2. Oracle: gemini-4-hydrogen 503 -> fails over seamlessly to gemini-4-argon
+        aria_ai.clear_overload_state()
+        sess_code, _, sess_raw = _asgi(app, "POST", "/api/oracle/conversation/session", b"{}", headers=headers)
+        self.assertEqual(sess_code, 200)
+        cid = json.loads(sess_raw)["conversation_id"]
+        oracle_models = []
+        def fake_oracle_post(self_sess, url, headers=None, json=None, timeout=None, stream=False):
+            m = json["model"]
+            oracle_models.append(m)
+            if m == "gemini-4-hydrogen":
+                return FakeResp(503, text=overload_body)
+            return FakeResp(200, json_body={
+                "id": "int_oracle_fb_1",
+                "steps": [{"type": "model_output", "content": [{"type": "text", "text": "Fallback Oracle read succeeded."}]}],
+            })
+
+        with patch.object(aria_ai.time, "sleep", lambda _s: None), \
+             patch.object(aria_ai.requests.Session, "post", autospec=True, side_effect=fake_oracle_post):
+            ocode, _, oraw = _asgi(app, "POST", f"/api/oracle/conversation/{cid}/message",
+                json.dumps({"text": "Top down bias?", "evidence": {"snapshotId": "s1", "symbol": "V50"}}).encode(),
+                headers=headers)
+        self.assertEqual(ocode, 200)
+        ores = json.loads(oraw)
+        self.assertEqual(ores["model"], "gemini-4-argon")
+        self.assertEqual(ores["text"], "Fallback Oracle read succeeded.")
+        self.assertEqual(oracle_models, ["gemini-4-hydrogen", "gemini-4-hydrogen", "gemini-4-argon"])
+        aria_ai.clear_overload_state()
 
 
 if __name__ == "__main__":

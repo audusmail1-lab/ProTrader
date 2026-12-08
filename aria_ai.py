@@ -70,6 +70,43 @@ LIVE_WS = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelangua
 QUOTA_MESSAGE = ("ARIA has reached its current AI usage allowance. Your charts, lessons, and demo trading "
                  "workspace remain available. Please try again later.")
 
+_OVERLOAD_LOCK = threading.Lock()
+_OVERLOAD_UNTIL: dict[str, float] = {}
+
+
+def mark_model_overloaded(model: str, seconds: float = 45.0) -> None:
+    if not model:
+        return
+    with _OVERLOAD_LOCK:
+        _OVERLOAD_UNTIL[model] = time.time() + max(5.0, float(seconds))
+
+
+def is_model_overloaded(model: str, now: Optional[float] = None) -> bool:
+    t = time.time() if now is None else now
+    with _OVERLOAD_LOCK:
+        until = _OVERLOAD_UNTIL.get(model, 0.0)
+        if until and until <= t:
+            _OVERLOAD_UNTIL.pop(model, None)
+            return False
+        return until > t
+
+
+def clear_overload_state() -> None:
+    with _OVERLOAD_LOCK:
+        _OVERLOAD_UNTIL.clear()
+
+
+def gemini_candidate_models(primary: str) -> list[str]:
+    """Ordered free-tier Gemini models: healthy candidates first, then any temporarily overloaded ones."""
+    chain: list[str] = []
+    for m in [primary, *CFG.model_fallbacks]:
+        if m and m not in chain:
+            chain.append(m)
+    now = time.time()
+    healthy = [m for m in chain if not is_model_overloaded(m, now)]
+    overloaded = [m for m in chain if is_model_overloaded(m, now)]
+    return healthy + overloaded
+
 
 # ── configuration (environment only; nothing secret in source) ─────────────────
 
@@ -101,6 +138,13 @@ class Config:
     def model_main(self) -> str: return os.getenv("ARIA_MODEL_MAIN", "gemini-4-hydrogen").strip()
     @property
     def model_lite(self) -> str: return os.getenv("ARIA_MODEL_LITE", "gemini-3.5-flash-lite").strip()
+    @property
+    def model_fallbacks(self) -> list[str]:
+        raw = os.getenv("ARIA_MODEL_FALLBACKS", "gemini-4-argon,gemini-3.5-flash-lite").strip()
+        items = [m.strip() for m in raw.split(",") if m.strip()]
+        if self.model_lite and self.model_lite not in items:
+            items.append(self.model_lite)
+        return items
     @property
     def model_voice(self) -> str: return os.getenv("ARIA_MODEL_VOICE", "gemini-3.8-live").strip()
     @property
@@ -477,8 +521,14 @@ def route(text: str, hint: str = "", round_: int = 0, prev_model: str = "", prov
         return {"tier": "claude", "model": config.model, "thinking": "medium" if deep else "low",
                 "max_out": min(cfg.max_out_code if code else cfg.max_out_main, OUTPUT_HARD_CAP)}
     code = bool(_CODE.search(text or ""))
-    if round_ > 0 and prev_model in (cfg.model_main, cfg.model_lite):
-        tier = "main" if prev_model == cfg.model_main else "lite"
+    gemini_known = {cfg.model_main, cfg.model_lite, *cfg.model_fallbacks}
+    if round_ > 0 and prev_model in gemini_known:
+        tier = "lite" if prev_model == cfg.model_lite else "main"
+        if prev_model not in (cfg.model_main, cfg.model_lite):
+            deep = eff == "deep" or code or bool(_DEEP.search(text or "")) or hint == "plan"
+            lvl = ("high" if eff == "deep" and prev_model.startswith("gemini-4") else "medium") if deep else "low"
+            return {"tier": "main", "model": prev_model, "thinking": lvl,
+                    "max_out": cfg.max_out_code if code else cfg.max_out_main}
     elif eff == "fast":
         tier = "lite"
     elif eff in ("balanced", "deep"):
@@ -666,7 +716,8 @@ class GeminiProvider(AIProvider):
             return ProviderError("request", f"The AI provider rejected the request: {detail}", status, detail=detail)
         return ProviderError("provider", f"The AI provider failed ({status})", status, detail=detail)
 
-    def post_interaction(self, payload: dict, *, api_version: str = "v1", stream: bool = False, timeout: float = 45.0):
+    def post_interaction(self, payload: dict, *, api_version: str = "v1", stream: bool = False,
+                         timeout: float = 45.0, max_retries: int = 1):
         base = API_ROOT if api_version == "v1beta" else INTERACTIONS_ROOT
         url = f"{base}/interactions?alt=sse" if stream else f"{base}/interactions"
         headers = {"x-goog-api-key": self._key, "Content-Type": "application/json", "Api-Revision": API_REVISION}
@@ -685,16 +736,16 @@ class GeminiProvider(AIProvider):
             r.close()
             err = self.handle_provider_error(r.status_code, text)
             # one bounded retry, only for a transient server fault; never for quota (that is the limit doing its job)
-            if err.kind == "provider" and r.status_code in (500, 502, 503, 504) and attempts == 1:
+            if err.kind == "provider" and r.status_code in (500, 502, 503, 504) and attempts <= max_retries:
                 time.sleep(1.5)
                 continue
             raise err
 
     def stream_response(self, *, model, system, contents, tools, max_out, thinking, timeout,
-                        previous_interaction_id: Optional[str] = None) -> Iterator[dict]:
+                        previous_interaction_id: Optional[str] = None, max_retries: int = 1) -> Iterator[dict]:
         body = self._body(model, system, contents, tools, max_out, thinking,
                           previous_interaction_id=previous_interaction_id, stream=True)
-        r = self.post_interaction(body, api_version="v1", stream=True, timeout=timeout)
+        r = self.post_interaction(body, api_version="v1", stream=True, timeout=timeout, max_retries=max_retries)
         parts: list = []
         usage: dict = {}
         finish = ""
@@ -1542,6 +1593,8 @@ async def chat(request: Request):
     def _produce(emit_fn, cancelled: threading.Event):
         t0 = time.time()
         ok, streamed = False, False
+        used_model = plan["model"]
+        used_tier = plan["tier"]
         slot = lease()                     # taken here, so a stream that never starts holds nothing
         if not slot:
             emit_fn(_sse("error", {"error": "busy", "message": _LIMIT_TEXT["busy"]}))
@@ -1549,37 +1602,70 @@ async def chat(request: Request):
         try:
             _record(ident, plan["tier"], time.time())
             fb = selected == "gemini" and CFG.provider == "claude"
-            emit_fn(_sse("meta", {"provider": selected, "model": plan["model"], "tier": plan["tier"],
+            candidates = gemini_candidate_models(plan["model"]) if (selected == "gemini" and prov.name == "gemini") else [plan["model"]]
+            initial_model = candidates[0]
+            initial_failover = initial_model != plan["model"]
+            used_model = initial_model
+            used_tier = "lite" if initial_model == CFG.model_lite else plan["tier"]
+            emit_fn(_sse("meta", {"provider": selected, "model": initial_model, "tier": used_tier,
                                   "label": _provider_label(selected, fb), "privacy": _provider_privacy(selected, fb), "fallback": fb,
-                                  "degraded": bool(plan.get("degraded")), "round": round_}))
-            active_prev_id = prev_interaction_id
-            while True:
+                                  "degraded": bool(plan.get("degraded")), "failover": initial_failover, "round": round_}))
+            for c_idx, cand_model in enumerate(candidates):
+                is_failover = cand_model != plan["model"]
+                cand_tier = "lite" if cand_model == CFG.model_lite else plan["tier"]
+                cand_thinking = None if cand_model == CFG.model_lite else plan["thinking"]
+                cand_max_out = CFG.max_out_lite if cand_model == CFG.model_lite else plan["max_out"]
+                if c_idx > 0:
+                    # Emit updated meta before streaming from the failover model so the badge matches.
+                    used_model, used_tier = cand_model, cand_tier
+                    emit_fn(_sse("meta", {"provider": selected, "model": cand_model, "tier": cand_tier,
+                                          "label": _provider_label(selected, fb), "privacy": _provider_privacy(selected, fb), "fallback": fb,
+                                          "degraded": bool(plan.get("degraded")), "failover": True, "round": round_}))
+                active_prev_id = prev_interaction_id if (c_idx == 0 and not initial_failover) else None
+                stream_kw: dict[str, Any] = {
+                    "model": cand_model, "system": SYSTEM_PROMPT, "contents": contents, "tools": TOOLS,
+                    "max_out": cand_max_out, "thinking": cand_thinking, "timeout": CFG.timeout_s,
+                    "previous_interaction_id": active_prev_id,
+                }
+                if prov.name == "gemini":
+                    stream_kw["max_retries"] = 1 if c_idx == 0 else 0
                 try:
-                    for ev in prov.stream_response(model=plan["model"], system=SYSTEM_PROMPT, contents=contents, tools=TOOLS,
-                                                   max_out=plan["max_out"], thinking=plan["thinking"], timeout=CFG.timeout_s,
-                                                   previous_interaction_id=active_prev_id):
-                        if cancelled.is_set():
-                            return
-                        if ev["type"] == "text":
-                            streamed = True
-                            emit_fn(_sse("text", {"t": ev["text"]}))
-                        elif ev["type"] == "call":
-                            c = ev["call"]
-                            if c.get("name") in TOOL_NAMES:
-                                streamed = True
-                                emit_fn(_sse("call", {"name": c["name"], "args": c.get("args") or {}, "id": c.get("id")}))
-                        elif ev["type"] == "done":
-                            parts = [p for p in ev["content"]["parts"] if "functionCall" not in p or p["functionCall"].get("name") in TOOL_NAMES]
-                            done_payload = {"content": {"role": "model", "parts": parts}, "finish": ev.get("finish"), "usage": ev.get("usage") or {}}
-                            if ev.get("interaction_id"):
-                                done_payload["interaction_id"] = ev["interaction_id"]
-                            emit_fn(_sse("done", done_payload))
-                            ok = True
+                    while True:
+                        try:
+                            stream_kw["previous_interaction_id"] = active_prev_id
+                            for ev in prov.stream_response(**stream_kw):
+                                if cancelled.is_set():
+                                    return
+                                if ev["type"] == "text":
+                                    streamed = True
+                                    emit_fn(_sse("text", {"t": ev["text"]}))
+                                elif ev["type"] == "call":
+                                    c = ev["call"]
+                                    if c.get("name") in TOOL_NAMES:
+                                        streamed = True
+                                        emit_fn(_sse("call", {"name": c["name"], "args": c.get("args") or {}, "id": c.get("id")}))
+                                elif ev["type"] == "done":
+                                    parts = [p for p in ev["content"]["parts"] if "functionCall" not in p or p["functionCall"].get("name") in TOOL_NAMES]
+                                    done_payload = {"content": {"role": "model", "parts": parts}, "finish": ev.get("finish"), "usage": ev.get("usage") or {}}
+                                    if ev.get("interaction_id"):
+                                        done_payload["interaction_id"] = ev["interaction_id"]
+                                    emit_fn(_sse("done", done_payload))
+                                    ok = True
+                            break
+                        except ProviderError as e:
+                            if active_prev_id and not streamed and e.kind in ("request", "model"):
+                                # Interaction state expired or unknown; retry once statelessly using full contents.
+                                active_prev_id = None
+                                continue
+                            raise
                     break
                 except ProviderError as e:
-                    if active_prev_id and not streamed and e.kind in ("request", "model"):
-                        # Interaction state expired or unknown; retry once statelessly using full contents.
-                        active_prev_id = None
+                    has_next = c_idx + 1 < len(candidates)
+                    transient = e.kind in ("provider", "timeout") or (e.kind == "model") or (is_failover and e.kind == "quota")
+                    if selected == "gemini" and prov.name == "gemini" and not streamed and has_next and transient:
+                        if e.kind == "provider" and e.status in (500, 502, 503, 504):
+                            mark_model_overloaded(cand_model)
+                        log.warning("aria ai failing over from %s (%s %s) to %s", cand_model, e.kind, e.status, candidates[c_idx + 1])
                         continue
                     raise
         except ProviderError as e:
@@ -1612,7 +1698,7 @@ async def chat(request: Request):
             emit_fn(_sse("error", {"error": "internal", "message": "ARIA's AI could not answer just now."}))
         finally:
             release(slot)
-            log.info("aria ai %s %s round=%d ok=%s %.1fs", plan["tier"], plan["model"], round_, ok, time.time() - t0)
+            log.info("aria ai %s %s round=%d ok=%s %.1fs", used_tier, used_model, round_, ok, time.time() - t0)
 
     def _fallback_turn(err: ProviderError):
         gplan = route(user_text, str(body.get("hint") or "")[:20], provider_name="gemini")
