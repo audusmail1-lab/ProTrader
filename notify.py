@@ -28,16 +28,20 @@ Without the keys the endpoints still answer and the app shows what is missing.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import logging
+import math
 import os
 import queue
 import re
 import secrets
+import socket
 import threading
 import time
 from collections import deque
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 import requests
 from fastapi import APIRouter, HTTPException, Request
@@ -108,6 +112,99 @@ def _save() -> None:
         log.warning("notify state not saved: %s", e)
 
 
+def _same_origin(request: Request) -> None:
+    fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if fetch_site and fetch_site not in ("same-origin", "none"):
+        raise HTTPException(403, "This request must come from the PROTrader app.")
+    origin = (request.headers.get("origin") or "").strip()
+    if origin:
+        host = (request.headers.get("host") or "").strip()
+        parsed = urlsplit(origin)
+        if (parsed.scheme not in ("http", "https")
+                or not parsed.netloc
+                or not host
+                or parsed.netloc.lower() != host.lower()
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.path or parsed.query or parsed.fragment):
+            raise HTTPException(403, "This request must come from the PROTrader app.")
+
+
+def _request_user(request: Request) -> Optional[dict]:
+    try:
+        import accounts
+        return accounts.user_from_request(request)
+    except Exception:
+        return None
+
+
+def _assert_device_owner(d: dict, user: Optional[dict]) -> None:
+    owner = d.get("user")
+    if owner is not None and (not user or user.get("id") != owner):
+        raise HTTPException(403, "This device belongs to a signed-in account.")
+
+
+def _is_global_ip(addr: str) -> bool:
+    ip = ipaddress.ip_address(addr)
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        ip = mapped
+    return bool(ip.is_global)
+
+
+def _validate_push_endpoint(endpoint: Any, *, require_dns: bool = False) -> str:
+    if not isinstance(endpoint, str) or not endpoint or len(endpoint) > 2048:
+        raise HTTPException(400, "Invalid push endpoint")
+    parsed = urlsplit(endpoint)
+    host = (parsed.hostname or "").strip().lower()
+    if (parsed.scheme != "https" or not host
+            or parsed.username is not None or parsed.password is not None):
+        raise HTTPException(400, "Push endpoint must be a valid https URL")
+    if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+        raise HTTPException(400, "Push endpoint host is not allowed")
+    try:
+        if not _is_global_ip(host):
+            raise HTTPException(400, "Push endpoint host is not allowed")
+        return endpoint
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+    except OSError:
+        if require_dns:
+            raise HTTPException(400, "Push endpoint host could not be resolved")
+        return endpoint
+    if not infos:
+        if require_dns:
+            raise HTTPException(400, "Push endpoint host could not be resolved")
+        return endpoint
+    for _, _, _, _, sockaddr in infos:
+        addr = sockaddr[0]
+        try:
+            if not _is_global_ip(addr):
+                raise HTTPException(400, "Push endpoint host is not allowed")
+        except ValueError:
+            raise HTTPException(400, "Push endpoint host is not allowed")
+    return endpoint
+
+
+def _validate_push_sub(sub: Any) -> Optional[dict]:
+    if sub is None or sub == "" or sub == {}:
+        return None
+    if not isinstance(sub, dict) or not sub.get("endpoint"):
+        raise HTTPException(400, "Invalid push subscription")
+    endpoint = _validate_push_endpoint(sub.get("endpoint"), require_dns=False)
+    clean: dict[str, Any] = {"endpoint": endpoint}
+    if "expirationTime" in sub and (sub["expirationTime"] is None or isinstance(sub["expirationTime"], (int, float))):
+        clean["expirationTime"] = sub["expirationTime"]
+    keys = sub.get("keys")
+    if isinstance(keys, dict):
+        clean_keys = {k: str(v)[:512] for k, v in keys.items() if k in ("p256dh", "auth") and isinstance(v, str)}
+        if clean_keys:
+            clean["keys"] = clean_keys
+    return clean
+
+
 def _device(device_id: str, create: bool = True) -> dict:
     if not _DEVICE_RE.match(device_id or ""):
         raise HTTPException(400, "Malformed device id")
@@ -116,7 +213,17 @@ def _device(device_id: str, create: bool = True) -> dict:
         if not create:
             raise HTTPException(404, "Unknown device")
         if len(_state["devices"]) >= MAX_DEVICES:
-            oldest = min(_state["devices"], key=lambda k: _state["devices"][k].get("touched", 0))
+            # Prefer evicting unbound/empty guest entries before active or signed-in devices.
+            oldest = min(
+                _state["devices"],
+                key=lambda k: (
+                    1 if (_state["devices"][k].get("user") is not None
+                          or _state["devices"][k].get("push")
+                          or _state["devices"][k].get("tg")
+                          or _state["devices"][k].get("paper")) else 0,
+                    _state["devices"][k].get("touched", 0),
+                ),
+            )
             _state["devices"].pop(oldest, None)
         d = _state["devices"][device_id] = {
             "push": None, "tg": None, "bridge": None, "prefs": {},
@@ -141,6 +248,8 @@ async def _body(request: Request) -> dict:
 def _money(v: Any, ccy: str = "USD") -> str:
     try:
         v = float(v)
+        if not math.isfinite(v):
+            return "—"
     except (TypeError, ValueError):
         return "—"
     s = f"{abs(v):,.2f}"
@@ -149,9 +258,12 @@ def _money(v: Any, ccy: str = "USD") -> str:
 
 def _px(v: Any, dp: Any) -> str:
     try:
-        d = int(dp) if dp is not None else 2
-        return f"{float(v):,.{d}f}"
-    except (TypeError, ValueError):
+        f = float(v)
+        if not math.isfinite(f):
+            return "—"
+        d = max(0, min(8, int(dp) if dp is not None else 2))
+        return f"{f:,.{d}f}"
+    except (TypeError, ValueError, OverflowError):
         return str(v)
 
 
@@ -192,6 +304,11 @@ def format_event(ev: dict) -> tuple[str, str]:
 def _send_push(sub: dict, title: str, body: str, data: dict) -> int:
     """1 delivered, 0 failed (try again later), -1 subscription gone for good."""
     if not (webpush and VAPID_PRIVATE and VAPID_PUBLIC):
+        return 0
+    try:
+        _validate_push_endpoint((sub or {}).get("endpoint"), require_dns=True)
+    except HTTPException:
+        log.info("push skipped: disallowed endpoint")
         return 0
     payload = json.dumps({"title": title, "body": body, "data": data, "tag": data.get("tag")})
     try:
@@ -374,27 +491,29 @@ def config() -> dict:
 async def register(request: Request) -> dict:
     """The app calls this on every load and whenever a channel changes. It is
     idempotent, so a redeploy that lost the state file heals itself."""
+    _same_origin(request)
     b = await _body(request)
     return await run_in_threadpool(_register, request, b)        # SQLite and the lock: off the event loop
 
 
 def _register(request: Request, b: dict) -> dict:
-    try:
-        import accounts
-        user = accounts.user_from_request(request)
-    except Exception:
-        user = None
+    user = _request_user(request)
     with _lock:
         d = _device(str(b.get("device", "")))
-        d["user"] = user["id"] if user else None          # this browser's account, if signed in
+        _assert_device_owner(d, user)
+        if user:
+            d["user"] = user["id"]                        # bind this browser's device to the signed-in account
         if user and isinstance(b.get("prefs"), dict):
+            import accounts
             accounts.put_setting(user["id"], "notify", {"prefs": {k: bool(v) for k, v in b["prefs"].items()}})
             b.pop("prefs")
         if "push" in b:
-            sub = b["push"]
-            d["push"] = sub if isinstance(sub, dict) and sub.get("endpoint") else None
+            d["push"] = _validate_push_sub(b["push"])
         if "tg" in b:
-            d["tg"] = str(b["tg"]) if b["tg"] else None
+            if b["tg"] is None or b["tg"] == "":
+                d["tg"] = None
+            else:
+                raise HTTPException(400, "Telegram must be paired with /start code.")
         if "prefs" in b and isinstance(b["prefs"], dict):
             d["prefs"] = {k: bool(v) for k, v in b["prefs"].items()}
         if "bridgeKey" in b:
@@ -418,42 +537,51 @@ def _status(d: dict) -> dict:
 
 
 @router.get("/status")
-def status(device: str) -> dict:
+def status(request: Request, device: str) -> dict:
     # Read-only: must not create state, or an unauthenticated GET with a made-up
     # device id becomes a way to fill the table and evict real devices (see
     # the eviction in _device()).
+    user = _request_user(request)
     with _lock:
-        return _status(_device(device, create=False))
+        d = _device(device, create=False)
+        _assert_device_owner(d, user)
+        return _status(d)
 
 
 @router.post("/telegram/code")
 async def telegram_code(request: Request) -> dict:
+    _same_origin(request)
     b = await _body(request)
     if not TG_TOKEN:
         raise HTTPException(503, "Telegram is not configured on the server")
-    return await run_in_threadpool(_telegram_code, b)              # getMe is a network call
+    return await run_in_threadpool(_telegram_code, request, b)     # getMe is a network call
 
 
-def _telegram_code(b: dict) -> dict:
+def _telegram_code(request: Request, b: dict) -> dict:
+    user = _request_user(request)
     with _lock:
         d = _device(str(b.get("device", "")))
+        _assert_device_owner(d, user)
         code = secrets.token_urlsafe(9).replace("-", "x").replace("_", "y")
         # one live code per device
         for c in [c for c, dev in _state["tg_codes"].items() if dev == b.get("device")]:
             _state["tg_codes"].pop(c, None)
         _state["tg_codes"][code] = str(b.get("device"))
         _save()
-    user = _bot_username()
-    return {"code": code, "url": f"https://t.me/{user}?start={code}" if user else None}
+    bot_user = _bot_username()
+    return {"code": code, "url": f"https://t.me/{bot_user}?start={code}" if bot_user else None}
 
 
 @router.post("/test")
 async def test(request: Request) -> dict:
+    _same_origin(request)
     b = await _body(request)
 
     def work() -> dict:
+        user = _request_user(request)
         with _lock:
-            d = _device(str(b.get("device", "")))
+            d = _device(str(b.get("device", "")), create=False)
+            _assert_device_owner(d, user)
             r = _deliver(str(b.get("device")), d, {"type": "test"}, sync=True)
         return _send(r["job"]) if r.get("job") else r          # sent here: lock released, off the event loop
     return await run_in_threadpool(work)
@@ -463,16 +591,19 @@ async def test(request: Request) -> dict:
 async def event(request: Request) -> dict:
     """An event the app itself observed (a fill, a close it made). Keyed so
     the server-side watcher and the app never double-report one close."""
+    _same_origin(request)
     b = await _body(request)
     ev = b.get("event")
     if not isinstance(ev, dict) or ev.get("type") not in ("executed", "pending_filled", "sl", "tp", "closed", "stopout"):
         raise HTTPException(400, "Unknown event")
-    return await run_in_threadpool(_event, b, ev)
+    return await run_in_threadpool(_event, request, b, ev)
 
 
-def _event(b: dict, ev: dict) -> dict:
+def _event(request: Request, b: dict, ev: dict) -> dict:
+    user = _request_user(request)
     with _lock:
-        d = _device(str(b.get("device", "")))
+        d = _device(str(b.get("device", "")), create=False)
+        _assert_device_owner(d, user)
         key = f"{ev.get('account', 'paper')}:{ev.get('id')}:{'open' if ev['type'] in ('executed', 'pending_filled') else 'close'}"
         res = _deliver(str(b.get("device")), d, ev, key)
         # a close the app made itself stops the watcher for that position
@@ -487,29 +618,43 @@ def _event(b: dict, ev: dict) -> dict:
 async def paper_sync(request: Request) -> dict:
     """Replace the device's watched paper positions with the app's open book
     and hand back any closes the watcher made that the app has not seen."""
+    _same_origin(request)
     b = await _body(request)
     positions = b.get("positions")
     if not isinstance(positions, list):
         raise HTTPException(400, "positions must be a list")
-    return await run_in_threadpool(_paper_sync, b, positions)
+    return await run_in_threadpool(_paper_sync, request, b, positions)
 
 
-def _paper_sync(b: dict, positions: list) -> dict:
+def _paper_sync(request: Request, b: dict, positions: list) -> dict:
+    user = _request_user(request)
     with _lock:
         d = _device(str(b.get("device", "")))
+        _assert_device_owner(d, user)
         watched = {}
         for p in positions[:100]:
             if not isinstance(p, dict):
                 continue
             try:
+                volume = float(p.get("volume") or 0)
+                entry = float(p["entry"])
+                sl = float(p["sl"]) if p.get("sl") is not None else None
+                tp = float(p["tp"]) if p.get("tp") is not None else None
+                unit = float(p["unit"]) if p.get("unit") is not None else None
+                spread = float(p.get("spread") or 0)
+                dp = max(0, min(8, int(p.get("dp") if p.get("dp") is not None else 2)))
+                if (not math.isfinite(volume) or volume < 0
+                        or not math.isfinite(entry) or entry <= 0
+                        or not math.isfinite(spread) or spread < 0
+                        or (sl is not None and not math.isfinite(sl))
+                        or (tp is not None and not math.isfinite(tp))
+                        or (unit is not None and not math.isfinite(unit))):
+                    continue
                 pos = {
                     "id": str(p["id"]), "symbol": str(p["symbol"]), "label": str(p.get("label") or p["symbol"]),
-                    "side": "buy" if p.get("side") == "buy" else "sell", "volume": float(p.get("volume") or 0),
-                    "entry": float(p["entry"]),
-                    "sl": float(p["sl"]) if p.get("sl") is not None else None,
-                    "tp": float(p["tp"]) if p.get("tp") is not None else None,
-                    "unit": float(p["unit"]) if p.get("unit") is not None else None,   # money per 1.0 price move
-                    "dp": int(p.get("dp") or 2), "spread": float(p.get("spread") or 0),
+                    "side": "buy" if p.get("side") == "buy" else "sell", "volume": volume,
+                    "entry": entry, "sl": sl, "tp": tp, "unit": unit,  # money per 1.0 price move
+                    "dp": dp, "spread": spread,
                 }
             except (KeyError, TypeError, ValueError):
                 continue
@@ -536,14 +681,17 @@ def _paper_sync(b: dict, positions: list) -> dict:
 
 @router.post("/paper/ack")
 async def paper_ack(request: Request) -> dict:
+    _same_origin(request)
     b = await _body(request)
-    return await run_in_threadpool(_paper_ack, b)
+    return await run_in_threadpool(_paper_ack, request, b)
 
 
-def _paper_ack(b: dict) -> dict:
+def _paper_ack(request: Request, b: dict) -> dict:
+    user = _request_user(request)
     ids = {str(i) for i in (b.get("ids") or [])}
     with _lock:
-        d = _device(str(b.get("device", "")))
+        d = _device(str(b.get("device", "")), create=False)
+        _assert_device_owner(d, user)
         d["closed"] = [c for c in d.get("closed") or [] if c["id"] not in ids]
         _save()
         return {"pendingCloses": len(d["closed"])}

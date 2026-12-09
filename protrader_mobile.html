@@ -14,9 +14,11 @@
 <title>PROTrader Nexus Mobile — Real-Time Trading App</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<link rel="preconnect" href="https://api.derivws.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'"/>
+<noscript><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet"/></noscript>
 <!-- Inter is the phone shell's face (forest); a desktop never loads it, so its chart keeps the font it had -->
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="(max-width:820px),(max-height:520px) and (pointer:coarse)"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='(max-width:820px),(max-height:520px) and (pointer:coarse)'"/>
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -605,7 +607,7 @@ body:has(.modal-backdrop.open) .vx-wrap,body:has(dialog[open]) .vx-wrap{z-index:
 .ch-auto.on{display:block}
 #lwChart .tv-lightweight-charts{border-radius:0}
 .price-tag{
-  position:absolute;right:0;background:var(--blue);color:#fff;
+  display:none;position:absolute;right:0;background:var(--blue);color:#fff;
   font-family:var(--font-mono);font-size:12px;font-weight:700;
   padding:2px 6px;border-radius:3px 0 0 3px;pointer-events:none;
   z-index:20;transform:translateY(-50%);white-space:nowrap;
@@ -2783,11 +2785,11 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script src="/static/mtf-analysis.js?v=readiness-20261022-final"></script>
 <script src="/static/oracle-market.js?v=candle-cache-20261207"></script>
 <script src="/static/oracle-review.js?v=1"></script>
-<script defer src="/static/oracle-workspace.js?v=intraday-read-20261029-r2"></script>
+<script defer src="/static/oracle-workspace.js?v=swing-v1-20261209"></script>
 <script defer src="/static/oracle-evidence.js?v=candle-cache-20261207"></script>
 <script defer src="/static/oracle-conversation.js?v=candle-cache-20261207"></script>
 <script defer src="/static/oracle-analyst.js?v=oracle-md-20261207"></script>
-<script defer src="/static/ctrader-trade.js?v=2"></script>
+<script defer src="/static/ctrader-trade.js?v=3-sec-20261209"></script>
 
 <script src="/vendor/lightweight-charts-drawing.umd.js?v=0.2.5"></script>
 <script>
@@ -3044,14 +3046,41 @@ function buildTickerData() {
 }
 
 function renderTicker() {
-  const inner = tickerItems.map(t => `
-    <span class="ticker-item">
+  const scroll = document.getElementById('tickerScroll');
+  if (!scroll) return;
+  const sig = tickerItems.map(t => t.id).join('|');
+  const existing = scroll.querySelectorAll('.ticker-item');
+  if (sig && scroll.dataset.sig === sig && existing.length === tickerItems.length * 2) {
+    const n = tickerItems.length;
+    for (let i = 0; i < n; i++) {
+      const t = tickerItems[i];
+      const chgVal = normalizeChg(t.id, t.chg);
+      const chgCls = 'ti-chg ' + (chgVal >= 0 ? 'up' : 'dn');
+      const chgTxt = (chgVal >= 0 ? '▲' : '▼') + Math.abs(chgVal).toFixed(2) + '%';
+      for (let copy = 0; copy < 2; copy++) {
+        const node = existing[copy * n + i];
+        const pxEl = node.querySelector('.ti-price');
+        if (pxEl && pxEl.textContent !== t.price) pxEl.textContent = t.price;
+        const cEl = node.querySelector('.ti-chg');
+        if (cEl) {
+          if (cEl.className !== chgCls) cEl.className = chgCls;
+          if (cEl.textContent !== chgTxt) cEl.textContent = chgTxt;
+        }
+      }
+    }
+    return;
+  }
+  const inner = tickerItems.map(t => {
+    const chgVal = normalizeChg(t.id, t.chg);
+    return `
+    <span class="ticker-item" data-id="${t.id}">
       <span class="ti-name">${t.name}</span>
       <span class="ti-price">${t.price}</span>
-      <span class="ti-chg ${t.chg>=0?'up':'dn'}">${t.chg>=0?'▲':'▼'}${Math.abs(normalizeChg(t.id,t.chg)).toFixed(2)}%</span>
-    </span>`).join('');
-  const scroll = document.getElementById('tickerScroll');
-  if (scroll) scroll.innerHTML = inner + inner; // duplicate for seamless loop
+      <span class="ti-chg ${chgVal>=0?'up':'dn'}">${chgVal>=0?'▲':'▼'}${Math.abs(chgVal).toFixed(2)}%</span>
+    </span>`;
+  }).join('');
+  scroll.dataset.sig = sig;
+  scroll.innerHTML = inner + inner; // duplicate for seamless loop
 }
 
 /* ════════════════════════════════════════════════════════════
@@ -3094,10 +3123,11 @@ function patchRows(el, html) {
   const tpl = document.createElement('template'); tpl.innerHTML = html;
   const nu = [...tpl.content.querySelectorAll('.pair-row')], old = [...el.querySelectorAll('.pair-row')];
   if (!old.length || nu.length !== old.length || nu.some((r, i) => r.dataset.id !== old[i].dataset.id)) { el.innerHTML = html; return; }
-  const CELLS = '.pname,.pprice,.pchg,.fav-btn';
+  const CELLS = '.pname,.psym,.pprice,.pchg,.fav-btn';
   nu.forEach((r, i) => {
     const o = old[i];
     if (o.className !== r.className) o.className = r.className;
+    if (r.title && o.title !== r.title) o.title = r.title;
     const a = o.querySelectorAll(CELLS), b = r.querySelectorAll(CELLS);
     if (a.length !== b.length) { o.innerHTML = r.innerHTML; return; }
     a.forEach((c, j) => { if (c.innerHTML !== b[j].innerHTML) c.innerHTML = b[j].innerHTML; if (c.className !== b[j].className) c.className = b[j].className; if (c.classList.contains('fav-btn')) ['title', 'aria-label', 'aria-pressed'].forEach(k => c.setAttribute(k, b[j].getAttribute(k))); });
@@ -3149,7 +3179,7 @@ function setWsBadge(connected) {
 function mergeLiveCandle(newCandle, source='Deriv') {
   const p=S.candleProvenance,seconds=TF_SEC[tfBase(S.tf)],now=Date.now()/1000;
   if(!p||p.symbol!==S.sym||p.timeframe!==S.tf||p.source!==source||p.needsRefresh||
-      !ariaValidCandle(newCandle)||!Number.isFinite(newCandle.time)||newCandle.time%seconds!==0||newCandle.time>now||!S.candles.length)return false;
+      !ariaValidCandle(newCandle)||!Number.isFinite(newCandle.time)||newCandle.time%seconds!==0||newCandle.time>now+5||!S.candles.length)return false;
   if(TF_AGG[S.tf]){
     const bucket=tfBucket(S.tf,newCandle.time),last=S.candles.at(-1);
     if(bucket<last.time)return false;
@@ -3862,6 +3892,7 @@ const CH = {
 
     if (sig !== this.sig) {
       // Instrument or timeframe changed: repaint and jump to the live edge.
+      this._hovering = false;
       this.setAll(cdles);
       this.sig = sig; this.paintedFirst = first; this.paintedLast = last;
     } else if (first !== this.paintedFirst || last < this.paintedLast) {
@@ -3879,6 +3910,7 @@ const CH = {
       this.paintedLast = last;
     }
 
+    if (!this._hovering) this.updateOhlcLegend(cdles[cdles.length - 1]);
     this.refreshLevels();
     this.syncOverlay();
   },
@@ -3887,6 +3919,66 @@ const CH = {
     this.autoScale(true);
     this.paintSeries(cdles);
     this.chart.timeScale().scrollToRealTime();
+  },
+
+  // Build exact indicator state through index `endIdx` (typically the last closed
+  // bar, cdles.length - 2) so updateBar() advances in O(1) with zero seed drift.
+  buildIndState(cdles, endIdx) {
+    const st = { idx: -1, time: -1, ema20: NaN, ema50: NaN, ema200: NaN, pv: 0, vv: 0, rsiAg: NaN, rsiAl: NaN, rsiPrevClose: NaN };
+    if (!cdles.length || endIdx < 0) return st;
+    const lim = Math.min(endIdx, cdles.length - 1);
+    const k20 = 2 / 21, k50 = 2 / 51, k200 = 2 / 201;
+    let e20 = cdles[0].close, e50 = e20, e200 = e20, pv = 0, vv = 0;
+    let ag = NaN, al = NaN, gainSum = 0, lossSum = 0;
+    for (let j = 0; j <= lim; j++) {
+      const c = cdles[j], cl = c.close;
+      e20 = cl * k20 + e20 * (1 - k20);
+      e50 = cl * k50 + e50 * (1 - k50);
+      e200 = cl * k200 + e200 * (1 - k200);
+      const tp = (c.high + c.low + cl) / 3, v = c.vol || 0;
+      pv += tp * v; vv += v;
+      if (j > 0) {
+        const d = cl - cdles[j - 1].close;
+        const g = d > 0 ? d : 0, l = d < 0 ? -d : 0;
+        if (j <= 14) {
+          gainSum += g; lossSum += l;
+          if (j === 14) { ag = gainSum / 14; al = lossSum / 14; }
+        } else {
+          ag = (ag * 13 + g) / 14;
+          al = (al * 13 + l) / 14;
+        }
+      }
+    }
+    return { idx: lim, time: cdles[lim].time, ema20: e20, ema50: e50, ema200: e200, pv, vv, rsiAg: ag, rsiAl: al, rsiPrevClose: cdles[lim].close };
+  },
+
+  advanceIndState(st, cdles, idx) {
+    const c = cdles[idx], cl = c.close;
+    const k20 = 2 / 21, k50 = 2 / 51, k200 = 2 / 201;
+    if (idx === 0) {
+      st.ema20 = cl; st.ema50 = cl; st.ema200 = cl;
+      const tp = (c.high + c.low + cl) / 3, v = c.vol || 0;
+      st.pv = tp * v; st.vv = v;
+      st.rsiAg = NaN; st.rsiAl = NaN; st.rsiPrevClose = cl;
+      st.idx = 0; st.time = c.time;
+      return;
+    }
+    st.ema20 = cl * k20 + st.ema20 * (1 - k20);
+    st.ema50 = cl * k50 + st.ema50 * (1 - k50);
+    st.ema200 = cl * k200 + st.ema200 * (1 - k200);
+    const tp = (c.high + c.low + cl) / 3, v = c.vol || 0;
+    st.pv += tp * v; st.vv += v;
+    if (idx === 14) {
+      let gs = 0, ls = 0;
+      for (let j = 1; j <= 14; j++) { const d = cdles[j].close - cdles[j - 1].close; if (d > 0) gs += d; else ls += -d; }
+      st.rsiAg = gs / 14; st.rsiAl = ls / 14;
+    } else if (idx > 14 && Number.isFinite(st.rsiAg)) {
+      const d = cl - st.rsiPrevClose;
+      st.rsiAg = (st.rsiAg * 13 + (d > 0 ? d : 0)) / 14;
+      st.rsiAl = (st.rsiAl * 13 + (d < 0 ? -d : 0)) / 14;
+    }
+    st.rsiPrevClose = cl;
+    st.idx = idx; st.time = c.time;
   },
 
   // Paints every series without touching the time scale. Prepending history
@@ -3900,22 +3992,40 @@ const CH = {
     })));
 
     this.hasVolume = cdles.some(c => Number(c.vol) > 0);
-    this.volume.setData(cdles.map(c => ({
-      time: c.time, value: c.vol || 0,
-      color: c.close >= c.open ? 'rgba(38,166,154,.35)' : 'rgba(239,83,80,.35)',
-    })));
+    const on = S.ind || {};
+    const forest = typeof MOB !== 'undefined' && MOB.forest();
+    if (this.hasVolume && on.vol) {
+      this.volume.setData(cdles.map(c => ({
+        time: c.time, value: c.vol || 0,
+        color: c.close >= c.open ? 'rgba(38,166,154,.35)' : 'rgba(239,83,80,.35)',
+      })));
+    } else {
+      this.volume.setData([]);
+    }
 
     const closes = cdles.map(c => c.close);
     const pt = (arr) => cdles.map((c, i) => (Number.isFinite(arr[i]) ? { time: c.time, value: arr[i] } : null)).filter(Boolean);
-    this.ema20.setData(pt(calcEMA(closes, 20)));
-    this.ema50.setData(pt(calcEMA(closes, 50)));
-    this.ema200.setData(pt(calcEMA(closes, 200)));
-    const bb = calcBB(closes, 20, 2);
-    this.bbU.setData(pt(bb.map(b => (b ? b.upper : null))));
-    this.bbL.setData(pt(bb.map(b => (b ? b.lower : null))));
-    this.vwap.setData(pt(this.vwapArr(cdles)));
+    if (on.ema) {
+      this.ema20.setData(pt(calcEMA(closes, 20)));
+      if (!forest) {
+        this.ema50.setData(pt(calcEMA(closes, 50)));
+        this.ema200.setData(pt(calcEMA(closes, 200)));
+        this.vwap.setData(pt(this.vwapArr(cdles)));
+      } else {
+        this.ema50.setData([]); this.ema200.setData([]); this.vwap.setData([]);
+      }
+    } else {
+      this.ema20.setData([]); this.ema50.setData([]); this.ema200.setData([]); this.vwap.setData([]);
+    }
+    if (on.bb) {
+      const bb = calcBB(closes, 20, 2);
+      this.bbU.setData(pt(bb.map(b => (b ? b.upper : null))));
+      this.bbL.setData(pt(bb.map(b => (b ? b.lower : null))));
+    } else {
+      this.bbU.setData([]); this.bbL.setData([]);
+    }
 
-    if (S.ind.rsi) {
+    if (on.rsi) {
       this.ensureRsiPane();
       this.rsi.setData(pt(calcRSI(closes)));
     } else if (this.rsi) {
@@ -3924,6 +4034,9 @@ const CH = {
       this.rsi.setData([]);
     }
 
+    this._ind = this.buildIndState(cdles, cdles.length - 2);
+    this._dirtyInd = { ema: !on.ema || forest, bb: !on.bb, rsi: !on.rsi, vol: this.hasVolume && !on.vol };
+
     const spec = (typeof otSpec === 'function') ? otSpec(S.sym) : null;
     if (this.watermark) {
       this.watermark.applyOptions({ lines: [{
@@ -3931,36 +4044,92 @@ const CH = {
         color: 'rgba(148,163,184,.09)', fontSize: 34, fontStyle: 'bold',
       }] });
     }
-    this.applyIndicatorVisibility();
+    this.applyIndicatorVisibility(true);
   },
 
   // The fast path: one bar changed, so touch one bar.
   updateLast(cdles) { this.updateBar(cdles, cdles.length - 1); },
 
   updateBar(cdles, i) {
-    const n = i + 1;
     const c = cdles[i];
+    const on = S.ind || {};
+    const forest = typeof MOB !== 'undefined' && MOB.forest();
+    this._dirtyInd = this._dirtyInd || { ema: false, bb: false, rsi: false, vol: false };
     this.candle.update({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close });
-    this.volume.update({
-      time: c.time, value: c.vol || 0,
-      color: c.close >= c.open ? 'rgba(38,166,154,.35)' : 'rgba(239,83,80,.35)',
-    });
+    if (on.vol && this.hasVolume) {
+      this.volume.update({
+        time: c.time, value: c.vol || 0,
+        color: c.close >= c.open ? 'rgba(38,166,154,.35)' : 'rgba(239,83,80,.35)',
+      });
+    } else if (this.hasVolume) {
+      this._dirtyInd.vol = true;
+    }
 
-    // Indicators for bar i from a bounded tail ending at i: O(250), not O(n),
-    // which matters once backfill has grown the series to thousands of bars.
-    const start = Math.max(0, n - 260);
-    const win = cdles.slice(start, n);
-    const closes = win.map(x => x.close);
-    const tail = (arr) => { const v = arr[arr.length - 1]; return Number.isFinite(v) ? { time: c.time, value: v } : null; };
-    const push = (series, point) => { if (point) series.update(point); };
-    push(this.ema20, tail(calcEMA(closes, 20)));
-    push(this.ema50, tail(calcEMA(closes, 50)));
-    push(this.ema200, tail(calcEMA(closes, 200)));
-    const bb = calcBB(closes, 20, 2);
-    push(this.bbU, tail(bb.map(b => (b ? b.upper : null))));
-    push(this.bbL, tail(bb.map(b => (b ? b.lower : null))));
-    push(this.vwap, tail(this.vwapArr(win)));
-    if (S.ind.rsi && this.rsi) push(this.rsi, tail(calcRSI(closes)));
+    // Keep cached state aligned through bar i - 1 (last closed bar) in O(1)
+    // so live-bar EMA200 / EMA50 / EMA20 / VWAP / RSI match paintSeries() exactly.
+    if (i > 0) {
+      if (this._ind && this._ind.idx === i - 2 && cdles[i - 2]?.time === this._ind.time) {
+        this.advanceIndState(this._ind, cdles, i - 1);
+      } else if (!this._ind || this._ind.idx !== i - 1 || cdles[i - 1]?.time !== this._ind.time) {
+        this._ind = this.buildIndState(cdles, i - 1);
+      }
+    }
+    const st = this._ind;
+    const cl = c.close;
+
+    if (on.ema) {
+      const e20 = i === 0 ? cl : cl * (2 / 21) + st.ema20 * (19 / 21);
+      if (Number.isFinite(e20)) this.ema20.update({ time: c.time, value: e20 });
+      if (!forest) {
+        const e50 = i === 0 ? cl : cl * (2 / 51) + st.ema50 * (49 / 51);
+        const e200 = i === 0 ? cl : cl * (2 / 201) + st.ema200 * (199 / 201);
+        if (Number.isFinite(e50)) this.ema50.update({ time: c.time, value: e50 });
+        if (Number.isFinite(e200)) this.ema200.update({ time: c.time, value: e200 });
+        const tp = (c.high + c.low + cl) / 3, v = c.vol || 0;
+        const pv = (i === 0 ? 0 : st.pv) + tp * v, vv = (i === 0 ? 0 : st.vv) + v;
+        const vw = vv > 0 ? pv / vv : tp;
+        if (Number.isFinite(vw)) this.vwap.update({ time: c.time, value: vw });
+      } else {
+        this._dirtyInd.ema = true;
+      }
+    } else {
+      this._dirtyInd.ema = true;
+    }
+
+    if (on.bb) {
+      if (i >= 19) {
+        let sum = 0;
+        for (let j = i - 19; j <= i; j++) sum += cdles[j].close;
+        const mn = sum / 20;
+        let sq = 0;
+        for (let j = i - 19; j <= i; j++) { const d = cdles[j].close - mn; sq += d * d; }
+        const std = Math.sqrt(sq / 20);
+        if (Number.isFinite(mn) && Number.isFinite(std)) {
+          this.bbU.update({ time: c.time, value: mn + 2 * std });
+          this.bbL.update({ time: c.time, value: mn - 2 * std });
+        }
+      }
+    } else {
+      this._dirtyInd.bb = true;
+    }
+
+    if (on.rsi && this.rsi) {
+      let rsiVal = NaN;
+      if (i === 14) {
+        let gs = 0, ls = 0;
+        for (let j = 1; j <= 14; j++) { const d = cdles[j].close - cdles[j - 1].close; if (d > 0) gs += d; else ls += -d; }
+        const ag = gs / 14, al = ls / 14;
+        rsiVal = al === 0 ? (ag === 0 ? 50 : 100) : 100 - 100 / (1 + ag / al);
+      } else if (i > 14 && st && Number.isFinite(st.rsiAg)) {
+        const d = cl - st.rsiPrevClose;
+        const ag = (st.rsiAg * 13 + (d > 0 ? d : 0)) / 14;
+        const al = (st.rsiAl * 13 + (d < 0 ? -d : 0)) / 14;
+        rsiVal = al === 0 ? (ag === 0 ? 50 : 100) : 100 - 100 / (1 + ag / al);
+      }
+      if (Number.isFinite(rsiVal)) this.rsi.update({ time: c.time, value: rsiVal });
+    } else if (this.rsi) {
+      this._dirtyInd.rsi = true;
+    }
   },
 
   vwapArr(cdles) {
@@ -3973,7 +4142,7 @@ const CH = {
     });
   },
 
-  applyIndicatorVisibility() {
+  applyIndicatorVisibility(fromPaint) {
     if (!this.ready) return;
     const on = S.ind || {};
     const forest = typeof MOB !== 'undefined' && MOB.forest();   // the phone's EMA is the 20 alone: one line reads at a glance
@@ -3986,12 +4155,43 @@ const CH = {
     // Forex and Deriv synthetics report no volume — showing an empty
     // histogram and its scale would just waste chart height.
     this.volume.applyOptions({ visible: !!on.vol && !!this.hasVolume });
+    if (!fromPaint && this._dirtyInd) {
+      const needEma = !!on.ema && this._dirtyInd.ema;
+      const needBb = !!on.bb && this._dirtyInd.bb;
+      const needVol = !!on.vol && !!this.hasVolume && this._dirtyInd.vol;
+      if (needEma || needBb || needVol) {
+        const cd = this.clean(S.candles), closes = cd.map(c => c.close);
+        const pt = arr => cd.map((c, i) => (Number.isFinite(arr[i]) ? { time: c.time, value: arr[i] } : null)).filter(Boolean);
+        if (needEma) {
+          this.ema20.setData(pt(calcEMA(closes, 20)));
+          if (!forest) {
+            this.ema50.setData(pt(calcEMA(closes, 50)));
+            this.ema200.setData(pt(calcEMA(closes, 200)));
+            this.vwap.setData(pt(this.vwapArr(cd)));
+          }
+          this._dirtyInd.ema = false;
+        }
+        if (needBb) {
+          const bb = calcBB(closes, 20, 2);
+          this.bbU.setData(pt(bb.map(b => (b ? b.upper : null))));
+          this.bbL.setData(pt(bb.map(b => (b ? b.lower : null))));
+          this._dirtyInd.bb = false;
+        }
+        if (needVol) {
+          this.volume.setData(cd.map(c => ({ time: c.time, value: c.vol || 0, color: c.close >= c.open ? 'rgba(38,166,154,.35)' : 'rgba(239,83,80,.35)' })));
+          this._dirtyInd.vol = false;
+        }
+      }
+    }
     if (on.rsi) {
       this.ensureRsiPane();
-      const cd = this.clean(S.candles);
-      const arr = calcRSI(cd.map(c => c.close));
       this.rsi.applyOptions({ visible: true });
-      this.rsi.setData(cd.map((c, i) => (Number.isFinite(arr[i]) ? { time: c.time, value: arr[i] } : null)).filter(Boolean));
+      if (!fromPaint) {
+        const cd = this.clean(S.candles);
+        const arr = calcRSI(cd.map(c => c.close));
+        this.rsi.setData(cd.map((c, i) => (Number.isFinite(arr[i]) ? { time: c.time, value: arr[i] } : null)).filter(Boolean));
+        if (this._dirtyInd) this._dirtyInd.rsi = false;
+      }
     } else if (this.rsi) {
       this.rsi.applyOptions({ visible: false });
     }
@@ -4019,7 +4219,7 @@ const CH = {
   seriesIsReal() {
     const p=S.candleProvenance;
     const seconds=TF_SEC[S.tf];
-    return !!(p&&p.symbol===S.sym&&p.timeframe===S.tf&&p.source==='Deriv'&&!p.needsRefresh&&S.candles.length>=3&&seconds&&S.candles.every((c,i)=>ariaValidCandle(c)&&Number.isFinite(c.time)&&c.time%seconds===0&&(!i||c.time>S.candles[i-1].time)));
+    return !!(p&&p.symbol===S.sym&&p.timeframe===S.tf&&p.source==='Deriv'&&!p.needsRefresh&&S.candles.length>=3&&seconds&&S.candles.every((c,i)=>ariaValidCandle(c)&&Number.isFinite(c.time)&&(S.tf==='1w'?c.time%86400===0:c.time%seconds===0)&&(!i||c.time>S.candles[i-1].time)));
   },
 
   async loadOlder() {
@@ -4048,10 +4248,17 @@ const CH = {
 
       S.candles = fresh.concat(S.candles);
       if (S.candles.length > MAX_HISTORY_BARS) S.candles = S.candles.slice(-MAX_HISTORY_BARS);
+      if (!TF_AGG[tf] && typeof _histRawCandles !== 'undefined' && Array.isArray(_histRawCandles)) {
+        _histRawCandles = fresh.concat(_histRawCandles);
+        if (_histRawCandles.length > MAX_HISTORY_BARS) _histRawCandles = _histRawCandles.slice(-MAX_HISTORY_BARS);
+        if (typeof _cachePutCandles === 'function') _cachePutCandles(derivSym(id), seconds, _histRawCandles);
+      }
 
       // Keep render() on its fast path — this is not a symbol change.
+      const cleaned = this.clean(S.candles);
       this.sig = this.signature();
-      this.paintSeries(this.clean(S.candles));
+      this.paintSeries(cleaned);
+      if (cleaned.length) { this.paintedFirst = cleaned[0].time; this.paintedLast = cleaned[cleaned.length - 1].time; }
       this.refreshLevels();
       this.syncOverlay();
       console.info(`[history] ${id} ${tf}: +${fresh.length} bars (${S.candles.length} total)`);
@@ -4244,24 +4451,25 @@ const CH = {
   },
 
   /* ── crosshair → OHLC legend ─────────────────────────────── */
-  onCrosshair(param) {
-    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  _hovering: false,
+  updateOhlcLegend(bar) {
+    const set = (id, v) => { const el = document.getElementById(id); if (el && el.textContent !== v) el.textContent = v; };
     const dp = Number.isFinite(S.dp) ? S.dp : 4;
-    const bar = param?.seriesData?.get(this.candle);
-    if (typeof MOB !== 'undefined' && MOB.forest()) document.querySelector('.ohlc-bar')?.classList.toggle('m-touch', !!bar);   // the phone shows the readout only under a finger
-    if (!bar) {
-      const c = S.candles[S.candles.length - 1];
-      if (!c) return;
+    const c = bar || S.candles[S.candles.length - 1];
+    if (c && [c.open, c.high, c.low, c.close].every(Number.isFinite)) {
       set('oi-o', c.open.toFixed(dp)); set('oi-h', c.high.toFixed(dp));
       set('oi-l', c.low.toFixed(dp)); set('oi-c', c.close.toFixed(dp));
-    } else {
-      set('oi-o', bar.open.toFixed(dp)); set('oi-h', bar.high.toFixed(dp));
-      set('oi-l', bar.low.toFixed(dp)); set('oi-c', bar.close.toFixed(dp));
     }
     // cached: recomputing ATR over 20k bars on every mouse move was O(n)
     const atr = getCachedATR();
     const a = atr ? atr[atr.length - 1] : NaN;
     set('oi-atr', Number.isFinite(a) ? a.toFixed(dp) : '—');
+  },
+  onCrosshair(param) {
+    const bar = param?.seriesData?.get(this.candle);
+    this._hovering = !!bar;
+    if (typeof MOB !== 'undefined' && MOB.forest()) document.querySelector('.ohlc-bar')?.classList.toggle('m-touch', !!bar);   // the phone shows the readout only under a finger
+    this.updateOhlcLegend(bar);
   },
 
   /* ── theme ───────────────────────────────────────────────── */
@@ -5015,14 +5223,14 @@ const DT = (() => {
     const dlg = (typeof WS !== 'undefined' && WS.dialog) ? WS.dialog.bind(WS) : null; if (!dlg) return;
     const style = Object.assign({}, OPTIONAL[d.kind] || {}, d.style || {}), keys = Object.keys(style);
     const field = k => {
-      const v = style[k], label = FIELD[k] || k.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
-      if (ENUMS[k]) return `<label>${esc(label)}<select data-k="${k}">${ENUMS[k].map(o => `<option value="${o}"${String(v) === o ? ' selected' : ''}>${o}</option>`).join('')}</select></label>`;
-      if (k === 'statsPosition') return `<label>${esc(label)}<select data-k="${k}" data-num>${['Left', 'Center', 'Right', 'Auto'].map((o, i) => `<option value="${i}"${v === i ? ' selected' : ''}>${o}</option>`).join('')}</select></label>`;
-      if (k === 'leftEnd' || k === 'rightEnd') return `<label>${esc(label)}<select data-k="${k}" data-num><option value="0"${v === 0 ? ' selected' : ''}>Normal</option><option value="1"${v === 1 ? ' selected' : ''}>Arrow</option></select></label>`;
-      if (typeof v === 'boolean') return `<label>${esc(label)}<input type="checkbox" data-k="${k}"${v ? ' checked' : ''}></label>`;
-      if (typeof v === 'number') return `<label>${esc(label)}<input type="number" step="any" inputmode="decimal" data-k="${k}" data-num value="${v}"></label>`;
-      if (typeof v === 'string' && /color/i.test(k)) { const c = parseColor(v); return `<label>${esc(label)}<span class="dt-color-row"><input type="color" data-k="${k}" data-color value="${c.hex}"><input type="range" min="0" max="100" data-k="${k}" data-alpha value="${Math.round(c.alpha * 100)}" title="Opacity"></span></label>`; }
-      if (typeof v === 'string') return `<label>${esc(label)}<input type="text" data-k="${k}" value="${esc(v)}"></label>`;
+      const ek = esc(k), v = style[k], label = FIELD[k] || k.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
+      if (ENUMS[k]) return `<label>${esc(label)}<select data-k="${ek}">${ENUMS[k].map(o => `<option value="${esc(o)}"${String(v) === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
+      if (k === 'statsPosition') return `<label>${esc(label)}<select data-k="${ek}" data-num>${['Left', 'Center', 'Right', 'Auto'].map((o, i) => `<option value="${i}"${v === i ? ' selected' : ''}>${o}</option>`).join('')}</select></label>`;
+      if (k === 'leftEnd' || k === 'rightEnd') return `<label>${esc(label)}<select data-k="${ek}" data-num><option value="0"${v === 0 ? ' selected' : ''}>Normal</option><option value="1"${v === 1 ? ' selected' : ''}>Arrow</option></select></label>`;
+      if (typeof v === 'boolean') return `<label>${esc(label)}<input type="checkbox" data-k="${ek}"${v ? ' checked' : ''}></label>`;
+      if (typeof v === 'number') return `<label>${esc(label)}<input type="number" step="any" inputmode="decimal" data-k="${ek}" data-num value="${Number.isFinite(v) ? v : ''}"></label>`;
+      if (typeof v === 'string' && /color/i.test(k)) { const c = parseColor(v); return `<label>${esc(label)}<span class="dt-color-row"><input type="color" data-k="${ek}" data-color value="${esc(c.hex)}"><input type="range" min="0" max="100" data-k="${ek}" data-alpha value="${Math.round(c.alpha * 100)}" title="Opacity"></span></label>`; }
+      if (typeof v === 'string') return `<label>${esc(label)}<input type="text" data-k="${ek}" value="${esc(v)}"></label>`;
       return '';
     };
     const styleKeys = keys.filter(k => !TEXT_KEYS.has(k) && !HIDDEN_KEYS.has(k) && typeof style[k] !== 'object');
@@ -5032,10 +5240,11 @@ const DT = (() => {
     const vis = d.visibility || null, units = [['ticks', 'Ticks'], ['seconds', 'Seconds'], ['minutes', 'Minutes'], ['hours', 'Hours'], ['days', 'Days'], ['weeks', 'Weeks'], ['months', 'Months'], ['ranges', 'Ranges']];
     const fmtT = t => { const x = new Date(t * 1000); return new Date(x.getTime() - x.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
     const wrapEl = document.createElement('div');
+    const riskBudgetVal = Number.isFinite(+d.riskBudget) && +d.riskBudget > 0 ? +d.riskBudget : '';
     wrapEl.innerHTML = `<div class="ws-tabs" role="tablist"><button type="button" data-t="st" aria-selected="true">Style</button>${hasText || textKeys.length ? '<button type="button" data-t="tx">Text</button>' : ''}<button type="button" data-t="co">Coordinates</button><button type="button" data-t="vi">Visibility</button></div>
       <section data-p="st" class="ws-fields"><label>Name<input type="text" data-name value="${esc(d.name || '')}" placeholder="${esc(LABEL[d.kind] || d.kind)}"></label>${styleKeys.map(field).join('')}
-        ${levels ? `<fieldset class="ws-tf dt-levels"><legend>Levels</legend>${levels.map((l, i) => `<label><input type="checkbox" data-lvl="${i}"${l.visible === false ? '' : ' checked'}><input type="number" step="any" data-lvlc="${i}" value="${l.coeff}" style="width:72px"><input type="color" data-lvlcol="${i}" value="${parseColor(l.color || style.color).hex}"></label>`).join('')}</fieldset>` : ''}
-        ${isPos(d) ? `<label>Risk budget (${esc(positionStats(d).currency)})<input type="number" step="any" inputmode="decimal" data-budget value="${d.riskBudget ?? ''}"></label>` : ''}</section>
+        ${levels ? `<fieldset class="ws-tf dt-levels"><legend>Levels</legend>${levels.map((l, i) => `<label><input type="checkbox" data-lvl="${i}"${l.visible === false ? '' : ' checked'}><input type="number" step="any" data-lvlc="${i}" value="${Number.isFinite(+l.coeff) ? +l.coeff : ''}" style="width:72px"><input type="color" data-lvlcol="${i}" value="${esc(parseColor(l.color || style.color).hex)}"></label>`).join('')}</fieldset>` : ''}
+        ${isPos(d) ? `<label>Risk budget (${esc(positionStats(d).currency)})<input type="number" step="any" inputmode="decimal" data-budget value="${riskBudgetVal}"></label>` : ''}</section>
       <section data-p="tx" class="ws-fields" hidden>${hasText ? `<label style="grid-template-columns:1fr">Text<textarea data-text rows="3">${esc(d.text ?? style.text ?? '')}</textarea></label>` : ''}${textKeys.map(field).join('')}</section>
       <section data-p="co" class="ws-fields" hidden>${d.points.map((p, i) => `<label>${isPos(d) ? (i === 0 ? 'Entry price' : 'Right edge') : 'Point ' + (i + 1)} price<input type="number" step="any" inputmode="decimal" data-pp="${i}" value="${Number.isFinite(p.price) ? +p.price.toFixed(Math.max(S.dp || 4, 2)) : ''}"></label><label>Point ${i + 1} time<input type="datetime-local" data-pt="${i}" value="${Number.isFinite(p.time) ? fmtT(p.time) : ''}"></label>`).join('')}
         ${isPos(d) ? `<label>Stop distance<input type="number" step="any" inputmode="decimal" data-k="stopLevel" data-num value="${positionLevels(d).stop}"></label><label>Target distance<input type="number" step="any" inputmode="decimal" data-k="profitLevel" data-num value="${positionLevels(d).profit}"></label>` : ''}</section>
@@ -5050,8 +5259,9 @@ const DT = (() => {
     wrapEl.querySelector('[data-name]').oninput = e => put({ name: e.target.value });
     wrapEl.querySelectorAll('[data-k]').forEach(i => {
       const k = i.dataset.k;
-      if (i.dataset.color != null) { i.oninput = () => { const a = wrapEl.querySelector(`[data-alpha][data-k="${k}"]`); putStyle({ [k]: withAlpha(i.value, a ? +a.value / 100 : 1) }); }; return; }
-      if (i.dataset.alpha != null) { i.oninput = () => { const c = wrapEl.querySelector(`[data-color][data-k="${k}"]`); putStyle({ [k]: withAlpha(c.value, +i.value / 100) }); }; return; }
+      const findPeer = attr => [...wrapEl.querySelectorAll(`[${attr}][data-k]`)].find(n => n.dataset.k === k);
+      if (i.dataset.color != null) { i.oninput = () => { const a = findPeer('data-alpha'); putStyle({ [k]: withAlpha(i.value, a ? +a.value / 100 : 1) }); }; return; }
+      if (i.dataset.alpha != null) { i.oninput = () => { const c = findPeer('data-color'); if (c) putStyle({ [k]: withAlpha(c.value, +i.value / 100) }); }; return; }
       i.onchange = i.oninput = () => { const v = i.type === 'checkbox' ? i.checked : i.dataset.num != null ? parseFloat(i.value) : i.value; if (i.dataset.num != null && !Number.isFinite(v)) return; putStyle({ [k]: v }); };
     });
     wrapEl.querySelectorAll('[data-lvl],[data-lvlc],[data-lvlcol]').forEach(i => i.oninput = i.onchange = () => {
@@ -5427,6 +5637,18 @@ const LEVELS = {
     if (setting('sl') && sl != null && (g.side === 'buy' ? sl > ref - minDist : sl < ref + minDist)) return `A ${g.side} stop must stay ${g.side === 'buy' ? 'below' : 'above'} the market by at least ${sp.isForex ? (minDist / sp.pip).toFixed(1) + ' pips' : minDist.toFixed(sp.dp)}.`;
     if (setting('tp') && tp != null && (g.side === 'buy' ? tp < ref + minDist : tp > ref - minDist)) return `A ${g.side} target must stay ${g.side === 'buy' ? 'above' : 'below'} the market by at least ${sp.isForex ? (minDist / sp.pip).toFixed(1) + ' pips' : minDist.toFixed(sp.dp)}.`;
     if (g.kind === 'mt5') { const lim = LIVE.limits(); if (lim && lim.requireSl && sl == null) return 'Your MT5 bridge requires a stop loss on every position, so the stop can be moved but not removed.'; }
+    if (g.kind === 'paper') {
+      if (sl == null) return 'Your rules require a stop loss on every paper trade, so the stop can be moved but not removed.';
+      if (setting('sl')) {
+        const riskNew = Math.max(0, -(otPnl(g.side, g.entry, sl, g.vol, S.sym) || 0));
+        const riskOld = g.sl != null ? Math.max(0, -(otPnl(g.side, g.entry, g.sl, g.vol, S.sym) || 0)) : Infinity;
+        if (riskNew > riskOld + 0.005) {
+          const L = paperLimits();
+          if (riskNew > L.maxRisk * 1.005 + 0.01) return `That widens the stop to ${otMoney(riskNew)}, over your ${S.riskPct}% per-trade limit of ${otMoney(L.maxRisk)}.`;
+          if (L.openRisk - (Number.isFinite(riskOld) ? riskOld : 0) + riskNew > L.openCap * 1.005 + 0.01) return `That would lift open risk past your 2% cap of ${otMoney(L.openCap)}.`;
+        }
+      }
+    }
     return '';
   },
   clamp(g, f, price) {
@@ -5916,10 +6138,12 @@ function ariaPatternQualifies(result, dir, patternDir, count) {
 }
 
 function renderARIA() {
-  renderCheck();
+  const model = checkModel();
+  renderCheck(model);
   const panel = document.getElementById('aria-panel'); if (!panel) return;
-  const model=checkModel();
-  if(!model||model.unavailableReason){panel.innerHTML=`<button class="pane-back" onclick="setRTab('check',null)">‹ Back to Setup Check</button><p class="chk-sum">${model?.unavailableReason||'Waiting for candle history…'}</p>`;return;}
+  const pane = panel.closest?.('.rp-pane');
+  if (pane && !pane.classList.contains('active')) return;
+  if(!model||model.unavailableReason){panel.innerHTML=`<button class="pane-back" onclick="setRTab('check',null)">‹ Back to Setup Check</button><p class="chk-sum">${checkEscape(model?.unavailableReason||'Waiting for candle history…')}</p>`;return;}
   const {gates,verdict,entry,mcc,wyck,patternAlign}=model;
   const blocked=verdict.v==='BLOCKED'||['DEAD_ZONE','FAKE_BREAK'].includes(mcc.code);
   const canPlan=gates.available&&!blocked&&!!entry;
@@ -5931,8 +6155,8 @@ function renderARIA() {
   <button class="pane-back" onclick="setRTab('check',null)">‹ Back to Setup Check</button>
   <div class="aria-learn">
     <span style="font-size:12px;font-weight:900;color:var(--blue-lt);letter-spacing:.4px">ARIA v7.1</span>
-    <span style="margin-left:auto;color:var(--tx-3);font-size:12px">${S.symLabel}</span>
-    <span class="api-badge ${pairPrices[S.sym]?.live?'live':'sim'}">${liveLabel}</span>
+    <span style="margin-left:auto;color:var(--tx-3);font-size:12px">${checkEscape(S.symLabel)}</span>
+    <span class="api-badge ${pairPrices[S.sym]?.live?'live':'sim'}">${checkEscape(liveLabel)}</span>
   </div>
 
   <div style="display:flex;gap:6px;align-items:center;padding:4px 2px;font-size:12px">
@@ -5964,7 +6188,7 @@ function renderARIA() {
         <div style="height:100%;border-radius:2px;width:${gates.available?gates.percentage:0}%;background:${scoreColor};transition:width .5s"></div>
       </div>
     </div>
-    <p class="chk-score-meta">${model.dataStatus.source?model.dataStatus.source+' history · ':''}${model.dataStatus.message}. Checklist completion, not the probability of a winning trade.</p>
+    <p class="chk-score-meta">${model.dataStatus.source?checkEscape(model.dataStatus.source)+' history · ':''}${checkEscape(model.dataStatus.message)}. Checklist completion, not the probability of a winning trade.</p>
     <div style="display:flex;flex-direction:column;gap:0">
       ${gates.gates.map(g => `
         <div class="gate-row">
@@ -5975,7 +6199,7 @@ function renderARIA() {
     </div>
   </div>
 
-  ${patternAlign ? `<div class="pat-gate-alert">🔗 Scanner pattern: <b>${patternAlign}</b> supports ${gates.dir.toUpperCase()} bias. Live candle gate is separate.</div>` : ''}
+  ${patternAlign ? `<div class="pat-gate-alert">🔗 Scanner pattern: <b>${checkEscape(patternAlign)}</b> supports ${checkEscape(gates.dir.toUpperCase())} bias. Live candle gate is separate.</div>` : ''}
 
   <span class="${verdict.cls}">${verdict.msg}</span>
 
@@ -6168,9 +6392,9 @@ function toggleMoreChecks() {
   const button=document.getElementById('chkMoreToggle');
   if(button){button.setAttribute('aria-expanded',String(CHECK_UI.expanded));button.textContent=CHECK_UI.expanded?'Hide all 10 checks ▴':'See all 10 checks ▾';}
 }
-function renderCheck() {
+function renderCheck(precomputed) {
   const panel=document.getElementById('check-panel');if(!panel)return;
-  const m=checkModel();
+  const m=precomputed!==undefined?precomputed:checkModel();
   if(!m||m.unavailableReason){
     updateCheckPanel(panel,`<section class="chk-reading"><span class="chk-score-label">Current reading</span><h2 id="chkReading" tabindex="-1">Evidence unavailable</h2><p class="chk-reason">${checkEscape(m?.unavailableReason||'Waiting for market candle history before running the check.')}</p></section><section class="chk-score-card" data-available="false" aria-label="ARIA checklist match"><div class="chk-score-top"><span class="chk-score-value">—</span><div><b>ARIA checklist match</b><div class="chk-score-count">10 defined conditions</div></div></div><p class="chk-score-meta">The percentage is withheld until current evidence is available.</p></section>`);return;
   }
@@ -6292,9 +6516,19 @@ const AUTOP = {
   load() {
     if (this.cfg) return this.cfg;
     let c = null; try { c = JSON.parse(localStorage.getItem(this.KEY) || 'null'); } catch (_) {}
-    // Default: the research recommendation (+1R → breakeven, trail 1R). The +$100 rule runs as a
-    // shadow on Sentinel's trades so its forward results can be compared before anyone relies on it.
-    this.cfg = c && typeof c === 'object' ? c : { preset: 'r1', ...this.PRESETS.r1 };
+    // Default: the research recommendation (+1R → breakeven, trail 1R). Validate synced fields strictly.
+    if (c && typeof c === 'object' && ['off', 'r1', 'usd'].includes(c.preset)) {
+      if (c.preset === 'off') this.cfg = { preset: 'off' };
+      else {
+        const base = this.PRESETS[c.preset];
+        const trig = Number.isFinite(+c.trig) && +c.trig > 0 ? +c.trig : base.trig;
+        const off = Number.isFinite(+c.off) && +c.off >= 0 ? +c.off : base.off;
+        const trail = Number.isFinite(+c.trail) && +c.trail > 0 ? +c.trail : (c.preset === 'usd' ? trig : base.trail);
+        this.cfg = { preset: c.preset, unit: base.unit, trig, off, trail };
+      }
+    } else {
+      this.cfg = { preset: 'r1', ...this.PRESETS.r1 };
+    }
     return this.cfg;
   },
   save() { try { localStorage.setItem(this.KEY, JSON.stringify(this.cfg)); } catch (_) {} },
@@ -6424,13 +6658,14 @@ function renderLimits() {
     + meter('Daily loss', `${otMoney(L.dayLoss)} of ${otMoney(L.dayCap)}`, L.dayLoss / L.dayCap * 100, L.dayLoss > L.dayCap * .66)
     + meter('Losing trades', `${L.losses} of 3`, L.losses / 3 * 100, L.losses >= 2);
   const ap = AUTOP.load();
+  const apTrig = Number.isFinite(+ap.trig) && +ap.trig > 0 ? +ap.trig : 100;
   const apRow = `<div class="lim ap-row"><span class="lim-l">Auto-protect</span>
     <select class="ap-sel" aria-label="Auto-protect rule" onchange="AUTOP.pick(this.value, document.getElementById('apUsd') && document.getElementById('apUsd').value)">
       <option value="r1"${ap.preset === 'r1' ? ' selected' : ''}>+1R → breakeven, trail 1R</option>
       <option value="usd"${ap.preset === 'usd' ? ' selected' : ''}>+$ amount → breakeven, trail same</option>
       <option value="off"${ap.preset === 'off' ? ' selected' : ''}>Off</option>
-    </select>${ap.preset === 'usd' ? `<input id="apUsd" class="ap-usd" type="number" inputmode="decimal" min="1" step="10" value="${ap.trig}" aria-label="Dollar trigger" onchange="AUTOP.pick('usd', this.value)"/>` : ''}</div>`
-    + (ap.preset === 'usd' ? `<div class="lim-note">$${ap.trig} is ${(ap.trig / Math.max(1, L.maxRisk)).toFixed(2)}R on this account (1R = ${otMoney(L.maxRisk)}). Research: a trigger under ~0.5R stops out many trades that would have gone on to win.</div>` : '');
+    </select>${ap.preset === 'usd' ? `<input id="apUsd" class="ap-usd" type="number" inputmode="decimal" min="1" step="10" value="${apTrig}" aria-label="Dollar trigger" onchange="AUTOP.pick('usd', this.value)"/>` : ''}</div>`
+    + (ap.preset === 'usd' ? `<div class="lim-note">$${apTrig} is ${(apTrig / Math.max(1, L.maxRisk)).toFixed(2)}R on this account (1R = ${otMoney(L.maxRisk)}). Research: a trigger under ~0.5R stops out many trades that would have gone on to win.</div>` : '');
   box.innerHTML = `<div class="lim-hd">Your limits · paper <span class="mut">enforced · 1% · 2% open · 3% daily · 3 losses</span></div>${L.locked ? `<div class="lim-lock">${L.locked}</div>` : ''}${rows}${apRow}`;
 }
 
@@ -6623,9 +6858,11 @@ function runPatternScanSilent() {
 
 function runPatternScanner() {
   const pane = document.getElementById('scannerPane'); if (!pane) return;
+  const prevSig = JSON.stringify((S.activePatterns || []).map(x => [x.name, x.conf, x.tEnd]));
   const results = runPatternScanSilent();
-  // Trigger chart redraw to refresh pattern overlay
-  if (typeof requestChartRedraw === 'function') requestChartRedraw();
+  const nextSig = JSON.stringify((S.activePatterns || []).map(x => [x.name, x.conf, x.tEnd]));
+  // Refresh pattern markers only when patterns changed (avoid redundant updateBar redraw)
+  if (nextSig !== prevSig && typeof CH !== 'undefined' && CH.ready) CH.refreshLevels();
   // the phone's Insights list reads the same scan: refresh it now, not on its 5 s timer
   if (typeof MOB !== 'undefined' && MOB.on()) MOB.insights.render();
   if (!results.length) {
@@ -7997,7 +8234,7 @@ const VOICE = {
       const act = (ch.acts || [])[0];
       if (act) {
         this.pending = { kind: 'fix', title: ch.title, text: ch.text, okText: act.label, expires: Date.now() + 60000,
-          run: async () => { Function(act.run)(); await new Promise(res => setTimeout(res, 50)); const e2 = OT.validate(); OT.render(); if (Object.keys(e2).length) return this.explain(e2, '', o); return this.proposeOrder('', o); } };
+          run: async () => { await OT.runCoachAct(act); await new Promise(res => setTimeout(res, 50)); const e2 = OT.validate(); OT.render(); if (Object.keys(e2).length) return this.explain(e2, '', o); return this.proposeOrder('', o); } };
         return this.reply(`${note}${ch.title}. ${ch.text} Say "fix it" to ${act.label.charAt(0).toLowerCase() + act.label.slice(1)}, or cancel.`, Object.assign({ ask: true }, o));
       }
       return this.reply(`${note}${ch.title}. ${ch.text}${ch.hint ? ' ' + ch.hint : ''}`, o);
@@ -8052,7 +8289,7 @@ const VOICE = {
     box.hidden = false;
     box.innerHTML = `<div class="vx-card-t">${esc(p.title)}</div>${p.text ? `<div class="vx-card-x">${esc(p.text)}</div>` : ''}
       ${(p.rows || []).map(([k, v]) => `<div class="vx-row"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}
-      <div class="vx-acts"><button type="button" class="vx-ok ${p.side || ''}" onclick="VOICE.handle('confirm')">${esc(p.okText || 'Confirm')}</button>
+      <div class="vx-acts"><button type="button" class="vx-ok ${p.side === 'buy' || p.side === 'sell' ? p.side : ''}" onclick="VOICE.handle('confirm')">${esc(p.okText || 'Confirm')}</button>
       <button type="button" class="vx-no" onclick="VOICE.handle('cancel')">Cancel</button></div>
       <div class="vx-exp"><i style="animation-duration:${Math.max(1, Math.round((p.expires - Date.now()) / 1000))}s"></i></div>`;
   },
@@ -8118,7 +8355,7 @@ const VOICE = {
         for (const p of ps) {
           const raw = TR.positions.find(x => x.id === p.id); if (!raw) continue;
           const pnlNow = this.positions().find(x => x.id === p.id)?.pnl;
-          if (c.half) OT.closeHalf(raw.id); else await OT.closePosition(raw.id, null, 'Voice');
+          if (c.half) await OT.closeHalf(raw.id); else await OT.closePosition(raw.id, null, 'Voice');
           await new Promise(res => setTimeout(res, 60));
           const left = TR.positions.find(x => x.id === p.id);
           out.push(!left ? `${p.label} closed, ${this.signed(pnlNow)}` : c.half && left.volume < p.volume ? `Half of ${p.label} closed, ${left.volume} lots still open` : `${p.label} did not close`);
@@ -9454,7 +9691,7 @@ const COPILOT = {
       ${L ? L.rows.map(([k, v]) => this.row(k, v)).join('') : '<div class="cp-x">ARIA reads structure, zones, liquidity and the last move from the closed candles, then draws them with the reason for each.</div>'}
       <div class="cp-acts"><button type="button" class="cp-btn pri" onclick="VOICE.handle('Analyze this chart')">${L ? 'Read again' : 'Analyze this chart'}</button>
       ${mine.length ? `<button type="button" class="cp-btn" onclick="VOICE.handle('Clear ARIA\\'s drawings')">Clear ARIA's drawings</button>` : ''}</div>
-      ${mine.length ? `<div class="cp-sub">On the chart · tap for the reason</div><div class="cp-list">${mine.map(d => `<button type="button" class="cp-item${sel && sel.id === d.id ? ' on' : ''}" onclick="COPILOT.focus('${this.esc(d.id)}')"><b>${this.esc((d.aria && d.aria.label) || d.name)}</b>${sel && sel.id === d.id ? `<span>${this.esc(d.aria && d.aria.why)}</span>` : ''}</button>`).join('')}</div>` : ''}`;
+      ${mine.length ? `<div class="cp-sub">On the chart · tap for the reason</div><div class="cp-list">${mine.map(d => `<button type="button" class="cp-item${sel && sel.id === d.id ? ' on' : ''}" data-cp-focus="${this.esc(d.id)}"><b>${this.esc((d.aria && d.aria.label) || d.name)}</b>${sel && sel.id === d.id ? `<span>${this.esc(d.aria && d.aria.why)}</span>` : ''}</button>`).join('')}</div>` : ''}`;
   },
   panel_learn() {
     const d = this.load(), q = this.quiz, L = this.lesson && CP_LESSONS.find(x => x.id === this.lesson);
@@ -9489,12 +9726,12 @@ const COPILOT = {
         ${Number.isFinite(rr) ? `<span class="cp-rr">${rr.toFixed(1)} : 1</span>` : ''}</div>
       <div class="cp-sub">Why this trade?</div><div class="cp-tags">${CP_REASONS.map(t => `<button type="button" class="${p.reason === t ? 'on' : ''}" onclick="COPILOT.setPlan('reason',${this.esc(JSON.stringify(t))})">${this.esc(t)}</button>`).join('')}</div>
       <div class="cp-acts"><button type="button" class="cp-btn pri" onclick="VOICE.handle('check my plan')">Practice rules check</button>${c ? `<button type="button" class="cp-btn" onclick="VOICE.handle('place it on paper')">Place on paper</button>` : ''}</div>
-      ${c ? `<div class="cp-oracle ${c.status.toLowerCase()}"><div class="cp-sub">Practice rules check</div><div class="cp-x">Deterministic plan checks · process score, not win probability.</div><div class="cp-st"><b>${c.status}</b><span>process ${this.score(c)}</span></div><div class="cp-x">${this.esc(c.meaning)}</div>
-        ${c.items.map(i => `<div class="cp-it ${i.kind}"><i>${icon[i.kind]}</i><span>${this.esc(i.text)}${i.why ? `<small>${this.esc(i.why)}</small>` : ''}</span></div>`).join('')}</div>` : ''}
+      ${c ? `<div class="cp-oracle ${String(c.status || '').toLowerCase().replace(/[^a-z0-9_-]/g, '')}"><div class="cp-sub">Practice rules check</div><div class="cp-x">Deterministic plan checks · process score, not win probability.</div><div class="cp-st"><b>${this.esc(c.status)}</b><span>process ${this.esc(this.score(c))}</span></div><div class="cp-x">${this.esc(c.meaning)}</div>
+        ${c.items.map(i => `<div class="cp-it ${String(i.kind || '').replace(/[^a-z0-9_-]/g, '')}"><i>${icon[i.kind] || ''}</i><span>${this.esc(i.text)}${i.why ? `<small>${this.esc(i.why)}</small>` : ''}</span></div>`).join('')}</div>` : ''}
       <div class="cp-sub">Decision DNA</div>
       ${x.checked ? `<div class="cp-dna">${[['Checked', x.checked], ['Placed', x.placed], ['Avg process', x.avg == null ? '—' : x.avg], ['Stop beyond swing', x.stopBeyond == null ? '—' : x.stopBeyond + '%'], ['With structure', x.withTrend == null ? '—' : x.withTrend + '%'], ['Rules overridden', x.overrode]].map(([k, n]) => `<div><b>${this.esc(n)}</b><span>${k}</span></div>`).join('')}</div>
         <div class="cp-quad">${Object.entries(x.q).map(([k, n]) => `<div class="${k.replace(' ', '-')}"><b>${n}</b><span>${k}</span></div>`).join('')}</div>
-        <div class="cp-list">${x.recent.map(r => { const R = this.outcome(r); return `<div class="cp-dec"><b class="${r.status.toLowerCase()}">${r.status.slice(0, 3)}</b><span>${this.esc(r.side)} ${this.esc(VOICE.name(r.sym))}${r.source === 'replay' ? ' · replay' : ''} · ${r.score}</span><em>${R === 'open' ? 'open' : R == null ? (r.placed ? '' : 'not placed') : (R > 0 ? '+' : '') + R + ' R'}</em></div>`; }).join('')}</div>`
+        <div class="cp-list">${x.recent.map(r => { const R = this.outcome(r); const stCls = String(r.status || '').toLowerCase().replace(/[^a-z0-9_-]/g, ''); return `<div class="cp-dec"><b class="${stCls}">${this.esc(String(r.status || '').slice(0, 3))}</b><span>${this.esc(r.side)} ${this.esc(VOICE.name(r.sym))}${r.source === 'replay' ? ' · replay' : ''} · ${this.esc(r.score)}</span><em>${R === 'open' ? 'open' : R == null ? (r.placed ? '' : 'not placed') : (R > 0 ? '+' : '') + this.esc(R) + ' R'}</em></div>`; }).join('')}</div>`
       : '<div class="cp-x">Each plan you check is logged here and scored for process: stop beyond the structure, reward against risk, with or against the trend. Outcome is kept apart, because a good plan can lose and a bad one can win.</div>'}`;
   },
   setPlan(k, val) {
@@ -10377,7 +10614,7 @@ const AI = {
     const rows = this.threads.map(t => {
       const mins = Math.max(1, Math.round((Date.now() - (t.at || Date.now())) / 60000));
       const ago = mins < 60 ? `${mins}m` : mins < 1440 ? `${Math.round(mins / 60)}h` : `${Math.round(mins / 1440)}d`;
-      return `<button type="button" class="cp-th${t.id === this.threadId ? ' on' : ''}" onclick="AI.switchThread('${this.esc(t.id)}')"><b>${this.esc(t.title || 'Chat')}</b><small>${ago}</small></button>`;
+      return `<button type="button" class="cp-th${t.id === this.threadId ? ' on' : ''}" data-ai-thread="${this.esc(t.id)}"><b>${this.esc(t.title || 'Chat')}</b><small>${ago}</small></button>`;
     }).join('');
     menu.innerHTML = `<button type="button" class="cp-th new" onclick="AI.newChat()"><b>+ Create new chat</b></button>`
       + (rows ? `<div class="cp-th-head">Recent chats</div>${rows}` : '<div class="vx-note">No saved chats yet.</div>');
@@ -10949,6 +11186,10 @@ const CT_CHART = {
   demoMarket() { return this.mode === 'demo' && this.productionMarket; },
   previewFeed() { return this.mode === 'demo' && (this.productionMarket || document.documentElement?.dataset.brokerDemoPreview === '1'); },
   route(mode) {
+    if (mode) {
+      if (typeof CTR !== 'undefined' && CTR.mode) CTR.off();
+      if (typeof LIVE !== 'undefined' && LIVE.routing && LIVE.routing()) LIVE.goDemo();
+    }
     this.mode = mode; this.positions = []; this.candleKey = ""; this.lastCloseConfirmed = false;
     if (this.demoMarket()) TK.type = "market";
     if (this.marketTest()) { TK.type = "market"; TK.side = "buy"; }
@@ -11301,6 +11542,30 @@ var LIVE = {
   },
   init() {
     this.load();
+    if (!this._bound) {
+      this._bound = true;
+      document.addEventListener('click', ev => {
+        const t = ev.target && ev.target.closest ? ev.target.closest('[data-lv-act],[data-lv-trail-set]') : null;
+        if (!t || t.disabled) return;
+        if (t.dataset.lvTrailSet != null) { this._trailSet(t.dataset.lvTrailSet, t.dataset.lvTicket || ''); return; }
+        const act = t.dataset.lvAct, tk = t.dataset.lvTicket || '';
+        if (act === 'breakeven') this.breakeven(tk);
+        else if (act === 'editStops') this.editStops(tk);
+        else if (act === 'trailStop') this.trailStop(tk);
+        else if (act === 'closePosition') this.closePosition(tk);
+        else if (act === 'cancelOrder') this.cancelOrder(tk);
+      });
+      document.addEventListener('input', ev => {
+        const el = ev.target;
+        if (!el || !el.dataset) return;
+        if (el.dataset.lvStops != null) this._stopsPreview(el.dataset.lvStops);
+        else if (el.dataset.lvTrailPrev != null) this._trailPreview(el.dataset.lvTrailPrev);
+      });
+      document.addEventListener('change', ev => {
+        const el = ev.target;
+        if (el && el.dataset && el.dataset.lvTrailPrev != null) this._trailPreview(el.dataset.lvTrailPrev);
+      });
+    }
     this.renderCard();
     if (this.on) this.start();
     document.addEventListener('visibilitychange', () => { if (!document.hidden && this.on) this.poll(); });
@@ -11609,10 +11874,10 @@ var LIVE = {
     const rows = this.line('Position', this.esc(`${p.side.toUpperCase()} ${p.volume} ${p.symbol}`))
       + this.line('Entry → now', this.esc(`${p.entry} → ${p.price}`))
       + `<div style="margin-top:10px"><div class="lv-lbl" style="margin-bottom:3px">Stop loss</div>
-           <input class="lv-inp" id="lvmSl" type="number" inputmode="decimal" step="${step}" value="${p.sl > 0 ? this.esc(p.sl) : ''}" style="width:100%;font-size:14px;padding:10px" oninput="LIVE._stopsPreview('${this.esc(p.ticket)}')"/>
+           <input class="lv-inp" id="lvmSl" type="number" inputmode="decimal" step="${step}" value="${p.sl > 0 ? this.esc(p.sl) : ''}" style="width:100%;font-size:14px;padding:10px" data-lv-stops="${this.esc(p.ticket)}"/>
            <div class="lv-note" id="lvmSlNote" style="margin-top:3px"></div></div>
          <div style="margin-top:10px"><div class="lv-lbl" style="margin-bottom:3px">Take profit <span style="text-transform:none;font-weight:600">(empty = none)</span></div>
-           <input class="lv-inp" id="lvmTp" type="number" inputmode="decimal" step="${step}" value="${p.tp > 0 ? this.esc(p.tp) : ''}" style="width:100%;font-size:14px;padding:10px" oninput="LIVE._stopsPreview('${this.esc(p.ticket)}')"/>
+           <input class="lv-inp" id="lvmTp" type="number" inputmode="decimal" step="${step}" value="${p.tp > 0 ? this.esc(p.tp) : ''}" style="width:100%;font-size:14px;padding:10px" data-lv-stops="${this.esc(p.ticket)}"/>
            <div class="lv-note" id="lvmTpNote" style="margin-top:3px"></div></div>`;
     const asked = this.confirm('Change stop / target', rows, 'Update on MT5', '');
     this._stopsPreview(ticket);
@@ -11637,17 +11902,17 @@ var LIVE = {
       const sp = this.specs[S.sym];
       if (sp && sp.symbol === p.symbol) { const a = getCachedATR(); const v = a && a[a.length - 1]; if (Number.isFinite(v) && v > 0) atr = v; }
     } catch (_) {}
-    const chip = (label, v) => `<button class="lv-btn" type="button" onclick="LIVE._trailSet(${v.toFixed(dp)},'${this.esc(p.ticket)}')">${this.esc(label)}</button>`;
+    const chip = (label, v) => `<button class="lv-btn" type="button" data-lv-trail-set="${v.toFixed(dp)}" data-lv-ticket="${this.esc(p.ticket)}">${this.esc(label)}</button>`;
     const chips = (cur ? chip('Current stop gap', cur) : '')
       + (atr ? chip('1× ATR', atr) + chip('1.5× ATR', atr * 1.5) + chip('2× ATR', atr * 2) : '');
     const rows = this.line('Position', this.esc(`${p.side.toUpperCase()} ${p.volume} ${p.symbol}`))
       + this.line('Entry → now', this.esc(`${p.entry} → ${p.price}`))
       + this.line('Stop loss now', p.sl > 0 ? this.esc(p.sl) : '<span style="color:var(--red-lt)">none</span>')
       + `<div style="margin-top:10px"><div class="lv-lbl" style="margin-bottom:3px">Trail distance <span style="text-transform:none;font-weight:600">(price points behind the market)</span></div>
-           <input class="lv-inp" id="lvmTrail" type="number" inputmode="decimal" step="${step}" value="${on ? this.esc(p.trail) : (cur ? cur.toFixed(dp) : '')}" style="width:100%;font-size:14px;padding:10px" oninput="LIVE._trailPreview('${this.esc(p.ticket)}')"/>
+           <input class="lv-inp" id="lvmTrail" type="number" inputmode="decimal" step="${step}" value="${on ? this.esc(p.trail) : (cur ? cur.toFixed(dp) : '')}" style="width:100%;font-size:14px;padding:10px" data-lv-trail-prev="${this.esc(p.ticket)}"/>
            <div class="lvm-chips">${chips}</div>
            <div class="lv-note" id="lvmTrailNote" style="margin-top:6px"></div></div>
-         <label class="lv-switch" style="margin-top:10px;font-size:12px"><input type="checkbox" id="lvmTrailBE" ${p.trailBE ? 'checked' : ''} onchange="LIVE._trailPreview('${this.esc(p.ticket)}')"/>
+         <label class="lv-switch" style="margin-top:10px;font-size:12px"><input type="checkbox" id="lvmTrailBE" ${p.trailBE ? 'checked' : ''} data-lv-trail-prev="${this.esc(p.ticket)}"/>
            <span>Wait until the stop can sit at breakeven</span></label>
          <div class="lv-note" style="margin-top:8px">The stop follows price at this distance and <b>only ever tightens</b>. It runs inside MT5 on your computer, so it keeps working with this app closed — but MT5 must stay open.${on ? ' To stop trailing, set the distance to 0.' : ''}</div>`;
     const asked = this.confirm(on ? 'Trailing stop (on)' : 'Add a trailing stop', rows, on ? 'Update trailing' : 'Start trailing', '');
@@ -11857,10 +12122,10 @@ var LIVE = {
           <span>SL ${p.sl > 0 ? this.esc(p.sl) : '—'}${p.trail > 0 ? ' <b style="color:var(--amber)">↟' + this.esc(p.trail) + (p.trailBE ? ' from BE' : '') + '</b>' : ''} · TP ${p.tp > 0 ? this.esc(p.tp) : '—'}</span></div>
         <div class="a" style="margin-top:5px"><span class="lv-note">#${this.esc(p.ticket)}${p.mine ? '' : ' · opened in MT5'}</span>
           <span style="display:flex;gap:4px">
-            <button class="lv-btn" ${stale || this.atBreakeven(p) ? 'disabled' : ''} onclick="LIVE.breakeven('${this.esc(p.ticket)}')">${this.atBreakeven(p) ? 'At BE' : 'BE'}</button>
-            <button class="lv-btn" ${stale ? 'disabled' : ''} onclick="LIVE.editStops('${this.esc(p.ticket)}')">SL/TP</button>
-            <button class="lv-btn${p.trail > 0 ? ' trail-on' : ''}" ${stale ? 'disabled' : ''} onclick="LIVE.trailStop('${this.esc(p.ticket)}')">${p.trail > 0 ? 'Trailing' : 'Trail'}</button>
-            <button class="lv-btn danger" ${stale ? 'disabled' : ''} onclick="LIVE.closePosition('${this.esc(p.ticket)}')">Close</button>
+            <button class="lv-btn" ${stale || this.atBreakeven(p) ? 'disabled' : ''} data-lv-act="breakeven" data-lv-ticket="${this.esc(p.ticket)}">${this.atBreakeven(p) ? 'At BE' : 'BE'}</button>
+            <button class="lv-btn" ${stale ? 'disabled' : ''} data-lv-act="editStops" data-lv-ticket="${this.esc(p.ticket)}">SL/TP</button>
+            <button class="lv-btn${p.trail > 0 ? ' trail-on' : ''}" ${stale ? 'disabled' : ''} data-lv-act="trailStop" data-lv-ticket="${this.esc(p.ticket)}">${p.trail > 0 ? 'Trailing' : 'Trail'}</button>
+            <button class="lv-btn danger" ${stale ? 'disabled' : ''} data-lv-act="closePosition" data-lv-ticket="${this.esc(p.ticket)}">Close</button>
           </span></div>
       </div>`).join('') : `<div class="pos-empty">${stale ? 'Bridge offline — last known: none' : 'No open MT5 positions'}</div>`;
     document.getElementById('lvOrders').innerHTML = ord.length ? ord.map(o => `
@@ -11868,7 +12133,7 @@ var LIVE = {
         <div class="a"><span class="hx-sym">${this.esc(o.symbol)} <span class="hx-side ${o.side === 'buy' ? 'buy' : 'sell'}">${this.esc(o.side)} ${this.esc(o.kind)} ${this.esc(o.volume)}</span></span>
           <span class="hx-pnl">@ ${this.esc(o.price)}</span></div>
         <div class="a" style="margin-top:5px"><span class="lv-note">SL ${o.sl > 0 ? this.esc(o.sl) : '—'} · TP ${o.tp > 0 ? this.esc(o.tp) : '—'} · #${this.esc(o.ticket)}</span>
-          <button class="lv-btn" ${stale ? 'disabled' : ''} onclick="LIVE.cancelOrder('${this.esc(o.ticket)}')">Cancel</button></div>
+          <button class="lv-btn" ${stale ? 'disabled' : ''} data-lv-act="cancelOrder" data-lv-ticket="${this.esc(o.ticket)}">Cancel</button></div>
       </div>`).join('') : '<div class="pos-empty">No pending MT5 orders</div>';
   },
 
@@ -11967,16 +12232,79 @@ const Broker = {
 const OT = {
   errs: {},
   _statusTimer: null,
+  _ctReviewTimer: null,
+  _quotesDeferred: false,
+  _quoteDeferTimer: null,
+  _coachActs: [],
+  _bound: false,
 
   /* -- lifecycle -- */
   init() {
     this.load();
+    if (!this._bound) {
+      this._bound = true;
+      document.addEventListener('click', ev => {
+        const el = ev.target && ev.target.closest ? ev.target.closest('[data-ot-coach],[data-ot-act],[data-cp-focus],[data-ai-thread],[data-sn-act]') : null;
+        if (!el || el.disabled) return;
+        if (el.dataset.otCoach != null) {
+          const act = this._coachActs && this._coachActs[Number(el.dataset.otCoach)];
+          if (act) void this.runCoachAct(act);
+          return;
+        }
+        if (el.dataset.otAct != null) {
+          const act = el.dataset.otAct, id = Number(el.dataset.otId);
+          if (act === 'focus' && Number.isFinite(id)) this.focus(id);
+          else if (act === 'breakeven' && Number.isFinite(id)) void this.breakeven(id);
+          else if (act === 'trailStop' && Number.isFinite(id)) this.trailStop(id);
+          else if (act === 'openModify' && Number.isFinite(id)) this.openModify(el.dataset.otKind === 'order' ? 'order' : 'position', id);
+          else if (act === 'applyModify' && Number.isFinite(id)) void this.applyModify(el.dataset.otKind === 'order' ? 'order' : 'position', id);
+          else if (act === 'closeHalf' && Number.isFinite(id)) void this.closeHalf(id);
+          else if (act === 'closePosition' && Number.isFinite(id)) void this.closePosition(id, null, 'Manual');
+          else if (act === 'cancelOrder' && Number.isFinite(id)) void this.cancelOrder(id);
+          return;
+        }
+        if (el.dataset.cpFocus != null) {
+          if (typeof COPILOT !== 'undefined' && COPILOT.focus) COPILOT.focus(el.dataset.cpFocus);
+          return;
+        }
+        if (el.dataset.aiThread != null) {
+          if (typeof AI !== 'undefined' && AI.switchThread) AI.switchThread(el.dataset.aiThread);
+          return;
+        }
+        if (el.dataset.snAct != null && typeof SENT !== 'undefined') {
+          const a = el.dataset.snAct;
+          if (a === 'load') SENT.load(el.dataset.snId || '');
+          else if (a === 'toggle') SENT.toggle(el.dataset.snId || '');
+          else if (a === 'toggleTf') SENT.toggleTf(el.dataset.snId || '', el.dataset.snTf || '');
+          else if (a === 'tagSetup') SENT.tagSetup(el.dataset.snKey || '', el.dataset.snSetup || '', el.dataset.snServer === '1' ? 1 : 0);
+          else if (a === 'chart') SENT.chart(el.dataset.snId || '', el.dataset.snTf || '');
+        }
+      });
+      window.addEventListener('pageshow', () => {
+        clearTimeout(this._ctReviewTimer);
+        if (TR.busy) { TR.busy = false; this.render(); }
+      });
+    }
     this.attachBook();
     this.onSymbolChange(true);
     setInterval(() => this.tick(), 500);
     setInterval(() => this.save(), 5000);
     setInterval(() => this.resubscribeIdle(false), 120000);
     setInterval(() => { if (TR.positions.length || TR.orders.length) this.resubscribeIdle(true); }, 10000);   // working orders: never more than ~10s without a tick
+  },
+
+  flushDeferredQuotes() {
+    clearTimeout(this._quoteDeferTimer);
+    this._quoteDeferTimer = null;
+    if (!this._quotesDeferred) return;
+    this._quotesDeferred = false;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    sendWS({ active_symbols: 'brief' }, 1, { key: 'active_symbols' });
+    // The charted instrument, favourites, ticker and working orders first;
+    // every other instrument only when a market list shows them (see
+    // coreQuoteIds). The feed budget paces the long tail at a few a second.
+    (typeof coreQuoteIds === 'function' ? coreQuoteIds() : derivQuotableIds()).forEach(id => subscribeTick(id));
+    if (typeof ensureAllQuotes === 'function' && (_allQuotesWanted || marketListVisible())) ensureAllQuotes();
   },
 
   // Deriv ticks carry bid/ask that putQuote drops; capture them here
@@ -11992,7 +12320,11 @@ const OT = {
         // The venue is the authority on decimals; the app's table can disagree.
         if (Number.isFinite(+d.tick.pip_size)) {
           otDigits[id] = +d.tick.pip_size;
-          if (id === S.sym && S.dp !== otDigits[id]) { S.dp = otDigits[id]; requestChartRedraw(); }
+          if (id === S.sym && S.dp !== otDigits[id]) {
+            S.dp = otDigits[id];
+            if (typeof CH !== 'undefined' && CH.ready && CH.candle) CH.candle.applyOptions({ priceFormat: CH.priceFormat() });
+            requestChartRedraw();
+          }
         }
         if (Number.isFinite(+d.tick.bid) && Number.isFinite(+d.tick.ask)) {
           otBook[id] = { bid: +d.tick.bid, ask: +d.tick.ask, ts: Date.now() };
@@ -12020,6 +12352,12 @@ const OT = {
           const at = m ? Date.parse(m[1].replace(' ', 'T') + 'Z') : NaN;   // Deriv quotes the opening time in GMT
           info.reopenAt = Number.isFinite(at) ? at : null;
           _tickSubbed.delete(derivSym(id));      // allow a retry once it reopens
+          // A closed market does not consume a Deriv subscription slot; backfill
+          // the freed slot so open markets (e.g. synthetics on weekends) still stream live.
+          if (typeof _allQuotesWanted !== 'undefined' && _allQuotesWanted && typeof ensureAllQuotes === 'function') {
+            clearTimeout(this._closedRefillTimer);
+            this._closedRefillTimer = setTimeout(() => { if (_allQuotesWanted && ws && ws.readyState === WebSocket.OPEN) ensureAllQuotes(); }, 120);
+          }
         } else if (d.error.code === 'SubscriptionLimitExceeded') {
           if (d.echo_req.ticks) _tickSubbed.delete(d.echo_req.ticks);
         } else if (/InvalidSymbol|invalid/i.test(d.error.code + d.error.message)) {
@@ -12043,12 +12381,13 @@ const OT = {
     const onOpen = () => {
       _tickSubbed.clear(); _histSubId = null;      // fresh socket, fresh subscriptions
       if (typeof _tickSubIds !== 'undefined') _tickSubIds.clear();
-      sendWS({ active_symbols: 'brief' }, 1, { key: 'active_symbols' });
-      // The charted instrument, favourites, ticker and working orders first;
-      // every other instrument only when a market list shows them (see
-      // coreQuoteIds). The feed budget paces the long tail at a few a second.
-      (typeof coreQuoteIds === 'function' ? coreQuoteIds() : derivQuotableIds()).forEach(id => subscribeTick(id));
-      if (typeof ensureAllQuotes === 'function' && (_allQuotesWanted || marketListVisible())) ensureAllQuotes();
+      // Keep the socket clear for the active chart and its live tick;
+      // active_symbols and watchlist quotes flush as soon as the first chart
+      // renders (or after 1.5s fallback if the initial market is closed).
+      subscribeTick(S.sym);
+      this._quotesDeferred = true;
+      clearTimeout(this._quoteDeferTimer);
+      this._quoteDeferTimer = setTimeout(() => this.flushDeferredQuotes(), 1500);
     };
     if (ws.readyState === WebSocket.OPEN) onOpen();
     else ws.addEventListener('open', onOpen);
@@ -12282,7 +12621,7 @@ const OT = {
     }
     if (L.unprotected) {
       e.general = e.general || `${L.unprotected} open trade${L.unprotected === 1 ? ' has' : 's have'} no stop loss — add one before opening another.`;
-      e.coach = e.coach || { title: 'Protect your open trade first', text: e.general, acts: [{ label: 'Show my open trades', run: "OT.setStage('during')" }] };
+      e.coach = e.coach || { title: 'Protect your open trade first', text: e.general, acts: [{ label: 'Show my open trades', action: 'setStage', arg: 'during', run: "OT.setStage('during')" }] };
       return;
     }
     if (!TK.slOn) { e.sl = e.sl || 'Your rules need a stop loss on every trade.'; return; }
@@ -12300,7 +12639,7 @@ const OT = {
       e.coach = e.coach || {
         title: `This size risks more than your ${S.riskPct}% plan`,
         text: `${v} lots lose ${otMoney(risk)} at your stop (${pc < 10 ? pc.toFixed(1) : pc.toFixed(0)}% of your balance). Your plan is ${S.riskPct}% = ${otMoney(L.maxRisk)} a trade.`,
-        acts: fits ? [{ label: `Use ${r.lots} lots`, sub: `loses ${otMoney(r.riskPerLot * r.lots)} at the stop`, run: 'OT.sizeToRisk()' }] : [],
+        acts: fits ? [{ label: `Use ${r.lots} lots`, sub: `loses ${otMoney(r.riskPerLot * r.lots)} at the stop`, action: 'sizeToRisk', run: 'OT.sizeToRisk()' }] : [],
         hint: fits ? '' : `Even the smallest size (${r ? r.min : 'min'} lots) loses ${otMoney(minRisk)} here — move your stop closer.`,
       };
       return;
@@ -12316,10 +12655,12 @@ const OT = {
       const fitLots = r ? Math.floor(room / r.riskPerLot / (otSpec(id).lotStep || 0.01) + 1e-9) * (otSpec(id).lotStep || 0.01) : 0;
       const fits = r && fitLots >= r.min - 1e-9;
       const acts = [];
-      if (fits) acts.push({ label: `Size this trade to fit: ${(+fitLots.toFixed(6))} lots`, sub: `loses ${otMoney(r.riskPerLot * fitLots)} at the stop`, run: 'OT.sizeToRisk()' });
+      if (fits) acts.push({ label: `Size this trade to fit: ${(+fitLots.toFixed(6))} lots`, sub: `loses ${otMoney(r.riskPerLot * fitLots)} at the stop`, action: 'sizeToRisk', run: 'OT.sizeToRisk()' });
       held.slice(0, 3).forEach(h => {
-        if (h.kind === 'order') acts.push({ label: `Cancel ${h.what}`, sub: `frees ${otMoney(h.risk)}`, run: `OT.cancelOrder(${h.id}).then(() => OT.render())` });
-        else if (h.canBe) acts.push({ label: `Move ${h.what} stop to breakeven`, sub: `frees ${otMoney(h.risk)}`, run: `OT.breakeven(${h.id}).then(() => OT.render())` });
+        const hid = Number(h.id);
+        if (!Number.isFinite(hid)) return;
+        if (h.kind === 'order') acts.push({ label: `Cancel ${h.what}`, sub: `frees ${otMoney(h.risk)}`, action: 'cancelOrder', id: hid, run: `OT.cancelOrder(${hid}).then(() => OT.render())` });
+        else if (h.canBe) acts.push({ label: `Move ${h.what} stop to breakeven`, sub: `frees ${otMoney(h.risk)}`, action: 'breakeven', id: hid, run: `OT.breakeven(${hid}).then(() => OT.render())` });
       });
       e.general = e.general || `Open risk would reach ${otMoney(L.openRisk + risk)}, over your 2% cap of ${otMoney(L.openCap)}.`;
       e.coach = e.coach || {
@@ -12330,6 +12671,14 @@ const OT = {
         hint: fits ? '' : 'Or move your stop closer: a closer stop needs less money at risk.',
       };
     }
+  },
+
+  async runCoachAct(act) {
+    if (!act || typeof act !== 'object') return;
+    if (act.action === 'setStage') { this.setStage(act.arg === 'during' ? 'during' : 'before'); return; }
+    if (act.action === 'sizeToRisk') { this.sizeToRisk(); return; }
+    if (act.action === 'cancelOrder' && Number.isFinite(+act.id)) { await this.cancelOrder(+act.id); this.render(); return; }
+    if (act.action === 'breakeven' && Number.isFinite(+act.id)) { await this.breakeven(+act.id); this.render(); return; }
   },
 
   /* -- submission -- */
@@ -12357,6 +12706,8 @@ const OT = {
     if (CT_CHART.mode) {
       // Navigation only reviews. The separate confirmation page authorizes Send.
       CT_CHART.review();
+      clearTimeout(this._ctReviewTimer);
+      this._ctReviewTimer = setTimeout(() => { if (TR.busy) { TR.busy = false; this.render(); } }, 5000);
       return;
     }
 
@@ -12431,6 +12782,7 @@ const OT = {
     if (typeof NOTIFY !== 'undefined') NOTIFY.paperEvent(order._pending ? 'pending_filled' : 'executed', pos, { price: fill, sl: pos.sl, tp: pos.tp });
     speak(`${order.side} ${order.volume} lots ${pos.label} filled at ${fill.toFixed(otSpec(pos.symbol).dp)}.`);
     updateBalDisplay(); renderPortfolio();
+    if (typeof CH !== 'undefined' && CH.ready) CH.refreshLevels();
   },
 
   placePending(order) {
@@ -12442,6 +12794,7 @@ const OT = {
       state: 'working', placed: Date.now(), accountId: order.accountId,
     });
     showToast(`⏳ ${order.side.toUpperCase()} ${order.orderType.toUpperCase()} ${order.volume} ${otSpec(order.symbol).label} @ ${otFmtPx(order.symbol, order.price)}`, 3200);
+    if (typeof CH !== 'undefined' && CH.ready) CH.refreshLevels();
   },
 
   /* -- pending orders and protective levels -- */
@@ -12668,7 +13021,7 @@ const OT = {
     let half = this.snapVolume(p.volume / 2);
     if (half < s.minLot) { showToast(`Partial close needs at least ${s.minLot} lots`, 3000); return; }
     if (p.volume - half < s.minLot) { showToast(`Remainder would fall below the ${s.minLot} minimum lot`, 3400); return; }
-    this.closePosition(id, half, 'Partial close');
+    return this.closePosition(id, half, 'Partial close');
   },
 
   closeAll() {
@@ -12697,16 +13050,19 @@ const OT = {
 
   /* -- modify SL/TP -- */
   openModify(kind, id) {
-    const rec = kind === 'position' ? TR.positions.find(x => x.id === id) : TR.orders.find(x => x.id === id);
+    const safeKind = kind === 'order' ? 'order' : 'position';
+    const numId = Number(id);
+    const rec = safeKind === 'position' ? TR.positions.find(x => x.id === numId) : TR.orders.find(x => x.id === numId);
     if (!rec) return;
     const dp = otSpec(rec.symbol).dp;
+    const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     let m = document.getElementById('modifyModal');
     if (m) m.remove();
     m = document.createElement('div');
     m.id = 'modifyModal';
     m.className = 'modal-backdrop open';
     m.innerHTML = `<div class="modal-card" style="max-width:320px">
-      <div class="modal-h"><span>Modify ${rec.side.toUpperCase()} ${rec.label}</span>
+      <div class="modal-h"><span>Modify ${esc(String(rec.side || '').toUpperCase())} ${esc(rec.label)}</span>
         <button class="modal-close" onclick="document.getElementById('modifyModal').remove()">×</button></div>
       <div class="mod-grid">
         <div class="mod-row"><span class="mod-lbl">Stop Loss</span>
@@ -12714,7 +13070,7 @@ const OT = {
         <div class="mod-row"><span class="mod-lbl">Take Profit</span>
           <input class="ot-inp" id="modTp" type="number" inputmode="decimal" value="${rec.tp != null ? rec.tp.toFixed(dp) : ''}" data-was="${rec.tp != null ? rec.tp.toFixed(dp) : ''}" placeholder="none"/></div>
         <div class="ot-err" id="modErr" style="display:none"></div>
-        <button class="ot-submit buy" onclick="OT.applyModify('${kind}',${id})">Apply</button>
+        <button class="ot-submit buy" data-ot-act="applyModify" data-ot-kind="${safeKind}" data-ot-id="${numId}">Apply</button>
       </div></div>`;
     document.body.appendChild(m);
   },
@@ -12734,13 +13090,26 @@ const OT = {
     const minDist = otMinDist(rec.symbol);
     const minPts = Math.round(minDist / s.tick);
     const err = document.getElementById('modErr');
+    const isPaper = !(LIVE && LIVE.routing()) && !(typeof CTR !== 'undefined' && CTR.routing()) && !CT_CHART.mode;
     let msg = null;
     if (sl != null && !Number.isFinite(sl)) msg = 'Stop loss must be a number.';
     else if (tp != null && !Number.isFinite(tp)) msg = 'Take profit must be a number.';
+    else if (isPaper && slChanged && sl == null) msg = 'Paper rules require a stop loss on every trade.';
     else if (sl != null && rec.side === 'buy' && sl > ref - minDist) msg = `Stop loss must be at least ${minPts} points below ${otFmtPx(rec.symbol, ref)}.`;
     else if (sl != null && rec.side === 'sell' && sl < ref + minDist) msg = `Stop loss must be at least ${minPts} points above ${otFmtPx(rec.symbol, ref)}.`;
     else if (tp != null && rec.side === 'buy' && tp < ref + minDist) msg = `Take profit must be at least ${minPts} points above ${otFmtPx(rec.symbol, ref)}.`;
     else if (tp != null && rec.side === 'sell' && tp > ref - minDist) msg = `Take profit must be at least ${minPts} points below ${otFmtPx(rec.symbol, ref)}.`;
+    else if (isPaper && slChanged && sl != null) {
+      const basePx = kind === 'position' ? rec.entry : rec.price;
+      const riskNew = Math.max(0, -(otPnl(rec.side, basePx, sl, rec.volume, rec.symbol) || 0));
+      const riskOld = rec.sl != null ? Math.max(0, -(otPnl(rec.side, basePx, rec.sl, rec.volume, rec.symbol) || 0)) : Infinity;
+      const L = paperLimits();
+      if (riskNew > riskOld + 0.005) {
+        const nextOpen = L.openRisk - (Number.isFinite(riskOld) ? riskOld : 0) + riskNew;
+        if (riskNew > L.maxRisk * 1.005 + 0.01) msg = `That stop risks ${otMoney(riskNew)}, over your ${S.riskPct}% per-trade limit (${otMoney(L.maxRisk)}).`;
+        else if (nextOpen > L.openCap * 1.005 + 0.01) msg = `That stop lifts open risk to ${otMoney(nextOpen)}, over your 2% cap (${otMoney(L.openCap)}).`;
+      }
+    }
     if (msg) { err.style.display = 'flex'; err.textContent = msg; return; }
     if (rec._closing) { err.style.display = 'flex'; err.textContent = 'This position is closing — nothing was changed.'; return; }
 
@@ -12829,8 +13198,39 @@ const OT = {
       if (Number.isFinite(d.bestTrade)) S.bestTrade = d.bestTrade;
       if (Array.isArray(d.trades)) S.trades = d.trades;
       S.posStats = d.posStats && Number.isFinite(d.posStats.wins) ? d.posStats : null;   // null: rebuilt from the fills
-      if (Array.isArray(d.positions)) TR.positions = d.positions;
-      if (Array.isArray(d.orders)) TR.orders = d.orders;
+      const cleanPos = p => {
+        if (!p || typeof p !== 'object') return null;
+        const id = Number(p.id), entry = Number(p.entry), vol = Number(p.volume);
+        const side = p.side === 'sell' ? 'sell' : p.side === 'buy' ? 'buy' : null;
+        if (!Number.isFinite(id) || !side || typeof p.symbol !== 'string' || !p.symbol || !Number.isFinite(entry) || !Number.isFinite(vol) || vol <= 0) return null;
+        const sp = typeof otSpec === 'function' ? otSpec(p.symbol) : null;
+        return Object.assign({}, p, {
+          id, side, symbol: p.symbol,
+          label: typeof p.label === 'string' && p.label ? p.label : (sp ? sp.label : p.symbol),
+          entry, volume: vol,
+          sl: p.sl != null && Number.isFinite(+p.sl) ? +p.sl : null,
+          tp: p.tp != null && Number.isFinite(+p.tp) ? +p.tp : null,
+          margin: Number.isFinite(+p.margin) ? +p.margin : 0,
+          trail: Number.isFinite(+p.trail) && +p.trail > 0 ? +p.trail : 0,
+        });
+      };
+      const cleanOrd = o => {
+        if (!o || typeof o !== 'object') return null;
+        const id = Number(o.id), price = Number(o.price), vol = Number(o.volume);
+        const side = o.side === 'sell' ? 'sell' : o.side === 'buy' ? 'buy' : null;
+        const orderType = o.orderType === 'stop' ? 'stop' : o.orderType === 'limit' ? 'limit' : null;
+        if (!Number.isFinite(id) || !side || !orderType || typeof o.symbol !== 'string' || !o.symbol || !Number.isFinite(price) || !Number.isFinite(vol) || vol <= 0) return null;
+        const sp = typeof otSpec === 'function' ? otSpec(o.symbol) : null;
+        return Object.assign({}, o, {
+          id, side, orderType, symbol: o.symbol,
+          label: typeof o.label === 'string' && o.label ? o.label : (sp ? sp.label : o.symbol),
+          price, volume: vol,
+          sl: o.sl != null && Number.isFinite(+o.sl) ? +o.sl : null,
+          tp: o.tp != null && Number.isFinite(+o.tp) ? +o.tp : null,
+        });
+      };
+      if (Array.isArray(d.positions)) TR.positions = d.positions.map(cleanPos).filter(Boolean);
+      if (Array.isArray(d.orders)) TR.orders = d.orders.map(cleanOrd).filter(Boolean);
       if (Number.isFinite(d.seq)) TR.seq = d.seq;
       if (d.ticket) {
         if (Number.isFinite(d.ticket.volume)) TK.volume = d.ticket.volume;
@@ -13004,9 +13404,10 @@ const OT = {
     const coach = el('otCoach');
     if (coach) {
       const c = errs.coach;
+      this._coachActs = c && Array.isArray(c.acts) ? c.acts : [];
       coach.style.display = c ? '' : 'none';
-      coach.innerHTML = c ? `<b class="t">${esc(c.title)}</b>${esc(c.text)}${(c.acts || []).length ? `<div class="acts">${c.acts.map(x =>
-          `<button type="button" onclick="${x.run}">${esc(x.label)}${x.sub ? `<small>${esc(x.sub)}</small>` : ''}</button>`).join('')}</div>` : ''}${c.hint ? `<div class="hint">${esc(c.hint)}</div>` : ''}` : '';
+      coach.innerHTML = c ? `<b class="t">${esc(c.title)}</b>${esc(c.text)}${this._coachActs.length ? `<div class="acts">${this._coachActs.map((x, idx) =>
+          `<button type="button" data-ot-coach="${idx}">${esc(x.label)}${x.sub ? `<small>${esc(x.sub)}</small>` : ''}</button>`).join('')}</div>` : ''}${c.hint ? `<div class="hint">${esc(c.hint)}</div>` : ''}` : '';
     }
     // lot size lives under Details: open it when the trader sizes by hand or the lot itself is wrong
     const det = el('otDetails');
@@ -13190,42 +13591,48 @@ const OT = {
 
   posRow(p) {
     const q = otQuote(p.symbol);
-    const cur = q.ok ? (p.side === 'buy' ? q.bid : q.ask) : NaN;
-    const pnl = q.ok ? otPnl(p.side, p.entry, cur, p.volume, p.symbol) : null;
+    const side = p.side === 'sell' ? 'sell' : 'buy';
+    const pid = Number(p.id);
+    const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const cur = q.ok ? (side === 'buy' ? q.bid : q.ask) : NaN;
+    const pnl = q.ok ? otPnl(side, p.entry, cur, p.volume, p.symbol) : null;
     const cls = pnl == null ? '' : pnl >= 0 ? 'pos' : 'neg';
     return `<div class="pos-row">
-      <span class="pos-side ${p.side}">${p.side.toUpperCase()}</span>
-      <span class="pos-main" onclick="OT.focus(${p.id})" style="cursor:pointer" title="Show this trade on the chart">
-        <span class="pos-l1"><span class="pos-sym">${p.label}</span><span class="pos-lots">${p.volume} lot</span></span>
+      <span class="pos-side ${side}">${side.toUpperCase()}</span>
+      <span class="pos-main" data-ot-act="focus" data-ot-id="${pid}" style="cursor:pointer" title="Show this trade on the chart">
+        <span class="pos-l1"><span class="pos-sym">${esc(p.label)}</span><span class="pos-lots">${esc(p.volume)} lot</span></span>
         <span class="pos-l2">${otFmtPx(p.symbol, p.entry)} → ${q.ok ? otFmtPx(p.symbol, cur) : '—'}
           · SL ${p.sl != null ? otFmtPx(p.symbol, p.sl) : '—'}${p.trail > 0 ? ' ↟' : ''} · TP ${p.tp != null ? otFmtPx(p.symbol, p.tp) : '—'}
           · margin ${otMoney(p.margin)}</span>
-        <span class="pos-l2">${(() => { const a = p.sl != null ? otPnl(p.side, p.entry, p.sl, p.volume, p.symbol) : null, b = p.tp != null ? otPnl(p.side, p.entry, p.tp, p.volume, p.symbol) : null;
+        <span class="pos-l2">${(() => { const a = p.sl != null ? otPnl(side, p.entry, p.sl, p.volume, p.symbol) : null, b = p.tp != null ? otPnl(side, p.entry, p.tp, p.volume, p.symbol) : null;
           return `at stop <span class="${a != null && a < 0 ? 'neg' : 'pos'}">${a == null ? '—' : otMoney(a)}</span> · at target <span class="${b != null && b > 0 ? 'pos' : ''}">${b == null ? '—' : (b > 0 ? '+' : '') + otMoney(b)}</span>`; })()}</span>
       </span>
       <span class="pos-pnl ${cls}">${pnl == null ? '—' : otMoney(pnl)}</span>
       <span class="pos-acts">
-        <button class="pos-act" ${p.sl != null && Math.abs(p.sl - p.entry) < 1e-9 ? 'disabled title="Already at breakeven"' : !this.canBreakeven(p) ? 'disabled title="Price is not beyond entry yet"' : ''} onclick="OT.breakeven(${p.id})">BE</button>
-        <button class="pos-act${p.trail > 0 ? ' on' : ''}" onclick="OT.trailStop(${p.id})" title="${p.trail > 0 ? 'Stop trailing' : 'Trail the stop behind price'}">${p.trail > 0 ? 'Trailing' : 'Trail'}</button>
-        <button class="pos-act" onclick="OT.openModify('position',${p.id})">SL·TP</button>
-        <button class="pos-act" onclick="OT.closeHalf(${p.id})">½</button>
-        <button class="pos-act danger" onclick="OT.closePosition(${p.id},null,'Manual')">Close</button>
+        <button class="pos-act" ${p.sl != null && Math.abs(p.sl - p.entry) < 1e-9 ? 'disabled title="Already at breakeven"' : !this.canBreakeven(p) ? 'disabled title="Price is not beyond entry yet"' : ''} data-ot-act="breakeven" data-ot-id="${pid}">BE</button>
+        <button class="pos-act${p.trail > 0 ? ' on' : ''}" data-ot-act="trailStop" data-ot-id="${pid}" title="${p.trail > 0 ? 'Stop trailing' : 'Trail the stop behind price'}">${p.trail > 0 ? 'Trailing' : 'Trail'}</button>
+        <button class="pos-act" data-ot-act="openModify" data-ot-kind="position" data-ot-id="${pid}">SL·TP</button>
+        <button class="pos-act" data-ot-act="closeHalf" data-ot-id="${pid}">½</button>
+        <button class="pos-act danger" data-ot-act="closePosition" data-ot-id="${pid}">Close</button>
       </span></div>`;
   },
 
   ordRow(o) {
     const q = otQuote(o.symbol);
+    const side = o.side === 'sell' ? 'sell' : 'buy';
+    const oid = Number(o.id);
+    const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     return `<div class="pos-row">
-      <span class="pos-side ${o.side}">${o.side.toUpperCase()}</span>
+      <span class="pos-side ${side}">${side.toUpperCase()}</span>
       <span class="pos-main">
-        <span class="pos-l1"><span class="pos-sym">${o.label}</span><span class="pos-lots">${o.volume} lot</span>
-          <span class="ord-status">${o.orderType}</span></span>
-        <span class="pos-l2">trigger ${otFmtPx(o.symbol, o.price)} · market ${q.ok ? otFmtPx(o.symbol, o.side === 'buy' ? q.ask : q.bid) : '—'}
+        <span class="pos-l1"><span class="pos-sym">${esc(o.label)}</span><span class="pos-lots">${esc(o.volume)} lot</span>
+          <span class="ord-status">${esc(o.orderType)}</span></span>
+        <span class="pos-l2">trigger ${otFmtPx(o.symbol, o.price)} · market ${q.ok ? otFmtPx(o.symbol, side === 'buy' ? q.ask : q.bid) : '—'}
           · SL ${o.sl != null ? otFmtPx(o.symbol, o.sl) : '—'} · TP ${o.tp != null ? otFmtPx(o.symbol, o.tp) : '—'}</span>
       </span>
       <span class="pos-acts">
-        <button class="pos-act" onclick="OT.openModify('order',${o.id})">SL/TP</button>
-        <button class="pos-act danger" onclick="OT.cancelOrder(${o.id})">Cancel</button>
+        <button class="pos-act" data-ot-act="openModify" data-ot-kind="order" data-ot-id="${oid}">SL/TP</button>
+        <button class="pos-act danger" data-ot-act="cancelOrder" data-ot-id="${oid}">Cancel</button>
       </span></div>`;
   },
 
@@ -13480,7 +13887,7 @@ const SENT = (() => {
     return `<div class="sn-card">
       <div class="sn-row">
         <span class="sn-mk">${esc(label(t.market))}</span><span class="sn-chip">${esc(t.tf)}</span>
-        <span class="sn-chip ${t.dir}">${t.dir === 'buy' ? 'BUY' : 'SELL'}</span>
+        <span class="sn-chip ${t.dir === 'buy' ? 'buy' : 'sell'}">${t.dir === 'buy' ? 'BUY' : 'SELL'}</span>
         <span class="sn-chip">${scoreText(t)}</span>${gradeChip(t.grade)}${evChip(ev)}${syn ? '<span class="sn-chip">Synthetic</span>' : ''}${t.elliott ? `<span class="sn-chip sn-soft" title="Elliott Wave is a soft context layer: it never changes the score">EW ${esc(t.elliott)}</span>` : ''}
       </div>
       <div class="sn-lv">
@@ -13493,7 +13900,7 @@ const SENT = (() => {
       <div class="sn-meta">${modelText(t)}</div>
       <div class="sn-meta">${esc(t.mcc)} · ${esc(t.wyckoff)}${t.pattern ? ' · ' + esc(t.pattern) : ''}${Number.isFinite(t.fib_r) ? ` · Fib ${(t.fib_r * 100).toFixed(0)}%` : ''} · signal ${ago(t.opened_at)} · ${t.bars} bar${t.bars === 1 ? '' : 's'} · best ${t.mfe_r.toFixed(2)}R${d ? ` · now ${px(t.market, d.now)}` : ''}</div>
       ${warn ? `<div class="sn-warn">${esc(warn)}</div>` : ''}
-      <button class="sn-btn" ${d?.dead ? 'disabled' : ''} onclick="SENT.load('${esc(t.id)}')">Load setup on chart</button>
+      <button class="sn-btn" ${d?.dead ? 'disabled' : ''} data-sn-act="load" data-sn-id="${esc(t.id)}">Load setup on chart</button>
     </div>`;
   }
 
@@ -13516,12 +13923,12 @@ const SENT = (() => {
       return `<details class="sn-grp" ${on ? 'open' : ''}><summary>${esc(g.name)} <span class="sn-meta">${on ? on + ' selected' : g.markets.length}</span></summary>
         <div class="sn-picks">${g.markets.map(m => {
           const sel = pick.has(m.id);
-          return `<button class="sn-pick ${sel ? 'on' : ''}" ${!sel && full ? 'disabled' : ''} onclick="SENT.toggle('${esc(m.id)}')">${esc(m.label)}</button>`;
+          return `<button class="sn-pick ${sel ? 'on' : ''}" ${!sel && full ? 'disabled' : ''} data-sn-act="toggle" data-sn-id="${esc(m.id)}">${esc(m.label)}</button>`;
         }).join('')}</div></details>`;
     }).join('');
     const tfRows = [...pick.entries()].map(([id, tfs]) => `<div class="sn-row sn-tfrow">
         <span class="sn-meta" style="flex:1;color:var(--tx-1)">${esc(label(id))}</span>
-        ${TFS.map(tf => `<button class="sn-pick sn-tf ${tfs.includes(tf) ? 'on' : ''}" onclick="SENT.toggleTf('${esc(id)}','${tf}')">${tf}</button>`).join('')}
+        ${TFS.map(tf => `<button class="sn-pick sn-tf ${tfs.includes(tf) ? 'on' : ''}" data-sn-act="toggleTf" data-sn-id="${esc(id)}" data-sn-tf="${esc(tf)}">${esc(tf)}</button>`).join('')}
       </div>`).join('');
     const needKey = !ownerKey() || /owner key/i.test(pickErr);
     return `<div class="sn-card sn-focus">
@@ -13836,7 +14243,7 @@ const SENT = (() => {
   function setupPicker(o) {
     const k = esc(o.key), cur = o.setup || null;
     return `<div class="sn-setup"><span>Setup</span>${SETUPS.map(x => `<button type="button" class="sn-chip sn-setup-btn${cur === x ? ' on' : ''}"
-      aria-pressed="${cur === x}" onclick="SENT.tagSetup('${k}','${x}',${o.server ? 1 : 0})">${x}</button>`).join('')}</div>`;
+      aria-pressed="${cur === x}" data-sn-act="tagSetup" data-sn-key="${k}" data-sn-setup="${esc(x)}" data-sn-server="${o.server ? 1 : 0}">${esc(x)}</button>`).join('')}</div>`;
   }
   async function tagSetup(key, setup, server) {
     const cur = setupPending[key] !== undefined ? setupPending[key]
@@ -13909,7 +14316,7 @@ const SENT = (() => {
     const recs = (m?.records || []).filter(r => r.closed).slice(0, 8);
     if (!live.length && !recs.length && !ownerKey()) return '';
     const openRows = live.map(o => `<div class="sn-card">
-        <div class="sn-row"><span class="sn-mk">${esc(o.label)}</span><span class="sn-chip ${o.side}">${o.side === 'buy' ? 'BUY' : 'SELL'}</span>
+        <div class="sn-row"><span class="sn-mk">${esc(o.label)}</span><span class="sn-chip ${o.side === 'buy' ? 'buy' : 'sell'}">${o.side === 'buy' ? 'BUY' : 'SELL'}</span>
           <span class="sn-chip ${o.be_at ? 'ev-proven' : ''}">${o.be_at ? (Number.isFinite(o.locked_pnl) && o.locked_pnl > 0.005 ? 'Risk free · profit locked' : 'Risk free · at breakeven') : 'At risk'}</span>
           ${o.sentinel ? '<span class="sn-chip">from Sentinel</span>' : ''}${o.server ? '<span class="sn-chip">MT5 · tracked 24/7</span>' : ''}${/^awaiting/.test(o.recon || '') ? `<span class="sn-chip" title="The position has left MT5; its result is recorded only from MT5's own deal history, never from the last floating P&L">Closed on MT5 · waiting for the ${o.recon === 'awaiting_complete_deal_history' ? 'rest of the ' : ''}result</span>` : ''}${o.rule_break ? `<span class="sn-chip ev-negative" title="Kept out of your management stats">Rule break · ${esc(o.rule_break)}</span>` : ''}</div>
         <div class="sn-lv">
@@ -14013,7 +14420,7 @@ const SENT = (() => {
       <div class="sn-hd">
         <span class="sn-dot ${running ? 'on' : status.enabled ? 'warn' : ''}"></span>
         <span class="sn-title">ARIA SENTINEL</span>
-        <span class="sn-sub">${running ? `Reading ${status.markets.length} of ${cat ? cat.total : 89} markets · ${status.timeframes.join(' + ')}<br>last scan ${ago(status.last_cycle)}` : status.enabled ? 'Starting up…' : 'Scanner is off on this server'}</span>
+        <span class="sn-sub">${running ? `Reading ${status.markets.length} of ${cat ? cat.total : 89} markets · ${esc((status.timeframes || []).join(' + '))}<br>last scan ${ago(status.last_cycle)}` : status.enabled ? 'Starting up…' : 'Scanner is off on this server'}</span>
       </div>
       <p class="sn-meta">Engine ${esc(status.engine || 'not reported')} · Strategy ${esc(status.model || 'not reported')} · completed candles. Separate from ARIA checklist v2; scores are rule counts, not win probabilities.</p>
       ${status.journal && !status.journal.persistent ? `<div class="sn-warn">Journal is temporary: ${esc(status.journal.warning || 'it resets on every deploy')}.</div>` : ''}
@@ -14030,7 +14437,7 @@ const SENT = (() => {
 
       <div class="sn-h">Market board</div>
       <table class="sn-tbl"><thead><tr><th>Market</th><th>Sentinel</th><th>Checks</th><th>Bias</th><th>Evidence</th></tr></thead><tbody>
-      ${(board.rows || []).map(b => `<tr class="go" onclick="SENT.chart('${esc(b.market)}','${esc(b.tf)}')" title="${esc(b.mcc)} · ${esc(b.wyckoff)}${b.elliott ? ' · EW ' + esc(b.elliott) + ' (soft)' : ''}">
+      ${(board.rows || []).map(b => `<tr class="go" data-sn-act="chart" data-sn-id="${esc(b.market)}" data-sn-tf="${esc(b.tf)}" title="${esc(b.mcc)} · ${esc(b.wyckoff)}${b.elliott ? ' · EW ' + esc(b.elliott) + ' (soft)' : ''}">
         <td><b style="color:var(--tx-1)">${esc(label(b.market))}</b> <span style="color:var(--tx-3)">${esc(b.tf)}${b.mode === 'synthetic' ? ' · syn' : ''}</span></td>
         <td class="sn-v-${esc(b.verdict)}">${V_LABEL[b.verdict] || esc(b.verdict)}${b.block && (b.verdict === 'EXEC_READY' || b.verdict === 'QUALIFIED') ? `<div class="sn-meta" style="font-weight:600;color:var(--amber)">held: ${esc(b.block)}</div>` : ''}</td>
         <td>${scoreText(b,status)}</td>
@@ -14930,17 +15337,66 @@ function chooseAccount(mode) {
 /* ════════════════════════════════════════════════════════════
    TIMEFRAME & INDICATOR
 ════════════════════════════════════════════════════════════ */
+let _chartSubTimer = null, _lastSwitchAt = 0;
+function _scheduleChartSub(fn) {
+  clearTimeout(_chartSubTimer);
+  const now = Date.now();
+  const rapid = now - _lastSwitchAt <= 180;
+  _lastSwitchAt = now;
+  if (!rapid) { fn(); return; }
+  // Invalidate any in-flight request from an earlier flip immediately so its
+  // late reply cannot land under the new S.tf/S.sym during the 60ms debounce.
+  if (typeof _histGeneration === 'number') ++_histGeneration;
+  if (typeof _histRequestId !== 'undefined') _histRequestId = null;
+  if (S.candleProvenance) S.candleProvenance.needsRefresh = true;
+  const wantSym = S.sym, wantTf = S.tf;
+  _chartSubTimer = setTimeout(() => {
+    _chartSubTimer = null;
+    const p = S.candleProvenance;
+    const wantGran = TF_SEC[tfBase(wantTf)] || 900;
+    if (S.sym === wantSym && S.tf === wantTf && S.candles.length && p && !p.needsRefresh
+        && p.symbol === wantSym && p.timeframe === wantTf
+        && ((typeof _histGran !== 'undefined' && _histGran === wantGran && typeof _histSubId !== 'undefined' && !!_histSubId) || p.fixture)) return;
+    fn();
+  }, 60);
+}
+function _tryPaintCachedChart(id) {
+  if (typeof CT_CHART !== 'undefined' && CT_CHART.previewFeed && CT_CHART.previewFeed()) return false;
+  const d = typeof derivSym === 'function' ? derivSym(id) : null;
+  const gran = TF_SEC[tfBase(S.tf)] || 900;
+  const hit = typeof _cacheGetCandles === 'function' ? _cacheGetCandles(d, gran) : null;
+  if (!hit || !hit.raw.length) return false;
+  _histRawCandles = hit.raw.slice();
+  S.candles = aggregateCandles(_histRawCandles, S.tf);
+  S.candleProvenance = { symbol: S.sym, timeframe: S.tf, source: 'Deriv', observedAt: hit.at / 1000, baseTime: _histRawCandles.at(-1)?.time, needsRefresh: true };
+  S.activePatterns = [];
+  if (typeof resetMTF === 'function') resetMTF();
+  if (typeof CH !== 'undefined' && CH.ready) { CH.sig = ''; }
+  drawChart(); updateTopbar(); renderARIA();
+  return true;
+}
 function setTF(tf, btn) {
   S.tf = tf; VIEW.save();
   if (typeof DT !== 'undefined') DT.setInterval(tf);
   document.querySelectorAll('.tf-btn').forEach(b => b.classList.remove('active'));
   if (btn) btn.classList.add('active');
-  chartOffset = 0; S.candles = [];
+  chartOffset = 0;
   S.activePatterns = []; // patterns are tied to candle indices — invalidate immediately
-  seedCandles(200);
-  if (S.wsConnected) subscribeWS(S.sym);
+  const d = typeof derivSym === 'function' ? derivSym(S.sym) : null;
+  const gran = TF_SEC[tfBase(tf)] || 900;
+  const sameLiveBase = S.wsConnected && typeof _histSubId !== 'undefined' && !!_histSubId
+    && typeof _histSym !== 'undefined' && _histSym === d && _histGran === gran
+    && Array.isArray(_histRawCandles) && _histRawCandles.length
+    && !(S.candleProvenance && S.candleProvenance.needsRefresh);
+  if (sameLiveBase) {
+    if (typeof CH !== 'undefined' && CH.ready) { CH.sig = ''; }
+    subscribeHistory(S.sym);
+  } else {
+    const painted = _tryPaintCachedChart(S.sym);
+    if (!painted) { S.candles = []; seedCandles(200); renderARIA(); }
+    if (S.wsConnected) _scheduleChartSub(() => { if (S.wsConnected) subscribeWS(S.sym); });
+  }
   if (typeof VOICE !== 'undefined' && VOICE.syncChartPrompt) VOICE.syncChartPrompt();
-  setTimeout(() => { renderARIA(); renderMTF(); runPatternScanner(); requestChartRedraw(); }, 100);
 }
 
 function togInd(ind, btn) {
@@ -15228,7 +15684,7 @@ setInterval(() => { const sh = document.getElementById('pairSheet'); if (sh && s
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v80-signin-session';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v83-chart-perf-sec';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -15597,7 +16053,7 @@ const DERIV_STREAM_SYMBOLS=Object.freeze(PAIRS.flatMap(g=>g.items.map(p=>p.id)))
 function isDerivStreamSymbol(id){return DERIV_STREAM_SYMBOLS.includes(id)}
 function safeEl(id){return document.getElementById(id)}
 function putQuote(id,price,chg=null,src='Deriv',live=true){if(!Number.isFinite(price)||price<=0)return;const base=pairPrices[id]?.sessionOpen||SEEDS[id]||price;if(!Number.isFinite(chg))chg=((price-base)/base)*100;chg=normalizeChg(id,chg);pairPrices[id]={price,chg,live,src,ts:Date.now(),sessionOpen:base};SEEDS[id]=price;if(id===S.sym)updateLiveTickSafe(price,chg,src);scheduleQuoteUI()}
-function scheduleQuoteUI(){if(NEXUS.renderQueued)return;NEXUS.renderQueued=true;requestAnimationFrame(()=>{NEXUS.renderQueued=false;buildPairList(safeEl('pairSearch')?.value||'');buildTickerData();updateTimestamp();updateFeedBadge()})}
+function scheduleQuoteUI(){if(NEXUS.renderQueued)return;NEXUS.renderQueued=true;const wait=Math.max(0,300-(Date.now()-NEXUS.lastRender));const run=()=>{NEXUS.renderQueued=false;NEXUS.lastRender=Date.now();buildPairList(safeEl('pairSearch')?.value||'');buildTickerData();updateTimestamp();updateFeedBadge()};if(wait>0){clearTimeout(NEXUS._uiTimer);NEXUS._uiTimer=setTimeout(()=>requestAnimationFrame(run),wait);}else requestAnimationFrame(run)}
 function updateFeedBadge(){const q=pairPrices[S.sym],badge=safeEl('wsBadge'),dot=safeEl('mktDot');if(!badge||!dot)return;const age=q?.ts?Date.now()-q.ts:Infinity,ok=q?.live&&age<NEXUS.staleMs,stale=q?.live&&age>=NEXUS.staleMs;dot.className=ok?'mkt-dot':'mkt-dot offline';badge.className='ws-badge'+(ok?'':' disconnected');badge.textContent=ok?'LIVE':stale?'STALE':'CONNECTING';badge.title=q?`${q.src||'feed'} · ${age===Infinity?'no tick yet':Math.round(age/1000)+'s ago'}`:'Waiting for first quote'}
 function updateLiveTickSafe(price,chg,src){
   if(!Number.isFinite(price)||price<=0)return;
@@ -15623,9 +16079,9 @@ function clearDerivSubs(){if(!ws||ws.readyState!==WebSocket.OPEN)return;for(cons
 function sendWS(payload,priority=2,opts){const r=FEEDQ.send(payload,priority,opts);return r===true||r==='twin'}
 function subscribeTick(id){if(!isDerivStreamSymbol(id))return;sendWS({ticks:id,subscribe:1})}
 function subscribeHistory(id){if(!isDerivStreamSymbol(id))return;const tfSec=TF_SEC[S.tf]||900;sendWS({ticks_history:id,adjust_start_time:1,count:300,end:'latest',granularity:tfSec,style:'candles',subscribe:1})}
-connectWS=function(){try{if(ws&&(ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING))return;ws=new WebSocket(DERIV_WS_URL);ws.onopen=()=>{S.wsConnected=true;wsRetry=0;setWsBadge(true);updateFeedBadge();subscribeHistory(S.sym);/* quotes: the order ticket's open listener subscribes them (core first, the rest capped under Deriv's 50-sub limit) */clearInterval(NEXUS.wsHeartbeat);NEXUS.wsHeartbeat=setInterval(()=>sendWS({ping:1}),25000)};ws.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch(_){return}if(FEEDX.route(d))return;if(d.msg_type==='forget'||d.msg_type==='forget_all'){if(d.echo_req?.forget)_forgettingSubs.delete(d.echo_req.forget);if(d.req_id!=null)FEEDQ.ack(d.req_id);return}if(d.subscription?.id&&d.echo_req&&!_forgettingSubs.has(d.subscription.id)){const key=d.echo_req.ticks||d.echo_req.ticks_history;if(key)NEXUS.activeSubs.set(`${key}:${d.msg_type}:${d.echo_req.granularity||'tick'}`,d.subscription.id);if(d.echo_req.ticks&&typeof _recordTickSub==='function')_recordTickSub(d.echo_req.ticks,d.subscription.id)}if(d.error){if(d.echo_req?.forget)_forgettingSubs.delete(d.echo_req.forget);const key=d.echo_req?.ticks||d.echo_req?.ticks_history||'feed';const limited=d.error.code==='RateLimit'&&FEEDQ.refused(d);const subLimit=d.error.code==='SubscriptionLimitExceeded';const chartReq=d.echo_req?.ticks_history&&appSym(d.echo_req.ticks_history)===S.sym&&(!d.echo_req.granularity||d.echo_req.granularity===_histGran);if(subLimit&&d.echo_req?.ticks){if(typeof _onTickSubLimit==='function')_onTickSubLimit(d.echo_req.ticks);if(d.req_id!=null)FEEDQ.ack(d.req_id);updateFeedBadge();return}if(chartReq&&subLimit){if(typeof _onTickSubLimit==='function')_onTickSubLimit(null);if(!S.candles.length&&_chartAgain<2){_chartAgain++;if(typeof _evictTickSub==='function')_evictTickSub(5,0);_forgetAllCandleSubs();sendWS({forget_all:'candles'},0,{key:'forget:all-candles',group:'chart:forget',serial:true});if(d.req_id!=null)FEEDQ.ack(d.req_id);const el=safeEl('chartLoading');if(el){el.textContent='Freeing feed slots…';el.hidden=false}setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80);updateFeedBadge();return}if(!S.candles.length&&!_histOneShot){_histOneShot=true;if(d.req_id!=null)FEEDQ.ack(d.req_id);_loadChartOneShot(d.echo_req.ticks_history,_histGran,_histGeneration);updateFeedBadge();return}}if(!limited&&d.req_id!=null)FEEDQ.ack(d.req_id);NEXUS.errors.set(key,d.error.message||'Feed error');if(chartReq&&d.error.code==='AlreadySubscribed'){/* the stream we want is already running (a quick flip back); if its bars never came, clear every candle stream and ask once more */if(!S.candles.length&&_chartAgain<2){_chartAgain++;_forgetAllCandleSubs();sendWS({forget_all:'candles'},0,{key:'forget:all-candles',group:'chart:forget',serial:true});setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80)}}else if(chartReq&&!S.candles.length){const el=safeEl('chartLoading');if(el){el.textContent=limited?feedLimitText():String(d.error.message||'No candles for this market').replace(/\s*Market will open at \.$/,'');el.hidden=false}}updateFeedBadge();return}if(d.msg_type==='tick'&&d.tick){putQuote(d.tick.symbol,+d.tick.quote,null,'Deriv',true)}const _hs=d.echo_req&&d.echo_req.ticks_history,_hOk=_hs&&appSym(_hs)===S.sym&&(!d.echo_req.granularity||d.echo_req.granularity===_histGran)&&(d.req_id===_histRequestId || (d.req_id==null && d.subscription?.id===_histSubId));if(_hs && d.subscription?.id){if(_hOk){_histSubId=d.subscription.id;_candleSubs.add(d.subscription.id);}else{_forgetCandleSub(d.subscription.id);}}if(d.req_id!=null)FEEDQ.ack(d.req_id);/* ack AFTER queueing any stale-sub forget so FEEDQ sends the forget BEFORE the next queued chart request *//* the chart's own request carries a budget id; a one-shot reply (daily bar, older page, another timeframe) never repaints the chart */if(d.msg_type==='ohlc'&&d.ohlc&&_hOk){const o=d.ohlc,bar={time:+o.open_time,open:+o.open,high:+o.high,low:+o.low,close:+o.close,vol:0};if(Array.isArray(_histRawCandles)&&_histRawCandles.length){const lastRaw=_histRawCandles[_histRawCandles.length-1];if(bar.time===lastRaw.time)_histRawCandles[_histRawCandles.length-1]=bar;else if(bar.time>lastRaw.time)_histRawCandles.push(bar);}mergeLiveCandle(bar);const _xq=XQ.q[S.sym];if(!_xq||Date.now()-_xq.ts>3000){XQ.put(S.sym,+o.close,+o.close,'Deriv');subscribeTick(S.sym)}}if(d.msg_type==='candles'&&d.candles&&_hOk){_chartAgain=0;_histOneShot=false;const _cs=d.candles.map(c=>({time:+c.epoch,open:+c.open,high:+c.high,low:+c.low,close:+c.close,vol:0}));/* adjust_start_time can open the page with a fragment of a bar (an off-grid open time): drop it, it is not a candle of this timeframe */const _g=+d.echo_req.granularity||0;if(_g&&_cs.length>1&&_cs[0].time%_g!==0)_cs.shift();_histRawCandles=_cs.slice();S.candles=aggregateCandles(_cs,S.tf);S.candleProvenance={symbol:S.sym,timeframe:S.tf,source:'Deriv',observedAt:Date.now()/1000,baseTime:_cs.at(-1)?.time,needsRefresh:false};NEXUS.errors.delete(S.sym);NEXUS.errors.delete(_hs);const last=S.candles[S.candles.length-1];if(last)putQuote(S.sym,last.close,null,'Deriv',true);drawChart();renderARIA();renderMTF();runPatternScanner();updateTopbar()}};ws.onclose=()=>{S.wsConnected=false;_histSubId=null;_histRequestId=null;_histSym='';_histRawCandles=null;_candleSubs.clear();_forgettingSubs.clear();if(typeof _tickSubIds!=='undefined')_tickSubIds.clear();if(S.candleProvenance)S.candleProvenance.needsRefresh=true;S.activePatterns=[];NEXUS.activeSubs.clear();FEEDQ.reset();FEEDX.reset();setWsBadge(false);updateFeedBadge();clearInterval(NEXUS.wsHeartbeat);wsRetry++;setTimeout(connectWS,Math.min(30000,1200*Math.pow(1.7,wsRetry)))};ws.onerror=()=>{try{ws.close()}catch(e){}}}catch(e){S.wsConnected=false;setWsBadge(false);setTimeout(connectWS,5000)}};
+connectWS=function(){try{if(ws&&(ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING))return;ws=new WebSocket(DERIV_WS_URL);ws.onopen=()=>{S.wsConnected=true;wsRetry=0;setWsBadge(true);updateFeedBadge();subscribeHistory(S.sym);/* quotes: the order ticket's open listener subscribes them (core first, the rest capped under Deriv's 50-sub limit) */clearInterval(NEXUS.wsHeartbeat);NEXUS.wsHeartbeat=setInterval(()=>sendWS({ping:1}),25000)};ws.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch(_){return}if(FEEDX.route(d))return;if(d.msg_type==='forget'||d.msg_type==='forget_all'){if(d.echo_req?.forget)_forgettingSubs.delete(d.echo_req.forget);if(d.req_id!=null)FEEDQ.ack(d.req_id);return}if(d.subscription?.id&&d.echo_req&&!_forgettingSubs.has(d.subscription.id)){const key=d.echo_req.ticks||d.echo_req.ticks_history;if(key)NEXUS.activeSubs.set(`${key}:${d.msg_type}:${d.echo_req.granularity||'tick'}`,d.subscription.id);if(d.echo_req.ticks&&typeof _recordTickSub==='function')_recordTickSub(d.echo_req.ticks,d.subscription.id)}if(d.error){if(d.echo_req?.forget)_forgettingSubs.delete(d.echo_req.forget);const key=d.echo_req?.ticks||d.echo_req?.ticks_history||'feed';const limited=d.error.code==='RateLimit'&&FEEDQ.refused(d);const subLimit=d.error.code==='SubscriptionLimitExceeded';const chartReq=d.echo_req?.ticks_history&&appSym(d.echo_req.ticks_history)===S.sym&&(!d.echo_req.granularity||d.echo_req.granularity===_histGran);if(subLimit&&d.echo_req?.ticks){if(typeof _onTickSubLimit==='function')_onTickSubLimit(d.echo_req.ticks);if(d.req_id!=null)FEEDQ.ack(d.req_id);updateFeedBadge();return}if(chartReq&&subLimit){if(typeof _onTickSubLimit==='function')_onTickSubLimit(null);if(!S.candles.length&&_chartAgain<2){_chartAgain++;if(typeof _evictTickSub==='function')_evictTickSub(5,0);_forgetAllCandleSubs();sendWS({forget_all:'candles'},0,{key:'forget:all-candles',group:'chart:forget',serial:true});if(d.req_id!=null)FEEDQ.ack(d.req_id);const el=safeEl('chartLoading');if(el){el.textContent='Freeing feed slots…';el.hidden=false}setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80);updateFeedBadge();return}if(!S.candles.length&&!_histOneShot){_histOneShot=true;if(d.req_id!=null)FEEDQ.ack(d.req_id);_loadChartOneShot(d.echo_req.ticks_history,_histGran,_histGeneration);updateFeedBadge();return}}if(!limited&&d.req_id!=null)FEEDQ.ack(d.req_id);NEXUS.errors.set(key,d.error.message||'Feed error');if(chartReq&&typeof OT!=='undefined'&&OT.flushDeferredQuotes)OT.flushDeferredQuotes();if(chartReq&&d.error.code==='AlreadySubscribed'){/* the stream we want is already running (a quick flip back); if its bars never came, clear every candle stream and ask once more */if(!S.candles.length&&_chartAgain<2){_chartAgain++;_forgetAllCandleSubs();sendWS({forget_all:'candles'},0,{key:'forget:all-candles',group:'chart:forget',serial:true});setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80)}}else if(chartReq&&!S.candles.length){const el=safeEl('chartLoading');if(el){el.textContent=limited?feedLimitText():String(d.error.message||'No candles for this market').replace(/\s*Market will open at \.$/,'');el.hidden=false}}updateFeedBadge();return}if(d.msg_type==='tick'&&d.tick){putQuote(d.tick.symbol,+d.tick.quote,null,'Deriv',true)}const _wantGran=TF_SEC[tfBase(S.tf)]||900,_hs=d.echo_req&&d.echo_req.ticks_history,_hOk=_hs&&appSym(_hs)===S.sym&&(!d.echo_req.granularity||(d.echo_req.granularity===_histGran&&d.echo_req.granularity===_wantGran))&&(d.req_id===_histRequestId || (d.req_id==null && d.subscription?.id===_histSubId));if(_hs && d.subscription?.id){if(_hOk){_histSubId=d.subscription.id;_candleSubs.add(d.subscription.id);}else{_forgetCandleSub(d.subscription.id);}}if(d.req_id!=null)FEEDQ.ack(d.req_id);/* ack AFTER queueing any stale-sub forget so FEEDQ sends the forget BEFORE the next queued chart request *//* the chart's own request carries a budget id; a one-shot reply (daily bar, older page, another timeframe) never repaints the chart */if(d.msg_type==='ohlc'&&d.ohlc&&_hOk){const o=d.ohlc,bar={time:+o.open_time,open:+o.open,high:+o.high,low:+o.low,close:+o.close,vol:0};if(Array.isArray(_histRawCandles)&&_histRawCandles.length){const lastRaw=_histRawCandles[_histRawCandles.length-1];if(bar.time===lastRaw.time)_histRawCandles[_histRawCandles.length-1]=bar;else if(bar.time>lastRaw.time)_histRawCandles.push(bar);if(typeof _cacheTouchBar==='function')_cacheTouchBar(_histSym,_histGran,bar);}mergeLiveCandle(bar);const _xq=XQ.q[S.sym];if(!_xq||Date.now()-_xq.ts>3000){XQ.put(S.sym,+o.close,+o.close,'Deriv');subscribeTick(S.sym)}}if(d.msg_type==='candles'&&d.candles&&_hOk){_chartAgain=0;_histOneShot=false;_histTf=S.tf;const _cs=d.candles.map(c=>({time:+c.epoch,open:+c.open,high:+c.high,low:+c.low,close:+c.close,vol:0}));/* adjust_start_time can open the page with a fragment of a bar (an off-grid open time): drop it, it is not a candle of this timeframe */const _g=+d.echo_req.granularity||0;if(_g&&_cs.length>1&&_cs[0].time%_g!==0)_cs.shift();_histRawCandles=_cs.slice();if(typeof _cachePutCandles==='function')_cachePutCandles(_hs,_g||_histGran,_histRawCandles);S.candles=aggregateCandles(_cs,S.tf);S.candleProvenance={symbol:S.sym,timeframe:S.tf,source:'Deriv',observedAt:Date.now()/1000,baseTime:_cs.at(-1)?.time,needsRefresh:false};NEXUS.errors.delete(S.sym);NEXUS.errors.delete(_hs);drawChart();if(typeof OT!=='undefined'&&OT.flushDeferredQuotes)OT.flushDeferredQuotes();const last=S.candles[S.candles.length-1];if(last)putQuote(S.sym,last.close,null,'Deriv',true);renderARIA();renderMTF();runPatternScanner();updateTopbar()}};ws.onclose=()=>{S.wsConnected=false;_histSubId=null;_histRequestId=null;_histSym='';_histTf='';_histRawCandles=null;_candleSubs.clear();_forgettingSubs.clear();if(typeof _tickSubIds!=='undefined')_tickSubIds.clear();if(typeof OT!=='undefined'){if(typeof clearTimeout==='function')clearTimeout(OT._quoteDeferTimer);OT._quoteDeferTimer=null;OT._quotesDeferred=false;}if(S.candleProvenance)S.candleProvenance.needsRefresh=true;S.activePatterns=[];NEXUS.activeSubs.clear();FEEDQ.reset();FEEDX.reset();setWsBadge(false);updateFeedBadge();clearInterval(NEXUS.wsHeartbeat);wsRetry++;setTimeout(connectWS,Math.min(30000,1200*Math.pow(1.7,wsRetry)))};ws.onerror=()=>{try{ws.close()}catch(e){}}}catch(e){S.wsConnected=false;setWsBadge(false);setTimeout(connectWS,5000)}};
 subscribeWS=function(sym){if(!isDerivStreamSymbol(sym))return;clearDerivSubs();subscribeTick(sym);subscribeHistory(sym)};
-selectPair=function(id){const p=PAIR_MAP[id];if(!p)return;S.sym=id;S.symLabel=p.label;S.dp=p.dp;VIEW.save();if(typeof DT!=='undefined')DT.setSymbol(id);chartOffset=0;S.candles=[];S.activePatterns=[];const chip=safeEl('symChip');if(chip){chip.innerHTML=`<span class="sym-flag">${p.flag}</span><span id="symLabel">${p.label}</span>`;const accent=document.documentElement.getAttribute('data-theme')==='light'?'#3B82F6':'var(--neon-cyan)';chip.style.borderColor=accent;setTimeout(()=>chip.style.borderColor='',700)}if(pairPrices[id]?.price)SEEDS[id]=pairPrices[id].price;seedCandles(200);buildPairList(safeEl('pairSearch')?.value||'');updateFeedBadge();if(isDerivStreamSymbol(id))subscribeWS(id);if(typeof VOICE!=='undefined'&&VOICE.syncChartPrompt)VOICE.syncChartPrompt();setTimeout(()=>{renderARIA();renderMTF();runPatternScanner();requestChartRedraw()},80)};
+selectPair=function(id){const p=PAIR_MAP[id];if(!p)return;S.sym=id;S.symLabel=p.label;S.dp=p.dp;VIEW.save();if(typeof DT!=='undefined')DT.setSymbol(id);chartOffset=0;S.activePatterns=[];const chip=safeEl('symChip');if(chip){chip.innerHTML=`<span class="sym-flag">${p.flag}</span><span id="symLabel">${p.label}</span>`;const accent=document.documentElement.getAttribute('data-theme')==='light'?'#3B82F6':'var(--neon-cyan)';chip.style.borderColor=accent;setTimeout(()=>chip.style.borderColor='',700)}if(pairPrices[id]?.price)SEEDS[id]=pairPrices[id].price;const painted=_tryPaintCachedChart(id);if(!painted){S.candles=[];seedCandles(200);renderARIA();}buildPairList(safeEl('pairSearch')?.value||'');updateFeedBadge();if(isDerivStreamSymbol(id))_scheduleChartSub(()=>{if(isDerivStreamSymbol(S.sym))subscribeWS(S.sym);});if(typeof VOICE!=='undefined'&&VOICE.syncChartPrompt)VOICE.syncChartPrompt()};
 
 /* ── Favourites: a starred set of instruments, shown as the first group of
    every instrument list (desktop watchlist and the phone sheet). ── */
@@ -15654,7 +16110,7 @@ const FAV = {
   },
 };
 FAV.load();
-buildPairList=function(filter=''){const el=safeEl('pairList');if(!el)return;if(typeof ensureAllQuotes==='function'&&S.wsConnected&&!_allQuotesWanted&&marketListVisible())ensureAllQuotes();const f=String(filter).toLowerCase();let h='';FAV.groups().forEach(g=>{const items=g.items.filter(p=>!f||p.label.toLowerCase().includes(f)||p.sym.toLowerCase().includes(f)||p.id.toLowerCase().includes(f)||g.g.toLowerCase().includes(f));if(!items.length)return;h+=`<div class="group-lbl ${g.fav?'fav':''}">${g.fav?'★ ':''}${g.g}</div>`;items.forEach(p=>{const pp=pairPrices[p.id]||{},age=pp.ts?Date.now()-pp.ts:Infinity,stale=age>NEXUS.staleMs,px=(pp.ts&&Number.isFinite(pp.price))?pp.price.toFixed(p.dp):'—',chg=normalizeChg(p.id,Number.isFinite(pp.chg)?pp.chg:0),chgStr=pp.ts?formatPct(p.id,chg,2):'<span style="color:var(--tx-3)">no quote</span>',srcCls=stale?'sim':(pp.src==='Deriv'?'deriv':pp.live?'live':'sim');h+=`<div class="pair-row ${p.id===S.sym?'active':''}" onclick="selectPair('${p.id}')" title="${pp.src||'Waiting'} ${pp.ts?('· '+Math.round(age/1000)+'s ago'):''}"><div><div class="pname">${p.flag} ${p.label}</div><div class="psym">${p.sym} ${stale&&pp.ts?'<span class="feed-status stale">STALE</span>':''}</div></div><div style="text-align:right"><div class="pprice">${px}</div><div class="pchg ${chg>=0?'up':'dn'}">${chgStr} <span class="ws-indicator ${srcCls}" style="display:inline-block"></span></div></div>${FAV.star(p.id)}</div>`})});el.innerHTML=h||'<div style="padding:16px;color:var(--tx-3);font-size:12px">No instruments found.</div>'};
+buildPairList=function(filter=''){const el=safeEl('pairList');if(!el)return;if(typeof ensureAllQuotes==='function'&&S.wsConnected&&!_allQuotesWanted&&!(typeof OT!=='undefined'&&OT._quotesDeferred)&&marketListVisible())ensureAllQuotes();const f=String(filter).toLowerCase();let h='';FAV.groups().forEach(g=>{const items=g.items.filter(p=>!f||p.label.toLowerCase().includes(f)||p.sym.toLowerCase().includes(f)||p.id.toLowerCase().includes(f)||g.g.toLowerCase().includes(f));if(!items.length)return;h+=`<div class="group-lbl ${g.fav?'fav':''}">${g.fav?'★ ':''}${g.g}</div>`;items.forEach(p=>{const pp=pairPrices[p.id]||{},age=pp.ts?Date.now()-pp.ts:Infinity,stale=age>NEXUS.staleMs,px=(pp.ts&&Number.isFinite(pp.price))?pp.price.toFixed(p.dp):'—',chg=normalizeChg(p.id,Number.isFinite(pp.chg)?pp.chg:0),chgStr=pp.ts?formatPct(p.id,chg,2):'<span style="color:var(--tx-3)">no quote</span>',srcCls=stale?'sim':(pp.src==='Deriv'?'deriv':pp.live?'live':'sim');h+=`<div class="pair-row ${p.id===S.sym?'active':''}" data-id="${g.fav?'fav:':''}${p.id}" onclick="selectPair('${p.id}')" title="${pp.src||'Waiting'} ${pp.ts?('· '+Math.round(age/1000)+'s ago'):''}"><div><div class="pname">${p.flag} ${p.label}</div><div class="psym">${p.sym} ${stale&&pp.ts?'<span class="feed-status stale">STALE</span>':''}</div></div><div style="text-align:right"><div class="pprice">${px}</div><div class="pchg ${chg>=0?'up':'dn'}">${chgStr} <span class="ws-indicator ${srcCls}" style="display:inline-block"></span></div></div>${FAV.star(p.id)}</div>`})});patchRows(el,h||'<div style="padding:16px;color:var(--tx-3);font-size:12px">No instruments found.</div>')};
 buildTickerData=function(){tickerItems=[];TICKER_IDS.forEach(id=>{const p=PAIR_MAP[id],pp=pairPrices[id];if(!p||!pp||!pp.ts||!Number.isFinite(pp.price))return;tickerItems.push({id,name:p.label,price:pp.price.toFixed(p.dp),chg:normalizeChg(id,pp.chg||0)})});renderTicker()};
 
 const _initOriginal=init;init=function(){loadQuoteCache();_initOriginal();setInterval(updateFeedBadge,1000);const chip=safeEl('symChip');if(chip)chip.title='Click to switch instruments. Vol 50 (1s) now uses 1HZ50V live Deriv ticks.';const wsBadge=safeEl('wsBadge');if(wsBadge)wsBadge.insertAdjacentHTML('afterend','<span class="feed-status" id="feedHealth">RT</span>');setInterval(()=>{const fh=safeEl('feedHealth'),q=pairPrices[S.sym];if(!fh)return;const age=q?.ts?Date.now()-q.ts:Infinity;fh.className='feed-status '+(age>NEXUS.staleMs?'stale':'');fh.textContent=age>NEXUS.staleMs?'STALE GUARD':'RT'},1000)};
@@ -15783,8 +16239,39 @@ subscribeWS = function (sym) {
   subscribeHistory(sym);
 };
 
-let _histGran = 0, _chartAgain = 0, _histRequestId = null, _histGeneration = 0, _histSym = '', _histRawCandles = null, _histOneShot = false;
+let _histGran = 0, _chartAgain = 0, _histRequestId = null, _histGeneration = 0, _histSym = '', _histTf = '', _histRawCandles = null, _histOneShot = false;
 const _candleSubs = new Set(), _forgettingSubs = new Set();
+const _CANDLE_CACHE_MAX = 20;
+const _candleCache = new Map();   // `${derivSym}:${granSec}` -> { raw, at }
+function _cachePutCandles(dSym, granSec, raw) {
+  if (!dSym || !granSec || !Array.isArray(raw) || !raw.length) return;
+  const k = dSym + ':' + granSec;
+  _candleCache.delete(k);
+  const maxBars = typeof MAX_HISTORY_BARS === 'number' ? MAX_HISTORY_BARS : 1000;
+  _candleCache.set(k, { raw: raw.length > maxBars ? raw.slice(-maxBars) : raw.slice(), at: Date.now() });
+  while (_candleCache.size > _CANDLE_CACHE_MAX) _candleCache.delete(_candleCache.keys().next().value);
+}
+function _cacheGetCandles(dSym, granSec) {
+  if (!dSym || !granSec) return null;
+  const k = dSym + ':' + granSec;
+  const hit = _candleCache.get(k);
+  if (!hit) return null;
+  _candleCache.delete(k); _candleCache.set(k, hit);
+  return hit;
+}
+function _cacheTouchBar(dSym, granSec, bar) {
+  if (!dSym || !granSec || !bar) return;
+  const hit = _candleCache.get(dSym + ':' + granSec);
+  if (!hit || !hit.raw.length) return;
+  const last = hit.raw[hit.raw.length - 1];
+  if (bar.time === last.time) hit.raw[hit.raw.length - 1] = bar;
+  else if (bar.time > last.time) {
+    hit.raw.push(bar);
+    const maxBars = typeof MAX_HISTORY_BARS === 'number' ? MAX_HISTORY_BARS : 1000;
+    if (hit.raw.length > maxBars) hit.raw.shift();
+  }
+  hit.at = Date.now();
+}
 function _forgetCandleSub(subId) {
   if (!subId || _forgettingSubs.has(subId)) return;
   _forgettingSubs.add(subId);
@@ -15806,12 +16293,16 @@ function _loadChartOneShot(d, tfSec, generation) {
       if (tfSec && _cs.length > 1 && _cs[0].time % tfSec !== 0) _cs.shift();
       if (!_cs.length) return;
       _histRawCandles = _cs.slice();
+      _histTf = S.tf;
+      _cachePutCandles(d, tfSec, _histRawCandles);
       S.candles = aggregateCandles(_cs, S.tf);
       S.candleProvenance = { symbol: S.sym, timeframe: S.tf, source: 'Deriv', observedAt: Date.now() / 1000, baseTime: _cs.at(-1)?.time, needsRefresh: false };
       NEXUS.errors.delete(S.sym); NEXUS.errors.delete(d);
+      drawChart();
+      if (typeof OT !== 'undefined' && OT.flushDeferredQuotes) OT.flushDeferredQuotes();
       const last = S.candles[S.candles.length - 1];
       if (last) putQuote(S.sym, last.close, null, 'Deriv', true);
-      drawChart(); renderARIA(); renderMTF(); runPatternScanner(); updateTopbar();
+      renderARIA(); renderMTF(); runPatternScanner(); updateTopbar();
     })
     .catch(() => {});
 }
@@ -15820,23 +16311,29 @@ subscribeHistory = function (id) {
   if (!d) return;
   const tfSec = TF_SEC[tfBase(S.tf)] || 900;
   // Fast path: 1D <-> 1W share the exact same 86400s Deriv subscription; re-aggregate
-  // the already-loaded daily candles in memory with zero WebSocket churn.
-  if (_histSubId && _histSym === d && _histGran === tfSec && Array.isArray(_histRawCandles) && _histRawCandles.length) {
+  // the already-loaded daily candles in memory with zero WebSocket churn (only when
+  // the live stream is healthy and not requesting a gap/stale refresh on the same TF).
+  if (_histSubId && _histSym === d && _histGran === tfSec && _histTf !== S.tf && !(S.candleProvenance && S.candleProvenance.needsRefresh) && Array.isArray(_histRawCandles) && _histRawCandles.length) {
+    _histTf = S.tf;
     S.candles = aggregateCandles(_histRawCandles, S.tf);
     S.candleProvenance = { symbol: S.sym, timeframe: S.tf, source: 'Deriv', observedAt: Date.now() / 1000, baseTime: _histRawCandles.at(-1)?.time, needsRefresh: false };
     drawChart(); renderARIA(); renderMTF(); runPatternScanner(); updateTopbar();
     return;
   }
-  // Drop every previous candle stream BEFORE asking for the next one, and gate
-  // the new subscription on waitFor:'chart:forget' so Deriv processes the forget
-  // before the replacement ticks_history(subscribe:1) arrives.
+  // Only block the new subscription behind forget ACK when re-subscribing to
+  // the exact same (symbol, granularity) stream, a prior forget is still in
+  // flight, or recovering from a limit/AlreadySubscribed retry. Different
+  // symbol or granularity switches fire in parallel with forget, saving 1 RTT.
+  const prevSym = _histSym, prevGran = _histGran;
+  const hadActive = _histSubId != null || _candleSubs.size > 0;
+  const needWait = (prevSym === d && prevGran === tfSec && hadActive) || _forgettingSubs.size > 0 || _chartAgain > 0;
   _forgetAllCandleSubs();
-  _histGran = tfSec; _histSym = d; _histRawCandles = null; _histOneShot = false;
+  _histGran = tfSec; _histSym = d; _histTf = ''; _histRawCandles = null; _histOneShot = false;
   const generation = ++_histGeneration; _histRequestId = null;
   if (S.candleProvenance) S.candleProvenance.needsRefresh = true;
   sendWS({ ticks_history: d, adjust_start_time: 1, count: 1000, end: 'latest',
            granularity: tfSec, style: 'candles', subscribe: 1 }, 0,
-         { key: 'chart', replace: true, serial: true, waitFor: 'chart:forget',
+         { key: 'chart', replace: true, serial: needWait, waitFor: needWait ? 'chart:forget' : null,
            wanted: () => generation === _histGeneration && derivSym(S.sym) === d && (TF_SEC[tfBase(S.tf)] || 900) === tfSec,
            onSent: item => { _histRequestId = item.payload.req_id; const el = safeEl('chartLoading'); if (el && !el.hidden && !S.candles.length) el.textContent = 'Loading candles…'; } });
 };
@@ -15911,6 +16408,8 @@ init();
 const ACCOUNT = (() => {
   const DOCS = { trade: 'protrader.trade.v2', mgmt: 'protrader.mgmt.v1', autoprotect: 'protrader.autoprotect.v1', favorites: 'protrader.favorites.v1', drawings: 'protrader.drawings.v1', mt5bridge: 'protrader.mt5bridge.v1', learning: 'protrader.learning.v1', oracleAnalyst:'protrader.oracle.analyst-preview.v1', oracleReviews:'protrader.oracle.learning.v1', lessonPractice:'protrader.lesson.explain-idea.v1' };
   const EDUCATION=['oracleAnalyst','oracleReviews','lessonPractice'];
+  const EXTRA_WIPE=['protrader.sentinelKey','protrader.aria.chat.v1','protrader.aria.threads.v1','protrader.aria.alerts.v1','protrader.notify.v1','protrader.backup.v1'];
+  function clearSensitiveInMemory(){if(typeof LIVE!=='undefined'){LIVE.key='';LIVE.route=false;LIVE.on=false;if(LIVE.stop)try{LIVE.stop();}catch(_){}}}
   function stopEducation(){window.OracleAnalyst?.clearForAccountChange?.();window.OracleWorkspace?.clearForAccountChange?.();window.LessonPractice?.clearForAccountChange?.();}
   function reloadEducation(){window.OracleAnalyst?.reloadStorage?.();window.OracleWorkspace?.reloadStorage?.();window.LessonPractice?.reloadStorage?.();}
   function preserveEducation(owner){for(const key of EDUCATION){const raw=local(key);if(!empty(raw))storeRaw('protrader.education.backup.'+encodeURIComponent(owner||'guest')+'.'+key,raw);}}
@@ -15918,7 +16417,7 @@ const ACCOUNT = (() => {
   const META = 'protrader.account.v1', BACKUP = 'protrader.backup.v1';
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const rawSet = Storage.prototype.setItem, rawRemove = Storage.prototype.removeItem;
-  let user = null, meta = {}, frozen = false, timer = null, pulling = null, lastInput = Date.now(), academy = 'https://protraderacademy.company';
+  let user = null, meta = {}, frozen = false, timer = null, pulling = null, adopting = false, lastInput = Date.now(), academy = 'https://protraderacademy.company';
   let others = [], tg = null, tgBot = false, linkPoll = null, storageFault = '', syncEpoch = 0;
   const pending = new Set();
   window.ProTraderStorageStatus=()=>{
@@ -15990,7 +16489,15 @@ const ACCOUNT = (() => {
     stopEducation();
     frozen = true; saveMeta();                       // nothing may overwrite what was just written
     let last = 0; try { last = +sessionStorage.getItem('pt.acct.reload') || 0; } catch (_) {}
-    if (Date.now() - last < 8000) { frozen = false;reloadEducation();return; }
+    const wait = 8000 - (Date.now() - last);
+    if (wait > 0) {
+      clearTimeout(reload._t);
+      reload._t = setTimeout(() => {
+        try { sessionStorage.setItem('pt.acct.reload', String(Date.now())); } catch (_) {}
+        location.reload();
+      }, wait);
+      return;
+    }
     try { sessionStorage.setItem('pt.acct.reload', String(Date.now())); } catch (_) {}
     location.reload();
   }
@@ -16008,7 +16515,7 @@ const ACCOUNT = (() => {
     for (const k of a) if (b.has(k)) return true;
     return false;
   }
-  async function put(key, force) {
+  async function put(key, force, tries = 0) {
     const epoch=syncEpoch,uid=user?.id;
     const str = norm(local(key));
     if (str == null) return true;
@@ -16029,7 +16536,7 @@ const ACCOUNT = (() => {
       // this one right now, your copy wins; otherwise take the newer one.
       // A different paper account (no fill in common) chosen on another device
       // is never overwritten by this one: it was picked on purpose.
-      if (Date.now() - lastInput < 120000 && document.visibilityState === 'visible' && sameAccount(key, str, cur.data)) { meta.v[key] = cur.version || 0; return put(key, true); }
+      if (tries < 2 && Date.now() - lastInput < 120000 && document.visibilityState === 'visible' && sameAccount(key, str, cur.data)) { meta.v[key] = cur.version || 0; return put(key, true, tries + 1); }
       backup(key, str); write(key, cur.data); meta.v[key] = cur.version || 0; reload(); return true;
     }
     if (res.status === 413) { meta.syncErrors ||= {};meta.syncErrors[key]={code:'too_large',hash:h,at:Date.now()};saveMeta();showToast('These records are saved in this browser but exceed the account sync limit. Export a copy, then remove older records to resume sync.', 7000);return false; }
@@ -16048,66 +16555,76 @@ const ACCOUNT = (() => {
 
   // Bring this browser up to date with the account.
   async function pull(first) {
-    if (!user || frozen) return;
-    const epoch=syncEpoch,uid=user.id;
-    const { res, body } = await api('/api/account/workspace');
-    if(epoch!==syncEpoch||!user||user.id!==uid||frozen)return;
-    if (res.status === 401) return signedOutElsewhere();
-    if (!res.ok) return;
-    const docs = body.docs || {};
-    const known = meta.uid === user.id;
-    if (!known) return adopt(docs, first);
-    let replaced=false;const updates={},versions={},matchingHashes={};
-    for(const key of Object.keys(DOCS)){
-      const doc=docs[key],str=norm(local(key));
-      if(doc&&doc.version!==(meta.v[key]||0)){
-        const theirs=JSON.stringify(doc.data);
-        if(theirs!==str){
-          if(str!=null&&hash(str)!==meta.h[key])backup(key,str);
-          updates[key]=doc.data;replaced=true;
-        }else matchingHashes[key]=hash(str);
-        versions[key]=doc.version;
-      }else if(str!=null&&hash(str)!==meta.h[key])pending.add(key);
-    }
-    if(replaced)writeBatch(updates);
-    Object.assign(meta.h,matchingHashes);Object.assign(meta.v,versions);
-    saveMeta();
-    if (replaced) return reload();
-    if (pending.size) flush();
+    if (!user || frozen || adopting) return;
+    if (pulling) return pulling;
+    const run = (async () => {
+      const epoch=syncEpoch,uid=user?.id;
+      const { res, body } = await api('/api/account/workspace');
+      if(epoch!==syncEpoch||!user||user.id!==uid||frozen)return;
+      if (res.status === 401) return signedOutElsewhere();
+      if (!res.ok) return;
+      const docs = body.docs || {};
+      const known = meta.uid === user.id;
+      if (!known) return adopt(docs, first);
+      let replaced=false;const updates={},versions={},matchingHashes={};
+      for(const key of Object.keys(DOCS)){
+        const doc=docs[key],str=norm(local(key));
+        if(doc&&doc.version!==(meta.v[key]||0)){
+          const theirs=JSON.stringify(doc.data);
+          if(theirs!==str){
+            if(str!=null&&hash(str)!==meta.h[key])backup(key,str);
+            updates[key]=doc.data;replaced=true;
+          }else matchingHashes[key]=hash(str);
+          versions[key]=doc.version;
+        }else if(str!=null&&hash(str)!==meta.h[key])pending.add(key);
+      }
+      if(replaced)writeBatch(updates);
+      Object.assign(meta.h,matchingHashes);Object.assign(meta.v,versions);
+      saveMeta();
+      if (replaced) return reload();
+      if (pending.size) flush();
+    })();
+    pulling = run;
+    try { return await run; } finally { if (pulling === run) pulling = null; }
   }
 
   // First time this account is used in this browser.
   async function adopt(docs, first) {
-    const epoch=++syncEpoch,uid=user?.id;
-    const has = Object.keys(DOCS).filter(k => docs[k] && !empty(JSON.stringify(docs[k].data)));
-    const mine = Object.keys(DOCS).filter(k => !empty(norm(local(k))));
-    let choice = 'account';
-    if (!has.length) choice = mine.some(k=>EDUCATION.includes(k)) ? await ask(docs) : 'device';
-    else if (mine.length && mine.some(k => !docs[k] || JSON.stringify(docs[k].data) !== norm(local(k)))) choice = await ask(docs);
-    if(epoch!==syncEpoch||!user||user.id!==uid||frozen)return;
-    // Stage the complete account choice before changing its owner or active documents.
-    // A quota failure leaves the previous workspace and synchronization hashes intact.
-    const fromDevice=key=>choice==='device'||(choice==='paper'&&key==='trade');
-    const updates={},nextMeta={uid:user.id,owner:!!user.owner,v:{},h:{},syncErrors:{}},nextPending=[];
-    try{
-      preserveEducation(meta.uid||'guest');
-      for(const key of Object.keys(DOCS)){
-        const doc=docs[key];nextMeta.v[key]=doc?doc.version:0;
-        if(!fromDevice(key)){backup(key,norm(local(key)));updates[key]=doc?doc.data:null;}
-        else{if(doc)backup(key,JSON.stringify(doc.data));nextMeta.h[key]='';if(!empty(norm(local(key))))nextPending.push(key);}
+    if (adopting) return;
+    adopting = true;
+    try {
+      const epoch=++syncEpoch,uid=user?.id;
+      const has = Object.keys(DOCS).filter(k => docs[k] && !empty(JSON.stringify(docs[k].data)));
+      const mine = Object.keys(DOCS).filter(k => !empty(norm(local(k))));
+      let choice = 'account';
+      if (!has.length) choice = mine.some(k=>EDUCATION.includes(k)) ? await ask(docs) : 'device';
+      else if (mine.length && mine.some(k => !docs[k] || JSON.stringify(docs[k].data) !== norm(local(k)))) choice = await ask(docs);
+      if(epoch!==syncEpoch||!user||user.id!==uid||frozen)return;
+      // Stage the complete account choice before changing its owner or active documents.
+      // A quota failure leaves the previous workspace and synchronization hashes intact.
+      const fromDevice=key=>choice==='device'||(choice==='paper'&&key==='trade');
+      const updates={},nextMeta={uid:user.id,owner:!!user.owner,v:{},h:{},syncErrors:{}},nextPending=[];
+      try{
+        preserveEducation(meta.uid||'guest');
+        for(const key of Object.keys(DOCS)){
+          const doc=docs[key];nextMeta.v[key]=doc?doc.version:0;
+          if(!fromDevice(key)){backup(key,norm(local(key)));updates[key]=doc?doc.data:null;}
+          else{if(doc)backup(key,JSON.stringify(doc.data));nextMeta.h[key]='';if(!empty(norm(local(key))))nextPending.push(key);}
+        }
+        stopEducation();writeBatch(updates);
+        for(const [key,data]of Object.entries(updates))nextMeta.h[key]=hash(data==null?null:JSON.stringify(data));
+      }catch(error){
+        // The signed-in server account has not adopted this device's old records.
+        // Do not let a background flush upload them after an unsuccessful import.
+        user=null;pending.clear();if(!frozen)reloadEducation();paint();throw error;
       }
-      stopEducation();writeBatch(updates);
-      for(const [key,data]of Object.entries(updates))nextMeta.h[key]=hash(data==null?null:JSON.stringify(data));
-    }catch(error){
-      // The signed-in server account has not adopted this device's old records.
-      // Do not let a background flush upload them after an unsuccessful import.
-      user=null;pending.clear();if(!frozen)reloadEducation();paint();throw error;
+      meta=nextMeta;pending.clear();for(const key of nextPending)pending.add(key);
+      saveMeta();
+      await flush();
+      return reload();
+    } finally {
+      adopting = false;
     }
-    meta=nextMeta;pending.clear();for(const key of nextPending)pending.add(key);
-    saveMeta();
-    await flush();
-    return reload();
-    showToast('This browser’s workspace is now saved to your account.', 4200);
   }
   function ask(docs) {
     const bal = raw => { try { const d = typeof raw === 'string' ? JSON.parse(raw) : raw; return d && Number.isFinite(+d.balance) ? otMoney(+d.balance) : null; } catch (_) { return null; } };
@@ -16135,14 +16652,18 @@ const ACCOUNT = (() => {
     });
   }
   function signedOutElsewhere() {
-    syncEpoch++;pending.clear();stopEducation();
+    syncEpoch++;pending.clear();stopEducation();clearSensitiveInMemory();
     user=null;meta.owner=false;
+    try{rawRemove.call(localStorage,DOCS.mt5bridge);}catch(_){}
+    try{rawRemove.call(localStorage,'protrader.sentinelKey');}catch(_){}
     try{preserveEducation(meta.uid||'guest');for(const key of EDUCATION)storeRaw(DOCS[key],null);}
     catch(_){
       // Keep the old on-disk scope for recovery, but never expose it as guest learning.
       // A fresh sign-in can recover it without silently importing it elsewhere.
       storageFault='Your session ended. Learning records could not be moved into a browser backup, so they remain locked to the previous account. Sign in again to recover them.';saveMeta();paint();showToast(storageFault,8000);return;
     }
+    for(const key of Object.keys(DOCS)){if(!EDUCATION.includes(key))try{rawRemove.call(localStorage,DOCS[key]);}catch(_){}}
+    for(const ls of EXTRA_WIPE){try{rawRemove.call(localStorage,ls);}catch(_){}}
     delete meta.uid;meta.syncErrors={};saveMeta();paint();
     location.reload();
     showToast('You were signed out. Sign in again to keep saving to your account.',5000);
@@ -16179,9 +16700,10 @@ const ACCOUNT = (() => {
   function wipe({allowBackupFailure=false}={}) {
     syncEpoch++;pending.clear();
     try{preserveEducation(meta.uid||'guest');}catch(error){if(!allowBackupFailure)throw error;}
-    stopEducation();
+    stopEducation();clearSensitiveInMemory();
     frozen = true;
     for (const ls of Object.values(DOCS)) { try { rawRemove.call(localStorage, ls); } catch (_) {} }
+    for (const ls of EXTRA_WIPE) { try { rawRemove.call(localStorage, ls); } catch (_) {} }
     try { rawRemove.call(localStorage, META); } catch (_) {}
   }
   async function leave() {

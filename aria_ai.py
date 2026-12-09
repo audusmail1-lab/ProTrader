@@ -204,15 +204,27 @@ _leases: dict[str, float] = {}
 _lease_lock = threading.Lock()
 
 
+def _prune_leases_locked(now: float) -> None:
+    for k, t in list(_leases.items()):
+        if now - t > CFG.timeout_s + 45:
+            _leases.pop(k, None)
+
+
+def active_leases() -> int:
+    """Number of live upstream slots after pruning any expired leases."""
+    now = time.time()
+    with _lease_lock:
+        _prune_leases_locked(now)
+        return len(_leases)
+
+
 def lease() -> Optional[str]:
     """A slot among CFG.concurrency upstream calls. A slot whose holder vanished
     (a dropped connection, a generator that never ran) expires after the request
     timeout, so the cap can never lock everyone out."""
     now = time.time()
     with _lease_lock:
-        for k, t in list(_leases.items()):
-            if now - t > CFG.timeout_s + 45:
-                _leases.pop(k, None)
+        _prune_leases_locked(now)
         if len(_leases) >= CFG.concurrency:
             return None
         k = os.urandom(8).hex()
@@ -1631,7 +1643,7 @@ async def chat(request: Request):
         why = None
     if why:
         return JSONResponse({"error": why, "message": _LIMIT_TEXT[why]}, status_code=429)
-    if len(_leases) >= CFG.concurrency:
+    if active_leases() >= CFG.concurrency:
         return JSONResponse({"error": "busy", "message": _LIMIT_TEXT["busy"]}, status_code=429)
     raw_prev_id = body.get("previous_interaction_id")
     prev_interaction_id = raw_prev_id.strip() if isinstance(raw_prev_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,200}", raw_prev_id.strip()) else None

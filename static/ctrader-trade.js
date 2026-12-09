@@ -13,11 +13,30 @@
 
   const CTR = {
     enabled: false, signedOut: false, status: null, mode: false,
-    state: null, deals: null, err: '', poll: null, hpoll: null, inflight: false, pending: null, closing: new Set(),
+    state: null, deals: null, err: '', poll: null, hpoll: null, inflight: false, _queuedRefresh: false, _queuedDay: false, _refreshSeq: 0, _bound: false, pending: null, closing: new Set(),
 
     /* ── connection ── */
+    bindActions() {
+      if (this._bound) return;
+      this._bound = true;
+      document.addEventListener('click', ev => {
+        const el = ev.target && ev.target.closest ? ev.target.closest('[data-ctr-action]') : null;
+        if (!el) return;
+        const act = el.dataset.ctrAction;
+        if (act === 'focus') this.focus(el.dataset.ctrApp || '');
+        else if (act === 'editStops') this.editStops(el.dataset.ctrId || '');
+        else if (act === 'close') this.close(el.dataset.ctrId || '');
+        else if (act === 'cancel') this.cancel(el.dataset.ctrId || '');
+        else if (act === 'signin') location.href = '/auth/academy/start';
+        else if (act === 'connect') this.connect();
+        else if (act === 'choose') this.choose(el.dataset.ctrId || '');
+        else if (act === 'on') { if (typeof closeDeposit === 'function') closeDeposit(); this.on(); }
+        else if (act === 'disconnect') this.disconnect();
+      });
+    },
     async init() {
       injectStyle();
+      this.bindActions();
       const params = new URLSearchParams(location.search);
       const ret = params.get('ctrader');
       if (ret) {
@@ -114,6 +133,8 @@
     },
     off() {
       this.mode = false;
+      this._queuedRefresh = false; this._queuedDay = false;
+      this.closing.clear();
       try { sessionStorage.removeItem(KEY); } catch (_) {}
       clearInterval(this.poll); clearInterval(this.hpoll); this.poll = this.hpoll = null;
       this.closeSheet();
@@ -127,22 +148,36 @@
 
     /* ── watching ── */
     async refresh(day) {
-      if (!this.routing() || this.inflight) return;
+      if (!this.routing()) return;
+      if (this.inflight) {
+        this._queuedRefresh = true;
+        if (day) this._queuedDay = true;
+        return;
+      }
       this.inflight = true;
+      const seq = ++this._refreshSeq;
       try {
         const st = await this.api('/state' + (day ? '?day=1' : ''));
+        if (!this.routing() || seq !== this._refreshSeq) return;
         if (!day && this.state) { st.lossesToday = this.state.lossesToday; st.realizedToday = this.state.realizedToday; st.startBalance = this.state.startBalance; st.limits = this.state.limits; }
         const before = this.state;
         this.state = st; this.err = '';
         if (before) this.announce(before, st);
       } catch (e) {
-        if (e.reconnect) { this.inflight = false; return this.lost(e.message); }
+        if (e.reconnect) { this.inflight = false; this._queuedRefresh = false; this._queuedDay = false; return this.lost(e.message); }
         this.err = e.message;
       } finally { this.inflight = false; }
       this.renderAll();
+      if (this._queuedRefresh && this.routing()) {
+        const nextDay = this._queuedDay;
+        this._queuedRefresh = false; this._queuedDay = false;
+        this.refresh(nextDay);
+      }
     },
     announce(a, b) {
-      const gone = (a.positions || []).filter(p => !(b.positions || []).some(q => q.id === p.id) && !this.closing.has(p.id));
+      const openIds = new Set((b.positions || []).map(q => q.id));
+      const gone = (a.positions || []).filter(p => !openIds.has(p.id) && !this.closing.has(p.id));
+      for (const id of [...this.closing]) { if (!openIds.has(id)) this.closing.delete(id); }
       gone.forEach(p => toast(`cTrader closed your ${p.symbol} ${p.side}.`, 4500));
       if (gone.length) this.loadHistory();
       const filled = (a.orders || []).filter(o => !(b.orders || []).some(q => q.id === o.id));
@@ -312,7 +347,9 @@
       this.confirmBox(`Close ${p.symbol} ${p.side}`, `${this.lots(p)} lots at cTrader's market price. Open P&L now ${this.money(p.pnl)}.`, 'Close on cTrader', async () => {
         let r;
         this.closing.add(p.id);
-        try { r = await this.api('/close', { position: p.id }); } catch (e) { this.closeSheet(); if (e.reconnect) return this.lost(e.message); return toast('✕ ' + e.message, 5000); }
+        try { r = await this.api('/close', { position: p.id }); }
+        catch (e) { this.closing.delete(p.id); this.closeSheet(); if (e.reconnect) return this.lost(e.message); return toast('✕ ' + e.message, 5000); }
+        if (r.state !== 'closed' && r.state !== 'checking') this.closing.delete(p.id);
         this.closeSheet();
         toast(r.state === 'closed' ? `✓ Closed ${p.symbol}${r.pnl != null ? ': ' + this.money(r.pnl) : ''}.` : (r.state === 'checking' ? r.reason : '✕ ' + (r.reason || 'Not closed.')), 5000);
         this.refresh(true); this.loadHistory();
@@ -353,24 +390,30 @@
     posHtml() {
       const st = this.state;
       if (!st || !st.positions.length) return this.acctLine() + `<div class="pos-empty">${st ? 'No open positions on cTrader. Trades you send from the ticket appear here.' : ''}</div>`;
-      return this.acctLine() + st.positions.map(p => `<div class="pos-row ct-row">
-        <span class="pos-side ${p.side}">${p.side.toUpperCase()}</span>
-        <span class="pos-main" onclick="CTR.focus('${esc(p.app)}')" style="cursor:pointer">
+      return this.acctLine() + st.positions.map(p => {
+        const sideCls = p.side === 'buy' ? 'buy' : p.side === 'sell' ? 'sell' : '';
+        return `<div class="pos-row ct-row">
+        <span class="pos-side ${sideCls}">${esc(String(p.side || '').toUpperCase())}</span>
+        <span class="pos-main" data-ctr-action="focus" data-ctr-app="${esc(p.app)}" style="cursor:pointer">
           <span class="pos-l1"><span class="pos-sym">${esc(p.symbol)}</span><span class="pos-lots">${esc(this.lots(p))} lot</span>${p.fromApp ? '' : '<span class="ord-status">opened in cTrader</span>'}</span>
           <span class="pos-l2">${this.px(p.app, p.entry)} · SL ${p.sl == null ? '<span class="neg">none</span>' : this.px(p.app, p.sl)} · TP ${this.px(p.app, p.tp)}</span>
         </span>
         <span class="pos-pnl ${p.pnl >= 0 ? 'pos' : 'neg'}">${this.money(p.pnl)}</span>
-        <span class="pos-acts"><button class="pos-act" onclick="CTR.editStops('${esc(p.id)}')">SL·TP</button>
-          <button class="pos-act danger" onclick="CTR.close('${esc(p.id)}')">Close</button></span></div>`).join('');
+        <span class="pos-acts"><button type="button" class="pos-act" data-ctr-action="editStops" data-ctr-id="${esc(p.id)}">SL·TP</button>
+          <button type="button" class="pos-act danger" data-ctr-action="close" data-ctr-id="${esc(p.id)}">Close</button></span></div>`;
+      }).join('');
     },
     ordHtml() {
       const st = this.state;
       if (!st || !st.orders.length) return '<div class="pos-empty">No working orders on cTrader.</div>';
-      return st.orders.map(o => `<div class="pos-row ct-row">
-        <span class="pos-side ${o.side}">${o.side.toUpperCase()}</span>
+      return st.orders.map(o => {
+        const sideCls = o.side === 'buy' ? 'buy' : o.side === 'sell' ? 'sell' : '';
+        return `<div class="pos-row ct-row">
+        <span class="pos-side ${sideCls}">${esc(String(o.side || '').toUpperCase())}</span>
         <span class="pos-main"><span class="pos-l1"><span class="pos-sym">${esc(o.symbol)}</span><span class="pos-lots">${esc(this.lots(o))} lot</span><span class="ord-status">${esc(o.kind)}</span></span>
           <span class="pos-l2">at ${this.px(o.app, o.price)} · SL ${this.px(o.app, o.sl)} · TP ${this.px(o.app, o.tp)}</span></span>
-        <span class="pos-acts"><button class="pos-act danger" onclick="CTR.cancel('${esc(o.id)}')">Cancel</button></span></div>`).join('');
+        <span class="pos-acts"><button type="button" class="pos-act danger" data-ctr-action="cancel" data-ctr-id="${esc(o.id)}">Cancel</button></span></div>`;
+      }).join('');
     },
     counts() { const st = this.state || {}; return [(st.positions || []).length, (st.orders || []).length]; },
     lines(sym) {
@@ -423,23 +466,23 @@
       if (this.signedOut) {
         tag = 'Sign in';
         body = 'Sign in to PROTrader first, then connect your own cTrader demo account here.';
-        acts = '<button type="button" class="ctr-link" onclick="location.href=\'/auth/academy/start\'">Sign in with Pro Trader Academy</button>';
+        acts = '<button type="button" class="ctr-link" data-ctr-action="signin">Sign in with Pro Trader Academy</button>';
       } else if (!st.connected) {
         tag = st.reconnect ? 'Connect again' : 'Connect';
         body = 'Send the trades you build here to your own cTrader demo account. cTrader holds your money and fills your orders; every order is checked and needs your Send tap.';
-        acts = `<button type="button" class="ctr-link" onclick="CTR.connect()">${st.reconnect ? 'Connect cTrader again' : 'Connect cTrader'}</button>`;
+        acts = `<button type="button" class="ctr-link" data-ctr-action="connect">${st.reconnect ? 'Connect cTrader again' : 'Connect cTrader'}</button>`;
       } else if (!st.selected) {
         tag = 'Choose account';
         body = 'Which cTrader demo account should PROTrader trade?';
-        acts = (st.accounts || []).map(a => `<button type="button" class="ctr-link" onclick="CTR.choose('${esc(a.id)}')">${esc(a.name)} ${esc(a.login || a.id)}</button>`).join('');
+        acts = (st.accounts || []).map(a => `<button type="button" class="ctr-link" data-ctr-action="choose" data-ctr-id="${esc(a.id)}">${esc(a.name)} ${esc(a.login || a.id)}</button>`).join('');
       } else {
         tag = this.routing() ? 'Active' : 'Connected';
         body = this.routing()
           ? `Orders from the ticket go to ${esc(this.acctName())} after you check and send them.`
           : `${esc(this.acctName())} is connected. Choose it to send your orders there.`;
-        acts = (this.routing() ? '' : `<button type="button" class="ctr-link" onclick="closeDeposit();CTR.on()">Trade on ${esc(this.acctName())}</button>`) +
-          ((st.accounts || []).length > 1 ? (st.accounts || []).filter(a => a.id !== st.selected).map(a => `<button type="button" class="ctr-link" onclick="CTR.choose('${esc(a.id)}')">Switch to ${esc(a.login || a.id)}</button>`).join('') : '') +
-          `<button type="button" class="ctr-link quiet" onclick="CTR.disconnect()">Disconnect</button>`;
+        acts = (this.routing() ? '' : `<button type="button" class="ctr-link" data-ctr-action="on">Trade on ${esc(this.acctName())}</button>`) +
+          ((st.accounts || []).length > 1 ? (st.accounts || []).filter(a => a.id !== st.selected).map(a => `<button type="button" class="ctr-link" data-ctr-action="choose" data-ctr-id="${esc(a.id)}">Switch to ${esc(a.login || a.id)}</button>`).join('') : '') +
+          `<button type="button" class="ctr-link quiet" data-ctr-action="disconnect">Disconnect</button>`;
       }
       box.classList.toggle('current', this.routing());
       box.innerHTML = `<span class="acct-opt-h"><span>${head}</span><span class="acct-opt-tag">${esc(tag)}</span></span>

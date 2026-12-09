@@ -50,6 +50,7 @@ def _oracle_configuration() -> tuple[str, str]:
 
 _GEMINI_ORACLE_LOCK = threading.Lock()
 _GEMINI_ORACLE_SESSIONS: OrderedDict = OrderedDict()
+_GEMINI_ORACLE_MAX_IMAGE_BYTES = 32 * 1024 * 1024   # global base64 buffer cap across all Gemini Oracle sessions
 _GEMINI_ORACLE_SYSTEM = """You are Oracle, an independent market-review analyst inside PRO Trader Academy (paper/educational only).
 
 RULES
@@ -83,13 +84,43 @@ def _oracle_gemini_request(request: Request, *, session: bool = False) -> dict:
     fetch_site = request.headers.get("sec-fetch-site", "")
     if fetch_site and fetch_site not in ("same-origin", "none"):
         raise HTTPException(403, "Oracle requires a same-origin request.", headers=_ORACLE_SESSION_HEADERS)
-    if session and not request.headers.get("origin") and not request.headers.get("host"):
-        raise HTTPException(403, "Oracle requires a same-origin request.", headers=_ORACLE_SESSION_HEADERS)
+    if session:
+        origin = (request.headers.get("origin") or "").strip()
+        host = (request.headers.get("host") or "").strip()
+        parsed_origin = urlsplit(origin) if origin else None
+        if (not parsed_origin or not host
+                or parsed_origin.scheme not in ("http", "https")
+                or not parsed_origin.netloc
+                or parsed_origin.netloc.lower() != host.lower()
+                or parsed_origin.username is not None
+                or parsed_origin.password is not None
+                or parsed_origin.path or parsed_origin.query or parsed_origin.fragment):
+            raise HTTPException(403, "Oracle requires a same-origin request.", headers=_ORACLE_SESSION_HEADERS)
     ident = aria_ai.identity(request)
     guests_allowed = os.environ.get("ORACLE_GEMINI_GUESTS", os.environ.get("ARIA_AI_GUESTS", "1")).strip().lower() not in ("0", "false", "no", "off")
     if ident["guest"] and not ident["owner"] and not guests_allowed:
         raise HTTPException(401, "Sign in with your Academy account to discuss markets with Oracle.", headers=_ORACLE_SESSION_HEADERS)
     return ident
+
+
+def _gemini_total_image_bytes() -> int:
+    return sum(len(b64) for s in _GEMINI_ORACLE_SESSIONS.values() for _, b64 in s["images"].values())
+
+
+def _evict_gemini_images_to_cap(keep_conv: str | None = None, keep_file: str | None = None) -> None:
+    while _gemini_total_image_bytes() > _GEMINI_ORACLE_MAX_IMAGE_BYTES:
+        evicted = False
+        for cid, s in _GEMINI_ORACLE_SESSIONS.items():
+            for fid in list(s["images"].keys()):
+                if cid == keep_conv and fid == keep_file:
+                    continue
+                s["images"].pop(fid, None)
+                evicted = True
+                break
+            if evicted:
+                break
+        if not evicted:
+            break
 
 
 def _prune_gemini_sessions(now: float) -> None:
@@ -395,9 +426,14 @@ def oracle_conversation_session(request: Request):
     """
     if _oracle_gemini_active():
         ident = _oracle_gemini_request(request, session=True)
-        if not aria_ai._per_minute("oracle_sess:" + ident["key"], 12, time.time()):
+        now_req = time.time()
+        guest = bool(ident["guest"] and not ident["owner"])
+        ip_sess_key = ("oracle_sessg:" if guest else "oracle_sessip:") + ident["ip"]
+        if (not aria_ai._per_minute_ok("oracle_sess:" + ident["key"], 12, now_req)
+                or not aria_ai._per_minute_ok(ip_sess_key, 24, now_req)):
             raise HTTPException(429, "Too many Oracle session requests. Try again in a minute.",
                                 headers={**_ORACLE_SESSION_HEADERS, "Retry-After": "60"})
+        aria_ai._per_minute_add(["oracle_sess:" + ident["key"], ip_sess_key], now_req)
         conv_id = "conv_g" + os.urandom(12).hex()
         now = time.time()
         with _GEMINI_ORACLE_LOCK:
@@ -553,13 +589,17 @@ async def oracle_conversation_message(conversation_id: str, request: Request):
     now = time.time()
     guest = bool(ident["guest"] and not ident["owner"])
     day_cap = 20 if guest else 60
-    c = aria_ai.count(["oracle:all", "oracle:" + ident["key"]])
-    if c["oracle:all"] >= 400 or c["oracle:" + ident["key"]] >= day_cap:
+    ip_key = ("oracleg:" if guest else "oracleip:") + ident["ip"]
+    ip_day_cap = 40 if guest else 120
+    c = aria_ai.count(["oracle:all", "oracle:" + ident["key"], ip_key])
+    if c["oracle:all"] >= 400 or c["oracle:" + ident["key"]] >= day_cap or c[ip_key] >= ip_day_cap:
         raise HTTPException(429, "Oracle has reached its daily question allowance. Try again later.", headers=_ORACLE_SESSION_HEADERS)
-    if not aria_ai._per_minute("oracle:" + ident["key"], 8, now):
+    if (not aria_ai._per_minute_ok("oracle:" + ident["key"], 8, now)
+            or not aria_ai._per_minute_ok(ip_key, 12 if guest else 24, now)):
         raise HTTPException(429, "Too many Oracle requests at once. Try again in a minute.",
                             headers={**_ORACLE_SESSION_HEADERS, "Retry-After": "60"})
-    aria_ai.bump(["oracle:all", "oracle:" + ident["key"]])
+    aria_ai._per_minute_add(["oracle:" + ident["key"], ip_key], now)
+    aria_ai.bump(["oracle:all", "oracle:" + ident["key"], ip_key])
 
     input_items = []
     full_input_items = []
@@ -685,9 +725,18 @@ async def oracle_conversation_image(conversation_id: str, request: Request):
             raise HTTPException(400, "The active Oracle conversation reference is invalid. Connect again.",
                                 headers=_ORACLE_SESSION_HEADERS)
         sess = _get_gemini_session(conversation_id, ident)
-        if sess["image_attempts"] >= 10:
-            raise HTTPException(429, "This conversation has reached its 10 image-upload attempts. Start a new conversation.",
-                                headers=_ORACLE_SESSION_HEADERS)
+        with _GEMINI_ORACLE_LOCK:
+            if sess["image_attempts"] >= 10:
+                raise HTTPException(429, "This conversation has reached its 10 image-upload attempts. Start a new conversation.",
+                                    headers=_ORACLE_SESSION_HEADERS)
+        now_ts = time.time()
+        guest = bool(ident["guest"] and not ident["owner"])
+        img_ip_key = ("oracle_imgg:" if guest else "oracle_imgip:") + ident["ip"]
+        if (not aria_ai._per_minute_ok("oracle_img:" + ident["key"], 6, now_ts)
+                or not aria_ai._per_minute_ok(img_ip_key, 10, now_ts)):
+            raise HTTPException(429, "Too many image-upload requests. Try again in a minute.",
+                                headers={**_ORACLE_SESSION_HEADERS, "Retry-After": "60"})
+        aria_ai._per_minute_add(["oracle_img:" + ident["key"], img_ip_key], now_ts)
     else:
         principal = await asyncio.to_thread(_oracle_local_request, request, session=True)
         if not re.fullmatch(r"conv_[A-Za-z0-9]{1,128}", conversation_id):
@@ -746,10 +795,15 @@ async def oracle_conversation_image(conversation_id: str, request: Request):
         file_id = "gfile_" + os.urandom(10).hex()
         b64 = base64.b64encode(bytes(image)).decode("ascii")
         with _GEMINI_ORACLE_LOCK:
+            _prune_gemini_sessions(time.time())
+            if sess["image_attempts"] >= 10:
+                raise HTTPException(429, "This conversation has reached its 10 image-upload attempts. Start a new conversation.",
+                                    headers=_ORACLE_SESSION_HEADERS)
             sess["image_attempts"] += 1
             sess["images"][file_id] = (content_type, b64)
             while len(sess["images"]) > 4:
                 sess["images"].popitem(last=False)
+            _evict_gemini_images_to_cap(keep_conv=conversation_id, keep_file=file_id)
         return JSONResponse({"file_id": file_id, "provider": "Gemini"}, headers=_ORACLE_SESSION_HEADERS)
     # Revalidate the login after body receipt, then check durable ownership before
     # making any provider request. Local preview keeps its existing bounded path.

@@ -1172,7 +1172,11 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             return bad
         if limited(uid, "history", 10):
             return reply({"error": "Refreshing too often."}, 429)
-        days = max(1, min(30, int(req.query_params.get("days", "7") or 7)))
+        raw_days = req.query_params.get("days", "7")
+        try:
+            days = max(1, min(30, int(raw_days or 7)))
+        except (TypeError, ValueError):
+            return reply({"error": "days must be a whole number between 1 and 30."}, 400)
 
         async def run():
             from ctrader_proto import OpenApiMessages_pb2 as p

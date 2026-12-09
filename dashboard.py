@@ -6,6 +6,8 @@ Run: uvicorn dashboard:app --reload --port 8000
 import os
 import sys
 import json
+import math
+import re
 import time
 import asyncio
 import threading
@@ -14,6 +16,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError as FuturesTimeoutError
 from datetime import datetime
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 import numpy as np
 import pandas as pd
@@ -127,8 +130,28 @@ QUOTE_CACHE_MAX = 500                # /api/quotes?tickers= is free-form user in
 MOBILE_HTML_FILE = "protrader_mobile.html"
 alerts:  dict[str, dict] = {}   # id → alert dict
 fired_alerts: list[dict]  = []  # triggered alerts log (newest first, max 50)
+_alerts_lock = threading.Lock()
 ALERT_CONDITIONS = {"price_above", "price_below", "rsi_above", "rsi_below", "signal_is"}
 MAX_ACTIVE_ALERTS = 200   # single in-memory worker runs indefinitely; bound its growth
+_ALERT_TICKER_RE = re.compile(r"^[A-Z0-9._^=-]{1,24}$")
+
+
+def _same_origin(request: Request) -> None:
+    fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if fetch_site and fetch_site not in ("same-origin", "none"):
+        raise HTTPException(status_code=403, detail="Cross-origin request rejected")
+    origin = (request.headers.get("origin") or "").strip()
+    if origin:
+        host = (request.headers.get("host") or "").strip()
+        parsed = urlsplit(origin)
+        if (parsed.scheme not in ("http", "https")
+                or not parsed.netloc
+                or not host
+                or parsed.netloc.lower() != host.lower()
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.path or parsed.query or parsed.fragment):
+            raise HTTPException(status_code=403, detail="Cross-origin request rejected")
 
 
 class AlertCreate(BaseModel):
@@ -691,8 +714,9 @@ def chart_data(ticker: str,
 
 
 @app.get("/api/sr/{ticker}")
-def support_resistance(ticker: str, interval: str = "1h",
-                        candles: int = Query(120, ge=1, le=5000)) -> dict:
+def support_resistance(ticker: str,
+                       interval: str = Query("1h", pattern="^(1m|5m|15m|1h|4h|1d)$"),
+                       candles: int = Query(120, ge=1, le=5000)) -> dict:
     """
     Auto-detect key Support/Resistance levels from recent swing highs and lows.
     Returns up to 5 resistance levels and 5 support levels, sorted by proximity
@@ -864,72 +888,88 @@ def multi_timeframe(ticker: str) -> dict:
 
 
 @app.post("/api/alerts")
-def create_alert(body: AlertCreate) -> dict:
+def create_alert(body: AlertCreate, request: Request) -> dict:
+    _same_origin(request)
     if body.condition not in ALERT_CONDITIONS:
         raise HTTPException(status_code=400, detail=f"Invalid condition: {body.condition!r}")
-    active_count = sum(1 for a in alerts.values() if a["active"])
-    if active_count >= MAX_ACTIVE_ALERTS:
-        raise HTTPException(status_code=400,
-                             detail=f"Too many active alerts (max {MAX_ACTIVE_ALERTS}); delete some first")
-    aid = str(uuid.uuid4())[:8]
-    a = {
-        "id":         aid,
-        "ticker":     body.ticker.upper(),
-        "condition":  body.condition,
-        "value":      body.value,
-        "signal_val": body.signal_val,
-        "note":       body.note,
-        "active":     True,
-        "created_at": datetime.now().strftime("%H:%M:%S"),
-    }
-    alerts[aid] = a
-    return a
+    ticker = body.ticker.upper().strip()
+    if not _ALERT_TICKER_RE.match(ticker):
+        raise HTTPException(status_code=422, detail="Invalid ticker")
+    if body.value is not None and not math.isfinite(body.value):
+        raise HTTPException(status_code=422, detail="value must be finite")
+    if body.signal_val is not None and len(body.signal_val) > 32:
+        raise HTTPException(status_code=422, detail="signal_val too long")
+    note = (body.note or "").strip()
+    if len(note) > 280:
+        raise HTTPException(status_code=422, detail="note too long (max 280 characters)")
+    with _alerts_lock:
+        active_count = sum(1 for a in alerts.values() if a["active"])
+        if active_count >= MAX_ACTIVE_ALERTS:
+            raise HTTPException(status_code=400,
+                                 detail=f"Too many active alerts (max {MAX_ACTIVE_ALERTS}); delete some first")
+        aid = str(uuid.uuid4())[:8]
+        a = {
+            "id":         aid,
+            "ticker":     ticker,
+            "condition":  body.condition,
+            "value":      body.value,
+            "signal_val": body.signal_val,
+            "note":       note,
+            "active":     True,
+            "created_at": datetime.now().strftime("%H:%M:%S"),
+        }
+        alerts[aid] = a
+        return dict(a)
 
 
 @app.get("/api/alerts")
 def list_alerts() -> dict:
-    return {"active": [a for a in alerts.values() if a["active"]],
-            "fired":  fired_alerts[:50]}
+    with _alerts_lock:
+        return {"active": [dict(a) for a in alerts.values() if a["active"]],
+                "fired":  [dict(a) for a in fired_alerts[:50]]}
 
 
 @app.delete("/api/alerts/{aid}")
-def delete_alert(aid: str) -> dict:
-    if aid not in alerts:
-        raise HTTPException(status_code=404, detail="Alert not found")
-    alerts.pop(aid)
-    return {"deleted": aid}
+def delete_alert(aid: str, request: Request) -> dict:
+    _same_origin(request)
+    with _alerts_lock:
+        if aid not in alerts:
+            raise HTTPException(status_code=404, detail="Alert not found")
+        alerts.pop(aid)
+        return {"deleted": aid}
 
 
 def _check_alerts(ticker: str, price: float, rsi: float, signal: str) -> list[dict]:
     """Check active alerts for the given ticker; fire and return any that triggered."""
     triggered = []
-    for aid, a in list(alerts.items()):
-        if not a["active"] or a["ticker"] != ticker:
-            continue
-        cond = a["condition"]
-        val  = a["value"]
-        fired = False
-        if   cond == "price_above" and val is not None and price >= val:
-            fired = True
-        elif cond == "price_below" and val is not None and price <= val:
-            fired = True
-        elif cond == "rsi_above"   and val is not None and rsi   >= val:
-            fired = True
-        elif cond == "rsi_below"   and val is not None and rsi   <= val:
-            fired = True
-        elif cond == "signal_is"   and a.get("signal_val") and signal == a["signal_val"]:
-            fired = True
+    with _alerts_lock:
+        for aid, a in list(alerts.items()):
+            if not a["active"] or a["ticker"] != ticker:
+                continue
+            cond = a["condition"]
+            val  = a["value"]
+            fired = False
+            if   cond == "price_above" and val is not None and price >= val:
+                fired = True
+            elif cond == "price_below" and val is not None and price <= val:
+                fired = True
+            elif cond == "rsi_above"   and val is not None and rsi   >= val:
+                fired = True
+            elif cond == "rsi_below"   and val is not None and rsi   <= val:
+                fired = True
+            elif cond == "signal_is"   and a.get("signal_val") and signal == a["signal_val"]:
+                fired = True
 
-        if fired:
-            a["active"]    = False
-            a["fired_at"]  = datetime.now().strftime("%H:%M:%S")
-            a["fired_price"] = price
-            record = {**a, "rsi": rsi, "signal": signal}
-            fired_alerts.insert(0, record)
-            if len(fired_alerts) > 50:
-                fired_alerts.pop()
-            triggered.append(record)
-            alerts.pop(aid, None)   # archived in fired_alerts; don't keep it here forever
+            if fired:
+                a["active"]    = False
+                a["fired_at"]  = datetime.now().strftime("%H:%M:%S")
+                a["fired_price"] = price
+                record = {**a, "rsi": rsi, "signal": signal}
+                fired_alerts.insert(0, record)
+                if len(fired_alerts) > 50:
+                    fired_alerts.pop()
+                triggered.append(record)
+                alerts.pop(aid, None)   # archived in fired_alerts; don't keep it here forever
     return triggered
 
 
@@ -1234,7 +1274,8 @@ def quotes(tickers: str = "") -> list:
     now = time.time()
 
     def _one(label: str) -> dict:
-        cached = _quote_cache.get(label)
+        with _quote_cache_lock:
+            cached = _quote_cache.get(label)
         if cached and now - cached["_ts"] < QUOTE_TTL_S:
             return cached
 
@@ -1279,8 +1320,6 @@ def quotes(tickers: str = "") -> list:
         for fut, t in futures.items():
             if t not in results:
                 results[t] = {"ticker": t, "price": None, "change_pct": None, "ok": False, "error": "timed out"}
-    while len(_quote_cache) > 500:                            # strangers' tickers must not fill RAM
-        _quote_cache.pop(next(iter(_quote_cache)), None)
     return [{k: v for k, v in results[t].items() if k != "_ts"}
             if t in results else
             {"ticker": t, "price": None, "change_pct": None, "ok": False, "error": "timed out"}

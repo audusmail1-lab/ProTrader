@@ -7,6 +7,9 @@
   'use strict';
   const KEY='protrader.oracle.learning.v1';
   const INTRADAY=['4h','1h','15m','5m'];
+  const SWING=['1d','4h','1h','15m'];
+  const PROFILES={'intraday-v1':INTRADAY,'swing-v1':SWING};
+  const isMTFProfile=p=>Object.prototype.hasOwnProperty.call(PROFILES,p);
   const STEPS=['Setup','Reasoning','Plan'];
   const METHODS={'continuation':'Trend continuation','breakout':'Breakout','range-reversal':'Range reversal','other':'Another method / uncertain'};
   const HIGHER={'1m':'15m','5m':'1h','15m':'1h','1h':'4h','4h':'1d'};
@@ -69,21 +72,23 @@
   }
   function writeState(targetStorage,state){try{if(!targetStorage)throw Error('No storage');const raw=JSON.stringify(state);targetStorage.setItem(KEY,raw);if(targetStorage===storage)storageBaseline=raw;return'';}catch(_){return'Your browser could not save this learning record. Keep this tab open and export a copy before closing; reload may lose these changes.';}}
   function exportRecord(state){return{version:1,title:'Journal · Evidence, plan & reflection',exportedAt:new Date().toISOString(),persistence:persistenceLabel(),reviewMethod:'Paper-plan checks use transparent rules, not an AI assessment. Saved marketReview fields contain separately requested agent interpretations; neither is a validated probability.',records:clone(state.records),savedAnalyses:clone(state.savedAnalyses||[]),reviewTrash:state.reviewTrash?clone(state.reviewTrash):null,draft:state.draft?clone(state.draft):null,savedDrafts:clone(state.savedDrafts||[]),tradeNotes:clone(state.tradeNotes||[])};}
-  function mtfFields(value){
+  function mtfFields(value,expectedProfile='intraday-v1'){
     const prose=v=>typeof v==='string'&&v.trim().length>=4&&v.length<=700;
     const keys=['governing','setupCondition','setupInvalidation','contextInvalidation'];
-    if(!value||value.profile!=='intraday-v1'||!['aligned','compatible-pullback','conflicting','mixed','undetermined','incomplete'].includes(value.relationship)||!keys.every(k=>prose(value[k]))||!Array.isArray(value.frames)||value.frames.length!==4)return null;
-    if(!INTRADAY.every(tf=>value.frames.filter(f=>f?.timeframe===tf&&prose(f.reading)&&prose(f.evidence)).length===1))return null;
-    return {profile:'intraday-v1',relationship:value.relationship,...Object.fromEntries(keys.map(k=>[k,value[k].trim()])),frames:INTRADAY.map(tf=>{const f=value.frames.find(f=>f.timeframe===tf);return{timeframe:tf,reading:f.reading.trim(),evidence:f.evidence.trim()};})};
+    const prof=isMTFProfile(expectedProfile)?expectedProfile:'intraday-v1',frames=PROFILES[prof];
+    if(!value||value.profile!==prof||!['aligned','compatible-pullback','conflicting','mixed','undetermined','incomplete'].includes(value.relationship)||!keys.every(k=>prose(value[k]))||!Array.isArray(value.frames)||value.frames.length!==4)return null;
+    if(!frames.every(tf=>value.frames.filter(f=>f?.timeframe===tf&&prose(f.reading)&&prose(f.evidence)).length===1))return null;
+    return {profile:prof,relationship:value.relationship,...Object.fromEntries(keys.map(k=>[k,value[k].trim()])),frames:frames.map(tf=>{const f=value.frames.find(f=>f.timeframe===tf);return{timeframe:tf,reading:f.reading.trim(),evidence:f.evidence.trim()};})};
   }
   function marketReviewFor(value,snapshot){
     const fields=['reading','support','concern','whatChanges','limits'];
     if(!object(value)||typeof value.reviewId!=='string'||!value.reviewId||value.reviewId.length>160||!Number.isFinite(value.at)||!Number.isFinite(new Date(value.at).valueOf())||value.at<=0||value.snapshotId!==snapshot.id||value.dataReference!==snapshot.dataReference||!fields.every(k=>typeof value[k]==='string'&&value[k].trim().length>=8&&value[k].length<=1800))return null;
-    const mtf=snapshot.profile==='intraday-v1'?mtfFields(value.mtf):null;if(snapshot.profile==='intraday-v1'&&!mtf)return null;
+    const isMTF=isMTFProfile(snapshot.profile);
+    const mtf=isMTF?mtfFields(value.mtf,snapshot.profile):null;if(isMTF&&!mtf)return null;
     return {...Object.fromEntries(fields.map(k=>[k,value[k]])),...(mtf?{mtf}:{}),reviewId:value.reviewId,at:value.at,snapshotId:value.snapshotId,dataReference:value.dataReference};
   }
   function calculatedReviewHTML(saved){
-    if(saved.snapshot.profile!=='intraday-v1')return'';
+    if(!isMTFProfile(saved.snapshot.profile))return'';
     let r;
     try{
       // Rebuild from the frozen candles, never from cached interpretation prose.
@@ -206,7 +211,7 @@
 
   function evidenceForm(){
     const h=hypothesis(),s=draft().snapshot;
-    return`<h2 id="owTitle">Explain your idea</h2><p class="ow-muted">What you see, what it means, and what would prove it wrong.</p><div class="ow-context"><strong>${esc(h.label)}</strong><span class="ow-badge">${esc(h.timeframe)} · ${esc(h.action)}</span></div>${draft().originReviewId?`<details><summary>Saved Oracle reading</summary><p>${esc(draft().originAnalysis?.marketReview?.reading||analysisSummary(draft().originAnalysis||{}))}</p><p class="ow-hint">${s.profile==='intraday-v1'?'This intraday review uses a 15m plan with 1h context. All four captured histories remain with the saved review. ':''}Your reasoning below stays separate from Oracle’s view.</p></details><div class="ow-grid">${select('method','Approach',METHODS)}${select('action','My idea',{'wait':'Wait','long':'Long','short':'Short'})}</div>`:''}<details><summary>View captured chart &amp; prices</summary>${snapshotSummary(s)}${chart(s,h.timeframe)}<details><summary>Higher timeframe · ${esc(HIGHER[h.timeframe])}</summary>${chart(s,HIGHER[h.timeframe])}</details>${seriesSummary(s)}</details>${field('observation','What do you see?','Describe one completed candle, price level or visible pattern.')}${field('reasoning','What do you expect, and why?','Link the evidence to your idea. Include a concern or uncertainty.')}<div class="ow-grid">${field('thesisLevel','Key price level','The visible level your idea depends on.','number')}${field('invalidation.price','Invalidation price','The price that would challenge your idea.','number')}</div>${select('invalidation.condition','My idea is challenged when',{'close-below':'A completed candle closes below invalidation','close-above':'A completed candle closes above invalidation'})}${field('invalidation.reason','Why would that change your view?','Explain how this breaks your reasoning.')}<p class="ow-hint">Each explanation needs at least 15 characters. These checks measure completeness, not the quality of your writing.</p>${rulesDisclosure()}`;
+    return`<h2 id="owTitle">Explain your idea</h2><p class="ow-muted">What you see, what it means, and what would prove it wrong.</p><div class="ow-context"><strong>${esc(h.label)}</strong><span class="ow-badge">${esc(h.timeframe)} · ${esc(h.action)}</span></div>${draft().originReviewId?`<details><summary>Saved Oracle reading</summary><p>${esc(draft().originAnalysis?.marketReview?.reading||analysisSummary(draft().originAnalysis||{}))}</p><p class="ow-hint">${s.profile==='swing-v1'?'This swing review uses a 1h plan with 4h context. All four captured histories remain with the saved review. ':s.profile==='intraday-v1'?'This intraday review uses a 15m plan with 1h context. All four captured histories remain with the saved review. ':''}Your reasoning below stays separate from Oracle’s view.</p></details><div class="ow-grid">${select('method','Approach',METHODS)}${select('action','My idea',{'wait':'Wait','long':'Long','short':'Short'})}</div>`:''}<details><summary>View captured chart &amp; prices</summary>${snapshotSummary(s)}${chart(s,h.timeframe)}<details><summary>Higher timeframe · ${esc(HIGHER[h.timeframe])}</summary>${chart(s,HIGHER[h.timeframe])}</details>${seriesSummary(s)}</details>${field('observation','What do you see?','Describe one completed candle, price level or visible pattern.')}${field('reasoning','What do you expect, and why?','Link the evidence to your idea. Include a concern or uncertainty.')}<div class="ow-grid">${field('thesisLevel','Key price level','The visible level your idea depends on.','number')}${field('invalidation.price','Invalidation price','The price that would challenge your idea.','number')}</div>${select('invalidation.condition','My idea is challenged when',{'close-below':'A completed candle closes below invalidation','close-above':'A completed candle closes above invalidation'})}${field('invalidation.reason','Why would that change your view?','Explain how this breaks your reasoning.')}<p class="ow-hint">Each explanation needs at least 15 characters. These checks measure completeness, not the quality of your writing.</p>${rulesDisclosure()}`;
   }
   function planForm(){
     const h=hypothesis(),s=draft().snapshot,spec=s.spec||{};
@@ -317,7 +322,7 @@
     requestDraft({context:clone(context),hypothesis:from?{...clone(from),id:id()}:makeHypothesis(context),snapshot:null,step:0,parentId,lessonRef:lessonLink||context.lessonRef||null});
   }
   function draftFromAnalysis(saved){
-    const s=saved.snapshot,timeframe=s.profile==='intraday-v1'?'15m':saved.analysis.timeframe||saved.analysis.primaryTimeframe||Object.keys(s.series||{}).find(tf=>HIGHER[tf])||'15m';
+    const s=saved.snapshot,timeframe=s.profile==='intraday-v1'?'15m':s.profile==='swing-v1'?'1h':saved.analysis.timeframe||saved.analysis.primaryTimeframe||Object.keys(s.series||{}).find(tf=>HIGHER[tf])||'15m';
     const context={symbol:s.symbol,label:s.label||s.symbol,timeframe:HIGHER[timeframe]?timeframe:'15m',supportedTimeframes:Object.keys(HIGHER),provider:s.provider,account:s.account||{},spec:s.spec||null,lessonRef:saved.lessonRef||null};
     requestDraft({context,hypothesis:makeHypothesis(context),snapshot:clone(s),step:1,parentId:null,originReviewId:saved.id,originAnalysis:clone({...saved.analysis,marketReview:saved.marketReview||null}),lessonRef:saved.lessonRef||null});
   }

@@ -435,8 +435,11 @@ def _gemini_voice_cfg() -> dict:
         "tts_all_day": int(os.getenv("ARIA_GEMINI_TTS_ALL_DAY", "400") or 400),
         "tts_user_day": int(os.getenv("ARIA_GEMINI_TTS_USER_DAY", "60") or 60),
         "tts_guest_day": int(os.getenv("ARIA_GEMINI_TTS_GUEST_DAY", "20") or 20),
+        "tts_ip_day": int(os.getenv("ARIA_GEMINI_TTS_IP_DAY", "40") or 40),
+        "stt_all_day": int(os.getenv("ARIA_GEMINI_STT_ALL_DAY", "400") or 400),
         "stt_day": int(os.getenv("ARIA_GEMINI_STT_USER_DAY", "60") or 60),
         "stt_guest_day": int(os.getenv("ARIA_GEMINI_STT_GUEST_DAY", "20") or 20),
+        "stt_ip_day": int(os.getenv("ARIA_GEMINI_STT_IP_DAY", "40") or 40),
     }
 
 
@@ -611,12 +614,17 @@ def _speak_gemini(st: dict, body: dict):
     text = text[:gcfg["max_chars"]]
     guest = bool(ident["guest"] and not ident["owner"])
     per_day = gcfg["tts_guest_day"] if guest else gcfg["tts_user_day"]
-    c = aria_ai.count(["gtts:all", "gtts:" + ident["key"]])
-    if c["gtts:all"] >= gcfg["tts_all_day"] or c["gtts:" + ident["key"]] >= per_day:
+    ip_key = ("gttsg:" if guest else "gttsip:") + ident["ip"]
+    ip_day = gcfg["tts_ip_day"] if guest else max(gcfg["tts_ip_day"], gcfg["tts_user_day"] * 2)
+    c = aria_ai.count(["gtts:all", "gtts:" + ident["key"], ip_key])
+    if c["gtts:all"] >= gcfg["tts_all_day"] or c["gtts:" + ident["key"]] >= per_day or c[ip_key] >= ip_day:
         return _fail("quota", "Daily spoken-reply cap reached.", ident["owner"])
-    if not aria_ai._per_minute("gtts:" + ident["key"], 6, time.time()):
+    now = time.time()
+    if (not aria_ai._per_minute_ok("gtts:" + ident["key"], 6, now)
+            or not aria_ai._per_minute_ok(ip_key, 12, now)):
         return _fail("busy")
-    aria_ai.bump(["gtts:all", "gtts:" + ident["key"]])
+    aria_ai._per_minute_add(["gtts:" + ident["key"], ip_key], now)
+    aria_ai.bump(["gtts:all", "gtts:" + ident["key"], ip_key])
     payload = {
         "model": gcfg["tts_model"],
         "input": [{
@@ -755,12 +763,17 @@ def _transcribe_gemini(st: dict, request: Request, audio: bytes):
         return JSONResponse({"error": "length", "message": f"Recordings must be between half a second and {gcfg['max_seconds']} seconds."}, status_code=413)
     guest = bool(ident["guest"] and not ident["owner"])
     day_cap = gcfg["stt_guest_day"] if guest else gcfg["stt_day"]
-    c = aria_ai.count(["gstt:" + ident["key"]])
-    if c["gstt:" + ident["key"]] >= day_cap:
+    ip_key = ("gsttg:" if guest else "gsttip:") + ident["ip"]
+    ip_day = gcfg["stt_ip_day"] if guest else max(gcfg["stt_ip_day"], gcfg["stt_day"] * 2)
+    c = aria_ai.count(["gstt:all", "gstt:" + ident["key"], ip_key])
+    if c["gstt:all"] >= gcfg["stt_all_day"] or c["gstt:" + ident["key"]] >= day_cap or c[ip_key] >= ip_day:
         return _fail("quota", "Daily transcription cap reached.", ident["owner"])
-    if not aria_ai._per_minute("gstt:" + ident["key"], 8, time.time()):
+    now = time.time()
+    if (not aria_ai._per_minute_ok("gstt:" + ident["key"], 8, now)
+            or not aria_ai._per_minute_ok(ip_key, 16, now)):
         return _fail("busy")
-    aria_ai.bump(["gstt:" + ident["key"]])
+    aria_ai._per_minute_add(["gstt:" + ident["key"], ip_key], now)
+    aria_ai.bump(["gstt:all", "gstt:" + ident["key"], ip_key])
     lang = str(request.headers.get("x-language", "en"))[:5]
     try:
         wav_bytes = _pcm_to_wav(audio, PCM_RATE)

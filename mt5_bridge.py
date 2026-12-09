@@ -47,6 +47,7 @@ MAX_CHANNELS = 300
 CHANNEL_IDLE_S = 6 * 3600
 MAX_BODY = 96 * 1024
 MIN_KEY_LEN = 24
+NEW_CHANNEL_PER_IP_PER_MIN = 20
 
 CMD_TYPES = {"market", "limit", "stop", "close", "modify", "cancel", "closeall", "spec", "trail"}
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,40}$")
@@ -54,6 +55,7 @@ _KEY_RE = re.compile(r"^[A-Za-z0-9_-]{%d,128}$" % MIN_KEY_LEN)
 
 _lock = threading.Lock()
 _channels: "OrderedDict[str, dict]" = OrderedDict()
+_ip_allocs: dict[str, deque] = {}
 
 # Callbacks run on every EA snapshot: fn(channel_id, snapshot, deals_or_None).
 # Sentinel uses this to track the owner's trade management server-side, so
@@ -71,6 +73,41 @@ def _now() -> float:
     return time.time()
 
 
+def _client_ip(request: Request) -> str:
+    cf = (request.headers.get("cf-connecting-ip") or "").strip()
+    if cf:
+        return cf
+    xff = (request.headers.get("x-forwarded-for") or "").strip()
+    if xff:
+        return xff.split(",", 1)[0].strip()
+    return request.client.host if request.client and request.client.host else "unknown"
+
+
+def _has_real_snapshot(ch: dict) -> bool:
+    snap = ch.get("snapshot")
+    if not isinstance(snap, dict):
+        return False
+    return bool(
+        (isinstance(snap.get("account"), dict) and snap["account"])
+        or (isinstance(snap.get("ea"), dict) and snap["ea"])
+        or (isinstance(snap.get("positions"), list) and snap["positions"])
+        or (isinstance(snap.get("orders"), list) and snap["orders"])
+    )
+
+
+def _check_alloc_rate(request: Request, now: float) -> None:
+    ip = _client_ip(request)
+    if len(_ip_allocs) > 2000:
+        for k in [k for k, q in _ip_allocs.items() if not q or now - q[-1] > 60]:
+            _ip_allocs.pop(k, None)
+    q = _ip_allocs.setdefault(ip, deque())
+    while q and now - q[0] > 60:
+        q.popleft()
+    if len(q) >= NEW_CHANNEL_PER_IP_PER_MIN:
+        raise HTTPException(429, "Too many bridge channels created from this address")
+    q.append(now)
+
+
 def _channel(request: Request) -> dict:
     key = request.headers.get("x-bridge-key", "")
     if not _KEY_RE.match(key):
@@ -79,14 +116,22 @@ def _channel(request: Request) -> dict:
     now = _now()
     ch = _channels.get(cid)
     if ch is None:
+        _check_alloc_rate(request, now)
         # evict idle channels before adding a new one
         for k in [k for k, v in _channels.items() if now - v["touched"] > CHANNEL_IDLE_S]:
             _channels.pop(k, None)
         if len(_channels) >= MAX_CHANNELS:
-            # evict a channel no EA has ever reported on before one that is in use:
-            # a flood of guessed keys must not knock a live terminal off its queue
-            victim = next((k for k, v in _channels.items() if not v["ea_seen"]), None)
-            _channels.pop(victim if victim is not None else next(iter(_channels)), None)
+            # Prefer evicting channels that have never seen an EA, then empty/dummy
+            # channels without a real snapshot, then offline real channels. Never let
+            # an unestablished channel evict an active online terminal with real state.
+            victim = (
+                next((k for k, v in _channels.items() if not v["ea_seen"]), None)
+                or next((k for k, v in _channels.items() if not _has_real_snapshot(v)), None)
+                or next((k for k, v in _channels.items() if now - v["ea_seen"] > EA_ONLINE_S), None)
+            )
+            if victim is None:
+                raise HTTPException(503, "Bridge channel table is full")
+            _channels.pop(victim, None)
         ch = {
             "queue": deque(), "results": deque(maxlen=MAX_RESULTS), "seen_ids": deque(maxlen=200),
             "ea_seen": 0.0, "snapshot": None, "history": None, "touched": now,
