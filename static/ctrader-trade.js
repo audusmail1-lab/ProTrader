@@ -1,4 +1,8 @@
 /* cTrader in the workspace: each user trades their own cTrader demo account.
+   The one exception is the owner's own real-money account, which the server
+   allows only for the PROTrader login named in CTRADER_TRADE_LIVE_OWNER. A
+   real-money account is never chosen again after a reload, is marked REAL in
+   red everywhere, and every order needs an extra tick before Send.
    PROTrader builds and checks the trade; the user's broker fills it and holds
    the money. The server (ctrader_trade.py) sizes every order from its stop,
    enforces the risk limits and sends nothing without the user's Send tap.
@@ -30,7 +34,7 @@
         else if (act === 'signin') location.href = '/auth/academy/start';
         else if (act === 'connect') this.connect();
         else if (act === 'choose') this.choose(el.dataset.ctrId || '');
-        else if (act === 'on') { if (typeof closeDeposit === 'function') closeDeposit(); this.on(); }
+        else if (act === 'on') { if (typeof closeDeposit === 'function') closeDeposit(); this.start(); }
         else if (act === 'disconnect') this.disconnect();
       });
     },
@@ -48,14 +52,17 @@
       let on = false;
       try { on = sessionStorage.getItem(KEY) === '1'; } catch (_) {}
       if (ret) this.afterReturn(ret);
-      if ((on || ret === 'connected') && this.ready()) this.on(true);
+      if ((on || ret === 'connected') && this.ready() && !this.isLive()) this.on(true);
       this.renderOption();
     },
     ready() { return !!(this.enabled && this.status && this.status.connected && this.status.selected); },
     routing() { return !!(this.mode && this.ready()); },
+    account() { const st = this.status || {}; return (st.accounts || []).find(x => x.id === st.selected) || null; },
+    isLive() { const a = this.account(); return !!(a && a.live); },
+    label() { return this.isLive() ? 'cTrader REAL' : 'cTrader demo'; },
     acctName() {
-      const st = this.status || {}, a = (st.accounts || []).find(x => x.id === st.selected);
-      return a ? `cTrader demo ${a.login || a.id}` : 'cTrader demo';
+      const a = this.account();
+      return a ? `${this.label()} ${a.login || a.id}` : this.label();
     },
 
     async api(path, body) {
@@ -82,7 +89,9 @@
 
     afterReturn(ret) {
       const say = {
-        connected: 'cTrader is connected. Your orders now go to your cTrader demo account after you check and send them.',
+        connected: this.status && this.status.selected
+          ? 'cTrader is connected. Your orders now go to your cTrader demo account after you check and send them.'
+          : 'cTrader is connected. Choose which cTrader account PROTrader should trade.',
         declined: 'cTrader connection cancelled. Nothing was changed.',
         viewonly: 'cTrader gave view-only permission. Connect again and allow trading so PROTrader can send the orders you confirm.',
         nodemo: 'That cTrader ID has no demo account. Open a free demo account in cTrader, then connect again.',
@@ -107,9 +116,27 @@
       } catch (e) { toast('✕ ' + e.message, 5000); }
     },
     async choose(id) {
+      const a = ((this.status || {}).accounts || []).find(x => x.id === String(id));
+      if (a && a.live) return this.realWarning(a, async () => { this.closeSheet(); await this.select(id); });
+      await this.select(id);
+    },
+    async select(id) {
       try { await this.api('/select', { account: String(id) }); await this.loadStatus(); this.on(); }
       catch (e) { toast('✕ ' + e.message, 5000); }
       this.renderOption();
+    },
+    /* Choosing the real-money account always asks first, every time. */
+    start() {
+      if (!this.isLive()) return this.on();
+      this.realWarning(this.account(), async () => { this.closeSheet(); this.on(); });
+    },
+    realWarning(a, go) {
+      if (typeof closeDeposit === 'function') closeDeposit();
+      this.confirmBox('Trade with real money?',
+        `${a.name || 'cTrader'} ${a.login || a.id} is your real-money cTrader account. Orders you send from here open real trades at your broker, and losses are real.`,
+        'Use my real-money account', go,
+        '<div class="ctr-real-banner">REAL MONEY · the same limits apply: a stop on every trade, at most 1% risk per trade and 2% open, and a stop for the day after three losses or a 3% loss.</div>', 'Switching…');
+      const ok = document.getElementById('ctrOk'); if (ok) ok.classList.add('real');
     },
     async disconnect() {
       try { await this.api('/disconnect', {}); } catch (_) {}
@@ -122,13 +149,16 @@
       if (typeof CT_CHART !== 'undefined' && CT_CHART.mode) CT_CHART.route('');
       if (typeof LIVE !== 'undefined' && LIVE.routing && LIVE.routing()) LIVE.goDemo();
       this.mode = true;
-      try { sessionStorage.setItem(KEY, '1'); } catch (_) {}
+      // A real-money account is never chosen again by itself after a reload.
+      try { if (this.isLive()) sessionStorage.removeItem(KEY); else sessionStorage.setItem(KEY, '1'); } catch (_) {}
       this.state = null; this.deals = null; this.err = '';
       clearInterval(this.poll); clearInterval(this.hpoll);
       this.poll = setInterval(() => { if (!document.hidden) this.refresh(false); }, 6000);
       this.hpoll = setInterval(() => { if (!document.hidden) { this.refresh(true); this.loadHistory(); } }, 60000);
       this.refresh(true); this.loadHistory();
-      if (!quiet) toast(`Orders now go to ${this.acctName()}. Every order is checked by cTrader's numbers and needs your Send tap.`, 5000);
+      if (!quiet) toast(this.isLive()
+        ? `REAL MONEY: orders now go to ${this.acctName()}. Every order is checked and needs your tick and Send tap.`
+        : `Orders now go to ${this.acctName()}. Every order is checked by cTrader's numbers and needs your Send tap.`, 5500);
       this.renderAll();
     },
     off() {
@@ -255,6 +285,7 @@
       this.closeSheet();
       const buy = body.side === 'buy', kind = body.type;
       const verb = (buy ? 'Buy' : 'Sell') + (kind === 'market' ? '' : ' ' + kind[0].toUpperCase() + kind.slice(1));
+      const real = this.isLive() || !!rv.live;
       const rows = [
         ['Account', this.acctName()],
         ['Market', rv.broker_symbol],
@@ -267,15 +298,19 @@
         ['Open risk after', `${rv.open_risk_after_pct}% of equity (limit 2%)`],
       ];
       const el = document.createElement('div');
-      el.className = 'modal-backdrop open ctr-sheet';
+      el.className = 'modal-backdrop open ctr-sheet' + (real ? ' real' : '');
       el.id = 'ctrSheet';
       el.innerHTML = `<div class="modal" role="dialog" aria-label="Send to cTrader">
+        ${real ? '<div class="ctr-real-banner">REAL MONEY</div>' : ''}
         <div class="modal-title">${esc(verb)} ${esc(rv.broker_symbol)}</div>
-        <div class="modal-sub">cTrader will fill this on your own demo account. Nothing is sent until you tap Send.</div>
+        <div class="modal-sub">${real
+          ? 'cTrader will fill this on your real-money account. Nothing is sent until you tick the box and tap Send.'
+          : 'cTrader will fill this on your own demo account. Nothing is sent until you tap Send.'}</div>
         <div class="ctr-rows">${rows.map(([k, v]) => `<div class="ctr-r"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
         ${kind === 'market' ? '<div class="ctr-note">The stop and target keep the distances you drew; cTrader places them from its fill price.</div>' : ''}
+        ${real ? `<label class="ctr-confirm"><input type="checkbox" id="ctrReal"> I've checked the size and the stop. This trade uses real money and can lose ${esc(this.money(rv.risk))}.</label>` : ''}
         <div class="ctr-acts">
-          <button type="button" class="ctr-send ${buy ? 'buy' : 'sell'}" id="ctrSend">Send to cTrader</button>
+          <button type="button" class="ctr-send ${buy ? 'buy' : 'sell'}" id="ctrSend"${real ? ' disabled' : ''}>${real ? 'Send real order' : 'Send to cTrader'}</button>
           <button type="button" class="ctr-cancel" id="ctrCancel">Cancel</button>
         </div>
         <div class="ctr-exp"><i style="animation-duration:${rv.expires || 60}s"></i></div>
@@ -283,10 +318,12 @@
       document.body.appendChild(el);
       el.addEventListener('click', ev => { if (ev.target === el) this.closeSheet(); });
       el.querySelector('#ctrCancel').onclick = () => { this.closeSheet(); if (typeof OT !== 'undefined') OT.status('Not sent.', ''); };
-      const send = el.querySelector('#ctrSend');
-      send.onclick = () => this.send(rv.review, send, body.symbol);
+      const send = el.querySelector('#ctrSend'), tick = el.querySelector('#ctrReal');
+      let expired = false;
+      if (tick) tick.onchange = () => { if (!expired) send.disabled = !tick.checked; };
+      send.onclick = () => { if (tick && !tick.checked) return; this.send(rv.review, send, body.symbol, !!tick); };
       this.pending = setTimeout(() => {
-        send.disabled = true; send.textContent = 'Check expired: check the order again';
+        expired = true; send.disabled = true; send.textContent = 'Check expired: check the order again';
       }, (rv.expires || 60) * 1000);
     },
     closeSheet() {
@@ -294,11 +331,12 @@
       const el = document.getElementById('ctrSheet'); if (el) el.remove();
     },
 
-    async send(review, btn, app) {
+    async send(review, btn, app, real) {
       btn.disabled = true; btn.textContent = 'Sending to cTrader…';
       const cancel = document.getElementById('ctrCancel'); if (cancel) cancel.disabled = true;
+      const tick = document.getElementById('ctrReal'); if (tick) tick.disabled = true;
       let r;
-      try { r = await this.api('/send', { review }); }
+      try { r = await this.api('/send', real ? { review, confirmReal: true } : { review }); }
       catch (e) {
         this.closeSheet();
         if (e.reconnect) return this.lost(e.message);
@@ -326,7 +364,7 @@
     },
 
     /* ── managing ── */
-    confirmBox(title, text, okText, run, extra) {
+    confirmBox(title, text, okText, run, extra, busy) {
       this.closeSheet();
       const el = document.createElement('div');
       el.className = 'modal-backdrop open ctr-sheet'; el.id = 'ctrSheet';
@@ -338,7 +376,7 @@
       el.addEventListener('click', ev => { if (ev.target === el) this.closeSheet(); });
       el.querySelector('#ctrCancel').onclick = () => this.closeSheet();
       const ok = el.querySelector('#ctrOk');
-      ok.onclick = async () => { ok.disabled = true; ok.textContent = 'Sending to cTrader…'; await run(el); };
+      ok.onclick = async () => { ok.disabled = true; ok.textContent = busy || 'Sending to cTrader…'; await run(el); };
     },
     find(kind, id) { return ((this.state || {})[kind] || []).find(x => x.id === String(id)); },
 
@@ -450,10 +488,10 @@
       const j = document.getElementById('journalPane'); if (j) j.innerHTML = html;
     },
     chip(chip, lbl, bal) {
-      chip.className = 'acct-chip demo';
-      if (lbl) lbl.textContent = 'cTrader demo';
+      chip.className = 'acct-chip ' + (this.isLive() ? 'real' : 'demo');
+      if (lbl) lbl.textContent = this.label();
       if (bal) bal.textContent = this.state ? this.money(this.state.equity) : '—';
-      const port = document.getElementById('portBalLbl'); if (port) port.textContent = 'cTrader demo equity';
+      const port = document.getElementById('portBalLbl'); if (port) port.textContent = this.label() + ' equity';
     },
 
     /* the choice in the Trading account sheet */
@@ -473,15 +511,17 @@
         acts = `<button type="button" class="ctr-link" data-ctr-action="connect">${st.reconnect ? 'Connect cTrader again' : 'Connect cTrader'}</button>`;
       } else if (!st.selected) {
         tag = 'Choose account';
-        body = 'Which cTrader demo account should PROTrader trade?';
-        acts = (st.accounts || []).map(a => `<button type="button" class="ctr-link" data-ctr-action="choose" data-ctr-id="${esc(a.id)}">${esc(a.name)} ${esc(a.login || a.id)}</button>`).join('');
+        const anyReal = (st.accounts || []).some(a => a.live);
+        body = anyReal ? 'Which cTrader account should PROTrader trade?' : 'Which cTrader demo account should PROTrader trade?';
+        acts = (st.accounts || []).map(a => `<button type="button" class="ctr-link${a.live ? ' real' : ''}" data-ctr-action="choose" data-ctr-id="${esc(a.id)}">${a.live ? 'REAL MONEY · ' : anyReal ? 'Demo · ' : ''}${esc(a.name)} ${esc(a.login || a.id)}</button>`).join('');
       } else {
-        tag = this.routing() ? 'Active' : 'Connected';
+        const real = this.isLive();
+        tag = this.routing() ? (real ? 'Active · REAL' : 'Active') : 'Connected';
         body = this.routing()
-          ? `Orders from the ticket go to ${esc(this.acctName())} after you check and send them.`
+          ? `Orders from the ticket go to ${esc(this.acctName())} after you check and send them.${real ? ' <b class="ctr-real-txt">This is real money.</b>' : ''}`
           : `${esc(this.acctName())} is connected. Choose it to send your orders there.`;
-        acts = (this.routing() ? '' : `<button type="button" class="ctr-link" data-ctr-action="on">Trade on ${esc(this.acctName())}</button>`) +
-          ((st.accounts || []).length > 1 ? (st.accounts || []).filter(a => a.id !== st.selected).map(a => `<button type="button" class="ctr-link" data-ctr-action="choose" data-ctr-id="${esc(a.id)}">Switch to ${esc(a.login || a.id)}</button>`).join('') : '') +
+        acts = (this.routing() ? '' : `<button type="button" class="ctr-link${real ? ' real' : ''}" data-ctr-action="on">Trade on ${esc(this.acctName())}</button>`) +
+          ((st.accounts || []).length > 1 ? (st.accounts || []).filter(a => a.id !== st.selected).map(a => `<button type="button" class="ctr-link${a.live ? ' real' : ''}" data-ctr-action="choose" data-ctr-id="${esc(a.id)}">Switch to ${a.live ? 'REAL MONEY ' : 'demo '}${esc(a.login || a.id)}</button>`).join('') : '') +
           `<button type="button" class="ctr-link quiet" data-ctr-action="disconnect">Disconnect</button>`;
       }
       box.classList.toggle('current', this.routing());
@@ -527,7 +567,16 @@
       .ctr-opt-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
       .ctr-link{border:1px solid rgba(37,99,235,.5);background:rgba(37,99,235,.12);color:#93c5fd;border-radius:8px;padding:7px 10px;font-weight:700;font-size:12px;cursor:pointer}
       .ctr-link.quiet{border-color:rgba(148,163,184,.3);background:transparent;color:var(--tx-3,#64748b)}
+      .ctr-link.real{border-color:rgba(240,86,79,.65);background:rgba(240,86,79,.14);color:#fca5a5}
+      .ctr-real-banner{background:#dc2626;color:#fff;font-weight:800;letter-spacing:.6px;font-size:12px;border-radius:8px;padding:7px 10px;margin:0 0 10px;line-height:1.45}
+      .ctr-sheet.real .modal{border:2px solid #dc2626}
+      .ctr-confirm{display:flex;gap:8px;align-items:flex-start;font-size:13px;line-height:1.45;margin:8px 0 2px;cursor:pointer}
+      .ctr-confirm input{width:20px;height:20px;flex:none;margin-top:1px;accent-color:#dc2626}
+      .ctr-send.real{background:#dc2626}
+      .ctr-real-txt{color:#f87171}
       html[data-theme="light"] .ctr-link{color:#1d4ed8}
+      html[data-theme="light"] .ctr-link.real{color:#b91c1c}
+      html[data-theme="forest"] .ctr-link.real{background:#ffd0cc;border-color:#ffd0cc;color:#5a0e0e}
       html[data-theme="forest"] .ctr-link{background:#c9f2dc;border-color:#c9f2dc;color:#05443a}
       html[data-theme="forest"] .ctr-link.quiet{background:transparent;border-color:rgba(201,242,220,.35);color:#c9f2dc}
     `;
