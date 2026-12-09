@@ -58,7 +58,9 @@ def main():
     put = lambda key, data, v: desk.put(f"{base}/api/account/workspace/{key}", json={"data": data, "version": v}, headers={"Origin": base}).json()
     put("trade", {"balance": 9782.69, "trades": [fill(1, 1_000_000, -217.31)], "positions": [], "orders": [{"id": 9, "state": "working"}]}, 0)
     put("mgmt", {"recs": {"mt5:1": {"key": "mt5:1", "setup": "TCL"}}}, 0)
-    put("mt5bridge", {"key": "desk-bridge", "shown": True}, 0)
+    # Task 2.3: MT5 bridge key is stored in encrypted /api/account/mt5-binding, never in plaintext workspace docs
+    bind_res = desk.post(f"{base}/api/account/mt5-binding", json={"key": "desk-bridge-key-0123456789abcdef"}, headers={"Origin": base})
+    assert bind_res.status_code == 200 and bind_res.json().get("connected") is True, bind_res.text
     phone_trade = {"balance": 40124.0, "trades": [fill(500 + i, 2_000_000 + i * 100_000, 300.0) for i in range(5)], "positions": [], "orders": []}
     args = ["--ignore-certificate-errors"] + ([f"--proxy-server={PROXY}", "--proxy-bypass-list=127.0.0.1;localhost;<local>"] if PROXY else [])
     with sync_playwright() as p:
@@ -88,7 +90,8 @@ def main():
         page.wait_for_timeout(1500)
         docs = desk.get(base + "/api/account/workspace").json()["docs"]
         assert docs["trade"]["data"]["balance"] == 40124.0, docs["trade"]["data"]["balance"]
-        assert docs["mgmt"]["data"]["recs"]["mt5:1"]["setup"] == "TCL" and docs["mt5bridge"]["data"]["key"] == "desk-bridge"
+        assert docs["mgmt"]["data"]["recs"]["mt5:1"]["setup"] == "TCL" and "mt5bridge" not in docs
+        assert desk.get(base + "/api/account/mt5-binding").json().get("connected") is True
         assert "drawings" not in docs                                             # the phone's drawings were not pushed
         local = page.evaluate("() => ({t: JSON.parse(localStorage.getItem('protrader.trade.v2')).balance, m: localStorage.getItem('protrader.mgmt.v1'), d: localStorage.getItem('protrader.drawings.v1'), bk: Object.keys(JSON.parse(localStorage.getItem('protrader.backup.v1') || '{}'))})")
         assert local["t"] == 40124.0 and "TCL" in (local["m"] or "") and local["d"] is None and "drawings" in local["bk"] and "trade" in local["bk"], local

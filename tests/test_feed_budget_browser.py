@@ -144,7 +144,7 @@ def scenario_refused(pg, log):
     remembered = pg.evaluate("localStorage.getItem('protrader.feedcap.v1')")
     print(f'ok  refused {len(refused)} (limit lowered to 60): "{text}" → 4h chart loaded by itself after {waited:.0f}s, no reload; cap learned {st["cap"]}, remembered on the device: {remembered}')
 
-# ── 3. the weekend: shut markets are left alone until they open ───────────────
+# ── 3. the weekend: shut markets are left alone until they open, and closed charts still render ──
 def scenario_weekend(pg, log):
     pg.wait_for_function("S.wsConnected && S.candles.length>0", timeout=20000)
     pg.wait_for_function("otInfo.frxEURUSD && otInfo.frxEURUSD.closedMsg && otInfo.OTC_FTSE && otInfo.OTC_FTSE.closedMsg", timeout=20000)
@@ -152,17 +152,52 @@ def scenario_weekend(pg, log):
     info = pg.evaluate("({msg: otInfo.frxEURUSD.closedMsg, reopenAt: otInfo.frxEURUSD.reopenAt, closedAt: otInfo.frxEURUSD.closedAt, now: Date.now()})")
     assert info['reopenAt'] and info['reopenAt'] > info['now'] and info['reopenAt'] - info['now'] < 48 * 3600e3, info
     closed = lambda rows: [r for r in rows if r['type'] == 'ticks' and str(r['sym']).startswith(('frx', 'OTC_', 'WLD'))]
-    pg.wait_for_function("Object.values(otInfo).filter(i => i.closedMsg).length >= 46", timeout=60000)
-    pg.wait_for_timeout(1500)
-    n0 = len(closed(log_rows(log)))
-    assert n0 == 46, n0
+    # Bounded tick subs (_maxTickSubs <= 38) fill with open synthetics/crypto while shut core/early
+    # markets record closedMsg once each (never re-polled before reopenAt). Wait for initial
+    # subscription burst to settle before running the watchdog passes.
+    pg.wait_for_function("Object.values(otInfo).filter(i => i.closedMsg).length >= 20", timeout=30000)
+    prev_n = -1
+    for _ in range(15):
+        pg.wait_for_timeout(600)
+        cur_n = len(closed(log_rows(log)))
+        if cur_n == prev_n and cur_n >= 20:
+            break
+        prev_n = cur_n
+    closed_rows = closed(log_rows(log))
+    n0 = len(closed_rows)
+    by_sym = {}
+    for r in closed_rows:
+        by_sym[r['sym']] = by_sym.get(r['sym'], 0) + 1
+    assert n0 >= 20 and max(by_sym.values()) == 1, (n0, by_sym)
     # ten watchdog passes, the ten-second kind and the two-minute kind, with a working order on a shut market
     pg.evaluate("""() => { const o = TR.orders; TR.orders = [{symbol: 'frxEURUSD'}];
       for (let i = 0; i < 10; i++) { OT.resubscribeIdle(true); OT.resubscribeIdle(false); }
       TR.orders = o; }""")
     pg.wait_for_timeout(2000)
-    n1 = len(closed(log_rows(log)))
-    assert n1 == n0, (n0, n1)
+    after_rows = closed(log_rows(log))
+    after_by_sym = {}
+    for r in after_rows:
+        after_by_sym[r['sym']] = after_by_sym.get(r['sym'], 0) + 1
+    # No already-known shut market (especially frxEURUSD with a working order) is ever re-asked.
+    assert after_by_sym.get('frxEURUSD', 0) == 1 and max(after_by_sym.values()) == 1, after_by_sym
+    # Task 1.2: switching to a closed market (frxEURUSD) loads historical candles without subscribe:1,
+    # displays the Market Closed banner, keeps order execution blocked, and allows Weekend Study Mode.
+    pg.evaluate("selectPair('frxEURUSD')")
+    pg.wait_for_function("S.sym === 'frxEURUSD' && S.candles.length > 0 && S.candleProvenance && S.candleProvenance.marketClosed === true", timeout=20000)
+    wk = pg.evaluate("""(() => {
+      const b = document.getElementById('chartStatusBanner');
+      const m = checkModel();
+      return {
+        candles: S.candles.length,
+        marketClosed: !!S.candleProvenance?.marketClosed,
+        bannerVisible: !!(b && !b.hidden),
+        bannerText: b ? b.textContent : '',
+        marketOpen: otMarketOpen('frxEURUSD'),
+        ariaAvailable: !!m?.dataStatus?.available,
+      };
+    })()""")
+    assert wk['candles'] > 0 and wk['marketClosed'] and wk['bannerVisible'] and 'Market Closed' in wk['bannerText'], wk
+    assert wk['marketOpen'] is False and wk['ariaAvailable'] is True, wk
     # an idle OPEN market with a position is still picked up by the ten-second pass (once per pass)
     pg.wait_for_function("derivFresh('R_75', 90000)", timeout=20000)
     r75 = lambda rows: [r for r in rows if r['type'] == 'ticks' and r['sym'] == 'R_75']
@@ -173,7 +208,7 @@ def scenario_weekend(pg, log):
     rows = log_rows(log)
     assert len(r75(rows)) == before + 1, (before, len(r75(rows)))
     assert not [r for r in rows if r['refused']]
-    print(f'ok  weekend: 46 shut markets asked once each (was every 10 s with a working order = {46 * 6}/min); reopen parsed {time.strftime("%a %H:%M UTC", time.gmtime(info["reopenAt"] / 1000))}; '
+    print(f'ok  weekend: {n0} shut markets asked once each (never re-polled); closed EUR/USD chart rendered {wk["candles"]} bars in Weekend Study Mode; reopen parsed {time.strftime("%a %H:%M UTC", time.gmtime(info["reopenAt"] / 1000))}; '
           f'an idle open market with a position is picked up once; busiest minute {busiest_minute(rows)}')
 
 # ── 4. the phone: a lean open, the Markets sheet brings the rest, the instrument is remembered ──

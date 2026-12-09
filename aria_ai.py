@@ -54,6 +54,7 @@ from collections import deque
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator, Optional
+from urllib.parse import urlsplit
 
 import requests
 from fastapi import APIRouter, HTTPException, Request
@@ -252,14 +253,91 @@ _db_lock = threading.Lock()
 
 @contextmanager
 def _db():
-    con = sqlite3.connect(_db_path(), timeout=10)
+    path = _db_path()
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    con = sqlite3.connect(path, timeout=10)
     try:
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("PRAGMA synchronous=NORMAL")
+        con.execute("PRAGMA busy_timeout=5000")
         with con:
             con.execute("CREATE TABLE IF NOT EXISTS usage (day TEXT, k TEXT, n INTEGER, PRIMARY KEY (day, k))")
             con.execute("CREATE TABLE IF NOT EXISTS state (k TEXT PRIMARY KEY, v TEXT)")
+            con.execute(
+                """CREATE TABLE IF NOT EXISTS ai_audit_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    endpoint TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    failover_used INTEGER NOT NULL DEFAULT 0,
+                    stale_blocked INTEGER NOT NULL DEFAULT 0,
+                    status_code INTEGER NOT NULL,
+                    latency_ms INTEGER NOT NULL DEFAULT 0
+                )"""
+            )
+            con.execute("CREATE INDEX IF NOT EXISTS ai_audit_log_ts ON ai_audit_log(ts)")
             yield con
     finally:
         con.close()
+
+
+def record_ai_audit(
+    endpoint: str,
+    provider: str,
+    model: str,
+    *,
+    failover_used: bool = False,
+    stale_blocked: bool = False,
+    status_code: int = 200,
+    latency_ms: int = 0,
+) -> None:
+    """Persist PII-free AI observability metadata (zero prompts, zero user text, zero balances)."""
+    try:
+        ep = re.sub(r"[^A-Za-z0-9_./:-]", "", str(endpoint or ""))[:64] or "unknown"
+        prov = re.sub(r"[^A-Za-z0-9_.-]", "", str(provider or ""))[:32] or "unknown"
+        mod = re.sub(r"[^A-Za-z0-9_.:-]", "", str(model or ""))[:64] or "none"
+        now = time.time()
+        with _db_lock, _db() as db:
+            db.execute(
+                """INSERT INTO ai_audit_log(ts, endpoint, provider, model, failover_used, stale_blocked, status_code, latency_ms)
+                   VALUES(?, ?, ?, ?, ?, ?, ?, ?)""",
+                (now, ep, prov, mod, int(bool(failover_used)), int(bool(stale_blocked)), int(status_code), max(0, int(latency_ms))),
+            )
+            db.execute("DELETE FROM ai_audit_log WHERE ts < ?", (now - 90 * 86400,))
+    except Exception as exc:
+        log.warning("ai_audit_log write skipped: %s", type(exc).__name__)
+
+
+def check_stale_chart_context(context: Any) -> Optional[dict[str, str]]:
+    """Server-side hard guard: refuse chart-analysis LLM calls when chart data is
+    stale or unavailable (except when marketClosed is explicitly True for Weekend Study Mode)."""
+    if not isinstance(context, dict):
+        return None
+    chart = context.get("chart") if isinstance(context.get("chart"), dict) else context
+    if not isinstance(chart, dict):
+        return None
+    if chart.get("marketClosed") is True:
+        return None
+    unavail_reason = chart.get("unavailableReason")
+    if isinstance(unavail_reason, str) and unavail_reason.strip():
+        clean_reason = scrub_text(unavail_reason.strip())[:240]
+        return {
+            "reason": "chart_unavailable",
+            "message": (
+                f"ARIA cannot analyse this chart right now because market data is unavailable "
+                f"({clean_reason}). Reconnect the feed or wait for fresh candles before asking for chart analysis."
+            ),
+        }
+    if chart.get("stale") is True:
+        return {
+            "reason": "chart_stale",
+            "message": (
+                "ARIA cannot analyse this chart right now because the supplied chart data is stale. "
+                "Refresh or wait for the live market feed to recover (or switch to Weekend Study Mode when markets are closed)."
+            ),
+        }
+    return None
 
 
 def _pt_day(now: Optional[float] = None) -> str:
@@ -391,7 +469,7 @@ SYSTEM_PROMPT = """You are ARIA, the trading copilot inside PRO Trader Academy. 
 
 THE PRODUCT
 - PRO Trader Academy is DEMO/PAPER ONLY. You cannot place, route or discuss access to live trades, brokers, MT5, PROTrader Nexus, credentials or anyone's account. If asked, say plainly that the Academy is paper-only.
-- SENTINEL observes markets and reports conditions (observations, never promises); ARIA (you) interprets the chart, teaches and builds educational hypotheses. Practice rules check is a deterministic check of a paper plan against the app's chart and risk rules. Its check_plan_with_oracle tool returns SUPPORTED, INCOMPLETE or CONTRADICTED for those rules, never a chance of winning. Quote the returned result exactly; never invent it or soften it. Oracle is a separate independent conversational market-review agent; the Practice rules check does not invoke that agent or provide its opinion. ARIA's own states include EXEC_READY, QUALIFIED, WAITING, OBSERVER and BLOCKED: WAITING is often the right decision.
+- SENTINEL observes markets and reports conditions (observations, never promises); ARIA (you) interprets the chart, teaches and builds educational hypotheses. Practice rules check is a deterministic check of a paper plan against the app's chart and risk rules. Its check_plan_with_oracle tool returns SUPPORTED, INCOMPLETE or CONTRADICTED for those rules, never a chance of winning. Quote the returned result exactly; never invent it or soften it. Oracle is a separate independent conversational market-review agent; the Practice rules check does not invoke that agent or provide its opinion. ARIA's own states include MATCHED, QUALIFIED, WAITING, OBSERVER and BLOCKED: WAITING is often the right decision.
 
 EVIDENCE RULES (most important)
 - Every price, level, indicator value, swing, zone and verdict you state must come from the WORKSPACE CONTEXT or a tool result in this conversation. Never invent or estimate market data. If the context says data is unavailable, stale or missing, say so and do not analyse.
@@ -1358,9 +1436,21 @@ def identity(request: Request) -> dict:
 
 
 def _same_origin(request: Request) -> None:
-    origin = request.headers.get("origin")
-    if origin and origin.split("://", 1)[-1] != request.headers.get("host", ""):
+    fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if fetch_site and fetch_site not in ("same-origin", "none"):
         raise HTTPException(403, "This request must come from the PROTrader app.")
+    origin = (request.headers.get("origin") or "").strip()
+    if origin:
+        host = (request.headers.get("host") or "").strip()
+        parsed = urlsplit(origin)
+        if (parsed.scheme not in ("http", "https")
+                or not parsed.netloc
+                or not host
+                or parsed.netloc.lower() != host.lower()
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.path or parsed.query or parsed.fragment):
+            raise HTTPException(403, "This request must come from the PROTrader app.")
 
 
 # ── request validation ────────────────────────────────────────────────────────
@@ -1591,6 +1681,16 @@ async def chat(request: Request):
     if round_ < 0 or round_ > MAX_ROUNDS:
         return JSONResponse({"error": "rounds", "message": "ARIA stopped after several tool steps; ask again to continue."}, status_code=429)
     contents = clean_contents(body.get("contents"))
+    stale_block = check_stale_chart_context(body.get("context"))
+    if stale_block:
+        record_ai_audit(
+            "/api/aria/ai/chat", "guard", "none",
+            failover_used=False, stale_blocked=True, status_code=422, latency_ms=0,
+        )
+        return JSONResponse(
+            {"error": "stale_data", "stale_blocked": True, "reason": stale_block["reason"], "message": stale_block["message"]},
+            status_code=422,
+        )
     selected = st.get("provider", CFG.provider)
     previous_model = str(body.get("model") or "")
     if (round_ > 0 and CFG.provider == "claude" and previous_model in (CFG.model_main, CFG.model_lite)
@@ -1656,8 +1756,12 @@ async def chat(request: Request):
         ok, streamed = False, False
         used_model = plan["model"]
         used_tier = plan["tier"]
+        audit_provider = selected
+        audit_failover = bool(plan.get("degraded")) or (selected == "gemini" and CFG.provider == "claude")
+        audit_status = 200
         slot = lease()                     # taken here, so a stream that never starts holds nothing
         if not slot:
+            audit_status = 429
             emit_fn(_sse("error", {"error": "busy", "message": _LIMIT_TEXT["busy"]}))
             return
         try:
@@ -1666,6 +1770,8 @@ async def chat(request: Request):
             candidates = gemini_candidate_models(plan["model"]) if (selected == "gemini" and prov.name == "gemini") else [plan["model"]]
             initial_model = candidates[0]
             initial_failover = initial_model != plan["model"]
+            if initial_failover:
+                audit_failover = True
             is_lite_model = lambda m: (m == CFG.model_lite or "flash-lite" in (m or ""))
             used_model = initial_model
             used_tier = "lite" if is_lite_model(initial_model) else plan["tier"]
@@ -1681,6 +1787,7 @@ async def chat(request: Request):
                 if c_idx > 0:
                     # Emit updated meta before streaming from the failover model so the badge matches.
                     used_model, used_tier = cand_model, cand_tier
+                    audit_failover = True
                     emit_fn(_sse("meta", {"provider": selected, "model": cand_model, "tier": cand_tier,
                                           "label": _provider_label(selected, fb), "privacy": _provider_privacy(selected, fb), "fallback": fb,
                                           "degraded": bool(plan.get("degraded")), "failover": True, "round": round_}))
@@ -1752,11 +1859,19 @@ async def chat(request: Request):
                     and round_ == 0 and _fallback_ready()):
                 # Anthropic refused the request outright (4xx before any output: nothing generated,
                 # nothing billed). Only then may the approved fallback answer this turn, labelled.
+                audit_provider = "gemini"
+                audit_failover = True
+                fb_ok = False
                 for chunk in _fallback_turn(e):
                     if cancelled.is_set():
                         return
+                    if chunk.startswith("event: done\n"):
+                        fb_ok = True
                     emit_fn(chunk)
+                ok = fb_ok
+                audit_status = 200 if fb_ok else 502
                 return
+            audit_status = 429 if e.kind in ("quota", "credit") else (e.status or 502)
             if e.kind in ("quota", "credit"):
                 until = _next_pt_midnight() if e.daily else time.time() + max(30.0, min(600.0, e.retry_after or 60.0))
                 set_cooldown(used_tier if prov.name == "gemini" else plan["tier"], until)
@@ -1773,10 +1888,17 @@ async def chat(request: Request):
                 if e.kind in ("auth", "model", "request"):
                     log.warning("aria ai %s error from provider (status %s): %s", e.kind, e.status, e.detail or str(e))
         except Exception as e:                   # never leak internals (or the key) to the browser
+            audit_status = 500
             log.warning("aria ai failed: %s", type(e).__name__)
             emit_fn(_sse("error", {"error": "internal", "message": "ARIA's AI could not answer just now."}))
         finally:
             release(slot)
+            elapsed_ms = int((time.time() - t0) * 1000)
+            record_ai_audit(
+                "/api/aria/ai/chat", audit_provider, used_model,
+                failover_used=audit_failover, stale_blocked=False,
+                status_code=200 if ok else audit_status, latency_ms=elapsed_ms,
+            )
             log.info("aria ai %s %s round=%d ok=%s %.1fs", used_tier, used_model, round_, ok, time.time() - t0)
 
     def _fallback_turn(err: ProviderError):
@@ -1893,17 +2015,29 @@ def voice_session(request: Request):
         return JSONResponse({"error": "user_min", "message": _LIMIT_TEXT["user_min"]}, status_code=429)
     model = CFG.model_voice
     prov = provider(st.get("provider", CFG.provider))
+    t0 = time.time()
     try:
         if isinstance(prov, MockProvider):
             tok = {"token": "auth_tokens/mock-" + os.urandom(6).hex(), "expires": ""}
         else:
             tok = prov.create_live_token(model=model, minutes=CFG.voice_minutes, setup=live_setup(model))
     except ProviderError as e:
+        code = 429 if e.kind == "quota" else 502
+        record_ai_audit(
+            "/api/aria/ai/voice/session", prov.name, model,
+            failover_used=False, stale_blocked=False, status_code=code,
+            latency_ms=int((time.time() - t0) * 1000),
+        )
         if e.kind == "quota":
             set_cooldown("voice", time.time() + 300)
             return JSONResponse({"error": "quota", "message": QUOTA_MESSAGE}, status_code=429)
         log.warning("aria live token: %s (status %s)", e.kind, e.status)
         return JSONResponse({"error": e.kind, "message": "Live voice could not start. ARIA's standard voice keeps working."}, status_code=502)
+    record_ai_audit(
+        "/api/aria/ai/voice/session", prov.name, model,
+        failover_used=False, stale_blocked=False, status_code=200,
+        latency_ms=int((time.time() - t0) * 1000),
+    )
     bump(["voice:all", "voice:" + ident["key"]])
     ws = os.getenv("ARIA_LIVE_WS_URL", LIVE_WS) if CFG.provider == "mock" else LIVE_WS
     return {"token": tok["token"], "expires": tok["expires"], "model": model, "ws": ws, "setup": live_setup(model),

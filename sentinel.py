@@ -55,7 +55,7 @@ import threading
 import time
 from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 import sentinel_core as core
 
@@ -125,6 +125,9 @@ class _ClosingConnection(sqlite3.Connection):
 
 def _db() -> sqlite3.Connection:
     con = sqlite3.connect(DB_PATH, timeout=10, factory=_ClosingConnection)
+    con.execute("PRAGMA journal_mode=WAL;")
+    con.execute("PRAGMA synchronous=NORMAL;")
+    con.execute("PRAGMA busy_timeout=5000;")
     con.execute("""CREATE TABLE IF NOT EXISTS trades (
         id TEXT PRIMARY KEY, market TEXT, tf TEXT, status TEXT,
         opened_at INTEGER, closed_at INTEGER, data TEXT)""")
@@ -543,6 +546,21 @@ def _check_key(request: Request) -> None:
         raise HTTPException(403, "Wrong owner key")
 
 
+def _require_owner_or_teacher(request: Request) -> None:
+    """Allow either X-Sentinel-Key (admin key or 'session') or a signed-in teacher cookie."""
+    if request.headers.get("x-sentinel-key"):
+        _check_key(request)
+        return
+    try:
+        import accounts
+        u = accounts.user_from_request(request)
+    except Exception:
+        u = None
+    if u and u.get("role") == "teacher":
+        return
+    raise HTTPException(403, "Sign in with the instructor's Academy account, or use the owner key")
+
+
 # ── API ──────────────────────────────────────────────────────────────────────
 
 @router.get("/status")
@@ -564,7 +582,7 @@ def status() -> dict:
         "open_trades": len(_book.open) if _book else 0,
         "alerts": bool(os.getenv("TELEGRAM_BOT_TOKEN") and os.getenv("TELEGRAM_CHAT_ID")),
         "owner_key_set": bool(os.getenv("SENTINEL_ADMIN_KEY")),
-        "journal": {"path": DB_PATH, "persistent": DB_PERSISTENT, "warning": DB_WARNING,
+        "journal": {"persistent": DB_PERSISTENT, "warning": DB_WARNING,
                     "trades": _count_trades()},
     }
 
@@ -615,9 +633,9 @@ async def set_focus(request: Request) -> dict:
 COST_SAMPLES_KEEP = 30
 
 
-@router.get("/costs")
+@router.get("/costs", dependencies=[Depends(_require_owner_or_teacher)])
 def costs() -> dict:
-    """Estimated vs measured spread for every focus market."""
+    """Owner-only: estimated vs measured spread for every focus market."""
     data = _load_costs()
     _apply_costs(data)
     rows = []
@@ -1217,6 +1235,11 @@ async def config(request: Request) -> dict:
         _meta_set("news_week", nw)
         if _book:
             _book.news_week = nw
+        try:
+            import risk_policy
+            risk_policy.set_news_week(nw, updated_by="sentinel")
+        except Exception:
+            pass
     return status()
 
 

@@ -468,6 +468,7 @@ def oracle_conversation_session(request: Request):
                 raise HTTPException(429, "Too many preview session requests. Try again in a minute.",
                                     headers={**_ORACLE_SESSION_HEADERS, "Retry-After": "60"})
             _ORACLE_SESSION_REQUESTS.append(now)
+    t0 = time.time()
     try:
         # Fixed host; no caller URLs or credential-bearing redirects. Including
         # a conversation ID makes the returned authorization single-use.
@@ -476,6 +477,11 @@ def oracle_conversation_session(request: Request):
             params={"agent_id": agent, "include_conversation_id": "true"},
             headers={"xi-api-key": key}, timeout=(5, 10), allow_redirects=False)
         if upstream.status_code != 200:
+            aria_ai.record_ai_audit(
+                "/api/oracle/conversation/session", "elevenlabs", "convai",
+                failover_used=False, stale_blocked=False, status_code=502,
+                latency_ms=int((time.time() - t0) * 1000),
+            )
             raise HTTPException(502, _oracle_provider_error(upstream),
                                 headers=_ORACLE_SESSION_HEADERS) from None
         data = upstream.json()
@@ -487,9 +493,19 @@ def oracle_conversation_session(request: Request):
                 or not parse_qs(parsed.query).get("conversation_signature", [""])[0]):
             raise ValueError("Invalid provider authorization")
     except requests.Timeout:
+        aria_ai.record_ai_audit(
+            "/api/oracle/conversation/session", "elevenlabs", "convai",
+            failover_used=False, stale_blocked=False, status_code=504,
+            latency_ms=int((time.time() - t0) * 1000),
+        )
         raise HTTPException(504, "ElevenLabs authorization timed out. Try again later.",
                             headers=_ORACLE_SESSION_HEADERS) from None
     except (requests.RequestException, ValueError, TypeError):
+        aria_ai.record_ai_audit(
+            "/api/oracle/conversation/session", "elevenlabs", "convai",
+            failover_used=False, stale_blocked=False, status_code=502,
+            latency_ms=int((time.time() - t0) * 1000),
+        )
         # Do not include provider exception/body text: either may contain a
         # credential or signed URL. No provider response is logged or cached.
         raise HTTPException(502, "ElevenLabs authorization is temporarily unavailable.",
@@ -498,6 +514,11 @@ def oracle_conversation_session(request: Request):
         _remember_remote_conversation(principal, parsed)
     except sqlite3.IntegrityError:
         raise HTTPException(502, "The provider reused a conversation reference. No authorization was issued.", headers=_ORACLE_SESSION_HEADERS) from None
+    aria_ai.record_ai_audit(
+        "/api/oracle/conversation/session", "elevenlabs", "convai",
+        failover_used=False, stale_blocked=False, status_code=200,
+        latency_ms=int((time.time() - t0) * 1000),
+    )
     return JSONResponse({"provider": "ElevenLabs", "transport": "websocket", "signed_url": signed_url,
                          "expires_in_seconds": 900, "single_use": True}, headers=_ORACLE_SESSION_HEADERS)
 
@@ -688,17 +709,33 @@ async def oracle_conversation_message(conversation_id: str, request: Request):
                         break
                     raise
 
+    t0 = time.time()
     try:
         res_json, used_model = await asyncio.to_thread(_call_gemini)
     except aria_ai.ProviderError as exc:
         status_code = 429 if exc.kind == "quota" else 504 if exc.kind == "timeout" else 502
+        aria_ai.record_ai_audit(
+            "/api/oracle/conversation/message", "gemini", primary_model,
+            failover_used=False, stale_blocked=False, status_code=status_code,
+            latency_ms=int((time.time() - t0) * 1000),
+        )
         msg = aria_ai.QUOTA_MESSAGE if exc.kind == "quota" else str(exc) if exc.kind in ("timeout", "network") else "Oracle could not answer right now. Your saved evidence remains available."
         raise HTTPException(status_code, msg, headers=_ORACLE_SESSION_HEADERS) from None
 
     new_id = res_json.get("id")
     reply_text = _extract_gemini_text(res_json)
     if not reply_text:
+        aria_ai.record_ai_audit(
+            "/api/oracle/conversation/message", "gemini", used_model,
+            failover_used=(used_model != primary_model), stale_blocked=False, status_code=502,
+            latency_ms=int((time.time() - t0) * 1000),
+        )
         raise HTTPException(502, "Oracle returned an empty response. Try asking again.", headers=_ORACLE_SESSION_HEADERS)
+    aria_ai.record_ai_audit(
+        "/api/oracle/conversation/message", "gemini", used_model,
+        failover_used=(used_model != primary_model), stale_blocked=False, status_code=200,
+        latency_ms=int((time.time() - t0) * 1000),
+    )
     with _GEMINI_ORACLE_LOCK:
         if new_id:
             sess["interaction_id"] = new_id

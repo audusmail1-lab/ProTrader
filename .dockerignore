@@ -14,6 +14,14 @@ Trading Bot.command
 .DS_Store
 sentinel.db
 aria_ai.db
+accounts.db
+notify_state.json
+decision_dna.db
+risk_policy.db
+support_reports.db
+.mt5_binding.key
+*.db-wal
+*.db-shm
 
 # Private local Oracle preview state
 .preview-state/

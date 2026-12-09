@@ -21,6 +21,27 @@
   });
   const SWING_LOOKBACK=120,CONFIRMATION_BARS=2;
   const SOURCES=Object.freeze({Deriv:'Deriv',Yahoo:'Yahoo Finance'});
+  const CONTINUOUS_SYMBOL_RE=/^(?:R_\d+|1HZ\d+V|BOOM\d+|CRASH\d+|JD\d+|RB\d+|stpRNG|wl|cry[A-Z0-9]+|(?:BTC|ETH|SOL|BNB|XRP|DOGE|ADA)-USD)$/i;
+  const WEEKEND_MAX_AGE_SECONDS=72*3600,WEEKEND_DAILY_MAX_AGE_SECONDS=7*86400;
+  function isContinuousMarket(sym){return typeof sym==='string'&&CONTINUOUS_SYMBOL_RE.test(sym.trim());}
+  function isWeekendClosedWindow(sym,asOf,closedAt,explicitClosed=false,interval='15m'){
+    if(!positive(asOf)||!positive(closedAt)||closedAt>asOf)return false;
+    const maxAge=interval==='1d'?WEEKEND_DAILY_MAX_AGE_SECONDS:WEEKEND_MAX_AGE_SECONDS;
+    if(asOf-closedAt>maxAge)return false;
+    if(explicitClosed===true)return true;
+    if(isContinuousMarket(sym))return false;
+    const d=new Date(asOf*1000),day=d.getUTCDay(),hour=d.getUTCHours();
+    return (day===5&&hour>=21)||day===6||(day===0&&hour<22);
+  }
+  function classifyRegime(relationship,frames){
+    if(!Array.isArray(frames)||!frames.length)return 'Uncertain';
+    if(relationship==='incomplete'||relationship==='undetermined'||relationship==='conflicting')return 'Uncertain';
+    if(relationship==='aligned'||relationship==='compatible-pullback')return 'Trending';
+    const [context,active]=frames;
+    if(context?.bias==='mixed')return 'Ranging';
+    if(active?.bias==='mixed'&&!['bullish','bearish'].includes(context?.bias))return 'Ranging';
+    return 'Uncertain';
+  }
   const finite=n=>typeof n==='number'&&Number.isFinite(n);
   const positive=n=>finite(n)&&n>0;
   const roundSig=(n,digits=6)=>finite(n)?Number(n.toPrecision(digits)):null;
@@ -185,6 +206,7 @@
     const provider=Object.hasOwn(SOURCES,s.provider)?s.provider:null;
     if(!provider)unknown('source-provider',null,'The snapshot does not identify a supported candle provider.');
     if(out.unknowns.length)return freeze(out);
+    let weekendStudy=false;
 
     function frame(interval){
       const row=s.series&&typeof s.series==='object'?s.series[interval]:null,seconds=SECONDS[interval];
@@ -215,7 +237,13 @@
         return fail('interval-integrity','No consecutive completed candles establish the requested interval.');
       const last=closed.at(-1),closedAt=last.time+seconds;
       const staleLimit=interval==='1d'?seconds*4:Math.max(180,seconds*2);
-      if(out.asOf-closedAt>staleLimit)return fail('history-stale','The last completed candle is stale at the saved cutoff or the market is closed.');
+      if(out.asOf-closedAt>staleLimit){
+        if(isWeekendClosedWindow(out.symbol,out.asOf,closedAt,s.marketClosed===true,interval)){
+          weekendStudy=true;
+        }else{
+          return fail('history-stale','The last completed candle is stale at the saved cutoff or the market is closed.');
+        }
+      }
       const prior=closed.slice(-21,-1),window=closed.slice(-20);
       const prior20Low=Math.min(...prior.map(b=>b.low)),prior20High=Math.max(...prior.map(b=>b.high));
       const closeDisplacement20=last.close-window[0].close;
@@ -246,6 +274,11 @@
     }else{
       const primary=frame(tf),higherContext=frame(higher);
       out.available=!!primary&&!!higherContext;
+    }
+    if(weekendStudy){
+      out.marketClosed=true;
+      out.studyMode='weekend-study';
+      out.limitations.push('Weekend Study Mode (Market Closed): bars reflect the last completed session before market close.');
     }
     return freeze(out);
   }
@@ -340,7 +373,9 @@
       const up=s==='bullish',bound=up?setupFacts.prior20High:setupFacts.prior20Low,met=up?setupFacts.lastClose>bound:setupFacts.lastClose<bound;
       out.setupCondition=`The completed ${sL} close ${met?'has already cleared':'has not cleared'} the prior 20-bar ${up?'high':'low'} at ${price(bound)}. ${met?'This is an observed range break':'A close beyond that bound is a reference to watch'}, not a validated entry trigger.`;
     }else out.setupCondition=`No directional ${sL} trigger is established: ${setup.verdict.toLowerCase()}. Reassess with new completed candles rather than infer an entry from lower timing.`;
+    out.regime=classifyRegime(out.relationship,frames);
+    if(e?.marketClosed===true){out.marketClosed=true;out.studyMode='weekend-study';}
     return freeze(out);
   }
-  return {extract,interpret,version:VERSION,minimumBars:MINIMUM_BARS,PROFILES,SWING_TIMEFRAMES,INTRADAY_TIMEFRAMES};
+  return {extract,interpret,classifyRegime,isWeekendClosedWindow,isContinuousMarket,version:VERSION,minimumBars:MINIMUM_BARS,PROFILES,SWING_TIMEFRAMES,INTRADAY_TIMEFRAMES};
 });

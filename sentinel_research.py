@@ -35,7 +35,7 @@ import threading
 import time
 from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 import research_lab as lab
 import sentinel_core as core
@@ -149,6 +149,9 @@ CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT
 def _db() -> sqlite3.Connection:
     p = db_path()
     con = sqlite3.connect(p, timeout=10)
+    con.execute("PRAGMA journal_mode=WAL;")
+    con.execute("PRAGMA synchronous=NORMAL;")
+    con.execute("PRAGMA busy_timeout=5000;")
     con.executescript(SCHEMA)
     return con
 
@@ -849,7 +852,24 @@ def _lib() -> sqlite3.Connection:
     return con
 
 
-@router.get("/status")
+def _owner(request: Request) -> None:
+    if _S is not None and hasattr(_S, "_require_owner_or_teacher"):
+        _S._require_owner_or_teacher(request)
+        return
+    if _S is not None and hasattr(_S, "_check_key"):
+        _S._check_key(request)
+        return
+    try:
+        import accounts
+        u = accounts.user_from_request(request)
+        if u and u.get("role") == "teacher":
+            return
+    except Exception:
+        pass
+    raise HTTPException(403, "Sign in with the instructor's Academy account, or use the owner key")
+
+
+@router.get("/status", dependencies=[Depends(_owner)])
 def status() -> dict:
     c = config()
     vs = list_versions()
@@ -866,13 +886,14 @@ def status() -> dict:
     with _lock, _db() as con:
         jobs = con.execute("SELECT id, kind, state, created_at, started_at, finished_at, result FROM jobs ORDER BY id DESC LIMIT 10").fetchall()
         n_exp = con.execute("SELECT COUNT(*) FROM experiments").fetchone()[0]
-    return {"config": c, "state": _state, "versions": [{k: v[k] for k in ("id", "name", "parent_id", "state", "code_backed", "created_at")} for v in vs],
+    safe_state = {k: v for k, v in _state.items() if k != "db"}
+    return {"config": c, "state": safe_state, "versions": [{k: v[k] for k in ("id", "name", "parent_id", "state", "code_backed", "created_at")} for v in vs],
             "cohorts": cohorts, "challenger_books": {vid: len(b.open) for vid, b in _books.items()},
             "experiments": n_exp, "jobs": [dict(zip(("id", "kind", "state", "created_at", "started_at", "finished_at", "result"), j)) for j in jobs],
             "live_execution": "disabled for research versions; Sentinel Live (demo) follows the incumbent only"}
 
 
-@router.get("/versions")
+@router.get("/versions", dependencies=[Depends(_owner)])
 def versions() -> dict:
     with _lock, _db() as con:
         tr = con.execute("SELECT version_id, from_state, to_state, at, reason, evidence_ref, by FROM transitions ORDER BY id").fetchall()
@@ -880,7 +901,7 @@ def versions() -> dict:
             "transitions": [dict(zip(("version_id", "from", "to", "at", "reason", "evidence_ref", "by"), t)) for t in tr]}
 
 
-@router.get("/reviews")
+@router.get("/reviews", dependencies=[Depends(_owner)])
 def reviews(cohort: Optional[int] = None) -> dict:
     with _lock, _db() as con:
         q = "SELECT id, cohort_id, boundary, kind, trade_count, computed_at, metrics, classification, diagnosis, actions, decided_by FROM reviews"
@@ -893,7 +914,7 @@ def reviews(cohort: Optional[int] = None) -> dict:
     return {"reviews": out}
 
 
-@router.get("/cohorts/{cid}")
+@router.get("/cohorts/{cid}", dependencies=[Depends(_owner)])
 def cohort_detail(cid: int) -> dict:
     coh = get_cohort(cid)
     if not coh:
@@ -904,7 +925,7 @@ def cohort_detail(cid: int) -> dict:
             "note": "live numbers for inspection; the recorded reviews are the evidence of record"}
 
 
-@router.get("/hypotheses")
+@router.get("/hypotheses", dependencies=[Depends(_owner)])
 def hypotheses() -> dict:
     with _lib() as con:
         cols = [c[1] for c in con.execute("PRAGMA table_info(hypotheses)")]
@@ -920,7 +941,7 @@ def hypotheses() -> dict:
             "placebo_rule": notes.get("placebo_rule")}
 
 
-@router.get("/library")
+@router.get("/library", dependencies=[Depends(_owner)])
 def library(id: Optional[str] = None) -> dict:
     with _lib() as con:
         cols = [c[1] for c in con.execute("PRAGMA table_info(library)")]
@@ -939,14 +960,14 @@ def library(id: Optional[str] = None) -> dict:
     return {"library": out}
 
 
-@router.get("/coverage")
+@router.get("/coverage", dependencies=[Depends(_owner)])
 def coverage() -> dict:
     import research_library as rl
     with _lib() as con:
         return rl.coverage(con)
 
 
-@router.get("/experiments")
+@router.get("/experiments", dependencies=[Depends(_owner)])
 def experiments(id: Optional[str] = None) -> dict:
     if id:
         with _lock, _db() as con:
@@ -956,10 +977,6 @@ def experiments(id: Optional[str] = None) -> dict:
         return {"experiment": {"id": r[0], "hypothesis": r[1], "version_id": r[2], "kind": r[3], "spec": json.loads(r[4]),
                                "results": json.loads(r[5]), "verdict": r[6], "notes": r[7], "created_at": r[8]}}
     return {"experiments": list_experiments()}
-
-
-def _owner(request: Request) -> None:
-    _S._check_key(request)
 
 
 @router.post("/versions")

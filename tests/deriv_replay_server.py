@@ -65,6 +65,9 @@ async def handler(ws):
                 await ws.send(json.dumps(rep))
             elif "ticks_history" in d:
                 sym=d["ticks_history"]; g=int(d.get("granularity",60)); n=int(d.get("count",300))
+                if d.get("subscribe") and shut(sym):
+                    err=echo(d,"ticks_history"); err["error"]={"code":"MarketIsClosed","message":f"This market is presently closed. Market will open at {reopen_text()}."}
+                    await ws.send(json.dumps(err)); continue
                 px=first.get(sym, 100.0); now=int(time.time()); end_s=d.get("end","latest")
                 last_t=(now//g)*g if end_s=="latest" else (int(end_s)//g)*g
                 start=last_t - g*(n-1)

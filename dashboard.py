@@ -8,6 +8,8 @@ import sys
 import json
 import math
 import re
+import sqlite3
+import tempfile
 import time
 import asyncio
 import threading
@@ -54,9 +56,12 @@ async def _security_headers(request, call_next):
     """The app must not be framed by other sites; nothing here needs to be."""
     resp = await call_next(request)
     resp.headers.setdefault("X-Frame-Options", "DENY")
-    resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+    resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    fwd_proto = (request.headers.get("x-forwarded-proto") or "").split(",", 1)[0].strip().lower()
+    if request.url.scheme == "https" or fwd_proto == "https":
+        resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     return resp
 bot = TradingBot()
 _log = __import__("logging").getLogger("dashboard")
@@ -93,6 +98,15 @@ if os.environ.get("PROTRADER_LOCAL_PREVIEW") != "1":
 # workspace per person on every device and browser. Guests stay local.
 import accounts as _accounts
 app.include_router(_accounts.router)
+
+# Shared risk policy (News Week flag & stop-widening guard) + Decision DNA.
+import risk_policy as _risk_policy
+_risk_policy.mount(app, accounts_mod=_accounts)
+try:
+    import decision_dna as _decision_dna
+    _decision_dna.mount(app, accounts_mod=_accounts)
+except ImportError:
+    _decision_dna = None
 
 import ctrader_link as _ctrader_link
 from ctrader_production import install_demo_release as _install_ctrader_production
@@ -1243,11 +1257,253 @@ def health() -> dict:
     `persistent: false` means a deploy would wipe accounts, pairings or the
     Sentinel journal — no disk is mounted at /var/data (see DEPLOY.md)."""
     import accounts as _a, notify as _n, sentinel as _s
-    def durable(path: str, env: str) -> bool:
-        return str(path).startswith("/var/data") or bool(os.getenv(env, "").strip())
-    storage = {"accounts": durable(_a.DB_PATH, "ACCOUNTS_DB"), "notify": durable(_n.STATE_PATH, "NOTIFY_STATE"),
-               "sentinel": bool(_s.DB_PERSISTENT)}
-    return {"ok": True, "persistent": all(storage.values()), "storage": storage, "time": time.time()}
+    mount_ok = os.path.ismount("/var/data")
+
+    def durable(path: str) -> bool:
+        p = os.path.abspath(str(path or ""))
+        return (p == "/var/data" or p.startswith("/var/data/")) and mount_ok
+
+    storage = {
+        "accounts": durable(_a.DB_PATH),
+        "notify": durable(_n.STATE_PATH),
+        "sentinel": bool(_s.DB_PERSISTENT) and durable(_s.DB_PATH),
+    }
+    return {
+        "ok": True,
+        "persistent": all(storage.values()),
+        "varDataMounted": mount_ok,
+        "storage": storage,
+        "time": time.time(),
+    }
+
+
+@app.get("/api/status")
+def service_status() -> dict:
+    """Public service-health summary (booleans only — zero paths, secrets, or PII)."""
+    mount_ok = os.path.ismount("/var/data")
+    ai_ok = bool(
+        os.getenv("GEMINI_API_KEY", "").strip()
+        or os.getenv("ANTHROPIC_API_KEY", "").strip()
+        or os.getenv("ARIA_AI_ALLOW_MOCK", "").strip() == "1"
+    )
+    ctrader_ok = (
+        os.getenv("CTRADER_TRADE", "").strip() == "1"
+        and bool(os.getenv("CTRADER_TRADE_CLIENT_ID", "").strip())
+    )
+    return {
+        "ok": True,
+        "marketFeed": bool(getattr(_notify, "DERIV_WS", "")),
+        "ai": ai_ok,
+        "ctrader": ctrader_ok,
+        "mt5": True,
+        "storagePersistent": mount_ok,
+        "newsWeek": _risk_policy.is_news_week(),
+        "time": time.time(),
+    }
+
+
+_SUPPORT_CATEGORIES = frozenset({"bug", "feature", "incident", "question", "other"})
+_SUPPORT_DIAG_ALLOWLIST = frozenset({
+    "appVersion", "platform", "userAgent", "viewport", "online",
+    "brokerMode", "symbol", "timeframe", "feedStatus", "wsState",
+    "lastErrorCode", "signedIn", "pwaInstalled", "tzOffset",
+})
+_SUPPORT_MAX_ROWS = 500
+_SUPPORT_RATE_WINDOW_S = 600
+_SUPPORT_RATE_MAX = 5
+_support_lock = threading.Lock()
+_support_ip_hits: dict[str, deque] = {}
+_SECRET_SCRUB_RE = re.compile(
+    r"(AIza[0-9A-Za-z_-]{16,}|sk-ant-[0-9A-Za-z_-]{12,}|Bearer\s+[0-9A-Za-z._-]{12,}|"
+    r"pt_session=[0-9A-Za-z._-]+|pt_more=[0-9A-Za-z._-]+|"
+    r"(?:x-bridge-key|x-sentinel-key|api[_-]?key|token|secret|password)\s*[:=]\s*[^\s,;\"']+)",
+    re.IGNORECASE,
+)
+
+
+def _support_db_path() -> str:
+    want = os.getenv("SUPPORT_REPORTS_DB", "").strip()
+    if want:
+        return want
+    if os.path.ismount("/var/data"):
+        return "/var/data/support_reports.db"
+    return os.path.join(tempfile.gettempdir(), "protrader_support_reports.db")
+
+
+def _scrub_secret_text(text: str, limit: int) -> str:
+    cleaned = _SECRET_SCRUB_RE.sub("[REDACTED]", str(text or ""))
+    return cleaned.strip()[:limit]
+
+
+def _support_client_ip(request: Request) -> str:
+    if os.getenv("TRUST_CF_HEADERS", "0").strip() == "1":
+        cf = (request.headers.get("cf-connecting-ip") or "").strip()
+        if cf:
+            return cf
+    return request.client.host if request.client and request.client.host else "unknown"
+
+
+@app.post("/api/support/report")
+async def submit_support_report(request: Request):
+    """Rate-limited redacted support/bug/incident intake capped at 500 rows."""
+    _same_origin(request)
+    now = time.time()
+    ip = _support_client_ip(request)
+    with _support_lock:
+        if len(_support_ip_hits) > 2000:
+            for k in [k for k, q in _support_ip_hits.items() if not q or now - q[-1] > _SUPPORT_RATE_WINDOW_S]:
+                _support_ip_hits.pop(k, None)
+        q = _support_ip_hits.setdefault(ip, deque())
+        while q and now - q[0] > _SUPPORT_RATE_WINDOW_S:
+            q.popleft()
+        if len(q) >= _SUPPORT_RATE_MAX:
+            raise HTTPException(429, detail="Too many support reports submitted. Please wait a few minutes.")
+
+    raw = await request.body()
+    if len(raw) > 16384:
+        raise HTTPException(413, detail="Support report payload is too large.")
+    try:
+        body = json.loads(raw.decode("utf-8", "replace") or "{}")
+    except ValueError:
+        raise HTTPException(400, detail="Send valid JSON.")
+    if not isinstance(body, dict):
+        raise HTTPException(400, detail="Expected a JSON object.")
+
+    category = str(body.get("category") or "bug").strip().lower()
+    if category not in _SUPPORT_CATEGORIES:
+        raise HTTPException(400, detail="category must be one of bug, feature, incident, question, other.")
+
+    message = _scrub_secret_text(str(body.get("message") or ""), 2000)
+    if not message:
+        raise HTTPException(400, detail="Please include a message describing the issue.")
+
+    raw_diag = body.get("diagnostics")
+    safe_diag: dict[str, Any] = {}
+    if isinstance(raw_diag, dict):
+        for k in _SUPPORT_DIAG_ALLOWLIST:
+            if k in raw_diag:
+                v = raw_diag[k]
+                if isinstance(v, (bool, int, float)) or v is None:
+                    safe_diag[k] = v
+                elif isinstance(v, str):
+                    safe_diag[k] = _scrub_secret_text(v, 160)
+
+    user = _accounts.user_from_request(request)
+    uid = user["id"] if user else None
+    report_id = uuid.uuid4().hex[:16]
+
+    db_file = _support_db_path()
+    os.makedirs(os.path.dirname(os.path.abspath(db_file)), exist_ok=True)
+    with _support_lock:
+        q = _support_ip_hits.setdefault(ip, deque())
+        while q and now - q[0] > _SUPPORT_RATE_WINDOW_S:
+            q.popleft()
+        if len(q) >= _SUPPORT_RATE_MAX:
+            raise HTTPException(429, detail="Too many support reports submitted. Please wait a few minutes.")
+        q.append(now)
+        con = sqlite3.connect(db_file, timeout=10)
+        try:
+            con.execute("PRAGMA journal_mode=WAL;")
+            con.execute("PRAGMA synchronous=NORMAL;")
+            con.execute("PRAGMA busy_timeout=5000;")
+            with con:
+                con.execute("""
+                    CREATE TABLE IF NOT EXISTS support_reports (
+                        id TEXT PRIMARY KEY,
+                        created_at REAL NOT NULL,
+                        user_id INTEGER,
+                        category TEXT NOT NULL,
+                        message TEXT NOT NULL,
+                        diagnostics_json TEXT NOT NULL
+                    )
+                """)
+                con.execute(
+                    "INSERT INTO support_reports(id, created_at, user_id, category, message, diagnostics_json) "
+                    "VALUES(?,?,?,?,?,?)",
+                    (report_id, now, uid, category, message, json.dumps(safe_diag, separators=(",", ":"))),
+                )
+                con.execute(
+                    "DELETE FROM support_reports WHERE id NOT IN "
+                    "(SELECT id FROM support_reports ORDER BY created_at DESC LIMIT ?)",
+                    (_SUPPORT_MAX_ROWS,),
+                )
+        finally:
+            con.close()
+
+    return JSONResponse(
+        {"ok": True, "id": report_id, "category": category, "createdAt": now},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy_page() -> HTMLResponse:
+    """Public Privacy & AI Data Controls disclosure page."""
+    academy_privacy = f"{_accounts.ACADEMY_URL}/#privacy"
+    html = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PROTrader — Privacy &amp; AI Data Controls</title>
+<style>
+  :root {{ color-scheme: dark; }}
+  body {{ margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          background: #0b1018; color: #e2e8f0; line-height: 1.6; }}
+  main {{ max-width: 780px; margin: 0 auto; padding: 32px 20px 64px; }}
+  h1 {{ font-size: 1.75rem; margin: 0 0 8px; color: #f8fafc; }}
+  h2 {{ font-size: 1.15rem; margin: 28px 0 8px; color: #38bdf8; }}
+  p, li {{ color: #cbd5e1; font-size: 0.96rem; }}
+  ul {{ padding-left: 20px; }}
+  .card {{ background: #111827; border: 1px solid #1f2937; border-radius: 12px; padding: 18px 20px; margin: 16px 0; }}
+  a {{ color: #38bdf8; text-decoration: none; }}
+  a:hover {{ text-decoration: underline; }}
+  code {{ background: #1e293b; padding: 2px 6px; border-radius: 4px; font-size: 0.88rem; color: #f8fafc; }}
+  .meta {{ color: #94a3b8; font-size: 0.85rem; margin-bottom: 20px; }}
+</style>
+</head>
+<body>
+<main>
+  <p class="meta"><a href="/">&larr; Back to PROTrader</a> &middot; <a href="/api/status">System Status</a></p>
+  <h1>PROTrader Privacy &amp; AI Data Controls</h1>
+  <p class="meta">How PROTrader handles your account data, broker connections, Decision DNA records, and third-party AI &amp; voice providers.</p>
+
+  <div class="card">
+    <h2>1. AI &amp; Voice Sub-Processors</h2>
+    <ul>
+      <li><strong>Google Gemini</strong> — powers ARIA AI chart analysis, Oracle Analyst chat, and optional voice transcription/speech. Only the chart context and message you submit are sent. Unless deployed on a paid zero-retention Gemini tier, do not submit sensitive personal data to AI chat prompts.</li>
+      <li><strong>Anthropic Claude</strong> — optional AI backend for ARIA analysis when enabled via promotional or API credits. Requests are sent directly to Anthropic's API under its commercial API terms.</li>
+      <li><strong>ElevenLabs</strong> — optional spoken voice replies for ARIA and live Oracle voice sessions when enabled. Only the text to speak or live audio stream you initiate is transmitted.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>2. What We Store &amp; Retention</h2>
+    <ul>
+      <li><strong>Academy Account &amp; Sessions</strong> — Identity is managed by Pro Trader Academy. PROTrader stores your canonical user mapping, server-side session metadata (30-day maximum lifetime, 7-day idle timeout), and optional Telegram link.</li>
+      <li><strong>Saved Workspace &amp; Decision DNA</strong> — Your paper account, drawings, learning progress, pre-trade assessments, and trade reviews (including compact 90-day chart snapshots for weekend replay) are isolated per user ID.</li>
+      <li><strong>Broker Credentials</strong> — cTrader OAuth tokens and MT5 bridge bindings are encrypted at rest with Fernet symmetric encryption and are never stored in plaintext workspace documents.</li>
+      <li><strong>Support Reports</strong> — Bug/incident reports accept only allowlisted diagnostic fields, automatically redact secret patterns, and are capped at the 500 most recent entries.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>3. Emotional-State Journaling Consent</h2>
+    <p>Recording pre-trade emotional state tags in Decision DNA is <strong>off by default</strong>. You can opt in or withdraw consent at any time in-app or via <code>POST /api/account/privacy-consent</code>. When consent is off, emotional fields are stripped server-side before storage.</p>
+  </div>
+
+  <div class="card">
+    <h2>4. Your Data Controls (Sessions, Export &amp; Deletion)</h2>
+    <ul>
+      <li><strong>Sessions &amp; Devices</strong> — View active browsers/devices and revoke individual or all other sessions via <code>GET /api/account/sessions</code> and <code>POST /api/account/sessions/revoke-all</code>.</li>
+      <li><strong>Export Your Data</strong> — Download a complete JSON copy of your profile, workspaces, privacy settings, and Decision DNA records via <code>GET /api/account/export</code>.</li>
+      <li><strong>Delete Your Data</strong> — Permanently erase your PROTrader workspaces, sessions, notifications, cTrader grants, MT5 binding, and Decision DNA records via <code>DELETE /api/account/data</code> (with confirmation). To delete your upstream Academy login credentials, visit <a href="{academy_privacy}" rel="noopener noreferrer">{academy_privacy}</a>.</li>
+    </ul>
+  </div>
+</main>
+</body>
+</html>"""
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/tickers")

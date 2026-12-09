@@ -77,10 +77,14 @@ def registry(tmp_path, monkeypatch):
     monkeypatch.setenv("SENTINEL_RESEARCH_DB", str(tmp_path / "r.db"))
     sr._books.clear()
     sr._state.update(last_integrity=None, cycles=0)
+    prev_s = sr._S
     fake = FakeSentinel()
     sr.attach(fake)
-    yield fake
-    sr._books.clear()
+    try:
+        yield fake
+    finally:
+        sr._S = prev_s
+        sr._books.clear()
 
 
 def trade_from(d):

@@ -12,7 +12,7 @@
 //|  any one chart, paste your Bridge Key, and turn on Algo Trading.  |
 //+------------------------------------------------------------------+
 #property copyright "PROTrader"
-#property version   "1.30"
+#property version   "1.40"
 #property description "Bridge between the PROTrader web app and this MT5 account."
 
 #include <Trade\Trade.mqh>
@@ -35,15 +35,19 @@ input group "Execution"
 input int    SlippagePoints       = 200;     // Max slippage in points
 input long   MagicNumber          = 770077;  // Tag for orders placed by this EA
 
-#define EA_VERSION     "1.30"
+#define EA_VERSION     "1.40"
 #define POLL_MS        1000
 #define HISTORY_EVERY  15        // seconds between history uploads
 #define HISTORY_DAYS   14
 #define HISTORY_MAX    60
 #define MAX_PENDING_RESULTS 20
+#define SEEN_IDS_MAX   200       // EA-side idempotency ring buffer
 
 CTrade   trade;
 string   g_results[];            // JSON result objects waiting to be uploaded
+string   g_seenIds[];            // ring buffer of processed command IDs
+int      g_seenHead      = 0;
+int      g_seenCount     = 0;
 datetime g_lastHistory   = 0;
 bool     g_forceHistory  = true;
 int      g_failStreak    = 0;
@@ -374,12 +378,105 @@ string SpecJson(const string sym)
   }
 
 //+------------------------------------------------------------------+
+//| Client order ID & duplicate protection (v1.40)                    |
+//|   * Compact tag PT:<12hex> (15 chars, safely within MT5's 31-char |
+//|     comment limit) embedded on every order sent by this EA.       |
+//|   * In-memory seen_ids ring buffer prevents duplicate command     |
+//|     execution even across relay retries or reconnects.            |
+//|   * Open positions, working orders, and 24h history comments are  |
+//|     checked before sending a new order.                           |
+//+------------------------------------------------------------------+
+bool SeenIdContains(const string id)
+  {
+   int n = ArraySize(g_seenIds);
+   for(int i = 0; i < n; i++)
+      if(g_seenIds[i] == id) return(true);
+   return(false);
+  }
+
+void SeenIdAdd(const string id)
+  {
+   if(SeenIdContains(id)) return;
+   if(g_seenCount < SEEN_IDS_MAX)
+     {
+      ArrayResize(g_seenIds, g_seenCount + 1);
+      g_seenIds[g_seenCount] = id;
+      g_seenCount++;
+     }
+   else
+     {
+      g_seenIds[g_seenHead] = id;
+      g_seenHead = (g_seenHead + 1) % SEEN_IDS_MAX;
+     }
+  }
+
+string OrderTag(const string id)
+  {
+   uint h1 = 2166136261;
+   uint h2 = 2246822519;
+   int len = StringLen(id);
+   for(int i = 0; i < len; i++)
+     {
+      uint ch = (uint)StringGetCharacter(id, i);
+      h1 = (h1 ^ ch) * 16777619;
+      h2 = (h2 ^ (ch + (uint)i * 31)) * 2654435761;
+     }
+   return(StringFormat("PT:%06x%06x", h1 & 0xFFFFFF, h2 & 0xFFFFFF));
+  }
+
+bool OrderTagExistsInTerminal(const string tag, ulong &existingTicket)
+  {
+   existingTicket = 0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong t = PositionGetTicket(i);
+      if(t != 0 && StringFind(PositionGetString(POSITION_COMMENT), tag) >= 0)
+        { existingTicket = t; return(true); }
+     }
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+     {
+      ulong t = OrderGetTicket(i);
+      if(t != 0 && StringFind(OrderGetString(ORDER_COMMENT), tag) >= 0)
+        { existingTicket = t; return(true); }
+     }
+   if(HistorySelect(TimeCurrent() - 86400, TimeCurrent() + 86400))
+     {
+      int nd = HistoryDealsTotal();
+      for(int i = nd - 1; i >= 0; i--)
+        {
+         ulong t = HistoryDealGetTicket(i);
+         if(t != 0 && StringFind(HistoryDealGetString(t, DEAL_COMMENT), tag) >= 0)
+           { existingTicket = (ulong)HistoryDealGetInteger(t, DEAL_POSITION_ID); return(true); }
+        }
+      int no = HistoryOrdersTotal();
+      for(int i = no - 1; i >= 0; i--)
+        {
+         ulong t = HistoryOrderGetTicket(i);
+         if(t != 0 && StringFind(HistoryOrderGetString(t, ORDER_COMMENT), tag) >= 0)
+           { existingTicket = t; return(true); }
+        }
+     }
+   return(false);
+  }
+
+//+------------------------------------------------------------------+
 //| Entries                                                           |
 //+------------------------------------------------------------------+
 void ExecEntry(const string id, const string kind, const string wantSym, const string side,
                double vol, const bool hasPrice, double price,
                const bool hasSl, double sl, const bool hasTp, double tp)
   {
+   string orderTag = OrderTag(id);
+   ulong dupTicket = 0;
+   if(OrderTagExistsInTerminal(orderTag, dupTicket))
+     {
+      PushResult(id, false, "Duplicate client order ID " + orderTag + " already exists in MT5 (#" +
+                 IntegerToString((long)dupTicket) + ") - not sent again",
+                 "\"ticket\":" + JStr(IntegerToString((long)dupTicket)) +
+                 ",\"clientOrderId\":" + JStr(orderTag) + ",\"duplicate\":true");
+      return;
+     }
+
    RiskState rs; ReadRisk(rs);
    string block = EntryBlockReasonFor(rs);
    if(block != "") { PushResult(id, false, block); return; }
@@ -477,14 +574,14 @@ void ExecEntry(const string id, const string kind, const string wantSym, const s
    trade.SetTypeFillingBySymbol(sym);
    bool sent = false;
    if(isMarket)
-      sent = isBuy ? trade.Buy(vol, sym, 0.0, sl, tp, "PROTrader")
-                   : trade.Sell(vol, sym, 0.0, sl, tp, "PROTrader");
+      sent = isBuy ? trade.Buy(vol, sym, 0.0, sl, tp, orderTag)
+                   : trade.Sell(vol, sym, 0.0, sl, tp, orderTag);
    else if(kind == "limit")
-      sent = isBuy ? trade.BuyLimit(vol, entry, sym, sl, tp, ORDER_TIME_GTC, 0, "PROTrader")
-                   : trade.SellLimit(vol, entry, sym, sl, tp, ORDER_TIME_GTC, 0, "PROTrader");
+      sent = isBuy ? trade.BuyLimit(vol, entry, sym, sl, tp, ORDER_TIME_GTC, 0, orderTag)
+                   : trade.SellLimit(vol, entry, sym, sl, tp, ORDER_TIME_GTC, 0, orderTag);
    else if(kind == "stop")
-      sent = isBuy ? trade.BuyStop(vol, entry, sym, sl, tp, ORDER_TIME_GTC, 0, "PROTrader")
-                   : trade.SellStop(vol, entry, sym, sl, tp, ORDER_TIME_GTC, 0, "PROTrader");
+      sent = isBuy ? trade.BuyStop(vol, entry, sym, sl, tp, ORDER_TIME_GTC, 0, orderTag)
+                   : trade.SellStop(vol, entry, sym, sl, tp, ORDER_TIME_GTC, 0, orderTag);
 
    uint rc = trade.ResultRetcode();
    bool ok = sent && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_DONE_PARTIAL || rc == TRADE_RETCODE_PLACED);
@@ -498,7 +595,8 @@ void ExecEntry(const string id, const string kind, const string wantSym, const s
    string extra = "\"symbol\":" + JStr(sym) + ",\"side\":" + JStr(side) + ",\"kind\":" + JStr(kind) +
                   ",\"volume\":" + JNum(trade.ResultVolume() > 0.0 ? trade.ResultVolume() : vol, 4) +
                   ",\"price\":" + JNum(fill, dg) +
-                  ",\"ticket\":" + JStr(IntegerToString((long)trade.ResultOrder()));
+                  ",\"ticket\":" + JStr(IntegerToString((long)trade.ResultOrder())) +
+                  ",\"clientOrderId\":" + JStr(orderTag);
    PushResult(id, true, (isMarket ? "Filled " : "Placed ") + side + " " + DoubleToString(vol, 2) + " " + sym +
               " @ " + DoubleToString(fill, dg), extra);
    g_forceHistory = true;
@@ -738,6 +836,12 @@ void HandleLine(const string line)
    int n = StringSplit(line, '|', f);
    if(n < 10 || f[0] != "CMD") return;
    string id = f[1], type = f[2];
+   if(SeenIdContains(id))
+     {
+      PushResult(id, false, "Duplicate command id ignored by EA", "\"duplicate\":true");
+      return;
+     }
+   SeenIdAdd(id);
    double vol   = Has(f[5]) ? StringToDouble(f[5]) : 0.0;
    double price = Has(f[6]) ? StringToDouble(f[6]) : 0.0;
    double sl    = Has(f[7]) ? StringToDouble(f[7]) : 0.0;
@@ -783,6 +887,7 @@ string PositionsJson()
              ",\"time\":" + IntegerToString((long)PositionGetInteger(POSITION_TIME)) +
              ",\"digits\":" + IntegerToString(dg) +
              ",\"mine\":" + JBool(PositionGetInteger(POSITION_MAGIC) == MagicNumber) +
+             ",\"comment\":" + JStr(PositionGetString(POSITION_COMMENT)) +
              ",\"trail\":" + JNum(TrailDistance(t), dg) +
              ",\"trailBE\":" + JBool(TrailFromBE(t)) + "}";
      }
@@ -811,6 +916,7 @@ string OrdersJson()
              ",\"sl\":" + JNum(OrderGetDouble(ORDER_SL), dg) +
              ",\"tp\":" + JNum(OrderGetDouble(ORDER_TP), dg) +
              ",\"time\":" + IntegerToString((long)OrderGetInteger(ORDER_TIME_SETUP)) +
+             ",\"comment\":" + JStr(OrderGetString(ORDER_COMMENT)) +
              ",\"digits\":" + IntegerToString(dg) + "}";
      }
    return(out + "]");

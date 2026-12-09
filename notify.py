@@ -60,7 +60,8 @@ VAPID_PUBLIC = _key_env("VAPID_PUBLIC_KEY")
 VAPID_PRIVATE = _key_env("VAPID_PRIVATE_KEY")
 VAPID_SUBJECT = os.environ.get("VAPID_SUBJECT", "mailto:support@protraderacademy.company").strip()
 TG_TOKEN = _key_env("TELEGRAM_BOT_TOKEN")
-DERIV_WS = os.environ.get("DERIV_WS_URL", "wss://ws.derivws.com/websockets/v3?app_id=1089")
+DEFAULT_DERIV_WS = "wss://api.derivws.com/trading/v1/options/ws/public"
+DERIV_WS = os.environ.get("DERIV_WS_URL", "").strip() or DEFAULT_DERIV_WS
 
 _DEVICE_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _KEY_RE = re.compile(r"^[A-Za-z0-9._-]{16,128}$")
@@ -79,7 +80,7 @@ def _state_path() -> str:
     p = os.environ.get("NOTIFY_STATE", "").strip()
     if p:
         return p
-    if os.path.isdir("/var/data") and os.access("/var/data", os.W_OK):
+    if os.path.ismount("/var/data") and os.access("/var/data", os.W_OK):
         return "/var/data/notify.json"
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), "notify_state.json")
 
@@ -767,7 +768,7 @@ class _DerivFeed(threading.Thread):
             if not self._want:
                 self._wake.wait(30); self._wake.clear(); continue
             try:
-                with connect(DERIV_WS, open_timeout=15, close_timeout=5) as ws:
+                with connect(DERIV_WS or DEFAULT_DERIV_WS, open_timeout=15, close_timeout=5) as ws:
                     self._ws = ws; self._have = set(); backoff = 2
                     ws.send(json.dumps({"ping": 1}))
                     last_ping = time.time()
@@ -940,6 +941,42 @@ class _TelegramPoller(threading.Thread):
             _send_tg(str(chat["id"]), "PROTrader",
                      "This Telegram is not linked to a PROTrader account yet. In PROTrader open Account → "
                      "Link Telegram (you need to be signed in with your Academy account).")
+
+
+def delete_user_data(user_id: Any) -> int:
+    """Remove all notification devices, pairing codes, and seen keys bound to `user_id`."""
+    if user_id is None:
+        return 0
+    uid_str = str(user_id)
+    removed = 0
+    with _lock:
+        devs = _state.get("devices") or {}
+        to_drop = [
+            dev_id for dev_id, d in list(devs.items())
+            if isinstance(d, dict) and d.get("user") is not None and str(d.get("user")) == uid_str
+        ]
+        for dev_id in to_drop:
+            devs.pop(dev_id, None)
+            removed += 1
+        if to_drop:
+            drop_set = set(to_drop)
+            tg_codes = _state.get("tg_codes") or {}
+            for code in [c for c, dv in list(tg_codes.items()) if dv in drop_set]:
+                tg_codes.pop(code, None)
+        acct_seen = _state.get("acct_seen")
+        if isinstance(acct_seen, dict):
+            acct_seen.pop(uid_str, None)
+            try:
+                acct_seen.pop(int(user_id), None)
+            except (TypeError, ValueError):
+                pass
+        if removed:
+            _save()
+            try:
+                _feed.want(_all_symbols())
+            except Exception:
+                pass
+    return removed
 
 
 def start() -> None:

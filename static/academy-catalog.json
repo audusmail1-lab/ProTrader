@@ -1,0 +1,374 @@
+{
+  "schemaVersion": "1.0",
+  "updatedAt": "2026-12-09",
+  "canonicalIdNamespace": "pt",
+  "meta": {
+    "ariaChecklistModel": "checklist-v2",
+    "ariaGateCount": 10,
+    "ariaLawCount": 14,
+    "sentinelEngineVersion": "7.1b",
+    "notes": "Unified canonical lesson and concept registry consolidating CP_LESSONS, DEEPLINK_LESSONS, LessonPractice, ARIA 10 gates, 14 Iron Laws, Oracle MTF concepts, and Sentinel strategies."
+  },
+  "lessons": [
+    {
+      "id": "pt.lesson.structure",
+      "source": "CP_LESSONS",
+      "legacyId": "structure",
+      "order": 1,
+      "title": "Market structure",
+      "short": "Highs and lows tell you the trend",
+      "drawLayer": "structure",
+      "concepts": ["pt.gate.market_structure", "pt.law.12", "pt.oracle.confirmed_swings"],
+      "prerequisites": [],
+      "video": null
+    },
+    {
+      "id": "pt.lesson.bos",
+      "source": "CP_LESSONS",
+      "legacyId": "bos",
+      "order": 2,
+      "title": "Break of structure",
+      "short": "BOS continues a trend, CHOCH changes it",
+      "drawLayer": "structure",
+      "concepts": ["pt.gate.market_structure", "pt.law.7", "pt.law.12"],
+      "prerequisites": ["pt.lesson.structure"],
+      "video": null
+    },
+    {
+      "id": "pt.lesson.zones",
+      "source": "CP_LESSONS",
+      "legacyId": "zones",
+      "order": 3,
+      "title": "Support and resistance",
+      "short": "Prices where the market turned before",
+      "drawLayer": "zones",
+      "concepts": ["pt.law.1", "pt.oracle.key_levels"],
+      "prerequisites": ["pt.lesson.structure"],
+      "video": null
+    },
+    {
+      "id": "pt.lesson.liquidity",
+      "source": "CP_LESSONS",
+      "legacyId": "liquidity",
+      "order": 4,
+      "title": "Liquidity",
+      "short": "Where stops are likely to rest",
+      "drawLayer": "liquidity",
+      "concepts": ["pt.law.4"],
+      "prerequisites": ["pt.lesson.zones"],
+      "video": null
+    },
+    {
+      "id": "pt.lesson.invalidation",
+      "source": "CP_LESSONS",
+      "legacyId": "invalidation",
+      "order": 5,
+      "title": "Invalidation",
+      "short": "Where your idea is proven wrong",
+      "drawLayer": "invalidation",
+      "concepts": ["pt.law.8", "pt.law.11", "pt.law.13", "pt.oracle.separate_invalidation"],
+      "prerequisites": ["pt.lesson.structure", "pt.lesson.zones"],
+      "video": null
+    },
+    {
+      "id": "pt.lesson.fib",
+      "source": "CP_LESSONS",
+      "legacyId": "fib",
+      "order": 6,
+      "title": "Fibonacci retracement",
+      "short": "How deep is the pullback?",
+      "drawLayer": "fib",
+      "concepts": ["pt.gate.fibonacci_zone", "pt.law.2", "pt.law.10"],
+      "prerequisites": ["pt.lesson.structure"],
+      "video": null
+    },
+    {
+      "id": "pt.lesson.candles",
+      "source": "CP_LESSONS",
+      "legacyId": "candles",
+      "order": 7,
+      "title": "Reading candles",
+      "short": "Bodies, wicks and closes",
+      "drawLayer": "candles",
+      "concepts": ["pt.gate.live_candle", "pt.gate.pattern_gate", "pt.law.3", "pt.law.5", "pt.law.7", "pt.law.9"],
+      "prerequisites": [],
+      "video": null
+    },
+    {
+      "id": "pt.lesson.practice.explain_idea",
+      "source": "LessonPractice",
+      "legacyId": "explain-idea",
+      "order": 8,
+      "title": "Explain your trade idea before acting",
+      "short": "Separate observable facts from interpretation and judge process separately from P/L",
+      "steps": ["Learn", "Observe", "Decide", "Review", "Reflect"],
+      "cases": [
+        { "id": "level-retest", "title": "A return to a level", "timeframe": "15m" },
+        { "id": "range-edge", "title": "A second level, less help", "timeframe": "15m" }
+      ],
+      "concepts": ["pt.law.7", "pt.law.11", "pt.oracle.separate_invalidation"],
+      "prerequisites": ["pt.lesson.structure", "pt.lesson.invalidation"],
+      "video": null
+    },
+    {
+      "id": "pt.lesson.deeplink.1",
+      "source": "DEEPLINK_LESSONS",
+      "legacyId": "1",
+      "order": 101,
+      "title": "Get oriented",
+      "short": "Navigate the chart, watchlist, and workspace modes",
+      "concepts": [],
+      "prerequisites": [],
+      "video": null
+    },
+    {
+      "id": "pt.lesson.deeplink.2",
+      "source": "DEEPLINK_LESSONS",
+      "legacyId": "2",
+      "order": 102,
+      "title": "Read and annotate a chart",
+      "short": "Mark structure, zones, and invalidation levels",
+      "concepts": ["pt.lesson.structure", "pt.lesson.zones"],
+      "prerequisites": ["pt.lesson.deeplink.1"],
+      "video": null
+    },
+    {
+      "id": "pt.lesson.deeplink.3",
+      "source": "DEEPLINK_LESSONS",
+      "legacyId": "3",
+      "order": 103,
+      "title": "Understand the practice ticket",
+      "short": "Size every paper position from stop distance within 1% risk",
+      "concepts": ["pt.law.8", "pt.law.11", "pt.law.13"],
+      "prerequisites": ["pt.lesson.deeplink.2"],
+      "video": null
+    },
+    {
+      "id": "pt.lesson.deeplink.4",
+      "source": "DEEPLINK_LESSONS",
+      "legacyId": "4",
+      "order": 104,
+      "title": "Interpret the app's analysis",
+      "short": "Understand ARIA's 10-point checklist, Oracle MTF reads, and Sentinel observations",
+      "concepts": ["pt.gate.ema_stack", "pt.law.14", "pt.oracle.mtf_hierarchy"],
+      "prerequisites": ["pt.lesson.deeplink.3"],
+      "video": null
+    },
+    {
+      "id": "pt.lesson.deeplink.5",
+      "source": "DEEPLINK_LESSONS",
+      "legacyId": "5",
+      "order": 105,
+      "title": "Complete a practice workflow",
+      "short": "Run Oracle -> ARIA -> Pre-trade plan -> Paper trade -> Post-trade review",
+      "concepts": ["pt.lesson.practice.explain_idea"],
+      "prerequisites": ["pt.lesson.deeplink.4"],
+      "video": null
+    },
+    {
+      "id": "pt.lesson.deeplink.6",
+      "source": "DEEPLINK_LESSONS",
+      "legacyId": "6",
+      "order": 106,
+      "title": "Practice clinic",
+      "short": "Apply the checklist and Decision DNA review across replay scenarios",
+      "concepts": ["pt.oracle.weekend_study"],
+      "prerequisites": ["pt.lesson.deeplink.5"],
+      "video": null
+    },
+    {
+      "id": "pt.lesson.deeplink.7",
+      "source": "DEEPLINK_LESSONS",
+      "legacyId": "7",
+      "order": 107,
+      "title": "Review and next steps",
+      "short": "Track 20+ reviewed decisions to evaluate your Decision DNA profile",
+      "concepts": ["pt.law.11", "pt.sentinel.evidence_cohorts"],
+      "prerequisites": ["pt.lesson.deeplink.6"],
+      "video": null
+    }
+  ],
+  "ariaGates": [
+    {
+      "id": "pt.gate.ema_stack",
+      "index": 1,
+      "name": "EMA Stack",
+      "rule": "Requires >= 50 bars; Buy when close > EMA20 > EMA50, Sell when close < EMA20 < EMA50; neutral disables directional checklist.",
+      "blocking": true
+    },
+    {
+      "id": "pt.gate.rsi_momentum",
+      "index": 2,
+      "name": "RSI Momentum",
+      "rule": "Buy when 50 < RSI(14) < 75; Sell when 25 < RSI(14) < 50.",
+      "blocking": false
+    },
+    {
+      "id": "pt.gate.macd_direction",
+      "index": 3,
+      "name": "MACD Direction",
+      "rule": "Buy when MACD line > signal; Sell when MACD line < signal.",
+      "blocking": false
+    },
+    {
+      "id": "pt.gate.market_structure",
+      "index": 4,
+      "name": "Market Structure",
+      "rule": "Last 10 bars contain >= 2 HH+HL steps (Buy) or >= 2 LL+LH steps (Sell).",
+      "blocking": false
+    },
+    {
+      "id": "pt.gate.live_candle",
+      "index": 5,
+      "name": "Live Candle",
+      "rule": "Engulfing, pin bar, or directional body on the latest bar (forming bar can change until close).",
+      "blocking": false
+    },
+    {
+      "id": "pt.gate.atr_band",
+      "index": 6,
+      "name": "ATR Band",
+      "rule": "ATR(14) sits within 0.6x–1.8x of its 100-bar positive mean (100 finite nonnegative observations required).",
+      "blocking": false
+    },
+    {
+      "id": "pt.gate.macro_align",
+      "index": 7,
+      "name": "Macro Align",
+      "rule": "Requires >= 200 bars; Buy when close > EMA200, Sell when close < EMA200.",
+      "blocking": false
+    },
+    {
+      "id": "pt.gate.stochastic",
+      "index": 8,
+      "name": "Stochastic",
+      "rule": "Buy when Stochastic %K < 50; Sell when Stochastic %K > 50.",
+      "blocking": false
+    },
+    {
+      "id": "pt.gate.pattern_gate",
+      "index": 9,
+      "name": "Pattern Gate",
+      "rule": "Directionally aligned scanner pattern within the last 3 bars (fit >= 75).",
+      "blocking": false
+    },
+    {
+      "id": "pt.gate.fibonacci_zone",
+      "index": 10,
+      "name": "Fibonacci Zone",
+      "rule": "60-bar impulse swing >= 3x ATR with 45%–66.8% retracement touch within the last 5 bars and reaction inside swing.",
+      "blocking": false
+    }
+  ],
+  "ariaVerdicts": [
+    { "id": "MATCHED", "minScore": 9, "note": "9–10 of 10 checklist rules met (educational checklist match, not win probability)." },
+    { "id": "QUALIFIED", "minScore": 8, "note": "8 of 10 checklist rules met; review remaining concerns." },
+    { "id": "WAITING", "minScore": 6, "note": "6–7 of 10 checklist rules met; mixed evidence." },
+    { "id": "OBSERVER", "minScore": 0, "note": "Below 6 of 10 checklist rules met; limited agreement." },
+    { "id": "BLOCKED", "minScore": null, "note": "Blocked by MCC FAKE_BREAK or News Week frxNAS100 short restriction." }
+  ],
+  "ariaLaws": [
+    { "id": "pt.law.1", "number": 1, "name": "Mirror Law", "body": "Price returns to the last significant structural mirror. Every key level creates a magnetic zone. Trade the reaction at the mirror." },
+    { "id": "pt.law.2", "number": 2, "name": "Dead Cat Bounce", "body": "Corrective bounces die at 38.2% or 50% Fibonacci retracement. Wait for rejection confirmation before entering." },
+    { "id": "pt.law.3", "number": 3, "name": "Deceleration Law", "body": "Three consecutive shrinking candle bodies at a key level indicate slowing momentum; wait for rejection wick confirmation." },
+    { "id": "pt.law.4", "number": 4, "name": "Wyckoff Spring", "body": "Wyckoff Spring is only valid when followed by a Sign of Strength candle closing back above the level within 3 bars." },
+    { "id": "pt.law.5", "number": 5, "name": "Velocity Law", "body": "Slow grinding break is likely fake; decisive break with body >= 1.5x ATR indicates real momentum." },
+    { "id": "pt.law.6", "number": 6, "name": "Fair Value Gap", "body": "Fair Value Gaps (3-candle imbalances) can act as midpoint retracement zones; treat historical fill rates as context rather than a guaranteed statistic.", "caveat": "No calibrated fill probability is implied." },
+    { "id": "pt.law.7", "number": 7, "name": "Confirmation Law", "body": "Always wait for candle close confirmation. Never enter on a breakout candle while it is still forming." },
+    { "id": "pt.law.8", "number": 8, "name": "Cost Law", "body": "Keep spread small next to your stop. When spread exceeds 10% of stop distance, take a higher timeframe structural stop or skip the trade (replaces legacy 02:00-06:00 UTC Session Law)." },
+    { "id": "pt.law.9", "number": 9, "name": "Momentum Law", "body": "A move should sustain for at least 3 consecutive candles in the same direction to establish momentum." },
+    { "id": "pt.law.10", "number": 10, "name": "Fibonacci Law", "body": "Focus on 50% and 61.8% retracement zones only with >= 2 additional confluence factors." },
+    { "id": "pt.law.11", "number": 11, "name": "Iron Stop Law", "body": "The stop loss is iron — never widen it against the trade. Set it before entry and lock it." },
+    { "id": "pt.law.12", "number": 12, "name": "MSS Law", "body": "Market Structure Shift is confirmed only by a candle CLOSE above swing high (bullish) or below swing low (bearish)." },
+    { "id": "pt.law.13", "number": 13, "name": "ATR Stop Law", "body": "Minimum stop loss distance is 1.5x ATR(14); use 1.5x ATR as your floor when structure is tighter." },
+    { "id": "pt.law.14", "number": 14, "name": "MCC Supremacy", "body": "Market Condition Classification overrides all other signals. If MCC says no, no means no." }
+  ],
+  "oracleConcepts": [
+    {
+      "id": "pt.oracle.mtf_hierarchy",
+      "name": "Multi-Timeframe Hierarchy",
+      "profiles": {
+        "intraday-v1": ["4h", "1h", "15m", "5m"],
+        "swing-v1": ["1d", "4h", "1h", "15m"]
+      },
+      "summary": "Higher timeframe sets context, active frame defines structure, setup frame defines trigger conditions, timing frame refines execution. Never a majority vote."
+    },
+    {
+      "id": "pt.oracle.confirmed_swings",
+      "name": "Confirmed 2x2 Swings",
+      "summary": "A swing pivot requires two completed candles on both sides within a bounded 120-bar lookback; forming bars never confirm pivots."
+    },
+    {
+      "id": "pt.oracle.regime_classification",
+      "name": "Market Regime Classification",
+      "regimes": ["Trending", "Ranging", "Uncertain"],
+      "summary": "Explicit deterministic classification of whether the hierarchy is Trending, Ranging, or Uncertain."
+    },
+    {
+      "id": "pt.oracle.key_levels",
+      "name": "Touch-Based Support & Resistance",
+      "summary": "Confirmed swing pivots clustered within 0.35x ATR(14) into support and resistance zones."
+    },
+    {
+      "id": "pt.oracle.separate_invalidation",
+      "name": "Separate Setup vs Context Invalidation",
+      "summary": "A lower-timeframe setup can fail without invalidating the higher-timeframe structural context."
+    },
+    {
+      "id": "pt.oracle.weekend_study",
+      "name": "Weekend Study Mode (Market Closed)",
+      "summary": "Allows structured review of the latest closed session on traditional markets during weekend closures without mistaking closed markets for broken feeds."
+    },
+    {
+      "id": "pt.oracle.independence",
+      "name": "One-Way Independence from ARIA",
+      "summary": "Oracle never reads ARIA scores, verdicts, or execution state; users may optionally send Oracle context one-way to ARIA."
+    }
+  ],
+  "sentinelStrategies": [
+    {
+      "id": "pt.sentinel.aria_7_1b",
+      "name": "ARIA 7.1b / 7.2c Incumbent Scanner",
+      "engineVersion": "7.1b",
+      "markets": ["frxNAS100", "frxXAUUSD", "cryBTCUSD"],
+      "summary": "Closed-candle 10-gate automated market observer without legacy 02:00-06:00 UTC pause; enforces News Week short block on frxNAS100."
+    },
+    {
+      "id": "pt.sentinel.aria_7_3_candidate",
+      "name": "ARIA 7.3 Candidate Challenger",
+      "key": "7.3-candidate",
+      "markets": ["frxNAS100", "frxXAUUSD", "cryBTCUSD"],
+      "timeframes": ["15m", "1h", "4h"],
+      "summary": "Real-markets-only paper challenger adding a 5% spread-to-stop cost cap and exit shadow tracking (atr2, chan10)."
+    },
+    {
+      "id": "pt.sentinel.evidence_cohorts",
+      "name": "Evidence-Driven Promotion Gates",
+      "diagnosticAt": 100,
+      "formalAt": 150,
+      "criteria": {
+        "minTrades": 150,
+        "minProfitFactor": 1.2,
+        "maxDrawdownR": 25,
+        "minDays": 60,
+        "minRegimes": 2
+      },
+      "summary": "Frozen strategy versions evaluated in separate backtest, paper, demo, and live cohorts; promotions are explicit owner decisions."
+    }
+  ],
+  "detectorLessonLinks": {
+    "stop_widened": ["pt.law.11", "pt.lesson.invalidation"],
+    "exposure_over_cap": ["pt.law.8", "pt.law.13", "pt.lesson.deeplink.3"],
+    "no_stop_loss": ["pt.law.11", "pt.law.13", "pt.lesson.invalidation"],
+    "revenge_pattern": ["pt.lesson.practice.explain_idea", "pt.lesson.deeplink.7"],
+    "revenge_trading": ["pt.lesson.practice.explain_idea", "pt.lesson.deeplink.7"],
+    "early_exit": ["pt.lesson.invalidation", "pt.lesson.practice.explain_idea"],
+    "premature_entries": ["pt.law.7", "pt.lesson.bos", "pt.lesson.candles"],
+    "repeated_entries": ["pt.law.7", "pt.law.14", "pt.lesson.practice.explain_idea"],
+    "bias_abandonment": ["pt.lesson.structure", "pt.oracle.mtf_hierarchy"],
+    "plan_deviation": ["pt.lesson.practice.explain_idea", "pt.lesson.invalidation"],
+    "unplanned_add": ["pt.law.11", "pt.lesson.deeplink.3"],
+    "unplanned_external_entry": ["pt.lesson.deeplink.5", "pt.lesson.practice.explain_idea"],
+    "excessive_risk": ["pt.law.8", "pt.law.11", "pt.law.13"]
+  }
+}

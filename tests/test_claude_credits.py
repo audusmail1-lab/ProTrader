@@ -414,7 +414,7 @@ def test_reasoning_blocks_round_trip_verbatim_inside_the_tool_turn_only(monkeypa
     assert all(b["type"] != "thinking" for b in assistant[0]["content"])
     assert body["messages"][-1]["content"][0] == {"type": "tool_result", "tool_use_id": "toolu_r1", "content": '{"ok": true}'}
     # the same history sent to Gemini (a later fallback) carries no Claude blocks
-    gem = aria_ai.GeminiProvider("AIzaFAKE-non-secret-testing-0000000")._body("SYS", cleaned, [], 100, None)
+    gem = aria_ai.GeminiProvider("AIzaFAKE-non-secret-testing-0000000")._body("gemini-3.5-flash-lite", "SYS", cleaned, [], 100, None)
     assert "claudeThinking" not in json.dumps(gem)
 
 

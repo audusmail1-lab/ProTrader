@@ -13,7 +13,17 @@
 
   const CTR = {
     enabled: false, signedOut: false, status: null, mode: false,
-    state: null, deals: null, err: '', poll: null, hpoll: null, inflight: false, _queuedRefresh: false, _queuedDay: false, _refreshSeq: 0, _bound: false, pending: null, closing: new Set(),
+    state: null, deals: null, err: '', lastUpdatedAt: null, poll: null, hpoll: null, inflight: false, _queuedRefresh: false, _queuedDay: false, _refreshSeq: 0, _bound: false, pending: null, closing: new Set(),
+
+    newActionId(prefix) {
+      const p = String(prefix || 'act').replace(/[^a-z0-9_-]/gi, '').slice(0, 12) || 'act';
+      try {
+        if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+          return `${p}-${crypto.randomUUID()}`;
+        }
+      } catch (_) {}
+      return `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    },
 
     /* ── connection ── */
     bindActions() {
@@ -76,6 +86,14 @@
     },
 
     async loadStatus() {
+      // Avoid a 404 console error on servers where cTrader workspace trading is not enabled.
+      try {
+        const sr = await fetch('/api/status', { cache: 'no-store', credentials: 'same-origin' });
+        if (sr.ok) {
+          const sj = await sr.json().catch(() => null);
+          if (sj && sj.ctrader === false) { this.enabled = false; this.signedOut = false; this.status = null; return; }
+        }
+      } catch (_) {}
       try { this.status = await this.api('/status'); this.enabled = true; this.signedOut = false; }
       catch (e) { this.enabled = e.status === 401; this.signedOut = e.status === 401; this.status = null; }
     },
@@ -114,7 +132,7 @@
     async disconnect() {
       try { await this.api('/disconnect', {}); } catch (_) {}
       this.off(); await this.loadStatus(); this.renderOption();
-      toast('cTrader disconnected. PROTrader no longer holds any permission for it.', 4500);
+      toast('cTrader disconnected from PROTrader. To complete revocation, also revoke PROTrader access in your cTrader ID account settings (id.ctrader.com).', 6500);
     },
 
     on(quiet) {
@@ -123,7 +141,7 @@
       if (typeof LIVE !== 'undefined' && LIVE.routing && LIVE.routing()) LIVE.goDemo();
       this.mode = true;
       try { sessionStorage.setItem(KEY, '1'); } catch (_) {}
-      this.state = null; this.deals = null; this.err = '';
+      this.state = null; this.deals = null; this.err = ''; this.lastUpdatedAt = null;
       clearInterval(this.poll); clearInterval(this.hpoll);
       this.poll = setInterval(() => { if (!document.hidden) this.refresh(false); }, 6000);
       this.hpoll = setInterval(() => { if (!document.hidden) { this.refresh(true); this.loadHistory(); } }, 60000);
@@ -133,10 +151,13 @@
     },
     off() {
       this.mode = false;
+      this.lastUpdatedAt = null;
       this._queuedRefresh = false; this._queuedDay = false;
       this.closing.clear();
       try { sessionStorage.removeItem(KEY); } catch (_) {}
       clearInterval(this.poll); clearInterval(this.hpoll); this.poll = this.hpoll = null;
+      const jBox = document.getElementById('ctrJournalDeals');
+      if (jBox) { jBox.innerHTML = ''; jBox.hidden = true; }
       this.closeSheet();
       this.renderAll();
     },
@@ -161,7 +182,7 @@
         if (!this.routing() || seq !== this._refreshSeq) return;
         if (!day && this.state) { st.lossesToday = this.state.lossesToday; st.realizedToday = this.state.realizedToday; st.startBalance = this.state.startBalance; st.limits = this.state.limits; }
         const before = this.state;
-        this.state = st; this.err = '';
+        this.state = st; this.err = ''; this.lastUpdatedAt = Date.now();
         if (before) this.announce(before, st);
       } catch (e) {
         if (e.reconnect) { this.inflight = false; this._queuedRefresh = false; this._queuedDay = false; return this.lost(e.message); }
@@ -231,12 +252,36 @@
       return e;
     },
 
-    async place() {
+    async place(opts) {
+      let decisionId = (opts && opts.decisionId) ? String(opts.decisionId) : null;
+      if (!decisionId && typeof window !== 'undefined' && window.ProTraderDNA && typeof window.ProTraderDNA.beforeOrder === 'function') {
+        try {
+          const preRes = await window.ProTraderDNA.beforeOrder({
+            accountMode: 'demo',
+            broker: 'ctrader',
+            symbol: S.sym,
+            label: (otSpec(S.sym) || {}).label || S.symLabel || '',
+            timeframe: S.tf || '',
+            side: TK.side,
+            type: TK.type,
+            entry: TK.type === 'market' ? OT.entryRef() : TK.price,
+            sl: TK.sl,
+            tp: TK.tpOn && Number.isFinite(TK.tp) ? TK.tp : null,
+            riskPct: Math.min(1, +S.riskPct || 1),
+          });
+          if (preRes && preRes.cancelled) {
+            if (typeof OT !== 'undefined') OT.status('Not sent.', '');
+            return;
+          }
+          if (preRes && preRes.decisionId) decisionId = String(preRes.decisionId);
+        } catch (_) {}
+      }
       const body = {
         symbol: S.sym, label: (otSpec(S.sym) || {}).label || S.symLabel || '', side: TK.side, type: TK.type,
         riskPct: String(Math.min(1, +S.riskPct || 1)), sl: String(TK.sl),
         tp: TK.tpOn && Number.isFinite(TK.tp) ? String(TK.tp) : '',
         price: TK.type === 'market' ? '' : String(TK.price), entryRef: String(OT.entryRef()),
+        ...(decisionId ? { decisionId } : {}),
       };
       if (typeof OT !== 'undefined') OT.status('cTrader is checking the order…', 'pend');
       let rv;
@@ -248,10 +293,10 @@
         return;
       }
       if (typeof OT !== 'undefined') OT.status('Check the order, then tap Send.', 'pend');
-      this.sheet(rv, body);
+      this.sheet(rv, body, decisionId);
     },
 
-    sheet(rv, body) {
+    sheet(rv, body, decisionId) {
       this.closeSheet();
       const buy = body.side === 'buy', kind = body.type;
       const verb = (buy ? 'Buy' : 'Sell') + (kind === 'market' ? '' : ' ' + kind[0].toUpperCase() + kind.slice(1));
@@ -284,7 +329,8 @@
       el.addEventListener('click', ev => { if (ev.target === el) this.closeSheet(); });
       el.querySelector('#ctrCancel').onclick = () => { this.closeSheet(); if (typeof OT !== 'undefined') OT.status('Not sent.', ''); };
       const send = el.querySelector('#ctrSend');
-      send.onclick = () => this.send(rv.review, send, body.symbol);
+      const decId = decisionId || body.decisionId || null;
+      send.onclick = () => this.send(rv.review, send, body.symbol, decId);
       this.pending = setTimeout(() => {
         send.disabled = true; send.textContent = 'Check expired: check the order again';
       }, (rv.expires || 60) * 1000);
@@ -294,11 +340,11 @@
       const el = document.getElementById('ctrSheet'); if (el) el.remove();
     },
 
-    async send(review, btn, app) {
+    async send(review, btn, app, decisionId) {
       btn.disabled = true; btn.textContent = 'Sending to cTrader…';
       const cancel = document.getElementById('ctrCancel'); if (cancel) cancel.disabled = true;
       let r;
-      try { r = await this.api('/send', { review }); }
+      try { r = await this.api('/send', { review, ...(decisionId ? { decisionId: String(decisionId) } : {}) }); }
       catch (e) {
         this.closeSheet();
         if (e.reconnect) return this.lost(e.message);
@@ -344,10 +390,11 @@
 
     close(id) {
       const p = this.find('positions', id); if (!p) return;
+      const clientActionId = this.newActionId('close');
       this.confirmBox(`Close ${p.symbol} ${p.side}`, `${this.lots(p)} lots at cTrader's market price. Open P&L now ${this.money(p.pnl)}.`, 'Close on cTrader', async () => {
         let r;
         this.closing.add(p.id);
-        try { r = await this.api('/close', { position: p.id }); }
+        try { r = await this.api('/close', { position: p.id, clientActionId }); }
         catch (e) { this.closing.delete(p.id); this.closeSheet(); if (e.reconnect) return this.lost(e.message); return toast('✕ ' + e.message, 5000); }
         if (r.state !== 'closed' && r.state !== 'checking') this.closing.delete(p.id);
         this.closeSheet();
@@ -357,12 +404,13 @@
     },
     editStops(id) {
       const p = this.find('positions', id); if (!p) return;
+      const clientActionId = this.newActionId('amend');
       const extra = `<div class="ctr-edit"><label>Stop loss<input id="ctrSl" inputmode="decimal" value="${esc(p.sl ?? '')}"></label>
         <label>Take profit <small>(blank = none)</small><input id="ctrTp" inputmode="decimal" value="${esc(p.tp ?? '')}"></label></div>`;
       this.confirmBox(`${p.symbol} ${p.side}: stop and target`, 'A cTrader position keeps a stop. Widening it must stay within 1% of equity for the trade and 2% for everything open.', 'Save on cTrader', async el => {
         const sl = el.querySelector('#ctrSl').value.trim(), tp = el.querySelector('#ctrTp').value.trim();
         let r;
-        try { r = await this.api('/amend', { position: p.id, sl, tp }); } catch (e) { this.closeSheet(); if (e.reconnect) return this.lost(e.message); return toast('✕ ' + e.message, 5500); }
+        try { r = await this.api('/amend', { position: p.id, sl, tp, clientActionId }); } catch (e) { this.closeSheet(); if (e.reconnect) return this.lost(e.message); return toast('✕ ' + e.message, 5500); }
         this.closeSheet();
         toast(r.state === 'amended' ? `✓ ${p.symbol}: stop ${r.sl}${r.tp ? ', target ' + r.tp : ', no target'}.` : (r.reason || 'Not changed.'), 5000);
         this.refresh(false);
@@ -370,9 +418,10 @@
     },
     cancel(id) {
       const o = this.find('orders', id); if (!o) return;
+      const clientActionId = this.newActionId('cancel');
       this.confirmBox(`Cancel ${o.symbol} ${o.side} ${o.kind}`, `The order at ${this.px(o.app, o.price)} is removed from cTrader.`, 'Cancel on cTrader', async () => {
         let r;
-        try { r = await this.api('/cancel', { order: o.id }); } catch (e) { this.closeSheet(); if (e.reconnect) return this.lost(e.message); return toast('✕ ' + e.message, 5000); }
+        try { r = await this.api('/cancel', { order: o.id, clientActionId }); } catch (e) { this.closeSheet(); if (e.reconnect) return this.lost(e.message); return toast('✕ ' + e.message, 5000); }
         this.closeSheet();
         toast(r.state === 'cancelled' ? '✓ Order cancelled on cTrader.' : (r.reason || 'Not cancelled.'), 5000);
         this.refresh(false);
@@ -383,9 +432,14 @@
     /* ── what the book, chart and journal show while cTrader is chosen ── */
     acctLine() {
       const st = this.state;
-      if (!st) return `<div class="ct-acct">${esc(this.acctName())} · ${this.err ? esc(this.err) : 'loading from cTrader…'}</div>`;
+      const stamp = this.lastUpdatedAt ? new Date(this.lastUpdatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+      const isStale = !!(this.err || (this.lastUpdatedAt && Date.now() - this.lastUpdatedAt > 20000));
+      if (!st) return `<div class="ct-acct">${esc(this.acctName())} · ${this.err ? `<span class="ct-stale" data-ctr-stale="1">Stale · ${esc(this.err)}</span>` : 'loading from cTrader…'}</div>`;
       const day = st.realizedToday != null ? ` · today ${this.money(st.realizedToday)}${st.lossesToday ? ` (${st.lossesToday} loss${st.lossesToday === 1 ? '' : 'es'})` : ''}` : '';
-      return `<div class="ct-acct"><b>${esc(this.acctName())}</b> · balance ${this.money(st.balance)} · equity ${this.money(st.equity)}${day}${this.err ? ` · <span class="neg">${esc(this.err)}</span>` : ''}${(st.checking || []).length ? ' · <span class="ct-wait">confirming an order…</span>' : ''}</div>`;
+      const freshTag = isStale
+        ? ` · <span class="ct-stale" data-ctr-stale="1">Stale${stamp ? ` · last updated ${esc(stamp)}` : ''}${this.err ? ` (${esc(this.err)})` : ''}</span>`
+        : (stamp ? ` · <span class="ct-updated" data-ctr-updated="${this.lastUpdatedAt}">updated ${esc(stamp)}</span>` : '');
+      return `<div class="ct-acct"><b>${esc(this.acctName())}</b> · balance ${this.money(st.balance)} · equity ${this.money(st.equity)}${day}${freshTag}${(st.checking || []).length ? ' · <span class="ct-wait">confirming an order…</span>' : ''}</div>`;
     },
     posHtml() {
       const st = this.state;
@@ -447,7 +501,19 @@
     renderHistory() {
       const html = this.historyHtml();
       const h = document.getElementById('historyList'); if (h) h.innerHTML = html;
-      const j = document.getElementById('journalPane'); if (j) j.innerHTML = html;
+      const j = document.getElementById('journalPane');
+      if (j) {
+        let box = j.querySelector('#ctrJournalDeals');
+        if (!box) {
+          box = document.createElement('section');
+          box.id = 'ctrJournalDeals';
+          box.className = 'ctr-journal-deals';
+          box.setAttribute('aria-label', 'cTrader deal history');
+          j.appendChild(box);
+        }
+        box.hidden = false;
+        box.innerHTML = html;
+      }
     },
     chip(chip, lbl, bal) {
       chip.className = 'acct-chip demo';
@@ -524,6 +590,9 @@
       .ctr-edit input{padding:10px;border-radius:8px;border:1px solid var(--bd,rgba(148,163,184,.3));background:var(--bg-2,transparent);color:var(--tx-1,inherit);font-size:15px}
       .ct-acct{font-size:12px;padding:6px 2px 8px;line-height:1.5;opacity:.85}
       .ct-acct b{color:inherit} .ct-wait{color:#f59e0b}
+      .ct-stale{color:#f59e0b;font-weight:600}
+      .ct-updated{opacity:.68;font-size:11px}
+      .ctr-journal-deals{display:flex;flex-direction:column;gap:3px}
       .ctr-opt-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
       .ctr-link{border:1px solid rgba(37,99,235,.5);background:rgba(37,99,235,.12);color:#93c5fd;border-radius:8px;padding:7px 10px;font-weight:700;font-size:12px;cursor:pointer}
       .ctr-link.quiet{border-color:rgba(148,163,184,.3);background:transparent;color:var(--tx-3,#64748b)}

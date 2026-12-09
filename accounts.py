@@ -44,9 +44,10 @@ import threading
 import time
 from contextlib import contextmanager
 from typing import Any, Optional
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import requests
+from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -67,10 +68,17 @@ SESSION_COOKIE, STATE_COOKIE = "pt_session", "pt_signin"
 MORE_COOKIE = "pt_more"          # other accounts signed in on this browser (switcher)
 MAX_ACCOUNTS = 5                 # per browser, including the active one
 SESSION_DAYS = 30
-WORKSPACE_KEYS = {"trade", "mgmt", "autoprotect", "favorites", "drawings", "mt5bridge", "learning", "oracleAnalyst", "oracleReviews", "lessonPractice"}
+SESSION_IDLE_S = int(os.getenv("SESSION_IDLE_S", str(7 * 86400)))
+IDLE_IGNORE_PATHS = frozenset({"/api/account/workspace", "/api/notify/paper/sync"})
+WORKSPACE_KEYS = {"trade", "mgmt", "autoprotect", "favorites", "drawings", "learning", "oracleAnalyst", "oracleReviews", "lessonPractice"}
 HISTORY_KEEP = 20                    # replaced copies kept per document
 DOC_MAX = 1_500_000
 TOKEN = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
+MT5_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{24,128}$")
+_TG_REPLAY_MAX = 4096
+_tg_replay_lock = threading.Lock()
+_tg_replay_seen: dict[str, float] = {}
+_mt5_fallback_key: Optional[bytes] = None
 
 
 def _db_path() -> str:
@@ -94,10 +102,69 @@ def _db():
     con = sqlite3.connect(DB_PATH, timeout=20)
     con.row_factory = sqlite3.Row
     try:
+        con.execute("PRAGMA journal_mode=WAL;")
+        con.execute("PRAGMA synchronous=NORMAL;")
+        con.execute("PRAGMA busy_timeout=5000;")
         with con:
             yield con
     finally:
         con.close()
+
+
+def _mt5_fernet() -> Fernet:
+    global _mt5_fallback_key
+    raw = os.getenv("MT5_BINDING_KEY", "").strip() or os.getenv("ACCOUNTS_SECRET", "").strip()
+    if raw:
+        try:
+            return Fernet(raw.encode("utf-8"))
+        except Exception:
+            derived = base64.urlsafe_b64encode(hashlib.sha256(raw.encode("utf-8")).digest())
+            return Fernet(derived)
+    db_abs = os.path.abspath(DB_PATH)
+    db_dir = os.path.dirname(db_abs)
+    if db_dir == os.path.abspath(HERE):
+        # Never drop a secret key file into the git checkout directory.
+        import tempfile as _tempfile
+        tag = hashlib.sha256(db_abs.encode("utf-8")).hexdigest()[:12]
+        key_file = os.path.join(_tempfile.gettempdir(), f".pt_mt5_binding_{tag}.key")
+    else:
+        key_file = os.path.join(db_dir, ".mt5_binding.key")
+    with _lock:
+        try:
+            if os.path.exists(key_file):
+                with open(key_file, "rb") as f:
+                    data = f.read().strip()
+                if data:
+                    return Fernet(data)
+            fresh = Fernet.generate_key()
+            os.makedirs(os.path.dirname(os.path.abspath(key_file)), exist_ok=True)
+            fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(fresh)
+            return Fernet(fresh)
+        except OSError:
+            if _mt5_fallback_key is None:
+                _mt5_fallback_key = Fernet.generate_key()
+            return Fernet(_mt5_fallback_key)
+
+
+def _ip_hint(request: Optional[Request]) -> str:
+    if request is None:
+        return ""
+    raw = ""
+    if os.getenv("TRUST_CF_HEADERS", "0").strip() == "1":
+        raw = (request.headers.get("cf-connecting-ip") or "").strip()
+    if not raw and request.client and request.client.host:
+        raw = str(request.client.host).strip()
+    if not raw:
+        return ""
+    parts = raw.split(".")
+    if len(parts) == 4 and all(p.isdigit() for p in parts):
+        return f"{parts[0]}.{parts[1]}.{parts[2]}.*"
+    if ":" in raw:
+        segs = raw.split(":")
+        return ":".join(segs[:3]) + ":*"
+    return raw[:45]
 
 
 def init() -> None:
@@ -115,6 +182,16 @@ def init() -> None:
         CREATE TABLE IF NOT EXISTS sessions(
             token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created REAL NOT NULL,
             expires REAL NOT NULL, agent TEXT NOT NULL DEFAULT '');
+        CREATE TABLE IF NOT EXISTS session_meta(
+            token TEXT PRIMARY KEY, session_id TEXT UNIQUE NOT NULL,
+            last_seen INTEGER NOT NULL, ip_hint TEXT NOT NULL DEFAULT '',
+            auth_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS mt5_bindings(
+            user_id INTEGER PRIMARY KEY, channel_hash TEXT NOT NULL,
+            key_enc TEXT NOT NULL, updated_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS user_privacy(
+            user_id INTEGER PRIMARY KEY, emotional_consent INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS pending(
             state TEXT PRIMARY KEY, verifier TEXT NOT NULL, created REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS handoffs(
@@ -139,6 +216,47 @@ def init() -> None:
         """)
         if "mode" not in {r[1] for r in db.execute("PRAGMA table_info(pending)")}:
             db.execute("ALTER TABLE pending ADD COLUMN mode TEXT NOT NULL DEFAULT ''")
+        # Backfill session_meta for any pre-existing sessions
+        missing_meta = db.execute(
+            "SELECT s.token, s.created FROM sessions s LEFT JOIN session_meta m ON m.token=s.token WHERE m.token IS NULL"
+        ).fetchall()
+        for row in missing_meta:
+            ts = int(row["created"] or time.time())
+            db.execute(
+                "INSERT OR IGNORE INTO session_meta(token, session_id, last_seen, ip_hint, auth_at) VALUES(?,?,?,?,?)",
+                (row["token"], secrets.token_urlsafe(16), ts, "", ts),
+            )
+        # Task 2.3 migration: move any legacy plaintext mt5bridge key into encrypted mt5_bindings and purge workspace rows
+        legacy_mt5 = db.execute("SELECT user_id, data, updated FROM workspace WHERE key='mt5bridge'").fetchall()
+        hist_deleted = 0
+        if legacy_mt5:
+            fernet = _mt5_fernet()
+            for row in legacy_mt5:
+                try:
+                    doc = json.loads(row["data"])
+                except ValueError:
+                    doc = None
+                raw_key = str(doc.get("key") or "").strip() if isinstance(doc, dict) else ""
+                if MT5_KEY_RE.fullmatch(raw_key):
+                    exists = db.execute("SELECT 1 FROM mt5_bindings WHERE user_id=?", (row["user_id"],)).fetchone()
+                    if not exists:
+                        ch_hash = _digest(raw_key)
+                        enc = fernet.encrypt(raw_key.encode("utf-8")).decode("ascii")
+                        db.execute(
+                            "INSERT OR IGNORE INTO mt5_bindings(user_id, channel_hash, key_enc, updated_at) VALUES(?,?,?,?)",
+                            (row["user_id"], ch_hash, enc, int(row["updated"] or time.time())),
+                        )
+            db.execute("DELETE FROM workspace WHERE key='mt5bridge'")
+        cur_hist = db.execute("DELETE FROM workspace_history WHERE key='mt5bridge'")
+        hist_deleted = max(0, cur_hist.rowcount or 0)
+    if legacy_mt5 or hist_deleted:
+        # Physically scrub deleted plaintext mt5bridge bytes from SQLite pages & WAL
+        con = sqlite3.connect(DB_PATH, timeout=20, isolation_level=None)
+        try:
+            con.execute("VACUUM;")
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        finally:
+            con.close()
 
 
 def _digest(raw: str) -> str:
@@ -165,13 +283,36 @@ def _public(u: sqlite3.Row | dict) -> dict:
 
 # ── sessions ────────────────────────────────────────────────────────────────
 
+def _ensure_session_meta(db, tok_hash: str, created: float, ip_hint: str = "") -> sqlite3.Row:
+    meta = db.execute("SELECT token, session_id, last_seen, ip_hint, auth_at FROM session_meta WHERE token=?",
+                      (tok_hash,)).fetchone()
+    if meta is not None:
+        return meta
+    ts = int(created or time.time())
+    sid = secrets.token_urlsafe(16)
+    db.execute("INSERT OR IGNORE INTO session_meta(token, session_id, last_seen, ip_hint, auth_at) VALUES(?,?,?,?,?)",
+               (tok_hash, sid, ts, ip_hint, ts))
+    return db.execute("SELECT token, session_id, last_seen, ip_hint, auth_at FROM session_meta WHERE token=?",
+                      (tok_hash,)).fetchone()
+
+
 def _user_for_token(raw: str) -> Optional[dict]:
     if not raw or not TOKEN.fullmatch(raw):
         return None
+    tok = _digest(raw)
+    now = time.time()
     with _db() as db:
-        row = db.execute("SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id "
-                         "WHERE s.token=? AND s.expires>?", (_digest(raw), time.time())).fetchone()
-    return dict(row) if row and allowed(dict(row)) else None
+        row = db.execute("SELECT u.*, s.created AS _s_created FROM users u JOIN sessions s ON s.user_id=u.id "
+                         "WHERE s.token=? AND s.expires>?", (tok, now)).fetchone()
+        if not row:
+            return None
+        meta = _ensure_session_meta(db, tok, row["_s_created"])
+        if SESSION_IDLE_S > 0 and (now - meta["last_seen"]) > SESSION_IDLE_S:
+            db.execute("DELETE FROM sessions WHERE token=?", (tok,))
+            db.execute("DELETE FROM session_meta WHERE token=?", (tok,))
+            return None
+    u = {k: row[k] for k in row.keys() if not k.startswith("_s_")}
+    return u if allowed(u) else None
 
 
 def _more_tokens(request: Request) -> list:
@@ -200,16 +341,48 @@ def user_from_request(request: Request) -> Optional[dict]:
     raw = request.cookies.get(SESSION_COOKIE, "")
     if not raw or not TOKEN.fullmatch(raw):
         return None
+    tok = _digest(raw)
     now = time.time()
+    path = request.url.path if hasattr(request, "url") else ""
+    ignore_idle = path in IDLE_IGNORE_PATHS
     with _db() as db:
-        row = db.execute("SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id "
-                         "WHERE s.token=? AND s.expires>?", (_digest(raw), now)).fetchone()
+        row = db.execute("SELECT u.*, s.created AS _s_created FROM users u JOIN sessions s ON s.user_id=u.id "
+                         "WHERE s.token=? AND s.expires>?", (tok, now)).fetchone()
         if not row:
             return None
-        if not row["last_seen"] or now - row["last_seen"] > 300:
-            db.execute("UPDATE users SET last_seen=? WHERE id=?", (now, row["id"]))
-    u = dict(row)
+        meta = _ensure_session_meta(db, tok, row["_s_created"], _ip_hint(request))
+        if SESSION_IDLE_S > 0 and (now - meta["last_seen"]) > SESSION_IDLE_S:
+            db.execute("DELETE FROM sessions WHERE token=?", (tok,))
+            db.execute("DELETE FROM session_meta WHERE token=?", (tok,))
+            return None
+        if not ignore_idle:
+            now_i = int(now)
+            if now_i != meta["last_seen"]:
+                db.execute("UPDATE session_meta SET last_seen=? WHERE token=?", (now_i, tok))
+            if not row["last_seen"] or now - row["last_seen"] > 300:
+                db.execute("UPDATE users SET last_seen=? WHERE id=?", (now, row["id"]))
+    u = {k: row[k] for k in row.keys() if not k.startswith("_s_")}
     return u if allowed(u) else None
+
+
+get_user_from_request = user_from_request
+
+
+def require_recent_auth(request: Request, max_age_s: int = 900) -> bool:
+    """Return True if the active session authenticated within `max_age_s` seconds."""
+    if not user_from_request(request):
+        return False
+    raw = request.cookies.get(SESSION_COOKIE, "")
+    if not raw or not TOKEN.fullmatch(raw):
+        return False
+    tok = _digest(raw)
+    now = time.time()
+    with _db() as db:
+        srow = db.execute("SELECT created FROM sessions WHERE token=? AND expires>?", (tok, now)).fetchone()
+        if not srow:
+            return False
+        meta = _ensure_session_meta(db, tok, srow["created"])
+    return (now - float(meta["auth_at"])) <= max_age_s
 
 
 def _need_user(request: Request) -> dict:
@@ -220,9 +393,21 @@ def _need_user(request: Request) -> dict:
 
 
 def _same_origin(request: Request) -> None:
-    origin = request.headers.get("origin")
-    if origin and origin.split("://", 1)[-1] != request.headers.get("host", ""):
+    fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if fetch_site and fetch_site not in ("same-origin", "none"):
         raise HTTPException(403, "This request must come from the PROTrader app.")
+    origin = (request.headers.get("origin") or "").strip()
+    if origin:
+        host = (request.headers.get("host") or "").strip()
+        parsed = urlsplit(origin)
+        if (parsed.scheme not in ("http", "https")
+                or not parsed.netloc
+                or not host
+                or parsed.netloc.lower() != host.lower()
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.path or parsed.query or parsed.fragment):
+            raise HTTPException(403, "This request must come from the PROTrader app.")
 
 
 def _open_session(response, request: Request, user_id: int) -> None:
@@ -234,12 +419,17 @@ def _open_session(response, request: Request, user_id: int) -> None:
         keep.insert(0, request.cookies.get(SESSION_COOKIE, ""))
     _set_more(response, request, keep)
     raw = secrets.token_urlsafe(32)
+    tok = _digest(raw)
     now = time.time()
+    now_i = int(now)
     with _db() as db:
         db.execute("DELETE FROM sessions WHERE expires<?", (now,))
-        db.execute("INSERT INTO sessions VALUES(?,?,?,?,?)",
-                   (_digest(raw), user_id, now, now + SESSION_DAYS * 86400,
+        db.execute("DELETE FROM session_meta WHERE token NOT IN (SELECT token FROM sessions)")
+        db.execute("INSERT INTO sessions(token, user_id, created, expires, agent) VALUES(?,?,?,?,?)",
+                   (tok, user_id, now, now + SESSION_DAYS * 86400,
                     (request.headers.get("user-agent") or "")[:200]))
+        db.execute("INSERT INTO session_meta(token, session_id, last_seen, ip_hint, auth_at) VALUES(?,?,?,?,?)",
+                   (tok, secrets.token_urlsafe(16), now_i, _ip_hint(request), now_i))
     response.set_cookie(SESSION_COOKIE, raw, max_age=SESSION_DAYS * 86400, httponly=True,
                         secure=_secure(request), samesite="lax", path="/")
 
@@ -375,8 +565,10 @@ def logout(request: Request):
     active = user_from_request(request)
     others = other_accounts(request, active)
     if raw:
+        tok = _digest(raw)
         with _db() as db:
-            db.execute("DELETE FROM sessions WHERE token=?", (_digest(raw),))
+            db.execute("DELETE FROM sessions WHERE token=?", (tok,))
+            db.execute("DELETE FROM session_meta WHERE token=?", (tok,))
     nxt = others[0] if others else None
     resp = JSONResponse({"ok": True, "next": _public(nxt[1]) if nxt else None})
     if nxt:
@@ -660,8 +852,8 @@ def telegram_login_path(tg_id: Any) -> Optional[str]:
     return _handoff(u["id"], LOGIN_TTL) if u else None
 
 
-def verify_webapp(init_data: str, token: str, max_age: int = 86400) -> Optional[dict]:
-    """Telegram Mini App initData, checked as Telegram documents it."""
+def verify_webapp(init_data: str, token: str, max_age: int = 300, *, check_replay: bool = True) -> Optional[dict]:
+    """Telegram Mini App initData, checked as Telegram documents it (5-minute TTL + replay protection)."""
     import hmac as _hmac
     from urllib.parse import parse_qsl
     if not init_data or not token or len(init_data) > 4096:
@@ -673,12 +865,357 @@ def verify_webapp(init_data: str, token: str, max_age: int = 86400) -> Optional[
     want = _hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
     if not given or not _hmac.compare_digest(want, given):
         return None
+    now = time.time()
     try:
-        if time.time() - int(pairs.get("auth_date", "0")) > max_age:
+        auth_date = int(pairs.get("auth_date", "0"))
+        if auth_date <= 0 or (now - auth_date) > max_age or (auth_date - now) > 60:
             return None
-        return json.loads(pairs.get("user") or "null")
+        user_obj = json.loads(pairs.get("user") or "null")
     except ValueError:
         return None
+    if not user_obj:
+        return None
+    if check_replay:
+        with _tg_replay_lock:
+            expired = [k for k, exp in _tg_replay_seen.items() if exp <= now]
+            for k in expired:
+                _tg_replay_seen.pop(k, None)
+            if given in _tg_replay_seen:
+                return None
+            if len(_tg_replay_seen) >= _TG_REPLAY_MAX:
+                oldest = min(_tg_replay_seen, key=_tg_replay_seen.get)
+                _tg_replay_seen.pop(oldest, None)
+            _tg_replay_seen[given] = now + max_age
+    return user_obj
+
+
+# ── sessions & devices management (Task 2.2) ────────────────────────────────
+
+@router.get("/api/account/sessions")
+def list_sessions(request: Request) -> dict:
+    u = _need_user(request)
+    cur_tok = _digest(request.cookies.get(SESSION_COOKIE, "")) if request.cookies.get(SESSION_COOKIE) else ""
+    now = time.time()
+    out = []
+    with _db() as db:
+        rows = db.execute(
+            "SELECT token, created, expires, agent FROM sessions WHERE user_id=? AND expires>? ORDER BY created DESC",
+            (u["id"], now),
+        ).fetchall()
+        for r in rows:
+            meta = _ensure_session_meta(db, r["token"], r["created"])
+            if SESSION_IDLE_S > 0 and (now - meta["last_seen"]) > SESSION_IDLE_S:
+                db.execute("DELETE FROM sessions WHERE token=?", (r["token"],))
+                db.execute("DELETE FROM session_meta WHERE token=?", (r["token"],))
+                continue
+            out.append({
+                "session_id": meta["session_id"],
+                "agent": r["agent"],
+                "ip_hint": meta["ip_hint"],
+                "created": r["created"],
+                "last_seen": meta["last_seen"],
+                "auth_at": meta["auth_at"],
+                "current": r["token"] == cur_tok,
+            })
+    out.sort(key=lambda s: (-int(s["current"]), -(s["last_seen"] or 0)))
+    return {"sessions": out}
+
+
+@router.delete("/api/account/sessions/{session_id}")
+def revoke_session(session_id: str, request: Request):
+    _same_origin(request)
+    u = _need_user(request)
+    cur_tok = _digest(request.cookies.get(SESSION_COOKIE, "")) if request.cookies.get(SESSION_COOKIE) else ""
+    with _db() as db:
+        row = db.execute(
+            "SELECT s.token FROM sessions s JOIN session_meta m ON m.token=s.token "
+            "WHERE m.session_id=? AND s.user_id=?",
+            (session_id, u["id"]),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Session not found")
+        tok = row["token"]
+        db.execute("DELETE FROM sessions WHERE token=?", (tok,))
+        db.execute("DELETE FROM session_meta WHERE token=?", (tok,))
+    is_current = tok == cur_tok
+    resp = JSONResponse({"ok": True, "revoked": session_id, "current": is_current})
+    if is_current:
+        resp.delete_cookie(SESSION_COOKIE, path="/")
+    return resp
+
+
+@router.post("/api/account/sessions/revoke-all")
+async def revoke_all_sessions(request: Request):
+    _same_origin(request)
+    u = _need_user(request)
+    include_current = False
+    raw_body = await request.body()
+    if raw_body:
+        try:
+            body = json.loads(raw_body)
+            if isinstance(body, dict):
+                include_current = bool(body.get("includeCurrent", False))
+        except ValueError:
+            raise HTTPException(400, "Send JSON")
+    cur_tok = _digest(request.cookies.get(SESSION_COOKIE, "")) if request.cookies.get(SESSION_COOKIE) else ""
+    with _db() as db:
+        if include_current or not cur_tok:
+            rows = db.execute("SELECT token FROM sessions WHERE user_id=?", (u["id"],)).fetchall()
+        else:
+            rows = db.execute("SELECT token FROM sessions WHERE user_id=? AND token!=?", (u["id"], cur_tok)).fetchall()
+        toks = [r["token"] for r in rows]
+        for t in toks:
+            db.execute("DELETE FROM sessions WHERE token=?", (t,))
+            db.execute("DELETE FROM session_meta WHERE token=?", (t,))
+    resp = JSONResponse({"ok": True, "revokedCount": len(toks), "includeCurrent": include_current})
+    resp.delete_cookie(MORE_COOKIE, path="/")
+    if include_current:
+        resp.delete_cookie(SESSION_COOKIE, path="/")
+    return resp
+
+
+# ── encrypted MT5 bridge binding (Task 2.3) ─────────────────────────────────
+
+def get_user_mt5_channel(user_id: int) -> Optional[str]:
+    """Return the SHA-256 MT5 bridge channel hash bound to `user_id`, or None."""
+    with _db() as db:
+        row = db.execute("SELECT channel_hash FROM mt5_bindings WHERE user_id=?", (int(user_id),)).fetchone()
+    return str(row["channel_hash"]) if row else None
+
+
+@router.get("/api/account/mt5-binding")
+def mt5_binding_get(request: Request) -> dict:
+    u = _need_user(request)
+    with _db() as db:
+        row = db.execute("SELECT channel_hash, updated_at FROM mt5_bindings WHERE user_id=?", (u["id"],)).fetchone()
+    if not row:
+        return {"connected": False, "channelHash": None, "updatedAt": None}
+    return {"connected": True, "channelHash": row["channel_hash"], "updatedAt": row["updated_at"]}
+
+
+@router.post("/api/account/mt5-binding")
+async def mt5_binding_set(request: Request):
+    _same_origin(request)
+    u = _need_user(request)
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "Send JSON")
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Send a JSON object")
+    generate = bool(body.get("generate"))
+    if generate:
+        raw_key = secrets.token_urlsafe(24)
+    else:
+        raw_key = str(body.get("key") or "").strip()
+        if not MT5_KEY_RE.fullmatch(raw_key):
+            raise HTTPException(400, "Bridge key must be 24–128 URL-safe characters.")
+    ch_hash = _digest(raw_key)
+    enc = _mt5_fernet().encrypt(raw_key.encode("utf-8")).decode("ascii")
+    now_i = int(time.time())
+    with _lock, _db() as db:
+        db.execute(
+            """INSERT INTO mt5_bindings(user_id, channel_hash, key_enc, updated_at)
+               VALUES(?,?,?,?)
+               ON CONFLICT(user_id) DO UPDATE SET
+                 channel_hash=excluded.channel_hash,
+                 key_enc=excluded.key_enc,
+                 updated_at=excluded.updated_at""",
+            (u["id"], ch_hash, enc, now_i),
+        )
+    out: dict[str, Any] = {"connected": True, "channelHash": ch_hash, "updatedAt": now_i}
+    if generate:
+        out["key"] = raw_key
+    return JSONResponse(out, headers={"Cache-Control": "private, no-store"})
+
+
+@router.delete("/api/account/mt5-binding")
+def mt5_binding_delete(request: Request) -> dict:
+    _same_origin(request)
+    u = _need_user(request)
+    with _lock, _db() as db:
+        db.execute("DELETE FROM mt5_bindings WHERE user_id=?", (u["id"],))
+    return {"connected": False, "channelHash": None}
+
+
+# ── privacy & data controls (Task 2.4) ──────────────────────────────────────
+
+def get_emotional_consent(user_id: int) -> bool:
+    """Return True if the user has explicitly opted into emotional-state journaling."""
+    with _db() as db:
+        row = db.execute("SELECT emotional_consent FROM user_privacy WHERE user_id=?", (int(user_id),)).fetchone()
+    return bool(row and row["emotional_consent"])
+
+
+has_emotional_consent = get_emotional_consent
+
+
+@router.get("/api/account/privacy-consent")
+def privacy_consent_get(request: Request) -> dict:
+    u = _need_user(request)
+    with _db() as db:
+        row = db.execute("SELECT emotional_consent, updated_at FROM user_privacy WHERE user_id=?", (u["id"],)).fetchone()
+    return {
+        "emotionalConsent": bool(row and row["emotional_consent"]),
+        "updatedAt": int(row["updated_at"]) if row else None,
+    }
+
+
+@router.post("/api/account/privacy-consent")
+async def privacy_consent_set(request: Request) -> dict:
+    _same_origin(request)
+    u = _need_user(request)
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "Send JSON with {emotionalConsent: true|false}")
+    if not isinstance(body, dict) or ("emotionalConsent" not in body and "emotional_consent" not in body):
+        raise HTTPException(400, "Send {emotionalConsent: true|false}")
+    val = body["emotionalConsent"] if "emotionalConsent" in body else body["emotional_consent"]
+    if not isinstance(val, bool):
+        raise HTTPException(400, "emotionalConsent must be a boolean")
+    now_i = int(time.time())
+    with _lock, _db() as db:
+        db.execute(
+            """INSERT INTO user_privacy(user_id, emotional_consent, updated_at)
+               VALUES(?,?,?)
+               ON CONFLICT(user_id) DO UPDATE SET
+                 emotional_consent=excluded.emotional_consent,
+                 updated_at=excluded.updated_at""",
+            (u["id"], 1 if val else 0, now_i),
+        )
+    return {"emotionalConsent": val, "updatedAt": now_i}
+
+
+@router.get("/api/account/export")
+def account_export(request: Request):
+    u = _need_user(request)
+    uid = u["id"]
+    with _db() as db:
+        profile = dict(db.execute(
+            "SELECT id, name, email, role, status, verified, created, last_seen FROM users WHERE id=?", (uid,)
+        ).fetchone() or u)
+        identities = [dict(r) for r in db.execute(
+            "SELECT provider, subject, created FROM identities WHERE user_id=?", (uid,)
+        ).fetchall()]
+        ws_rows = db.execute(
+            "SELECT key, data, version, updated FROM workspace WHERE user_id=?", (uid,)
+        ).fetchall()
+        hist_count = db.execute(
+            "SELECT COUNT(*) FROM workspace_history WHERE user_id=?", (uid,)
+        ).fetchone()[0]
+        setting_rows = db.execute("SELECT key, data FROM settings WHERE user_id=?", (uid,)).fetchall()
+        priv = db.execute("SELECT emotional_consent, updated_at FROM user_privacy WHERE user_id=?", (uid,)).fetchone()
+        mt5 = db.execute("SELECT channel_hash, updated_at FROM mt5_bindings WHERE user_id=?", (uid,)).fetchone()
+        sess_rows = db.execute(
+            "SELECT m.session_id, s.agent, m.ip_hint, s.created, m.last_seen "
+            "FROM sessions s LEFT JOIN session_meta m ON m.token=s.token WHERE s.user_id=?",
+            (uid,),
+        ).fetchall()
+
+    workspaces = {}
+    for r in ws_rows:
+        try:
+            doc_data = json.loads(r["data"])
+        except ValueError:
+            doc_data = None
+        workspaces[r["key"]] = {"data": doc_data, "version": r["version"], "updated": r["updated"]}
+
+    settings_map = {}
+    for r in setting_rows:
+        try:
+            settings_map[r["key"]] = json.loads(r["data"])
+        except ValueError:
+            settings_map[r["key"]] = {}
+
+    dna_export: Any = None
+    try:
+        import decision_dna
+        if hasattr(decision_dna, "export_user_data"):
+            dna_export = decision_dna.export_user_data(uid)
+    except Exception:
+        dna_export = None
+
+    payload = {
+        "exportedAt": time.time(),
+        "profile": profile,
+        "identities": identities,
+        "telegram": telegram_of(uid),
+        "privacy": {
+            "emotionalConsent": bool(priv and priv["emotional_consent"]),
+            "updatedAt": int(priv["updated_at"]) if priv else None,
+        },
+        "mt5Binding": {
+            "connected": bool(mt5),
+            "channelHash": mt5["channel_hash"] if mt5 else None,
+            "updatedAt": int(mt5["updated_at"]) if mt5 else None,
+        },
+        "sessions": [dict(r) for r in sess_rows],
+        "settings": settings_map,
+        "workspaces": workspaces,
+        "workspaceHistoryCount": hist_count,
+        "decisionDna": dna_export,
+    }
+    return JSONResponse(payload, headers={"Cache-Control": "private, no-store"})
+
+
+@router.delete("/api/account/data")
+async def account_delete_data(request: Request):
+    _same_origin(request)
+    u = _need_user(request)
+    uid = u["id"]
+    confirm = (request.headers.get("x-confirm-delete") or "").strip()
+    raw_body = await request.body()
+    if raw_body:
+        try:
+            body = json.loads(raw_body)
+            if isinstance(body, dict) and body.get("confirm"):
+                confirm = str(body.get("confirm")).strip()
+        except ValueError:
+            raise HTTPException(400, "Send JSON with {confirm: 'DELETE'}")
+    if confirm != "DELETE":
+        raise HTTPException(400, "Confirmation required: send {confirm: 'DELETE'} or X-Confirm-Delete: DELETE.")
+
+    with _lock, _db() as db:
+        toks = [r["token"] for r in db.execute("SELECT token FROM sessions WHERE user_id=?", (uid,)).fetchall()]
+        for t in toks:
+            db.execute("DELETE FROM session_meta WHERE token=?", (t,))
+        for tbl in ("sessions", "workspace", "workspace_history", "settings",
+                    "telegram", "tg_links", "handoffs", "mt5_bindings", "user_privacy", "identities"):
+            db.execute(f"DELETE FROM {tbl} WHERE user_id=?", (uid,))
+        for opt_tbl in ("oracle_ownership", "oracle_attempts"):
+            exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (opt_tbl,)).fetchone()
+            if exists:
+                db.execute(f"DELETE FROM {opt_tbl} WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM users WHERE id=?", (uid,))
+
+    # Cascade across peer subsystems safely
+    try:
+        import notify as _notify
+        if hasattr(_notify, "delete_user_data"):
+            _notify.delete_user_data(uid)
+    except Exception as e:
+        log.warning("notify.delete_user_data failed for %s: %s", uid, e)
+    try:
+        import ctrader_trade as _ct
+        if hasattr(_ct, "delete_user_data"):
+            _ct.delete_user_data(uid)
+    except Exception as e:
+        log.warning("ctrader_trade.delete_user_data failed for %s: %s", uid, e)
+    try:
+        import decision_dna as _dna
+        if hasattr(_dna, "delete_user_data"):
+            _dna.delete_user_data(uid)
+    except Exception as e:
+        log.warning("decision_dna.delete_user_data failed for %s: %s", uid, e)
+
+    resp = JSONResponse(
+        {"deleted": True, "idpDeleteUrl": f"{ACADEMY_URL}/#privacy"},
+        headers={"Cache-Control": "private, no-store"},
+    )
+    resp.delete_cookie(SESSION_COOKIE, path="/")
+    resp.delete_cookie(MORE_COOKIE, path="/")
+    return resp
 
 
 @router.post("/auth/telegram/webapp")

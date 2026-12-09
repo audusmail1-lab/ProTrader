@@ -214,10 +214,13 @@ def test_notifications_and_mt5_bridge_follow_the_account():
     assert len(sent) == 1                                                            # take-profit muted on the account
     guest = TestClient(napp, base_url=HOST).post("/api/notify/register", json={"device": "guest0001", "prefs": {"sl": False}}).json()
     assert guest["account"] is False and guest["prefs"] == {"sl": False}
-    # the MT5 bridge settings are a synced workspace document
+    # the MT5 bridge key is no longer stored in plaintext workspace; it uses encrypted /api/account/mt5-binding
     r = put(phone, "mt5bridge", {"key": "k" * 32, "shown": True, "symMap": {}}, 0)
-    assert r.status_code == 200
-    assert laptop.get("/api/account/workspace").json()["docs"]["mt5bridge"]["data"]["shown"] is True
+    assert r.status_code == 404
+    rb = phone.post("/api/account/mt5-binding", json={"key": "k" * 32}, headers={"Origin": HOST})
+    assert rb.status_code == 200 and rb.json()["connected"] is True and "key" not in rb.json()
+    rl = laptop.get("/api/account/mt5-binding")
+    assert rl.status_code == 200 and rl.json()["connected"] is True and rl.json()["channelHash"] == rb.json()["channelHash"]
 
 
 if __name__ == "__main__":

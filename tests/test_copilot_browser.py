@@ -344,6 +344,7 @@ def main():
         page.wait_for_function("typeof COPILOT !== 'undefined' && typeof DT !== 'undefined' && typeof OT !== 'undefined'")
         page.wait_for_timeout(1500)
         page.evaluate(SETUP)
+        page.evaluate("S.candleProvenance = { symbol: S.sym, timeframe: S.tf, source: 'Deriv', observedAt: Date.now() / 1000, baseTime: S.candles[S.candles.length - 1].time, needsRefresh: false, fixture: 'synthetic-copilot-test' }")
         page.evaluate("CH.setData ? CH.setData(S.candles) : CH.candle.setData(S.candles.map(c => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close })))")
         check_ta(page)
         check_oracle(page)
