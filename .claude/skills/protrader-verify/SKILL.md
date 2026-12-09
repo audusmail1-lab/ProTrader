@@ -44,4 +44,10 @@ a browser test drives: those suites take about 25 minutes.
    break the behaviour on purpose (a mutation) and confirm the test fails.
 5. Report the exact failing check and output. Never skip, disable or loosen a test.
 
-If `protrader_mobile.html` changed, check `CACHE_VERSION` in `static/sw.js` was bumped.
+If `protrader_mobile.html` changed, bump `CACHE_VERSION` in `static/sw.js` AND the matching
+`SHELL_BUILD` constant in `protrader_mobile.html` to the same suffix, then update the two
+hardcoded literal-string regexes in `tests/batch2-chart-sec.test.cjs` (test name contains
+"matching SHELL_BUILD/CACHE_VERSION") to the new value — that test pins the exact strings,
+so a bump anywhere but not everywhere fails it. Verified 9 Dec 2026, confirmed by: bumping
+only `CACHE_VERSION` failed that test; bumping it and `SHELL_BUILD` still failed it; updating
+all three (`sw.js`, `protrader_mobile.html`, the test) passed.
