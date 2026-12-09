@@ -41,7 +41,8 @@ def now_ms():
 
 
 class FakeBroker:
-    def __init__(self):
+    def __init__(self, live=False):
+        self.live = live              # True: plays live.ctraderapi.com (only live accounts authorise here)
         self.tokens, self.accounts = {}, {}
         self.prices = dict(PRICES)
         self.ids = itertools.count(50_000_001)
@@ -171,6 +172,9 @@ class FakeBroker:
                     if not tok or r.ctidTraderAccountId not in tok["accounts"]:
                         err("CH_ACCESS_TOKEN_INVALID", mid)
                         continue
+                    if self.accounts[r.ctidTraderAccountId]["live"] != self.live:
+                        err("CH_CTID_TRADER_ACCOUNT_NOT_FOUND", mid)       # wrong host for this account
+                        continue
                     authed.add(r.ctidTraderAccountId)
                     send(p.ProtoOAAccountAuthRes(ctidTraderAccountId=r.ctidTraderAccountId), mid)
                 else:
@@ -282,8 +286,8 @@ class FakeBroker:
 
     def _new_order(self, a, acct, r, mid, send):
         self.new_orders.append((a, r))
-        if acct["live"]:
-            send(p.ProtoOAOrderErrorEvent(ctidTraderAccountId=a, errorCode="FAKE_REFUSES_LIVE"), mid)
+        if acct["live"] != self.live:
+            send(p.ProtoOAOrderErrorEvent(ctidTraderAccountId=a, errorCode="FAKE_WRONG_HOST"), mid)
             return
         code = self.reject_next.pop(a, None)
         if code:

@@ -18,16 +18,16 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v84-v21-cycle1', () => {
-  assert.match(html, /const SHELL_BUILD = 'v84-v21-cycle1';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v84-v21-cycle1';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v85-v21-cycle1', () => {
+  assert.match(html, /const SHELL_BUILD = 'v85-v21-cycle1';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v85-v21-cycle1';/);
   for (const asset of [
     '/static/candle-store.js?v=v84-20261209',
     '/static/decision-dna.js?v=v84-20261209',
     '/static/support-privacy.js?v=v84-20261209',
     '/static/oracle-evidence.js?v=v84-20261209',
     '/static/oracle-analyst.js?v=v84-20261209',
-    '/static/ctrader-trade.js?v=v84-20261209',
+    '/static/ctrader-trade.js?v=v85-20261209',
   ]) {
     assert.ok(html.includes(asset), `protrader_mobile.html missing ${asset}`);
     assert.ok(sw.includes(asset), `static/sw.js missing ${asset}`);

@@ -47,6 +47,10 @@ No EA here, so the server is the risk authority (rule 1): it sizes every order
 from its stop (1% per trade, 2% open, 3% daily, three losses), refuses positions
 without stops, and re-checks trading permission and the demo flag before every
 send, close, amend or cancel. A check is single-use for 60 s; a lost answer is
-looked up by the order's `pt…` label, never resent. Live accounts are refused in
-code until the two-person demo proof and Spotware's live approval.
+looked up by the order's `pt…` label, never resent. Live accounts are refused for
+everyone except the owner named in `CTRADER_TRADE_LIVE_OWNER` with the instructor
+role (checked server-side on every call). For that account: never auto-chosen or
+remembered across reloads, a warning on choosing, REAL MONEY on the review, and
+`confirmReal: true` required by the server; live orders go only to the live host.
+Other users' live accounts stay locked until Spotware's on-behalf-of-others app is approved.
 Tests to keep green: `tests/test_ctrader_trade.py`, `tests/test_ctrader_trade_browser.py`.

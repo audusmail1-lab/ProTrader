@@ -2803,7 +2803,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/oracle-evidence.js?v=v84-20261209"></script>
 <script defer src="/static/oracle-conversation.js?v=candle-cache-20261207"></script>
 <script defer src="/static/oracle-analyst.js?v=v84-20261209"></script>
-<script defer src="/static/ctrader-trade.js?v=v84-20261209"></script>
+<script defer src="/static/ctrader-trade.js?v=v85-20261209"></script>
 <script defer src="/static/decision-dna.js?v=v84-20261209"></script>
 <script defer src="/static/support-privacy.js?v=v84-20261209"></script>
 
@@ -6681,7 +6681,10 @@ function acctRoute() {
     const real = CT_CHART.mode === 'live';
     return { kind: 'ctchart', paper: false, real, label: real ? 'cTrader real' : 'cTrader demo', short: real ? 'cTrader REAL' : 'cTrader DEMO' };
   }
-  if (typeof CTR !== 'undefined' && CTR.routing && CTR.routing()) return { kind: 'ctr', paper: false, real: false, label: 'cTrader demo', short: 'cTrader DEMO' };
+  if (typeof CTR !== 'undefined' && CTR.routing && CTR.routing()) {
+    const real = !!(CTR.isLive && CTR.isLive());
+    return { kind: 'ctr', paper: false, real, label: real ? 'cTrader real' : 'cTrader demo', short: real ? 'cTrader REAL' : 'cTrader DEMO' };
+  }
   if (typeof LIVE !== 'undefined' && LIVE && LIVE.routing && LIVE.routing()) {
     const real = !!(LIVE.isReal && LIVE.isReal());
     return { kind: 'mt5', paper: false, real, label: real ? 'MT5 real' : 'MT5 demo', short: real ? 'MT5 REAL' : 'MT5 DEMO' };
@@ -8483,7 +8486,7 @@ const VOICE = {
       ['Entry', TK.type === 'market' ? `≈ ${this.px(id, entry)}` : this.px(id, TK.price)],
       ['Stop', `${this.px(id, TK.sl)} · risks ${otMoney(loss)}${bal ? ` (${this.trim(loss / bal * 100)}%)` : ''}`],
       ['Target', TK.tpOn ? `${this.px(id, TK.tp)} · ${otMoney(gain)}${rr ? ` · ${this.trim(rr, 1)} : 1` : ''}` : 'none'],
-      ['Account', (() => { const r = acctRoute(); return r.kind === 'ctr' ? 'cTrader DEMO — sized by cTrader, tap Send' : r.kind === 'ctchart' ? `${r.short} — broker review, tap Send${r.real ? ' (REAL MONEY)' : ''}` : r.kind === 'mt5' ? `${r.short} — tap to send${r.real ? ' (REAL MONEY)' : ''}` : 'Paper'; })()]];
+      ['Account', (() => { const r = acctRoute(); return r.kind === 'ctr' ? (r.real ? 'cTrader REAL MONEY — sized by cTrader, tick and tap Send' : 'cTrader DEMO — sized by cTrader, tap Send') : r.kind === 'ctchart' ? `${r.short} — broker review, tap Send${r.real ? ' (REAL MONEY)' : ''}` : r.kind === 'mt5' ? `${r.short} — tap to send${r.real ? ' (REAL MONEY)' : ''}` : 'Paper'; })()]];
     this.pending = { kind: 'order', title: `${TK.side === 'buy' ? 'Buy' : 'Sell'} ${TK.volume} ${this.name(id)}`, rows, side: TK.side, mt5, expires: Date.now() + 60000,
       okText: (typeof CTR !== 'undefined' && CTR.routing()) ? 'Open the cTrader check' : mt5 ? 'Open MT5 confirmation' : (TK.side === 'buy' ? 'Buy' : 'Sell') + ' on paper', run: () => this.placeOrder(o) };
     const text = `${note}${TK.side === 'buy' ? 'Buy' : 'Sell'} ${TK.volume} lots of ${this.name(id)} ${how}. Stop ${this.px(id, TK.sl)}, that risks ${this.money(loss)}${bal ? `, ${this.trim(loss / bal * 100)} percent of your ${mt5 ? 'equity' : 'balance'}` : ''}. `
@@ -13812,7 +13815,7 @@ const OT = {
     const btn = el('otSubmit');
     if (btn) {
       btn.className = 'ot-submit ' + TK.side;
-      btn.textContent = TR.busy ? 'Working…' : (typeof CTR !== 'undefined' && CTR.routing()) ? 'cTrader · ' + verb : (CT_CHART.mode ? CT_CHART.label() + ' · ' + (TK.side === 'buy' ? 'Buy' : 'Sell') : ((LIVE && LIVE.routing()) ? 'MT5 · ' + verb : verb));
+      btn.textContent = TR.busy ? 'Working…' : (typeof CTR !== 'undefined' && CTR.routing()) ? (CTR.isLive() ? 'REAL · ' : 'cTrader · ') + verb : (CT_CHART.mode ? CT_CHART.label() + ' · ' + (TK.side === 'buy' ? 'Buy' : 'Sell') : ((LIVE && LIVE.routing()) ? 'MT5 · ' + verb : verb));
       btn.disabled = TR.busy || Object.keys(errs).length > 0;
       btn.title = errs.general || '';
     }
@@ -13851,7 +13854,7 @@ const OT = {
       if (eqEl) { eqEl.textContent = cs ? CTR.money(cs.equity) : '—'; eqEl.title = 'cTrader equity'; eqEl.className = 'ot-acct-v' + (cs && cs.equity > cs.balance ? ' pos' : cs && cs.equity < cs.balance ? ' neg' : ''); }
       set('acFree', '—');
       if (lvl) { lvl.textContent = '—'; lvl.className = 'ot-acct-v'; }
-      const tag = el('otMode'); if (tag) { tag.textContent = 'cTrader demo'; tag.className = 'ot-mode-tag live'; }
+      const tag = el('otMode'); if (tag) { tag.textContent = CTR.label(); tag.className = 'ot-mode-tag live' + (CTR.isLive() ? ' real' : ''); }
     }
     const route = acctRoute();
     if (route.kind === 'ctchart') {
@@ -13864,7 +13867,9 @@ const OT = {
     if (modeTxt && route.kind === 'ctchart') modeTxt.textContent = route.real
       ? '⚠ cTrader real: orders use REAL MONEY after the broker review and your Send tap. The size comes from your stop.'
       : 'cTrader demo: orders go to your cTrader demo account after the broker review and your Send tap. No real money.';
-    else if (modeTxt && ctr) modeTxt.textContent = `Orders go to ${CTR.acctName()} after cTrader checks them and you tap Send. The size comes from your stop.`;
+    else if (modeTxt && ctr) modeTxt.textContent = CTR.isLive()
+      ? `REAL MONEY: orders go to ${CTR.acctName()} after cTrader checks them and you tick and tap Send. The size comes from your stop.`
+      : `Orders go to ${CTR.acctName()} after cTrader checks them and you tap Send. The size comes from your stop.`;
     else if (modeTxt) modeTxt.textContent = (LIVE && LIVE.routing())
       ? 'Orders go to your MT5 account through the bridge.'
       : 'Paper trading. Fills use live bid/ask; no real orders are sent.';
@@ -16180,7 +16185,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v84-v21-cycle1';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v85-v21-cycle1';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },

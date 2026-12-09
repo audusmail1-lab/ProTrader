@@ -19,8 +19,13 @@ from tests.ctrader_fake_broker import CLIENT_ID, CLIENT_SECRET, FakeBroker
 
 ORIGIN = "http://127.0.0.1:8899"
 API = ct.API
-USERS = {"cookie-a": "student-a", "cookie-b": "student-b"}
-CODES = {"code-a": "tok-a", "code-b": "tok-b", "code-view": "tok-view", "code-live": "tok-live"}
+USERS = {"cookie-a": {"id": "student-a", "role": "student"}, "cookie-b": {"id": "student-b", "role": "student"},
+         "cookie-owner": {"id": "7", "email": "Joel@Example.com", "role": "teacher"},
+         "cookie-teacher2": {"id": "8", "email": "other@example.com", "role": "teacher"},
+         "cookie-fake-owner": {"id": "9", "email": "joel@example.com", "role": "student"}}
+CODES = {"code-a": "tok-a", "code-b": "tok-b", "code-view": "tok-view", "code-live": "tok-live",
+         "code-owner": "tok-owner"}
+OWNER_ACCOUNTS = [(5005, False, 5555005), (9009, True, 5559009)]
 
 
 class FakeGateway(ct.Gateway):
@@ -37,8 +42,12 @@ class Base(TestCase):
     @classmethod
     def setUpClass(cls):
         cls.broker = FakeBroker().start()
+        cls.live = FakeBroker(live=True).start()
 
     def setUp(self):
+        lv = self.live
+        lv.call(lambda: (lv.tokens.clear(), lv.accounts.clear(), lv.new_orders.clear()))
+        lv.add_user("tok-owner", OWNER_ACCOUNTS)
         b = self.broker
         b.call(lambda: (b.tokens.clear(), b.accounts.clear(), b.new_orders.clear(), b.prices.update(
             __import__("tests.ctrader_fake_broker", fromlist=["PRICES"]).PRICES), b.closed_market.clear()))
@@ -46,13 +55,16 @@ class Base(TestCase):
         b.add_user("tok-b", [(2002, False, 5552002)])
         b.add_user("tok-view", [(3003, False, 5553003)], scope=m.SCOPE_VIEW)
         b.add_user("tok-live", [(4004, True, 5554004)])
+        b.add_user("tok-owner", OWNER_ACCOUNTS)
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.env = {"CTRADER_TRADE": "1", "CTRADER_TRADE_CLIENT_ID": CLIENT_ID,
                     "CTRADER_TRADE_CLIENT_SECRET": CLIENT_SECRET,
                     "CTRADER_TRADE_TOKEN_KEY": Fernet.generate_key().decode(),
                     "PROTRADER_LOCAL_PREVIEW": "1", "CTRADER_TRADE_LOCAL_ORIGIN": ORIGIN,
-                    "CTRADER_TRADE_BROKER": f"127.0.0.1:{b.port}"}
+                    "CTRADER_TRADE_BROKER": f"127.0.0.1:{b.port}",
+                    "CTRADER_TRADE_LIVE_BROKER": f"127.0.0.1:{lv.port}",
+                    "CTRADER_TRADE_LIVE_OWNER": "joel@example.com"}
         self.data = Path(folder.name)
         self.app = FastAPI()
         self.store = ct.install(self.app, self.session, self.env, data=self.data, require_mount=False,
@@ -60,8 +72,7 @@ class Base(TestCase):
 
     @staticmethod
     def session(req: Request):
-        uid = USERS.get(req.cookies.get("pt_session", ""))
-        return {"id": uid} if uid else None
+        return USERS.get(req.cookies.get("pt_session", ""))
 
     def client(self, cookie=None):
         c = TestClient(self.app, base_url=ORIGIN, follow_redirects=False)
@@ -108,16 +119,18 @@ class ConfigTests(Base):
         self.assertIsNone(ct.install(app, self.session, {}, data=self.data, require_mount=False))
         self.assertEqual(TestClient(app, base_url=ORIGIN).get(API + "/status").status_code, 404)
         for change, words in ((dict(CTRADER_TRADE_CLIENT_SECRET=""), "missing"),
-                              (dict(CTRADER_TRADE_ENV="live"), "Live"),
+                              (dict(CTRADER_TRADE_ENV="live"), "all-users live mode"),
+                              (dict(CTRADER_TRADE_LIVE_OWNER="not an owner"), "Academy email"),
                               (dict(CTRADER_TRADE_TOKEN_KEY="short"), "Fernet"),
                               (dict(PROTRADER_LOCAL_PREVIEW="0"), "loopback")):
             with self.assertRaisesRegex(ValueError, words):
                 ct.Config.read({**self.env, **change}, self.data, require_mount=False)
-        prod = {k: v for k, v in self.env.items() if not k.startswith(("PROTRADER", "CTRADER_TRADE_LOCAL", "CTRADER_TRADE_BROKER"))}
+        prod = {k: v for k, v in self.env.items() if not k.startswith(("PROTRADER", "CTRADER_TRADE_LOCAL", "CTRADER_TRADE_BROKER", "CTRADER_TRADE_LIVE_BROKER"))}
         with self.assertRaisesRegex(ValueError, "callback query strings"):
             ct.Config.read(prod, self.data, require_mount=False)
         cfg = ct.Config.read({**prod, "CTRADER_PRODUCTION_CALLBACK_LOGS_VERIFIED": "1"}, self.data, require_mount=False)
         self.assertEqual((cfg.origin, cfg.broker_host, cfg.tls), ("https://" + ct.PROD_HOST, ct.DEMO_HOST, True))
+        self.assertEqual((cfg.live_host, cfg.live_tls, cfg.live_owner), (ct.LIVE_HOST, True, "joel@example.com"))
 
 
 class ConnectionTests(Base):
@@ -316,3 +329,71 @@ class TradingTests(Base):
         self.assertEqual(pos.json()["sl"], 1.0845)
         live = a.get(API + "/state").json()["positions"][0]
         self.assertEqual((live["sl"], live["tp"]), (1.0845, None))
+
+
+class OwnerLiveTests(Base):
+    """The owner's own live account: hidden from everyone else, re-checked on every action."""
+
+    def owner_on_live(self):
+        o = self.linked("cookie-owner", "code-owner")
+        st = o.get(API + "/status").json()
+        self.assertTrue(st["liveAllowed"])
+        self.assertEqual([(a["id"], a["live"]) for a in st["accounts"]], [("5005", False), ("9009", True)])
+        self.assertIsNone(st["selected"])                         # a live account is never chosen for him
+        r = self.post(o, "/select", {"account": "9009"})
+        self.assertEqual(r.json(), {"selected": "9009", "live": True})
+        return o
+
+    def test_only_the_configured_instructor_sees_or_selects_a_live_account(self):
+        a = self.linked()                                          # tok-a also covers live account 1009
+        self.assertEqual([x["id"] for x in a.get(API + "/status").json()["accounts"]], ["1001"])
+        self.assertFalse(a.get(API + "/status").json()["liveAllowed"])
+        self.assertEqual(self.post(a, "/select", {"account": "1009"}).status_code, 403)
+        for cookie in ("cookie-teacher2", "cookie-fake-owner"):   # another teacher; the owner's email on a student
+            c = self.linked(cookie, "code-owner")
+            st = c.get(API + "/status").json()
+            self.assertEqual(([x["id"] for x in st["accounts"]], st["liveAllowed"], st["selected"]), (["5005"], False, "5005"))
+            self.assertEqual(self.post(c, "/select", {"account": "9009"}).status_code, 403)
+        self.owner_on_live()
+
+    def test_a_live_send_needs_the_real_money_tick_and_goes_only_to_the_live_host(self):
+        o = self.owner_on_live()
+        rv = self.post(o, "/review", self.order())
+        self.assertEqual(rv.status_code, 200, rv.text)
+        self.assertTrue(rv.json()["live"])
+        no_tick = self.post(o, "/send", {"review": rv.json()["review"]})
+        self.assertEqual(no_tick.status_code, 409)
+        self.assertIn("real-money account", no_tick.json()["error"])
+        self.assertEqual(self.live.new_orders, [])
+        sent = self.post(o, "/send", {"review": rv.json()["review"], "confirmReal": True}).json()
+        self.assertEqual((sent["state"], sent["live"]), ("filled", True))
+        self.assertEqual([a for a, _ in self.live.new_orders], [9009])
+        self.assertEqual(self.broker.new_orders, [])               # nothing touched the demo host
+        st = o.get(API + "/state").json()
+        self.assertEqual((st["account"], len(st["positions"])), ("9009", 1))
+        self.assertEqual(self.post(o, "/close", {"position": st["positions"][0]["id"]}).json()["state"], "closed")
+        # Back on the demo account: no tick needed, demo host only.
+        self.post(o, "/select", {"account": "5005"})
+        _, demo = self.review_and_send(o)
+        self.assertEqual(demo["live"], False)
+        self.assertEqual([a for a, _ in self.broker.new_orders], [5005])
+
+    def test_removing_the_owner_setting_or_role_closes_live_at_once(self):
+        o = self.owner_on_live()
+        app = FastAPI()
+        env = {k: v for k, v in self.env.items() if k != "CTRADER_TRADE_LIVE_OWNER"}
+        ct.install(app, self.session, env, data=self.data, require_mount=False, gateway=FakeGateway)
+        c = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+        c.cookies.set("pt_session", "cookie-owner")
+        self.addCleanup(c.close)
+        st = c.get(API + "/status").json()
+        self.assertEqual(([x["id"] for x in st["accounts"]], st["selected"], st["liveAllowed"]), (["5005"], None, False))
+        r = c.post(API + "/review", json=self.order(), headers={"Origin": ORIGIN})
+        self.assertIn("Live cTrader accounts are not available", r.json()["error"])
+        USERS["cookie-owner"]["role"] = "student"
+        try:
+            r = self.post(o, "/review", self.order())
+            self.assertIn("Live cTrader accounts are not available", r.json()["error"])
+        finally:
+            USERS["cookie-owner"]["role"] = "teacher"
+        self.assertEqual(self.live.new_orders, [])

@@ -10,7 +10,8 @@ secret key on every Open API connection, and that key must never reach a browser
 
 Code: `ctrader_trade.py` (server), `static/ctrader-trade.js` (workspace), hooks
 in `protrader_mobile.html` marked `CTR`. Tests: `tests/test_ctrader_trade.py`
-(15 cases) and `tests/test_ctrader_trade_browser.py` (phone flow). Both run
+(18 cases) and `tests/test_ctrader_trade_browser.py` (phone flow, including the
+owner's real-money flow). Both run
 against `tests/ctrader_fake_broker.py`, a simulated Open API server that uses
 the real protobuf framing.
 
@@ -18,7 +19,7 @@ the real protobuf framing.
 
 1. **Trading account → Connect cTrader.** The user signs in to cTrader and allows
    **trading** permission. View-only permission is refused. Only demo accounts
-   are listed: live accounts are filtered out.
+   are listed: live accounts are filtered out (the owner exception is below).
 2. **Choose the account** if there is more than one. The header chip shows
    "cTrader demo".
 3. **Build the trade on the ticket.** Market, Limit or Stop. A stop loss is
@@ -59,7 +60,9 @@ the real protobuf framing.
   `clientOrderId`) and never sent again.
 - **Before every send, close, amend or cancel,** the server checks three
   things again: the permission still allows trading, the account is in it,
-  and that account is demo.
+  and cTrader still reports it as demo (or, for the owner's live account,
+  as live). A demo order can only go to the demo host and a live order only
+  to the live host.
 - **Isolation.** Each user sees and touches only their own linked account.
   Permission tokens are Fernet-encrypted in `/var/data/ctrader-trade/trade.sqlite`.
   The callback needs the same signed-in browser session that started the
@@ -86,13 +89,37 @@ the real protobuf framing.
 If a setting is missing or wrong, the server refuses to start with that
 feature. Render then keeps the previous deploy running.
 
+## The owner's own real-money account
+
+Joel can trade his own live cTrader account. Nobody else can, and there is no
+all-users live mode (`CTRADER_TRADE_ENV=live` is refused in code).
+
+- **Switch:** `CTRADER_TRADE_LIVE_OWNER` in Render, set to Joel's Pro Trader
+  Academy sign-in email (or his PROTrader user number). Live accounts are
+  offered only to the signed-in user who matches it **and** whose Academy role
+  is instructor (`teacher`). Remove the setting and live is closed at once,
+  even for an account already chosen.
+- **Why it's allowed:** the Active Spotware app is "Trading for own purpose",
+  which covers the developer's own accounts. Other people's live accounts
+  need the "on behalf of others" app (still under review) and a code change.
+- **Checks on top of the demo rules:** live accounts are never chosen
+  automatically, choosing one always shows a real-money warning, and the
+  choice is not remembered after a reload. The chip, ticket tag and order
+  button say REAL in red. The review sheet is marked REAL MONEY, and Send stays
+  off until Joel ticks "I've checked the size and the stop". The server refuses
+  a live send without that confirmation and refuses a review made for the
+  other account type. Risk limits are the same: a stop on every order, at most
+  1% per trade and 2% open, and the daily stop after three losses or 3%.
+- **Steps for Joel:** add `CTRADER_TRADE_LIVE_OWNER`, wait for the redeploy,
+  then in PROTrader disconnect cTrader and connect again, allowing trading on
+  the live account too. It then appears as "REAL MONEY" in Trading account.
+  Start with the smallest position the broker allows.
+
 ## Not yet (deliberately)
 
-- **Real-money (live) accounts.** `CTRADER_TRADE_ENV=live` is refused in code.
-  Unlocking it is a reviewed code change, and it needs three things first:
-  - Spotware's approval of the live application.
-  - The two-person demo proof above.
-  - Joel's decision. Students' Academy rules may differ.
+- **Other users' real-money accounts.** Unlocking them is a reviewed code
+  change, and it needs Spotware's approval of the live application, the
+  two-person demo proof above, and Joel's decision.
 - **One cTrader connection per operation.** That is fine for tens of active
   users. Past about 50 people watching at once, move to one persistent
   connection with many authorised accounts.

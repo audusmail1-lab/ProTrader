@@ -1,4 +1,5 @@
-"""A student connects their own cTrader demo account and trades it from the phone workspace.
+"""A student connects their own cTrader demo account and trades it from the phone workspace,
+and the owner (only the owner) can choose their real-money account behind REAL MONEY checks.
 
    python3 tests/test_ctrader_trade_browser.py          (CTRADER_SHOTS=dir also saves screenshots)
 
@@ -26,11 +27,17 @@ from tests.ctrader_fake_broker import CLIENT_ID, CLIENT_SECRET, FakeBroker
 
 SHOTS = os.environ.get("CTRADER_SHOTS", "")
 STUDENT = {"id": 7, "name": "Ada", "email": "ada@example.com", "role": "student", "status": "accepted", "verified": True}
+OWNER = {"id": 9, "name": "Joel", "email": "joel@example.com", "role": "teacher", "status": "accepted", "verified": True}
+TOKEN = {"next": "tok-ada"}
 ACADEMY = {}
 accounts._exchange = lambda code, verifier: ACADEMY.pop(code)
 
 broker = FakeBroker().start()
 broker.add_user("tok-ada", [(1001, False, 5551001)])
+live_broker = FakeBroker(live=True).start()
+OWNER_ACCOUNTS = [(5005, False, 5555005), (9009, True, 5559009)]
+for _b in (broker, live_broker):
+    _b.add_user("tok-owner", OWNER_ACCOUNTS)
 s = socket.socket(); s.bind(("127.0.0.1", 0)); PORT = s.getsockname()[1]; s.close()
 ORIGIN = f"http://127.0.0.1:{PORT}"
 
@@ -38,7 +45,7 @@ ORIGIN = f"http://127.0.0.1:{PORT}"
 class Gateway(ct.Gateway):
     def exchange(self, code):
         assert code == "consented"
-        return {"access": "tok-ada", "refresh": "r", "expires_at": int(time.time()) + 30 * 86400}
+        return {"access": TOKEN["next"], "refresh": "r", "expires_at": int(time.time()) + 30 * 86400}
 
 
 app = FastAPI()
@@ -47,6 +54,7 @@ ct.install(app, accounts.user_from_request, {
     "CTRADER_TRADE": "1", "CTRADER_TRADE_CLIENT_ID": CLIENT_ID, "CTRADER_TRADE_CLIENT_SECRET": CLIENT_SECRET,
     "CTRADER_TRADE_TOKEN_KEY": Fernet.generate_key().decode(), "PROTRADER_LOCAL_PREVIEW": "1",
     "CTRADER_TRADE_LOCAL_ORIGIN": ORIGIN, "CTRADER_TRADE_BROKER": f"127.0.0.1:{broker.port}",
+    "CTRADER_TRADE_LIVE_BROKER": f"127.0.0.1:{live_broker.port}", "CTRADER_TRADE_LIVE_OWNER": OWNER["email"],
 }, data=tempfile.mkdtemp(), require_mount=False, gateway=Gateway)
 app.mount("/static", StaticFiles(directory=os.path.join(ROOT, "static")), name="static")
 app.mount("/vendor", StaticFiles(directory=os.path.join(ROOT, "vendor")), name="vendor")
@@ -77,11 +85,11 @@ def shot(page, name):
         page.screenshot(path=os.path.join(SHOTS, name + ".png"))
 
 
-def sign_in():
+def sign_in(who=STUDENT):
     sess = requests.Session()
     r = sess.get(ORIGIN + "/auth/academy/start", allow_redirects=False)
     state = parse_qs(urlsplit(r.headers["location"]).query)["state"][0]
-    code = "c" + os.urandom(8).hex(); ACADEMY[code] = STUDENT
+    code = "c" + os.urandom(8).hex(); ACADEMY[code] = who
     sess.get(f"{ORIGIN}/auth/academy/callback?code={code}&state={state}", allow_redirects=False)
     return sess.cookies.get("pt_session")
 
@@ -199,6 +207,85 @@ def main():
         check(pg.text_content("#acctLbl") == "Paper" and not pg.evaluate("CTR.routing()") and pg.text_content("#otMode") == "Paper",
               "Paper account restores the paper workspace", [pg.text_content("#acctLbl"), pg.text_content("#otMode")])
         check(not errs, "no page errors", errs)
+        check(not pg.evaluate("(CTR.status.accounts || []).some(a => a.live)"), "a student is never offered a real-money account")
+
+        # 7b. the owner: the real-money account is offered, warned about, marked and double-confirmed
+        TOKEN["next"] = "tok-owner"
+        owner_cookie = sign_in(OWNER)          # the Academy reports Joel as the instructor (role teacher)
+        octx = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2 if SHOTS else 1,
+                             is_mobile=True, has_touch=True, locale="en-NG", timezone_id="Africa/Lagos")
+        octx.add_cookies([{"name": "pt_session", "value": owner_cookie, "url": ORIGIN}])
+        octx.route("**/api/**", lambda r: r.continue_() if "/api/brokers/ctrader/" in r.request.url or "/api/account/" in r.request.url
+                   else r.fulfill(status=404, body="{}"))
+        octx.route("wss://**", lambda r: r.abort())
+        octx.route("https://id.ctrader.com/**", consent)
+        op = octx.new_page(); oerrs = []
+        op.on("pageerror", lambda e: oerrs.append(str(e)))
+        op.goto(ORIGIN + "/mobile", wait_until="domcontentloaded")
+        op.wait_for_function("typeof CTR !== 'undefined' && CTR.enabled && typeof OT !== 'undefined'", timeout=20000)
+        op.wait_for_timeout(2000)
+        op.evaluate(SETUP)
+        op.evaluate("openDeposit()")
+        op.wait_for_selector("#acctOptCtrader .ctr-link", timeout=10000)
+        op.click("#acctOptCtrader .ctr-link")
+        op.wait_for_url("**/mobile", timeout=15000)
+        op.wait_for_function("typeof CTR !== 'undefined' && CTR.status && CTR.status.connected", timeout=20000)
+        op.wait_for_timeout(2000)
+        op.evaluate(SETUP)
+        check(not op.evaluate("CTR.routing()"), "with a real-money account listed, nothing is chosen for the owner")
+        op.evaluate("openDeposit()")
+        op.wait_for_selector("#acctOptCtrader .ctr-link.real", timeout=10000)
+        txt = op.inner_text("#acctOptCtrader")
+        check("REAL MONEY" in txt and "5559009" in txt and "5555005" in txt, "the owner sees the real-money account marked REAL MONEY", txt)
+        shot(op, "7_owner_choose")
+        op.click("#acctOptCtrader .ctr-link.real")
+        op.wait_for_selector("#ctrSheet", timeout=10000)
+        warn = op.inner_text("#ctrSheet")
+        check("Trade with real money?" in warn and "losses are real" in warn, "choosing it warns first", warn)
+        shot(op, "8_owner_warning")
+        op.click("#ctrOk")
+        op.wait_for_function("CTR.routing() && CTR.isLive() && CTR.state", timeout=20000)
+        chip = op.text_content("#acctLbl"); chip_cls = op.get_attribute("#acctChip", "class") or ""
+        check(chip == "cTrader REAL" and "real" in chip_cls, "header chip says cTrader REAL in red", [chip, chip_cls])
+        check(op.evaluate("sessionStorage.getItem('protrader.ctrader.trade.on')") is None, "the real-money choice is not remembered for a reload")
+        op.evaluate("openMobilePanel('trade')")
+        op.evaluate("""(() => { Object.assign(TK, {side:'buy', type:'market', slOn:true, sl:1.08310, tpOn:true, tp:1.08910}); S.riskPct = 1;
+                         OT.syncProt && OT.syncProt(); OT.render(); })()""")
+        btn = op.text_content("#otSubmit"); tag = op.text_content("#otMode"); tag_cls = op.get_attribute("#otMode", "class") or ""
+        check(btn.startswith("REAL") and tag == "cTrader REAL" and "real" in tag_cls, "ticket button and tag say REAL", [btn, tag, tag_cls])
+        op.click("#otSubmit")
+        op.wait_for_selector("#ctrSheet #ctrReal", timeout=15000)
+        sheet = op.inner_text("#ctrSheet")
+        check("REAL MONEY" in sheet and "real-money account" in sheet, "the review is marked REAL MONEY", sheet)
+        check(op.is_disabled("#ctrSend"), "Send stays off until the real-money box is ticked")
+        live_before = len(live_broker.new_orders)
+        op.wait_for_timeout(5200 if SHOTS else 0)
+        op.check("#ctrReal")
+        check(not op.is_disabled("#ctrSend"), "ticking the box enables Send")
+        shot(op, "9_owner_review")
+        op.click("#ctrSend")
+        op.wait_for_function("CTR.state && CTR.state.positions.length === 1", timeout=20000)
+        lo = live_broker.new_orders[live_before:]
+        check(len(lo) == 1 and lo[0][0] == 9009, "one order reached the owner's real-money account on the live host", lo)
+        check(not any(o[0] == 9009 for o in broker.new_orders), "nothing for the real account went to the demo host", broker.new_orders)
+        op.evaluate("CTR.close(CTR.state.positions[0].id)")
+        op.click("#ctrOk")
+        op.wait_for_function("CTR.state && CTR.state.positions.length === 0", timeout=20000)
+        check(True, "the owner closed the real-money position")
+
+        # after a reload, the owner is back on Paper until they choose the real account again
+        op.reload(wait_until="domcontentloaded")
+        op.wait_for_function("typeof CTR !== 'undefined' && CTR.enabled && CTR.status && CTR.status.connected", timeout=20000)
+        op.wait_for_timeout(1500)
+        check(not op.evaluate("CTR.routing()") and op.text_content("#acctLbl") != "cTrader REAL",
+              "a reload never routes to the real-money account by itself", op.text_content("#acctLbl"))
+        op.evaluate("openDeposit()")
+        op.wait_for_selector("#acctOptCtrader .ctr-link.real", timeout=10000)
+        op.click("#acctOptCtrader .ctr-link.real")
+        op.wait_for_selector("#ctrSheet", timeout=10000)
+        check("Trade with real money?" in op.inner_text("#ctrSheet"), "using it again warns again")
+        check(not oerrs, "no page errors for the owner", oerrs)
+        octx.close()
 
         # 7. a guest sees the option with a way to sign in (it used to be a dead box)
         guest = b.new_context(viewport={"width": 1280, "height": 860})

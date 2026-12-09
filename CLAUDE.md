@@ -13,10 +13,11 @@ lessons in `.claude/lessons/`. If you add a line here, look for one to cut.
   the 5 GB disk at `/var/data`; `GET /api/health` reports `"persistent"`.
 - The frontend is the single file `protrader_mobile.html`. A service worker caches
   it: **bump `CACHE_VERSION` in `static/sw.js` whenever the shell changes**.
-- Market data and the chart use **Deriv** prices. Real orders go to the owner's
-  **MT5** only, through `mt5_bridge.py` and the `mt5/PROTraderBridge.mq5` EA.
-  Users can trade their **own cTrader demo** accounts (`ctrader_trade.py`, see
-  `CTRADER_USER_TRADING.md`), off unless `CTRADER_TRADE=1`. Other `ctrader_*` pilots are owner-only and off.
+- Market data and the chart use **Deriv** prices. Real orders go only to the owner's
+  accounts: **MT5** through `mt5_bridge.py` and the `mt5/PROTraderBridge.mq5` EA, or
+  his own live cTrader account when `CTRADER_TRADE_LIVE_OWNER` is set. Users trade their
+  **own cTrader demo** accounts (`ctrader_trade.py`, see `CTRADER_USER_TRADING.md`),
+  off unless `CTRADER_TRADE=1`. Other `ctrader_*` pilots are owner-only and off.
 - `main` moves fast and other sessions push to it. Each cloud session starts in a
   fresh container: run `git fetch origin main` and build on the current `main`,
   never on a stale branch tip.

@@ -6,8 +6,11 @@ trade, checks it, sends it with their own tap, and watches and manages it.
 
 Rules this module keeps (see .claude/skills/live-orders/SKILL.md):
 - Off unless CTRADER_TRADE=1 and every credential is present.
-- Demo accounts only in this release: live accounts are filtered out at
-  connection and refused at every send. Unlocking live is a code change.
+- Demo accounts for everyone. One exception, off unless configured: the owner
+  (CTRADER_TRADE_LIVE_OWNER, an Academy instructor account) may also link and
+  trade his own live account. Every live action re-checks the owner, cTrader's
+  own live flag and the live host, and a live send needs an explicit
+  real-money confirmation. Nobody else ever sees a live account.
 - Every order needs a stop. The server sizes it so the loss at the stop is at
   most 1% of equity, keeps all open risk at or under 2%, and stops new orders
   after a 3% daily loss or three losing trades in the UTC day.
@@ -46,6 +49,7 @@ API = "/api/brokers/ctrader/trade"
 CALLBACK = API + "/oauth/callback"
 PROD_HOST = "app.protraderacademy.company"
 DEMO_HOST = "demo.ctraderapi.com"
+LIVE_HOST = "live.ctraderapi.com"
 ATTEMPT_COOKIE = "pt_ctrader_trade_attempt"
 RETURN_PATHS = ("/mobile", "/", "/app")
 
@@ -123,7 +127,10 @@ class Config:
     broker_host: str = DEMO_HOST
     broker_port: int = 5035
     tls: bool = True
-    live: bool = False
+    live_owner: str = ""             # owner's Academy email or account id; empty = no live accounts
+    live_host: str = LIVE_HOST
+    live_port: int = 5035
+    live_tls: bool = True
 
     @classmethod
     def read(cls, env, data=Path("/var/data"), *, require_mount=True):
@@ -134,7 +141,10 @@ class Config:
         if missing:
             raise ValueError("cTrader trading is on but these settings are missing: " + ", ".join(missing))
         if env.get("CTRADER_TRADE_ENV", "demo") != "demo":
-            raise ValueError("Live cTrader accounts open only after the two-account demo proof (code change).")
+            raise ValueError("There is no all-users live mode. The owner's own live account uses CTRADER_TRADE_LIVE_OWNER.")
+        live_owner = env.get("CTRADER_TRADE_LIVE_OWNER", "").strip().lower()
+        if live_owner and not re.fullmatch(r"[0-9]{1,12}|[^@\s]{1,64}@[^@\s]{1,190}\.[a-z]{2,24}", live_owner):
+            raise ValueError("CTRADER_TRADE_LIVE_OWNER must be the owner's Academy email or account number.")
         try:
             Fernet(env["CTRADER_TRADE_TOKEN_KEY"].strip().encode())
         except Exception:
@@ -152,7 +162,14 @@ class Config:
             if not local or h not in ("127.0.0.1", "localhost") or not p.isdigit():
                 raise ValueError("A simulated cTrader broker is allowed only in a loopback preview.")
             host, port, tls = h, int(p), False
-        elif origin.startswith("https://") and env.get("CTRADER_PRODUCTION_CALLBACK_LOGS_VERIFIED") != "1":
+        lhost, lport, ltls = LIVE_HOST, 5035, True
+        if env.get("CTRADER_TRADE_LIVE_BROKER"):
+            h, _, p = env["CTRADER_TRADE_LIVE_BROKER"].partition(":")
+            if not local or h not in ("127.0.0.1", "localhost") or not p.isdigit():
+                raise ValueError("A simulated cTrader broker is allowed only in a loopback preview.")
+            lhost, lport, ltls = h, int(p), False
+        if not env.get("CTRADER_TRADE_BROKER") and origin.startswith("https://") \
+                and env.get("CTRADER_PRODUCTION_CALLBACK_LOGS_VERIFIED") != "1":
             raise ValueError("Confirm the deployment does not log callback query strings "
                              "(CTRADER_PRODUCTION_CALLBACK_LOGS_VERIFIED=1).")
         folder = Path(env["CTRADER_TRADE_DATA"]) if local and env.get("CTRADER_TRADE_DATA") else Path(data)
@@ -163,7 +180,13 @@ class Config:
         folder.mkdir(parents=True, exist_ok=True)
         return cls(origin, folder, env["CTRADER_TRADE_TOKEN_KEY"].strip().encode(),
                    env["CTRADER_TRADE_CLIENT_ID"].strip(), env["CTRADER_TRADE_CLIENT_SECRET"].strip(),
-                   host, port, tls)
+                   host, port, tls, live_owner, lhost, lport, ltls)
+
+    def is_live_owner(self, user) -> bool:
+        """The one account allowed a live link: configured owner AND an Academy instructor."""
+        if not self.live_owner or not user or user.get("role") != "teacher":
+            return False
+        return self.live_owner in (str(user.get("id", "")), str(user.get("email", "")).strip().lower())
 
 
 # ── Storage: grants (encrypted), connection attempts, reviews and an audit trail ──
@@ -234,7 +257,8 @@ class Store:
     # grants
     def save_grant(self, uid, tokens, accounts):
         blob = self.crypto.encrypt(json.dumps(tokens, separators=(",", ":")).encode())
-        selected = accounts[0]["id"] if len(accounts) == 1 else None
+        # A single demo account is chosen for the user; a live account never is.
+        selected = accounts[0]["id"] if len(accounts) == 1 and not accounts[0].get("live") else None
         with self.db() as db:
             db.execute("""INSERT INTO grants VALUES(?,?,?,?,?,0,?) ON CONFLICT(uid) DO UPDATE SET
                 encrypted=excluded.encrypted, accounts=excluded.accounts, selected=excluded.selected,
@@ -379,14 +403,14 @@ def delete_user_data(user_id) -> int:
     return total
 
 
-def _dna_event(uid, event_type: str, *, decision_id=None, symbol=None, side=None, payload=None) -> None:
+def _dna_event(uid, event_type: str, *, decision_id=None, symbol=None, side=None, payload=None, account_mode: str = "demo") -> None:
     try:
         import decision_dna
         if hasattr(decision_dna, "record_event_sync"):
             decision_dna.record_event_sync(
                 uid,
                 decision_id=decision_id,
-                account_mode="demo",
+                account_mode="live" if account_mode == "live" else "demo",
                 event_type=event_type,
                 payload=payload or {},
                 symbol=symbol,
@@ -586,9 +610,11 @@ class Gateway:
         self.cfg = cfg
         self._details, self._lists, self._assets = {}, {}, {}
 
-    async def _connect(self):
-        ctx = ssl.create_default_context(cafile=requests.certs.where()) if self.cfg.tls else None
-        return await asyncio.open_connection(self.cfg.broker_host, self.cfg.broker_port, ssl=ctx)
+    async def _connect(self, live=False):
+        c = self.cfg
+        host, port, tls = (c.live_host, c.live_port, c.live_tls) if live else (c.broker_host, c.broker_port, c.tls)
+        ctx = ssl.create_default_context(cafile=requests.certs.where()) if tls else None
+        return await asyncio.open_connection(host, port, ssl=ctx)
 
     async def _app_auth(self, s):
         from ctrader_proto import OpenApiMessages_pb2 as p
@@ -596,7 +622,10 @@ class Gateway:
                         p.ProtoOAApplicationAuthRes)
 
     async def demo_accounts(self, access):
-        """The demo accounts this permission covers. Requires trading permission."""
+        return await self.accounts(access, include_live=False)
+
+    async def accounts(self, access, *, include_live=False):
+        """The accounts this permission covers (live ones only for the owner). Requires trading permission."""
         from ctrader_proto import OpenApiMessages_pb2 as p, OpenApiModelMessages_pb2 as m
         async with asyncio.timeout(20):
             reader, writer = await self._connect()
@@ -608,30 +637,32 @@ class Gateway:
                 if not res.HasField("permissionScope") or res.permissionScope != m.SCOPE_TRADE:
                     raise Blocked("cTrader gave view-only permission. Connect again and allow trading.")
                 return [{"id": str(a.ctidTraderAccountId), "login": str(a.traderLogin or ""),
-                         "name": (a.brokerTitleShort or "cTrader")[:60]}
-                        for a in res.ctidTraderAccount if a.HasField("isLive") and not a.isLive][:50]
+                         "name": (a.brokerTitleShort or "cTrader")[:60], "live": bool(a.isLive)}
+                        for a in res.ctidTraderAccount
+                        if a.HasField("isLive") and (not a.isLive or include_live)][:50]
             finally:
                 writer.close()
 
     @asynccontextmanager
-    async def open(self, access, account: str, *, check_scope=False):
+    async def open(self, access, account: str, *, live=False, check_scope=False):
         from ctrader_proto import OpenApiMessages_pb2 as p
         acct = int(account)
         async with asyncio.timeout(45):
-            reader, writer = await self._connect()
+            reader, writer = await self._connect(live)
             s = Session(reader, writer, acct)
             try:
                 await self._app_auth(s)
                 if check_scope:
-                    # Before anything that changes the account: trading permission, this account, demo.
+                    # Before anything that changes the account: trading permission, this account,
+                    # and cTrader's own live flag matching what we think the account is.
                     from ctrader_proto import OpenApiModelMessages_pb2 as m
                     res = await s.request(p.ProtoOAGetAccountListByAccessTokenReq(accessToken=access),
                                           p.ProtoOAGetAccountListByAccessTokenRes)
                     if not res.HasField("permissionScope") or res.permissionScope != m.SCOPE_TRADE:
                         raise Reconnect("cTrader permission no longer allows trading. Connect again.")
                     mine = [a for a in res.ctidTraderAccount if a.ctidTraderAccountId == acct]
-                    if not mine or not mine[0].HasField("isLive") or mine[0].isLive:
-                        raise Blocked("Only cTrader demo accounts can trade from PROTrader for now.")
+                    if not mine or not mine[0].HasField("isLive") or bool(mine[0].isLive) != bool(live):
+                        raise Blocked("cTrader reports this account differently than when it was linked. Connect again.")
                 await s.request(p.ProtoOAAccountAuthReq(ctidTraderAccountId=acct, accessToken=access),
                                 p.ProtoOAAccountAuthRes)
                 yield s
@@ -1081,6 +1112,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             return None, reply({"error": "Sign in to PROTrader first."}, 401)
         if write and req.headers.get("origin") != cfg.origin:
             return None, reply({"error": "Request refused."}, 403)
+        req.state.ctr_live_owner = cfg.is_live_owner(user)      # decided per request, never cached
         return str(user["id"]), None
 
     def limited(uid, kind, per_minute):
@@ -1102,13 +1134,21 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             raise Blocked("The request could not be read.")
         return data
 
-    async def access_for(uid):
-        """The user's current access token and selected account, refreshing it when near expiry."""
+    def account_entry(row, account):
+        return next((a for a in json.loads(row["accounts"]) if a["id"] == account), None)
+
+    async def access_for(uid, req):
+        """Access token, selected account and whether it is live; refreshes the token when near expiry.
+        A live account is usable only while this request's user is the configured owner."""
         row = store.grant(uid)
         if not row or row["invalid"]:
             raise Reconnect("Connect your cTrader account first.")
         if not row["selected"]:
-            raise Blocked("Choose which cTrader demo account to trade.")
+            raise Blocked("Choose which cTrader account to trade.")
+        entry = account_entry(row, row["selected"]) or {}
+        live = bool(entry.get("live"))
+        if live and not getattr(req.state, "ctr_live_owner", False):
+            raise Blocked("Live cTrader accounts are not available on this PROTrader account.")
         tokens = store.tokens(row)
         if row["expires"] - time.time() < 3 * 86400:
             try:
@@ -1120,7 +1160,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             else:
                 store.replace_tokens(uid, row["encrypted"], fresh)
                 tokens = fresh
-        return tokens["access"], row["selected"]
+        return tokens["access"], row["selected"], live
 
     async def guarded(uid, fn):
         lock = locks.setdefault(uid, asyncio.Lock())
@@ -1143,11 +1183,14 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             return bad
         row = store.grant(uid)
         if not row:
-            return reply({"enabled": True, "env": "demo", "connected": False, "accounts": [], "selected": None})
-        accounts = json.loads(row["accounts"])
-        return reply({"enabled": True, "env": "demo", "connected": not row["invalid"],
+            return reply({"enabled": True, "env": "demo", "liveAllowed": req.state.ctr_live_owner,
+                          "connected": False, "accounts": [], "selected": None})
+        owner = req.state.ctr_live_owner
+        accounts = [a for a in json.loads(row["accounts"]) if owner or not a.get("live")]
+        selected = row["selected"] if any(a["id"] == row["selected"] for a in accounts) else None
+        return reply({"enabled": True, "env": "demo", "liveAllowed": owner, "connected": not row["invalid"],
                       "reconnect": bool(row["invalid"]), "accounts": accounts if not row["invalid"] else [],
-                      "selected": row["selected"] if not row["invalid"] else None})
+                      "selected": selected if not row["invalid"] else None})
 
     @app.post(API + "/connect", include_in_schema=False)
     async def connect(req: Request):
@@ -1192,7 +1235,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             return back_to(path, "declined")
         try:
             tokens = await asyncio.to_thread(gw.exchange, code)
-            accounts = await gw.demo_accounts(tokens["access"])
+            accounts = await gw.accounts(tokens["access"], include_live=req.state.ctr_live_owner)
         except Blocked as e:
             store.audit(uid, None, "connect_refused", e)
             return back_to(path, "viewonly" if "view-only" in str(e) else "failed")
@@ -1203,7 +1246,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             store.audit(uid, None, "connect_no_demo")
             return back_to(path, "nodemo")
         store.save_grant(uid, tokens, accounts)
-        store.audit(uid, None, "connected", f"{len(accounts)} demo account(s)")
+        store.audit(uid, None, "connected", f"{sum(not a['live'] for a in accounts)} demo, {sum(a['live'] for a in accounts)} live")
         return back_to(path, "connected")
 
     @app.post(API + "/select", include_in_schema=False)
@@ -1215,10 +1258,14 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             account = str((await body(req)).get("account", ""))
         except Blocked as e:
             return reply({"error": str(e)}, 400)
+        row = store.grant(uid)
+        entry = account_entry(row, account) if row else None
+        if entry and entry.get("live") and not req.state.ctr_live_owner:
+            return reply({"error": "That account is not one you connected."}, 403)
         if not store.select(uid, account):
             return reply({"error": "That account is not one you connected."}, 403)
-        store.audit(uid, account, "selected")
-        return reply({"selected": account})
+        store.audit(uid, account, "selected_live" if entry and entry.get("live") else "selected")
+        return reply({"selected": account, "live": bool(entry and entry.get("live"))})
 
     @app.post(API + "/disconnect", include_in_schema=False)
     def disconnect(req: Request):
@@ -1240,8 +1287,8 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
         history = req.query_params.get("day") == "1"
 
         async def run():
-            access, account = await access_for(uid)
-            async with gw.open(access, account) as s:
+            access, account, live = await access_for(uid, req)
+            async with gw.open(access, account, live=live) as s:
                 acct = await read_account(gw, s, with_history=history)
                 pending = store.unresolved(uid, account)
                 if pending:
@@ -1301,8 +1348,8 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
 
         async def run():
             from ctrader_proto import OpenApiMessages_pb2 as p
-            access, account = await access_for(uid)
-            async with gw.open(access, account) as s:
+            access, account, live = await access_for(uid, req)
+            async with gw.open(access, account, live=live) as s:
                 table = await gw.symbols(s)
                 end = now_ms()
                 deals = await s.request(p.ProtoOADealListReq(ctidTraderAccountId=s.account,
@@ -1361,28 +1408,33 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             data = await body(req)
             intent = Intent.parse(data)
             decision_id = _clean_decision_id(data.get("decisionId") or data.get("decision_id"))
+            access, account, live = await access_for(uid, req)
+            mode_str = "live" if live else "demo"
             nw_block = (
                 risk_policy.check_news_week_block(intent.app_symbol, intent.side)
                 or risk_policy.check_news_week_block(intent.label, intent.side)
             )
             if nw_block:
                 _dna_event(uid, "order_blocked_news_week", decision_id=decision_id,
-                           symbol=intent.app_symbol, side=intent.side, payload={"stage": "review"})
+                           symbol=intent.app_symbol, side=intent.side, payload={"stage": "review"},
+                           account_mode=mode_str)
                 raise Blocked(nw_block)
-            access, account = await access_for(uid)
-            async with gw.open(access, account) as s:
+            async with gw.open(access, account, live=live) as s:
                 plan = await size_intent(s, intent)
             nw_broker_block = risk_policy.check_news_week_block(plan.get("broker_symbol", ""), intent.side)
             if nw_broker_block:
                 _dna_event(uid, "order_blocked_news_week", decision_id=decision_id,
-                           symbol=plan.get("broker_symbol"), side=intent.side, payload={"stage": "review"})
+                           symbol=plan.get("broker_symbol"), side=intent.side, payload={"stage": "review"},
+                           account_mode=mode_str)
                 raise Blocked(nw_broker_block)
+            plan["live"] = live
             rid = secrets.token_hex(16)
             fields_dict = intent.as_dict()
             if decision_id:
                 fields_dict["decision_id"] = decision_id
             store.add_review(rid, uid, account, fields_dict, plan)
-            store.audit(uid, account, "reviewed", f"{intent.side} {plan['broker_symbol']} vol {plan['volume']}")
+            store.audit(uid, account, "live_reviewed" if live else "reviewed",
+                        f"{intent.side} {plan['broker_symbol']} vol {plan['volume']}")
             return reply({"review": rid, "expires": REVIEW_TTL, **{k: v for k, v in plan.items()
                           if k not in ("relative_stop", "relative_target", "slippage_points")}})
         return await guarded(uid, run)
@@ -1401,11 +1453,18 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             rid = str(data.get("review", ""))
             if not re.fullmatch(r"[0-9a-f]{32}", rid):
                 raise Blocked("That order check was not found. Check the order again.")
-            access, account = await access_for(uid)
+            access, account, live = await access_for(uid, req)
+            if live and data.get("confirmReal") is not True:
+                # Checked before the review is spent, so the owner can still tick the box and send.
+                raise Blocked("This is your real-money account: tick the confirmation before sending.")
             fields, reviewed = store.take_review(rid, uid, account)
             decision_id = _clean_decision_id(
                 data.get("decisionId") or data.get("decision_id") or fields.get("decision_id")
             )
+            mode_str = "live" if live else "demo"
+            if bool(reviewed.get("live")) != live:
+                store.mark(rid, "refused", result={"state": "refused"})
+                raise Blocked("The account changed since the check. Check the order again.")
             try:
                 intent = Intent.parse({"symbol": fields["app_symbol"], "label": fields["label"],
                                        "side": fields["side"], "type": fields["kind"],
@@ -1420,9 +1479,9 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                     store.mark(rid, "refused", result={"state": "refused", "reason": nw_block})
                     _dna_event(uid, "order_blocked_news_week", decision_id=decision_id,
                                symbol=reviewed.get("broker_symbol") or intent.app_symbol, side=intent.side,
-                               payload={"stage": "send", "review": rid})
+                               payload={"stage": "send", "review": rid}, account_mode=mode_str)
                     raise Blocked(nw_block)
-                async with gw.open(access, account, check_scope=True) as s:
+                async with gw.open(access, account, live=live, check_scope=True) as s:
                     # Re-check against the account as it is now; never send more than was reviewed.
                     plan = await size_intent(s, intent)
                     if plan["symbol_id"] != reviewed["symbol_id"] or plan["volume"] < reviewed["volume"]:
@@ -1449,13 +1508,15 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                     def ours(e):
                         return cid in (e.order.clientOrderId, e.order.tradeData.label) and not e.order.closingOrder
                     store.mark(rid, "sending", dispatched=time.time())
-                    store.audit(uid, account, "sent", f"{intent.side} {plan['broker_symbol']} vol {plan['volume']}")
+                    store.audit(uid, account, "live_sent" if live else "sent",
+                                f"{intent.side} {plan['broker_symbol']} vol {plan['volume']}")
                     outcome, e = await s.execute(order, ours)
             except Blocked:
                 if (store.review(rid, uid) or {}).get("state") == "sending" and not (store.review(rid, uid) or {}).get("dispatched"):
                     store.mark(rid, "refused", result={"state": "refused"})
                 raise
-            result = {"state": outcome, "symbol": plan["broker_symbol"], "volume": plan["volume"], "lots": plan["lots"]}
+            result = {"state": outcome, "symbol": plan["broker_symbol"], "volume": plan["volume"], "lots": plan["lots"],
+                      "live": live}
             if outcome == "filled" and e is not None and e.HasField("position"):
                 pos = e.position
                 result.update(position=str(pos.positionId),
@@ -1487,7 +1548,8 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             _dna_event(uid, send_ev, decision_id=decision_id, symbol=plan["broker_symbol"], side=intent.side,
                        payload={"state": result["state"], "review": rid, "volume": plan["volume"],
                                 "lots": plan["lots"], "position": result.get("position"), "order": result.get("order"),
-                                "price": result.get("price"), "sl": result.get("sl"), "tp": result.get("tp")})
+                                "price": result.get("price"), "sl": result.get("sl"), "tp": result.get("tp")},
+                       account_mode=mode_str)
             return reply(result)
         return await guarded(uid, run)
 
@@ -1534,9 +1596,11 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             dispatched = False
             sym_name = None
             side_str = None
+            mode_str = "demo"
             try:
-                access, account = await access_for(uid)
-                async with gw.open(access, account, check_scope=True) as s:
+                access, account, live = await access_for(uid, req)
+                mode_str = "live" if live else "demo"
+                async with gw.open(access, account, live=live, check_scope=True) as s:
                     pos, _ = await find_position(s, pid)
                     table = await gw.symbols(s)
                     sym_name = (table.get(pos.tradeData.symbolId) or {}).get("name") or str(pos.tradeData.symbolId)
@@ -1566,7 +1630,8 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             store.audit(uid, account, "close_result", out["state"])
             close_ev = "position_closed" if out["state"] == "closed" else "position_close"
             _dna_event(uid, close_ev, decision_id=decision_id, symbol=sym_name, side=side_str,
-                       payload={"position": pid, "state": out["state"], "price": out.get("price"), "pnl": out.get("pnl")})
+                       payload={"position": pid, "state": out["state"], "price": out.get("price"), "pnl": out.get("pnl")},
+                       account_mode=mode_str)
             return reply(out)
         return await guarded(uid, run)
 
@@ -1599,10 +1664,12 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             sym_name = None
             side_str = None
             old_sl_val = None
+            mode_str = "demo"
             widen_info = {"widened": False, "blocked": False}
             try:
-                access, account = await access_for(uid)
-                async with gw.open(access, account, check_scope=True) as s:
+                access, account, live = await access_for(uid, req)
+                mode_str = "live" if live else "demo"
+                async with gw.open(access, account, live=live, check_scope=True) as s:
                     acct, snap, cache = await risk_view(s)
                     pos, _ = await find_position(s, pid)
                     table = acct["_raw"][2]
@@ -1669,7 +1736,8 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             _dna_event(uid, "sl_modified", decision_id=decision_id, symbol=sym_name, side=side_str,
                        payload={"position": pid, "oldSl": old_sl_val, "newSl": float(new_sl),
                                 "newTp": float(new_tp) if new_tp else None,
-                                "widened": bool(widen_info["widened"]), "state": out["state"]})
+                                "widened": bool(widen_info["widened"]), "state": out["state"]},
+                       account_mode=mode_str)
             return reply(out)
         return await guarded(uid, run)
 
@@ -1699,9 +1767,11 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             dispatched = False
             sym_name = None
             side_str = None
+            mode_str = "demo"
             try:
-                access, account = await access_for(uid)
-                async with gw.open(access, account, check_scope=True) as s:
+                access, account, live = await access_for(uid, req)
+                mode_str = "live" if live else "demo"
+                async with gw.open(access, account, live=live, check_scope=True) as s:
                     rec = await s.request(p.ProtoOAReconcileReq(ctidTraderAccountId=s.account), p.ProtoOAReconcileRes)
                     match_order = next((o for o in rec.order if str(o.orderId) == oid), None)
                     if match_order is None:
@@ -1729,7 +1799,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                 store.finish_action(uid, "cancel", caid, out)
             store.audit(uid, account, "cancel_result", out["state"])
             _dna_event(uid, "order_cancel", decision_id=decision_id, symbol=sym_name, side=side_str,
-                       payload={"order": oid, "state": out["state"]})
+                       payload={"order": oid, "state": out["state"]}, account_mode=mode_str)
             return reply(out)
         return await guarded(uid, run)
 
