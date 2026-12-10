@@ -20,6 +20,9 @@ function setup(over={}){
     frxXAGUSD:{label:'XAG/USD',market:'metal',dp:4},
     OTC_FTSE:{label:'UK 100',market:'index',dp:2,ccy:'GBP'},
     OTC_HSI:{label:'Hong Kong 50',market:'index',dp:2,ccy:'HKD'},
+    OTC_SSMI:{label:'Swiss 20',market:'index',dp:2,ccy:'CHF'},
+    OTC_GDAXI:{label:'Germany 40',market:'index',dp:2,ccy:'EUR'},
+    OTC_AS51:{label:'Australia 200',market:'index',dp:2,ccy:'AUD'},
   };
   const context=vm.createContext(Object.assign({
     PAIR_MAP, LIVE:{routing:()=>false}, NEXUS:{staleMs:12000},
@@ -59,6 +62,21 @@ test('otConv: USD-quoted pairs need no conversion; crosses resolve through a liv
   assert.equal(setup({pairPrices:{frxUSDJPY:stale(154.20)}}).otConv('frxUSDJPY'), null); // rate older than 6h
 });
 
+// Deriv quotes some pairs as USD/XXX (invert to get USD per unit) and others
+// as XXX/USD (use directly) — otConv must pick the right side for each. The
+// pair above only ever exercises GBP (direct) and JPY (inverted); every
+// other live index CFD on this app (Swiss 20/CHF, Germany 40/EUR,
+// Australia 200/AUD) is quoted in a currency this suite never touches, so a
+// swapped direct/inverted branch for any of them would ship unnoticed.
+test('otConv: every quote-currency family used by a real instrument resolves on the correct side of its cross', () => {
+  const X=setup({pairPrices:{
+    frxUSDCHF:fresh(0.9050), frxEURUSD:fresh(1.0820), frxAUDUSD:fresh(0.6480),
+  }});
+  assert.equal(X.otConv('OTC_SSMI'), 1/0.9050);    // CHF: USD/CHF quoted, invert like JPY
+  assert.equal(X.otConv('OTC_GDAXI'), 1.0820);     // EUR: EUR/USD quoted, use directly like GBP
+  assert.equal(X.otConv('OTC_AS51'), 0.6480);      // AUD: AUD/USD quoted, use directly like GBP
+});
+
 test('otPnl: direction-aware, converts to account currency, refuses without a rate or a finite price', () => {
   const X=setup();
   assert.equal(X.otPnl('buy', 1.1000, 1.1050, 2, 'frxEURUSD'), (1.1050-1.1000)*1*2*100000*1);
@@ -66,6 +84,19 @@ test('otPnl: direction-aware, converts to account currency, refuses without a ra
   assert.equal(X.otPnl('buy', 1.1, NaN, 1, 'frxEURUSD'), null);
   const noRate=setup({pairPrices:{}});
   assert.equal(noRate.otPnl('buy', 154, 155, 1, 'frxUSDJPY'), null);
+});
+
+test('otPnl and otMarginFor on a non-forex, currency-converted instrument: the index CFDs apply the same cross conversion as forex pairs', () => {
+  // Every otPnl/otMarginFor test above uses a forex pair (contractSize 100000)
+  // or an unconverted USD metal; the index contractSize (1) and leverage (20)
+  // combined with a live cross rate is never exercised end-to-end, only
+  // otConv() alone. OTC_FTSE (GBP) is quoted directly; verify the amount is
+  // GBP points * conversion, not points alone or points * conversion^-1.
+  const X=setup({pairPrices:{frxGBPUSD:fresh(1.2710)}});
+  const pnl=X.otPnl('buy', 7900, 7950, 2, 'OTC_FTSE');
+  assert.ok(Math.abs(pnl-(7950-7900)*1*2*1*1.2710)<1e-9);
+  const margin=X.otMarginFor('OTC_FTSE', 2, 7950);
+  assert.ok(Math.abs(margin-(2*1*7950*1.2710)/20)<1e-9);
 });
 
 test('otPipValue and otMarginFor scale with volume, contract size and conversion; both refuse without a rate', () => {
