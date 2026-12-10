@@ -1535,6 +1535,7 @@ svg.ico{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.7;st
 .chk-score-count{font-size:12px;color:var(--tx-2);margin-top:4px}
 .chk-score-status{border-radius:6px;border:1px solid var(--bd-1);padding:4px 7px;font-size:11px;color:var(--tx-2)}
 .chk-score-meta{margin:0;font-size:11px;color:var(--tx-2);line-height:1.5}
+.chk-caution{color:var(--amber)!important;font-weight:600;margin:6px 0}
 .chk-score-explain{border:0;background:none;min-height:40px;padding:5px 0;color:var(--blue-lt);text-align:left;font-size:12px;font-weight:600;cursor:pointer}
 .chk-alert{margin:0;border-left:2px solid var(--amber);padding:5px 9px;color:var(--amber-lt);font-size:12px;line-height:1.5}
 .chk-concerns h3{margin:0 0 4px;font-size:12px;font-weight:650}.chk-concerns p{margin:0;padding:8px 0;border-bottom:1px solid var(--bd-1);font-size:12px;color:var(--tx-2);line-height:1.5}.chk-concerns strong{display:block;font-weight:600;color:var(--tx-1)}.chk-concerns span{display:block;font-size:11px}
@@ -5999,6 +6000,11 @@ let AM = { totalSig: 0, wins: 0, lastVerdict: null };
 const ARIA_GATE_COUNT = 10;
 const ARIA_CHECKLIST_MODEL = 'checklist-v2';
 const ARIA_EXEC_MIN = 9, ARIA_QUAL_MIN = 8, ARIA_WAIT_MIN = 6;
+// A trade plan can be reviewed from 7/10 (70%). "Checklist aligned" still means
+// 8/10 with EMA Stack, Market Structure and ATR Band; below that the plan shows
+// which checks are not met. The risk rules (stop, 1%, 2%, daily stop) apply to
+// every order whatever the score.
+const ARIA_PLAN_MIN = 7;
 const ARIA_ATR_BAND = [0.6, 1.8];
 const ARIA_PATTERN_RECENT = 3;
 const ARIA_FIB_ZONE = [0.45, 0.668], ARIA_FIB_RECENT = 5, ARIA_FIB_MIN_LEG_ATR = 3;
@@ -6227,7 +6233,8 @@ function renderARIA() {
   const mandatoryGates=gates.gates.filter(g=>['EMA Stack','Market Structure','ATR Band'].includes(g.name));
   const mandatoryOk=!mandatoryGates.length||mandatoryGates.every(g=>g.pass===true);
   const qualified=(gates.score>=ARIA_QUAL_MIN||verdict.v==='MATCHED'||verdict.v==='QUALIFIED')&&mandatoryOk;
-  const canPlan=gates.available&&!blocked&&qualified&&!!entry;
+  const canPlan=gates.available&&!blocked&&gates.score>=ARIA_PLAN_MIN&&!!entry;
+  const planMissed=gates.gates.filter(g=>g.pass!==true).map(g=>g.name);
   const anchored=canPlan&&typeof ariaAnchoredPlan==='function'?ariaAnchoredPlan(entry,gates.dir,S.candles,model.atr):entry;
   const oraCtx=typeof getActiveOracleHandoff==='function'?getActiveOracleHandoff():null;
   const dp = S.dp;
@@ -6329,7 +6336,8 @@ function renderARIA() {
     </tbody></table>
   </div>
 
-  ` : `<div class="acard"><div class="acttl">${gates.score>=ARIA_WAIT_MIN&&!blocked?'Awaiting confirmation':'No trade'}</div><div class="actxt">${blocked?'A blocking strategy rule pauses trade planning.':'Setup requires at least 8/10 checks plus EMA Stack, Market Structure, and ATR Band before planning levels.'}</div></div>`}
+  ` : `<div class="acard"><div class="acttl">${gates.score>=ARIA_WAIT_MIN&&!blocked?'Awaiting confirmation':'No trade'}</div><div class="actxt">${blocked?'A blocking strategy rule pauses trade planning.':`A trade plan opens from ${ARIA_PLAN_MIN}/10 checks (${ARIA_PLAN_MIN*10}%).`}</div></div>`}
+  ${canPlan&&!qualified&&planMissed.length ? `<div class="actxt chk-caution">Lower match (${gates.score}/10). Not met: ${planMissed.join(', ')}. Check these before you send.</div>` : ''}
   ${canPlan ? `<button class="xbtn ${gates.dir==='buy'?'buy':'sell'}" style="font-size:12px;padding:8px" onclick="applyARIA(${anchored.slLevel.toFixed(dp)},${anchored.tp2.toFixed(dp)},'${gates.dir}')">Review levels in trade ticket</button>` : ''}`;
 
   AM.lastVerdict = verdict.v;
@@ -6560,7 +6568,7 @@ function renderCheck(precomputed) {
   const mandatoryGates=gates.gates.filter(g=>['EMA Stack','Market Structure','ATR Band'].includes(g.name));
   const mandatoryOk=!mandatoryGates.length||mandatoryGates.every(g=>g.pass===true);
   const qualified=(pass>=ARIA_QUAL_MIN||verdict.v==='MATCHED'||verdict.v==='QUALIFIED')&&mandatoryOk;
-  const canPlan=available&&!blocked&&qualified&&!!entry;
+  const canPlan=available&&!blocked&&pass>=ARIA_PLAN_MIN&&!!entry;
   const anchored=canPlan&&typeof ariaAnchoredPlan==='function'?ariaAnchoredPlan(entry,dir,S.candles,m.atr):entry;
   const oraCtx=typeof getActiveOracleHandoff==='function'?getActiveOracleHandoff():null;
   const unknown=gates.gates.filter(g=>g.pass===null),failed=gates.gates.filter(g=>g.pass===false),concerns=[...unknown,...failed];
@@ -6571,7 +6579,7 @@ function renderCheck(precomputed) {
   const row=(g,i)=>{const t=CHECK_TERMS[g.name]||{t:g.name};return `<button id="chkRule${i}" class="chk ${g.pass===null?'unknown':g.pass?'':'fail'}" onclick="openTerm('${g.name.replace(/'/g,'')}')"><span class="chk-box">${g.pass===null?'—':g.pass?'✓':'✕'}</span><span class="chk-txt">${checkEscape(t.t)}<span class="chk-why">${checkEscape(g.detail.replace(/^[✓✗]\s*/,''))}</span></span><span class="chk-les">Explain</span></button>`;};
   const packet=window.OracleAnalyst?.getPacket?.(),matching=packet?.snapshot?.symbol===S.sym&&packet?.analysis?.timeframe===S.tf;
   const savedTime=matching&&Number.isFinite(packet.snapshot.asOf)?new Date(packet.snapshot.asOf*1000).toLocaleString():null;
-  const planReason=blocked?'A blocking strategy rule pauses the plan handoff.':!available?'Resolve missing evidence or unclear direction before reviewing levels.':!qualified?`${pass>=ARIA_WAIT_MIN?'Awaiting confirmation':'No trade'}: needs at least ${ARIA_QUAL_MIN}/10 checks with EMA Stack, Market Structure, and ATR Band passing.`:'A positive ATR is required to construct illustrative levels.';
+  const planReason=blocked?'A blocking strategy rule pauses the plan handoff.':!available?'Resolve missing evidence or unclear direction before reviewing levels.':pass<ARIA_PLAN_MIN?`${pass>=ARIA_WAIT_MIN?'Awaiting confirmation':'No trade'}: a trade plan opens from ${ARIA_PLAN_MIN}/10 checks (${ARIA_PLAN_MIN*10}%).`:'A positive ATR is required to construct illustrative levels.';
   const dualScenarioHTML=()=>{
     if(canPlan||blocked||!available||!Array.isArray(S.candles)||S.candles.length<12)return '';
     const win=S.candles.slice(-15),hi=Math.max(...win.map(c=>c.high)),lo=Math.min(...win.map(c=>c.low));
@@ -6589,7 +6597,7 @@ function renderCheck(precomputed) {
     <section class="chk-list"><button class="chk-moretog" id="chkMoreToggle" aria-controls="chkMore" aria-expanded="${CHECK_UI.expanded}" onclick="toggleMoreChecks()">${CHECK_UI.expanded?'Hide all 10 checks ▴':'See all 10 checks ▾'}</button><div class="chk-more ${CHECK_UI.expanded?'open':''}" id="chkMore">${gates.gates.map(row).join('')}<p class="chk-score-meta">Each condition has equal weight. Several use related price inputs; agreement is not ten independent confirmations.</p><button id="chkAria" class="chk-score-explain" onclick="setRTab('aria',null)">ARIA method and context →</button></div></section>
     <div class="chk-actions"><button id="chkOracle" class="chk-score-explain" onclick="openOracleFromCheck()">Ask Oracle for another view →</button><button id="chkJournal" class="chk-score-explain" onclick="openLearningJournal()">Journal · Review my idea</button></div>
     <p class="chk-score-meta">${savedTime?'Oracle uses saved completed-candle evidence from '+checkEscape(savedTime)+'. Refresh there for a new reading.':'Oracle loads its own completed-candle evidence when opened.'}</p>
-    ${canPlan?checkPlanHTML(anchored,dir,dp):`${dualScenarioHTML()}<p class="chk-score-meta">${planReason}</p><button class="review-btn" disabled>Review a trade plan</button>`}`);
+    ${canPlan?(qualified?'':`<p class="chk-score-meta chk-caution" data-lower-match="1">Lower match (${pass}/10, ${gates.percentage}%). Not met: ${checkEscape(concerns.map(term).join(', '))}. You can review the plan; check these before you send.</p>`)+checkPlanHTML(anchored,dir,dp):`${dualScenarioHTML()}<p class="chk-score-meta">${planReason}</p><button class="review-btn" disabled>Review a trade plan</button>`}`);
 }
 // The measured effect behind "quiet hours": the spread is a bigger share of a
 // tight stop. Shown at any hour when it is over 10% of the stop distance.
@@ -6612,9 +6620,7 @@ function openOracleFromCheck() { setRTab('oracle',null); }
 function reviewFromCheck() {
   const m=checkModel();if(!m||m.unavailableReason||!m.gates.available||!m.entry)return;
   if(m.verdict.v==='BLOCKED'||['DEAD_ZONE','FAKE_BREAK'].includes(m.mcc.code))return;
-  const mandatoryGates=m.gates.gates.filter(g=>['EMA Stack','Market Structure','ATR Band'].includes(g.name));
-  const mandatoryOk=!mandatoryGates.length||mandatoryGates.every(g=>g.pass===true);
-  if((m.gates.score<ARIA_QUAL_MIN&&m.verdict.v!=='MATCHED'&&m.verdict.v!=='QUALIFIED')||!mandatoryOk)return;
+  if(m.gates.score<ARIA_PLAN_MIN)return;
   const anchored=typeof ariaAnchoredPlan==='function'?ariaAnchoredPlan(m.entry,m.gates.dir,S.candles,m.atr):m.entry;
   applyARIA(+anchored.slLevel.toFixed(S.dp),+anchored.tp2.toFixed(S.dp),m.gates.dir);
   OT.setStage('before');OT.sizeToRisk(true);if(isMobile())openMobilePanel('trade');
@@ -16185,7 +16191,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v85-v21-cycle1';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v86-plan-70';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
