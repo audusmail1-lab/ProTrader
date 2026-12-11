@@ -27,7 +27,7 @@ COPY requirements.txt .
 RUN pip install --upgrade pip && pip install -r requirements.txt
 
 # App source. .dockerignore keeps logs, venv and pid files out.
-COPY dashboard.py oracle_api.py accounts.py risk_policy.py decision_dna.py aria_ai.py claude_credits.py aria_voice.py mt5_bridge.py notify.py grok_quantum_bot.py protrader_mobile.html landing.html chart_lab.html ./
+COPY dashboard.py oracle_api.py accounts.py risk_policy.py decision_dna.py journal_store.py aria_ai.py claude_credits.py aria_voice.py mt5_bridge.py notify.py grok_quantum_bot.py protrader_mobile.html landing.html chart_lab.html ./
 COPY ctrader_trade.py ctrader_link.py ctrader_demo_risk.py ctrader_demo_orders.py ctrader_demo_wire.py ctrader_workspace_preview.py ctrader_hosted_preview.py ctrader_production.py ./
 COPY ctrader_proto ./ctrader_proto
 COPY sentinel.py sentinel_live.py sentinel_core.py sentinel_engine.py sentinel_replay.py sentinel_baseline.json ./

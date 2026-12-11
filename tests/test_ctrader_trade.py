@@ -317,6 +317,26 @@ class TradingTests(Base):
         self.assertEqual([d["kind"] for d in hist], ["close", "fill"])
         self.assertEqual(self.post(a, "/close", {"position": sent["position"]}).status_code, 409)
 
+    def test_journal_keeps_closed_trades_with_the_plan_behind_each_order(self):
+        a = self.linked()
+        review, sent = self.review_and_send(a)
+        self.broker.call(lambda: self.broker.prices.update({1: (D("1.08700"), D("1.08710"))}))
+        self.post(a, "/close", {"position": sent["position"]})
+        j = a.get(API + "/journal").json()
+        self.assertEqual(j["days"], 90)                                  # first look reaches back 90 days
+        close = [d for d in j["deals"] if d["kind"] == "close"]
+        self.assertEqual(len(close), 1)
+        c = close[0]
+        self.assertAlmostEqual(c["gross"] + c["swap"] - c["commission"] - c["fee"], c["pnl"], places=2)
+        plan = j["positions"][str(sent["position"])]
+        self.assertEqual((plan["risk0"], plan["riskPct"], plan["lots"]), (94.0, 0.94, "0.47"))
+        self.assertAlmostEqual(plan["sl0"], float(review["stop"]), places=5)
+        self.assertLessEqual(plan["check"]["checkedAt"], plan["check"]["sentAt"])
+        self.assertEqual(a.get(API + "/journal").json()["days"], 7)      # after that, the last week tops it up
+        self.assertEqual(len([d for d in a.get(API + "/journal").json()["deals"] if d["kind"] == "close"]), 1)
+        b = self.linked("cookie-b", "code-b")                            # another user sees none of it
+        self.assertEqual([d for d in b.get(API + "/journal").json()["deals"] if d["kind"] == "close"], [])
+
     def test_moving_a_stop_keeps_the_limits(self):
         a = self.linked()
         _, sent = self.review_and_send(a, riskPct="0.5")

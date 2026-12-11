@@ -108,6 +108,10 @@ try:
 except ImportError:
     _decision_dna = None
 
+# Journal store: every closed paper trade, trade notes and day notes, per signed-in user.
+import journal_store as _journal_store
+_journal_store.mount(app, accounts_mod=_accounts)
+
 import ctrader_link as _ctrader_link
 from ctrader_production import install_demo_release as _install_ctrader_production
 _ctrader_link.install(app, _accounts.user_from_request, _ctrader_link.Config.read(os.environ))

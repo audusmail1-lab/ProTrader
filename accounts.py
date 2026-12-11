@@ -1135,6 +1135,12 @@ def account_export(request: Request):
             dna_export = decision_dna.export_user_data(uid)
     except Exception:
         dna_export = None
+    journal_export: Any = None
+    try:
+        import journal_store
+        journal_export = journal_store.export_user_data(uid)
+    except Exception:
+        journal_export = None
 
     payload = {
         "exportedAt": time.time(),
@@ -1155,6 +1161,7 @@ def account_export(request: Request):
         "workspaces": workspaces,
         "workspaceHistoryCount": hist_count,
         "decisionDna": dna_export,
+        "journal": journal_export,
     }
     return JSONResponse(payload, headers={"Cache-Control": "private, no-store"})
 
@@ -1208,6 +1215,11 @@ async def account_delete_data(request: Request):
             _dna.delete_user_data(uid)
     except Exception as e:
         log.warning("decision_dna.delete_user_data failed for %s: %s", uid, e)
+    try:
+        import journal_store as _journal
+        _journal.delete_user_data(uid)
+    except Exception as e:
+        log.warning("journal_store.delete_user_data failed for %s: %s", uid, e)
 
     resp = JSONResponse(
         {"deleted": True, "idpDeleteUrl": f"{ACADEMY_URL}/#privacy"},

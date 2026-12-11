@@ -213,6 +213,9 @@ class Store:
               CREATE TABLE IF NOT EXISTS audit(
                 n INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, uid TEXT NOT NULL,
                 account TEXT, kind TEXT NOT NULL, detail TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS deals(
+                uid TEXT NOT NULL, account TEXT NOT NULL, deal TEXT NOT NULL, time INTEGER NOT NULL,
+                body TEXT NOT NULL, PRIMARY KEY(uid, account, deal));
               CREATE TABLE IF NOT EXISTS action_dedup(
                 uid TEXT NOT NULL, action TEXT NOT NULL, client_action_id TEXT NOT NULL,
                 status TEXT NOT NULL, response TEXT, created REAL NOT NULL, updated REAL NOT NULL,
@@ -231,6 +234,25 @@ class Store:
             yield cn
         finally:
             cn.close()
+
+    # closed-trade journal: every deal seen in the history, kept past cTrader's 90-day window
+    def save_deals(self, uid, account, rows):
+        with self.db() as db:
+            for r in rows:
+                db.execute("INSERT OR REPLACE INTO deals(uid, account, deal, time, body) VALUES(?,?,?,?,?)",
+                           (uid, account, str(r["deal"]), int(r.get("time") or 0), json.dumps(r, separators=(",", ":"))))
+
+    def deals(self, uid, account):
+        with self.db() as db:
+            return [json.loads(x["body"]) for x in db.execute(
+                "SELECT body FROM deals WHERE uid=? AND account=? ORDER BY time", (uid, account))]
+
+    def sent_reviews(self, uid, account):
+        """The order checks that reached cTrader and opened a position: what was planned and when it was sent."""
+        with self.db() as db:
+            return [dict(x) for x in db.execute(
+                "SELECT fields, plan, created, dispatched, position FROM reviews WHERE uid=? AND account=? AND position IS NOT NULL",
+                (uid, account))]
 
     def audit(self, uid, account, kind, detail=""):
         with self.db() as db:
@@ -384,14 +406,14 @@ class Store:
         uid_s = str(uid)
         deleted = 0
         with self.db() as db:
-            for tbl in ("attempts", "grants", "reviews", "audit", "action_dedup"):
+            for tbl in ("attempts", "grants", "reviews", "audit", "action_dedup", "deals"):
                 cur = db.execute(f"DELETE FROM {tbl} WHERE uid=?", (uid_s,))
                 deleted += max(0, cur.rowcount or 0)
         return deleted
 
 
 def delete_user_data(user_id) -> int:
-    """Delete all cTrader broker grants, reviews, dedup entries, and audit rows for `user_id`."""
+    """Delete all cTrader broker grants, reviews, kept deals, dedup entries, and audit rows for `user_id`."""
     if user_id is None:
         return 0
     total = 0
@@ -1352,25 +1374,71 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             async with gw.open(access, account, live=live) as s:
                 table = await gw.symbols(s)
                 end = now_ms()
-                deals = await s.request(p.ProtoOADealListReq(ctidTraderAccountId=s.account,
-                                        fromTimestamp=end - days * 86400000, toTimestamp=end, maxRows=500),
-                                        p.ProtoOADealListRes)
-                rows = []
-                for d in sorted(deals.deal, key=lambda x: -x.executionTimestamp):
-                    if d.dealStatus not in (2, 3):     # FILLED, PARTIALLY_FILLED
-                        continue
-                    name = (table.get(d.symbolId) or {}).get("name") or str(d.symbolId)
-                    row = {"deal": str(d.dealId), "position": str(d.positionId), "symbol": name,
-                           "app": app_symbol_for(name), "side": "buy" if d.tradeSide == 1 else "sell",
-                           "volume": d.filledVolume, "price": float(d.executionPrice) if d.HasField("executionPrice") else None,
-                           "time": d.executionTimestamp, "kind": "fill", "fromApp": bool(CID.match(d.label or ""))}
-                    if d.HasField("closePositionDetail"):
-                        c = d.closePositionDetail
-                        md = c.moneyDigits if c.HasField("moneyDigits") else 2
-                        row.update(kind="close", entry=float(c.entryPrice), side="sell" if d.tradeSide == 1 else "buy",
-                                   pnl=float(money(c.grossProfit + c.swap - abs(c.commission) - abs(c.pnlConversionFee), md)))
-                    rows.append(row)
-                return reply({"deals": rows, "more": bool(deals.hasMore)})
+                rows, more = await deal_rows(s, table, end - days * 86400000, end)
+                store.save_deals(uid, str(account), rows)
+                return reply({"deals": rows, "more": more})
+        return await guarded(uid, run)
+
+    async def deal_rows(s, table, start, end):
+        from ctrader_proto import OpenApiMessages_pb2 as p
+        deals = await s.request(p.ProtoOADealListReq(ctidTraderAccountId=s.account, fromTimestamp=start,
+                                toTimestamp=end, maxRows=500), p.ProtoOADealListRes)
+        rows = []
+        for d in sorted(deals.deal, key=lambda x: -x.executionTimestamp):
+            if d.dealStatus not in (2, 3):     # FILLED, PARTIALLY_FILLED
+                continue
+            name = (table.get(d.symbolId) or {}).get("name") or str(d.symbolId)
+            row = {"deal": str(d.dealId), "position": str(d.positionId), "symbol": name,
+                   "app": app_symbol_for(name), "side": "buy" if d.tradeSide == 1 else "sell",
+                   "volume": d.filledVolume, "price": float(d.executionPrice) if d.HasField("executionPrice") else None,
+                   "time": d.executionTimestamp, "kind": "fill", "fromApp": bool(CID.match(d.label or ""))}
+            if d.HasField("closePositionDetail"):
+                c = d.closePositionDetail
+                md = c.moneyDigits if c.HasField("moneyDigits") else 2
+                row.update(kind="close", entry=float(c.entryPrice), side="sell" if d.tradeSide == 1 else "buy",
+                           pnl=float(money(c.grossProfit + c.swap - abs(c.commission) - abs(c.pnlConversionFee), md)),
+                           gross=float(money(c.grossProfit, md)), swap=float(money(c.swap, md)),
+                           commission=float(money(abs(c.commission), md)), fee=float(money(abs(c.pnlConversionFee), md)))
+            rows.append(row)
+        return rows, bool(deals.hasMore)
+
+    @app.get(API + "/journal", include_in_schema=False)
+    async def journal(req: Request):
+        """Every closed cTrader trade this app has seen for the chosen account, with the plan behind
+        each order sent from PROTrader (stop, target, risk, checked price, send time). Read-only."""
+        uid, bad = who(req)
+        if bad:
+            return bad
+        if limited(uid, "journal", 10):
+            return reply({"error": "Refreshing too often."}, 429)
+
+        async def run():
+            access, account, live = await access_for(uid, req)
+            acct = str(account)
+            async with gw.open(access, account, live=live) as s:
+                table = await gw.symbols(s)
+                end = now_ms()
+                days = 7 if store.deals(uid, acct) else 90
+                rows, more = await deal_rows(s, table, end - days * 86400000, end)
+                store.save_deals(uid, acct, rows)
+            plans = {}
+            for rv in store.sent_reviews(uid, acct):
+                try:
+                    plan, fields = json.loads(rv["plan"]), json.loads(rv["fields"])
+                except (TypeError, ValueError):
+                    continue
+                plans[str(rv["position"])] = {
+                    "sl0": float(plan["stop"]) if plan.get("stop") else None,
+                    "tp0": float(plan["target"]) if plan.get("target") else None,
+                    "risk0": float(plan["risk"]) if plan.get("risk") else None,
+                    "riskPct": float(plan["risk_pct"]) if plan.get("risk_pct") else None,
+                    "lots": plan.get("lots"),
+                    "check": {"price": float(plan["base_price"]) if plan.get("base_price") else None,
+                              "checkedAt": int(rv["created"] * 1000),
+                              "sentAt": int(rv["dispatched"] * 1000) if rv["dispatched"] else None},
+                    "decisionId": fields.get("decision_id"),
+                }
+            return reply({"deals": store.deals(uid, acct), "positions": plans, "live": bool(live), "more": more, "days": days})
         return await guarded(uid, run)
 
     # ── trading ──

@@ -2434,7 +2434,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
       </div>
 
       <!-- Oracle Pane -->
-      <div class="rpane" id="learningJournalPane"><div id="journal-learning-panel"></div><div id="journal-dna-panel" style="margin-top:14px"></div></div>
+      <div class="rpane" id="learningJournalPane"><button type="button" class="review-btn jv3-open" data-jv3-open onclick="window.JV3&&JV3.open()">Open journal: calendar, habits and coach</button><div id="journal-learning-panel"></div><div id="journal-dna-panel" style="margin-top:14px"></div></div>
       <div class="rpane" id="oraclePane">
         <div id="oracle-panel"><div style="color:var(--tx-3);font-size:12px;text-align:center;padding:30px">Loading Oracle AI…</div></div>
       </div>
@@ -2604,6 +2604,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 
           <!-- the rules, as a coach: where the risk is and one-tap ways to fit -->
           <div class="ot-coach" id="otCoach" style="display:none"></div>
+          <!-- the trader's own history, checked against this order (advice only, static/journal-v3.js) -->
+          <div class="ot-coach ot-journal" id="otJournal" style="display:none"></div>
 
           <!-- CTRADER_DEMO_WORKSPACE_TICKET -->
           <button class="ot-submit buy" id="otSubmit" onclick="OT.submit(true)">Buy Market</button>
@@ -2806,6 +2808,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/oracle-analyst.js?v=v84-20261209"></script>
 <script defer src="/static/ctrader-trade.js?v=v85-20261209"></script>
 <script defer src="/static/decision-dna.js?v=v84-20261209"></script>
+<script defer src="/static/journal-v3.js?v=v87-20261211"></script>
 <script defer src="/static/support-privacy.js?v=v84-20261209"></script>
 
 <script src="/vendor/lightweight-charts-drawing.umd.js?v=0.2.5"></script>
@@ -6481,6 +6484,21 @@ function ariaHistoryStatus() {
   if(!p||p.symbol!==S.sym||p.timeframe!==S.tf||!['Deriv','Yahoo'].includes(p.source))
     return {available:false,forming:false,message:'Waiting for verified market candle history. Quotes alone cannot produce an analysis.'};
   return {...ariaLiveDataStatus(S.candles,S.tf,Date.now()/1000,p),source:p.source};
+}
+/* The full journal (static/journal-v3.js) opens from a button at the top of each Journal view. */
+function jv3Entry(box) {
+  if (!box || box.querySelector('[data-jv3-open]')) return;
+  box.insertAdjacentHTML('afterbegin', '<button type="button" class="review-btn jv3-open" data-jv3-open onclick="window.JV3&&JV3.open()">Open journal: calendar, habits and coach</button>');
+}
+/* ARIA's score for the market on screen, saved with each paper order so the journal can compare results by score. */
+function jvAriaNow(sym) {
+  try {
+    if (typeof S === 'undefined' || (sym && S.sym !== sym)) return null;
+    const m = checkModel();
+    if (!m || m.unavailableReason || !m.gates || !Number.isFinite(m.gates.score)) return null;
+    const total = m.gates.total || 10;
+    return { score: m.gates.score, total, percentage: Math.round(m.gates.score / total * 100), tf: S.tf };
+  } catch (_) { return null; }
 }
 function checkModel() {
   const cdles=S.candles;
@@ -13044,7 +13062,7 @@ const OT = {
         const dnaRes = await window.ProTraderDNA.beforeOrder({
           accountMode: 'paper', symbol: S.sym, label: otSpec(S.sym).label, side: TK.side,
           timeframe: S.tf, entry: this.entryRef(), sl: TK.slOn ? TK.sl : null, tp: TK.tpOn ? TK.tp : null,
-          riskPct: S.riskPct, getCandles: () => S.candles,
+          riskPct: S.riskPct, getCandles: () => S.candles, aria: jvAriaNow(S.sym),
         });
         if (dnaRes && dnaRes.cancelled) return;
         dnaDecisionId = dnaRes?.decisionId || null;
@@ -13137,6 +13155,10 @@ const OT = {
       sl0: order.stopLoss != null ? order.stopLoss : null,                   // the stop at entry, never changes
       tp0: order.takeProfit != null ? order.takeProfit : null,               // the target at entry (Task 1.3)
       tf: order.tf || (typeof S !== 'undefined' ? S.tf : '15m'),             // entry timeframe (Task 1.3)
+      bal0: typeof S !== 'undefined' && Number.isFinite(+S.balance) ? +S.balance : null,   // journal: balance at the fill
+      spread0: (() => { try { const q = otQuote(order.symbol); return q.ok && Number.isFinite(q.ask - q.bid) ? +(q.ask - q.bid).toFixed(10) : null; } catch (_) { return null; } })(),
+      aria0: (() => { const a = typeof jvAriaNow === 'function' ? jvAriaNow(order.symbol) : null; return a ? a.score : null; })(),
+      mx: fill, mn: fill,                                                    // journal: best and worst price while open
       decisionId: order.decisionId || null,
       risk0: order.stopLoss != null ? Math.abs(otPnl(order.side, fill, order.stopLoss, order.volume, order.symbol) || 0) || null : null,
       realized: 0,
@@ -13150,6 +13172,7 @@ const OT = {
       if (typeof window.ProTraderDNA?.createDecision === 'function' && !pos.decisionId) {
         window.ProTraderDNA.createDecision({
           account_mode: 'paper', symbol: pos.symbol, timeframe: pos.tf, side: pos.side, status: 'open',
+          aria_snapshot: pos.aria0 != null ? { score: pos.aria0, total: 10, percentage: pos.aria0 * 10, tf: pos.tf } : {},
           pre_trade: { sl: pos.sl0, tp: pos.tp0, planned_entry: pos.entry, risk_pct: pos.risk0 && S.balance ? +(pos.risk0 / S.balance * 100).toFixed(2) : null, reason: order._dnaReason || 'Paper ticket' },
           trade_snapshot: { posId: pos.id, entry: pos.entry, sl0: pos.sl0, tp0: pos.tp0, tf: pos.tf, symbol: pos.symbol, side: pos.side, openTime: pos.openTime, bars: snapBars },
         }).then(r => { if (r && r.id) { pos.decisionId = r.id; window.ProTraderDNA.addEvent(r.id, 'order_filled', { fill, sl: pos.sl0, tp: pos.tp0, volume: pos.volume }).catch(() => {}); } }).catch(() => {});
@@ -13244,6 +13267,8 @@ const OT = {
       const x = q.exec ? peek(p.symbol) : null;
       const hi = x ? (p.side === 'buy' ? x.hiBid : x.hiAsk) : px;
       const lo = x ? (p.side === 'buy' ? x.loBid : x.loAsk) : px;
+      if (Number.isFinite(hi)) p.mx = Math.max(p.mx ?? p.entry, hi);
+      if (Number.isFinite(lo)) p.mn = Math.min(p.mn ?? p.entry, lo);
       if (p.sl0 === undefined) {
         const lossSide = p.sl != null && (p.side === 'buy' ? p.sl < p.entry : p.sl > p.entry);
         p.sl0 = lossSide ? p.sl : null; p.sl0_inferred = true;
@@ -13381,7 +13406,10 @@ const OT = {
                                     hi: x0 ? (p.side === 'buy' ? x0.hiBid : x0.hiAsk) : null, lo: x0 ? (p.side === 'buy' ? x0.loBid : x0.loAsk) : null } : null,
                     sl0: p.sl0 ?? null, tp0: p.tp0 ?? null, tf: p.tf || S.tf || '15m', decisionId: p.decisionId || null,
                     risk0: p.risk0 ?? null, sl0_inferred: !!p.sl0_inferred,
+                    mx: Number.isFinite(p.mx) ? Math.max(p.mx, exit) : null, mn: Number.isFinite(p.mn) ? Math.min(p.mn, exit) : null,
+                    bal0: p.bal0 ?? null, spread0: p.spread0 ?? null, aria0: p.aria0 ?? null,
                     r: p.risk0 > 0 ? +(pnl / p.risk0).toFixed(4) : null, final: fullClose, pnlEstimated: estimated });
+    try { window.JV3?.onClose?.(); } catch (_) {}
     // Task 3.4: emit typed Decision DNA close events
     try {
       if (p.decisionId && typeof window.ProTraderDNA?.addEvent === 'function') {
@@ -13572,7 +13600,7 @@ const OT = {
         });
       }
       if (h) h.innerHTML = html;
-      if (phoneJournal) j.innerHTML = '<button class="review-btn" data-learning-journal onclick="openLearningJournal({history:true})">Saved reviews &amp; practice journal</button>'+html;
+      if (phoneJournal) { j.innerHTML = '<button class="review-btn" data-learning-journal onclick="openLearningJournal({history:true})">Saved reviews &amp; practice journal</button>'+html; jv3Entry(j); }
     }
     if (j && !phoneJournal && trades.length) {
       j.innerHTML = trades.slice(0, 30).map(t => `<div class="jnl-row"><span class="jnl-pair">${esc(String(t.type).toUpperCase())} ${esc(t.volume)} ${esc(t.pair || t.sym)}</span>
@@ -13814,6 +13842,15 @@ const OT = {
       coach.style.display = c ? '' : 'none';
       coach.innerHTML = c ? `<b class="t">${esc(c.title)}</b>${esc(c.text)}${this._coachActs.length ? `<div class="acts">${this._coachActs.map((x, idx) =>
           `<button type="button" data-ot-coach="${idx}">${esc(x.label)}${x.sub ? `<small>${esc(x.sub)}</small>` : ''}</button>`).join('')}</div>` : ''}${c.hint ? `<div class="hint">${esc(c.hint)}</div>` : ''}` : '';
+    }
+    // from the journal: the trader's own costly patterns that match this order. Never blocks it.
+    const jw = el('otJournal');
+    if (jw && window.JV3 && typeof JV3.ticketAdvice === 'function' && (!this._jvAt || Date.now() - this._jvAt > 4000 || this._jvSym !== S.sym)) {
+      this._jvAt = Date.now(); this._jvSym = S.sym;
+      const ar = typeof jvAriaNow === 'function' ? jvAriaNow(S.sym) : null;
+      const lines = JV3.ticketAdvice({ pair: otSpec(S.sym).label, aria: ar ? ar.score : null });
+      jw.style.display = lines.length ? '' : 'none';
+      jw.innerHTML = lines.length ? `<b class="t">From your journal</b>${lines.map(t => `<div>${esc(t)}</div>`).join('')}<div class="hint">Advice only. It never blocks the order.</div>` : '';
     }
     // lot size lives under Details: open it when the trader sizes by hand or the lot itself is wrong
     const det = el('otDetails');
@@ -15300,7 +15337,7 @@ function setBTab(tab, btn) {
   if (tab === 'scanner') runPatternScanner();
   if (tab === 'insights' && typeof MOB !== 'undefined') MOB.insights.render();
   if (tab === 'positions' || tab === 'orders') OT.renderBook();
-  if (tab === 'journal') { OT.renderHistory(); const pane=document.getElementById('journalPane');if(pane&&!pane.querySelector('[data-learning-journal]'))pane.insertAdjacentHTML('afterbegin','<button class="review-btn" data-learning-journal onclick="openLearningJournal({history:true})">Saved reviews &amp; practice journal</button>'); }
+  if (tab === 'journal') { OT.renderHistory(); const pane=document.getElementById('journalPane');jv3Entry(pane);if(pane&&!pane.querySelector('[data-learning-journal]'))pane.insertAdjacentHTML('afterbegin','<button class="review-btn" data-learning-journal onclick="openLearningJournal({history:true})">Saved reviews &amp; practice journal</button>'); }
   if (typeof MOB !== 'undefined' && MOB.on() && tab !== 'journal') syncMobileNav(document.getElementById('rightPanel')?.classList.contains('open') ? 'panel' : 'chart');
 }
 
@@ -16191,7 +16228,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v86-plan-70';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v87-journal';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },

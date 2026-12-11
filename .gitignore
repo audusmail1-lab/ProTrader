@@ -28,3 +28,5 @@ aria_ai.db-*
 
 # Private local Oracle preview state
 .preview-state/
+journal.db
+journal.db-*
