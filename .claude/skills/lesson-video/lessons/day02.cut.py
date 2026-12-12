@@ -26,31 +26,41 @@ def rest(total, shots):
     used = sum(s['dur'] for s in shots[:-1]); shots[-1]['dur'] = round(total - used, 3); return shots
 
 segs = []
-a = length('A')   # hook
-edit.segment('seg0_hook', take('A'), 0, a, rest(a, [
+have = lambda k: os.path.exists(take(k))
+ONLY = sys.argv[2:]  # optional: segment letters to (re)build, e.g. B C
+want = lambda k: have(k) and (not ONLY or k in ONLY)
+if want('A'):
+    a = length('A')   # hook
+    edit.segment('seg0_hook', take('A'), 0, a, rest(a, [
     dict(dur=3.6, layout='L', overlays=['hook1'], fades=['hook1']),
     S(3.2, at('spread'), [box('spread')], ['src_live']),
     dict(dur=0, layout='L', overlays=['hook2'], fades=['hook2'])])); segs.append('seg0_hook')
-b = length('B')   # intro
-edit.segment('seg1_intro', take('B'), 0, b, [dict(dur=b, layout='L', overlays=['intro_head', 'check_0_0', 'name'], fades=['check_0_0'])]); segs.append('seg1_intro')
-c = length('C')   # check 1: ask and bid
-edit.segment('seg2_prices', take('C'), 0, c, rest(c, [
+if want('B'):
+    b = length('B')   # intro
+    edit.segment('seg1_intro', take('B'), 0, b, [dict(dur=b, layout='L', overlays=['intro_head', 'check_0_0', 'name'], fades=['check_0_0'])]); segs.append('seg1_intro')
+if want('C'):
+    c = length('C')   # check 1: ask and bid
+    edit.segment('seg2_prices', take('C'), 0, c, rest(c, [
     dict(dur=2.4, layout='T', overlays=['title1'], fades=['title1']),
     S(3.2, at('ask'), [box('ask')], ['sec1', 's1_1', 'src_live']),
     S(3.2, at('bid'), [box('bid')], ['sec1', 's1_2', 'src_live']),
     dict(dur=0, layout='L', overlays=['check_1_1'], fades=['check_1_1'])])); segs.append('seg2_prices')
-d = length('D')   # check 2: spread
-edit.segment('seg3_spread', take('D'), 0, d, rest(d, [
+if want('D'):
+    d = length('D')   # check 2: spread
+    edit.segment('seg3_spread', take('D'), 0, d, rest(d, [
     dict(dur=2.4, layout='T', overlays=['title2'], fades=['title2']),
     S(3.3, at('spread'), [box('spread')], ['sec2', 's2_0', 'src_live']),
     dict(dur=2.4, layout='L', overlays=['formula'], fades=['formula']),
     dict(dur=0, layout='L', overlays=['check_2_None'], fades=['check_2_None'])])); segs.append('seg3_spread')
-e = length('E')   # the rule
-edit.segment('seg4_rule', take('E'), 0, e, rest(e, [
+if want('E'):
+    e = length('E')   # the rule
+    edit.segment('seg4_rule', take('E'), 0, e, rest(e, [
     S(2.6, at('spread', 0.5), [box('spread')], ['sec3', 's3_0', 'src_live']),
     S(3.0, at('buy'), [box('buy'), box('ask')], ['sec3', 's3_1', 'src_live']),
     S(2.6, at('sell'), [box('sell'), box('bid')], ['sec3', 's3_1', 'src_live']),
     dict(dur=0, layout='L', overlays=['formula'], fades=['formula'])])); segs.append('seg4_rule')
-f = length('F')   # close
-edit.segment('seg5_close', take('F'), 0, f, [dict(dur=f, layout='L', overlays=['close'], fades=['close'])]); segs.append('seg5_close')
-print(edit.assemble(segs, W + 'Day02_Landscape.mp4'))
+if want('F'):
+    f = length('F')   # close
+    edit.segment('seg5_close', take('F'), 0, f, [dict(dur=f, layout='L', overlays=['close'], fades=['close'])]); segs.append('seg5_close')
+if all(have(k) for k in 'ABCDEF') and not ONLY:
+    print(edit.assemble(['seg0_hook','seg1_intro','seg2_prices','seg3_spread','seg4_rule','seg5_close'], W + 'Day02_Landscape.mp4'))
