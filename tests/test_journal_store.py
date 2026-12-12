@@ -67,6 +67,14 @@ def test_bad_fills_are_rejected_and_fields_cleaned(env):
     assert "evil" not in f and len(f["sym"]) == 32
 
 
+def test_quick_execution_tag_is_kept_and_checked(env):
+    """Quick Execution trades are tagged so the journal can compare them with guided ones."""
+    fills = [fill(1, mode="quick"), fill(2, mode="guided"), fill(3), fill(4, mode="<b>yolo</b>")]
+    assert env.c.post("/api/journal/paper", json={"fills": fills}, headers=H()).json()["stored"] == 4
+    got = {f["id"]: f.get("mode") for f in env.c.get("/api/journal/data", headers=H()).json()["paper"]}
+    assert got == {1: "quick", 2: "guided", 3: None, 4: None}
+
+
 def test_too_many_fills_in_one_post(env):
     assert env.c.post("/api/journal/paper", json={"fills": [fill(i) for i in range(501)]}, headers=H()).status_code == 400
 

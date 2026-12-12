@@ -1792,6 +1792,48 @@ svg.ico{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.7;st
 .ws-fields [hidden],.ws-dialog [hidden]{display:none!important}.ws-dialog footer{display:flex;gap:8px;justify-content:flex-end;padding:12px 18px 18px}
 .ws-primary{background:var(--blue)!important;color:#fff!important;border:1px solid var(--blue)!important;min-height:36px!important}
 .ws-dialog .ws-error{color:var(--red-lt);padding:0 18px;font-size:var(--fs-1);min-height:1.2em}
+/* ── Quick Execution: opt-in one-tap Buy / Close / Sell on the chart ── */
+.qx-tbm{display:none}.qx-tb svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;vertical-align:-2px;margin-right:4px}
+.qx-tb[aria-pressed="true"]{background:rgba(242,179,61,.16)!important;border-color:var(--amber)!important;color:var(--amber-lt)!important}
+.qx-bar{position:absolute;left:12px;top:40px;z-index:30;display:flex;flex-direction:column;gap:6px;pointer-events:none;font-family:var(--font-display)}
+.qx-bar[hidden]{display:none!important}
+.qx-btns{display:flex;gap:6px;pointer-events:auto}
+.qx-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:96px;height:52px;padding:0 12px;border-radius:10px;border:1px solid transparent;cursor:pointer;color:#fff;font:700 15px/1.1 var(--font-display);letter-spacing:.05em;box-shadow:0 6px 18px rgba(0,0,0,.35);touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.qx-btn small{font:600 12px/1.2 var(--font-mono);opacity:.92;margin-top:4px;letter-spacing:0;white-space:nowrap}
+.qx-sell{background:#d63c36}.qx-buy{background:#139a78}
+.qx-close{min-width:124px;background:#101827;border:2px solid var(--amber);color:var(--amber-lt)}
+.qx-btn:active:not(:disabled){transform:translateY(1px) scale(.98)}
+.qx-btn:disabled{cursor:not-allowed;background:#2a3242;color:rgba(255,255,255,.5);box-shadow:none}
+.qx-close:disabled{border-color:var(--bd-2);color:var(--tx-3);opacity:.7}
+.qx-btn.busy{opacity:.7;pointer-events:none}
+.qx-meta{display:flex;flex-wrap:wrap;gap:4px;align-items:center;pointer-events:auto;max-width:470px}
+.qx-chip{font:600 11px/1 var(--font-display);padding:5px 8px;border-radius:999px;background:var(--bg-glass);border:1px solid var(--bd-2);color:var(--tx-2);white-space:nowrap}
+.qx-chip.mode{background:var(--amber);border-color:var(--amber);color:#1a1205;letter-spacing:.05em}
+.qx-chip.lock{background:rgba(240,86,79,.18);border-color:var(--red);color:var(--red-lt)}
+.qx-chip.warn{border-color:var(--amber);color:var(--amber-lt)}
+button.qx-chip{cursor:pointer}.qx-short{display:none}
+.qx-tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font:700 10px/1.4 var(--font-display);letter-spacing:.05em;background:rgba(242,179,61,.18);color:var(--amber-lt);vertical-align:1px}
+.qx-dialog{width:min(520px,calc(100vw - 16px))}
+.qx-dialog .qx-body{padding:4px 18px 6px;display:grid;gap:14px}
+.qx-dialog .qx-lead{font-size:var(--fs-1);color:var(--tx-2);line-height:1.55;margin:0}
+.qx-sec{border:1px solid var(--bd-2);border-radius:10px;padding:12px;display:grid;gap:8px}fieldset.qx-sec{min-width:0}fieldset.qx-sec[disabled]{opacity:.6}
+.qx-sec h3{margin:0;font:600 13px var(--font-display);color:var(--tx-1)}
+.qx-sec p,.qx-sec small{margin:0;font-size:12px;color:var(--tx-3);line-height:1.5}
+.qx-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--tx-2)}
+.qx-row input[type=number]{width:96px;background:var(--bg-3);border:1px solid var(--bd-2);color:var(--tx-1);border-radius:6px;min-height:38px;padding:6px 9px;font:14px var(--font-mono)}
+.qx-row input[aria-invalid=true]{border-color:var(--red)}
+.qx-seg{display:inline-flex;border:1px solid var(--bd-2);border-radius:8px;overflow:hidden}
+.qx-seg button{border:0;background:transparent;color:var(--tx-2);padding:8px 12px;font:600 13px var(--font-display);cursor:pointer;min-height:38px}
+.qx-seg button[aria-pressed=true]{background:var(--blue);color:#fff}
+.qx-preview{font-size:12.5px;color:var(--tx-2);background:var(--bg-3);border-radius:8px;padding:9px 11px;line-height:1.55}
+.qx-preview.bad{color:var(--red-lt)}
+.qx-ack{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:var(--tx-1);line-height:1.5;border:1px solid var(--amber);background:rgba(242,179,61,.08);border-radius:10px;padding:11px 12px;cursor:pointer}
+.qx-ack input{width:20px;height:20px;flex:0 0 auto;margin-top:1px}
+.qx-acct{display:grid;gap:6px}
+.qx-acct div{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;padding:8px 10px;border-radius:8px;border:1px solid var(--bd-2)}
+.qx-acct .on{border-color:var(--amber);background:rgba(242,179,61,.08)}.qx-acct b{font-weight:700}.qx-acct span{color:var(--tx-3)}
+.qx-cmp{width:100%;border-collapse:collapse;font-size:12.5px}.qx-cmp th,.qx-cmp td{padding:5px 6px;text-align:right;border-bottom:1px solid var(--bd-1)}.qx-cmp th:first-child,.qx-cmp td:first-child{text-align:left}.qx-cmp th{color:var(--tx-3);font-weight:600}
+.qx-dialog footer{flex-wrap:wrap}.qx-dialog footer .qx-reset{margin-right:auto}
 .ws-object{display:flex;gap:6px;align-items:center;padding:9px 0;border-bottom:1px solid var(--bd-1)}.ws-object .ws-button:first-child{flex:1;text-align:left}
 .ws-notice{padding:10px 12px;background:var(--bg-3);border-radius:6px;font-size:var(--fs-1);color:var(--tx-2);line-height:1.6}
 .ws-pill{font-size:var(--fs-1);border:1px solid var(--bd-2);border-radius:4px;padding:2px 6px;color:var(--blue-lt);letter-spacing:.06em;text-transform:uppercase;font-weight:600}
@@ -2067,6 +2109,23 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   [data-theme="forest"] .chart-wrap{background:var(--f-card)}
   [data-theme="forest"] #dtBar{background:#f7f9f8;border-right-color:#eef2f1}
   [data-theme="forest"] .dt-btn{color:#5d6b67}[data-theme="forest"] .dt-btn:hover{color:var(--f-ink);background:#eef2f1}
+  [data-theme="forest"] .qx-tbm{display:inline-flex;align-items:center;gap:5px;height:36px;padding:0 12px;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);color:#fff;font:600 13px var(--font-display);cursor:pointer;flex:0 0 auto}
+  [data-theme="forest"] .qx-tbm svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
+  [data-theme="forest"] .qx-tbm[aria-pressed="true"]{background:#fde7bb;border-color:#fde7bb;color:#3b2a06}
+  [data-theme="forest"] .qx-bar{left:8px;right:62px;top:auto;bottom:30px;gap:5px}
+  [data-theme="forest"] .qx-btns .qx-btn{flex:1 1 0;min-width:0;height:60px;border-radius:14px;font-size:16px;box-shadow:0 6px 16px rgba(0,0,0,.22)}
+  [data-theme="forest"] .qx-btns .qx-close{flex:1.3 1 0;background:#fff;color:#15211e;border:2px solid #15211e}
+  [data-theme="forest"] .qx-btns .qx-close:disabled{border-color:#cfd8d5;color:#8a9894;opacity:1}
+  [data-theme="forest"] .qx-sell{background:#f23645}[data-theme="forest"] .qx-buy{background:#089981}
+  [data-theme="forest"] .qx-sell:disabled,[data-theme="forest"] .qx-buy:disabled{background:#dfe5e3;color:#8a9894}
+  [data-theme="forest"] .qx-meta{order:-1;max-width:none;gap:3px}
+  [data-theme="forest"] .qx-chip{font-size:10.5px;padding:4px 6px}
+  [data-theme="forest"] .qx-long{display:none}[data-theme="forest"] .qx-short{display:inline}
+
+  [data-theme="forest"] .qx-chip{background:rgba(255,255,255,.96);color:#15211e;border-color:rgba(21,33,30,.14)}
+  [data-theme="forest"] .qx-chip.mode{background:#fde7bb;border-color:#f2c86a;color:#3b2a06}
+  [data-theme="forest"] .qx-chip.lock{background:#ffe1df;border-color:#f23645;color:#8a1219}
+  [data-theme="forest"] .qx-chip.warn{background:#fff4dc;border-color:#f2c86a;color:#6b4a05}
   [data-theme="forest"] #lwChart{top:26px;height:auto}   /* the base rule's height:100% would push the time axis under the card's edge */        /* the legend has its own band above the plot, clear of the top price label */
   [data-theme="forest"] .ohlc-bar{
     left:12px;right:12px;top:7px;gap:0 10px;justify-content:flex-end;padding:0;border:0;background:transparent;backdrop-filter:none;
@@ -2273,6 +2332,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
       <span class="acct-dot"></span><span class="acct-lbl" id="acctLbl">Paper</span><span class="acct-bal" id="balDisplay">$10,000.00</span>
     </button>
 
+    <button type="button" class="qx-tbm" id="qxToggleM" onclick="QX.toolbar()" aria-pressed="false" aria-label="Quick Execution"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span>Quick</span></button>
     <button class="voice-btn" id="voiceBtn" onclick="VOICE.toggle()" title="Voice assistant: talk to your terminal (V)" aria-label="ARIA voice assistant"><svg class="ico" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg><span class="vb-txt">ARIA</span></button>
     <button class="icon-btn acct-me" onclick="ACCOUNT.open()" id="acctBtn" title="Account: guest (this browser only)" aria-label="Account"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/></svg><span class="acct-initials" hidden></span></button>
     <button class="icon-btn" onclick="NOTIFY.open()" id="notifyBtn" title="Notifications" aria-label="Notifications"><svg class="ico" viewBox="0 0 24 24"><path d="M18 16v-5a6 6 0 10-12 0v5l-2 2h16zM10 20a2 2 0 004 0"/></svg></button>
@@ -2337,6 +2397,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
       </div></details>
       <button class="ws-button" type="button" onclick="WS.openObjects()">Objects</button>
       <button class="ws-button" type="button" id="wsReplayBtn" onclick="typeof REPLAY!=='undefined'&&(REPLAY.active?REPLAY.stop():REPLAY.start())" title="Bar-by-bar chart replay (practice without look-ahead)">Replay</button>
+      <button type="button" class="ws-button qx-tb" id="qxToggle" onclick="QX.toolbar()" aria-pressed="false" title="Quick Execution: one-tap Buy, Sell and Close on the chart. Off by default."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span>Quick</span></button>
       <button type="button" class="ws-button m-expand" id="mExpand" onclick="MOB.expand()" aria-pressed="false"><svg viewBox="0 0 24 24" class="m-exp-out"><path d="M4 9.5V4h5.5M4 4l5.5 5.5M14.5 4H20v5.5M20 4l-5.5 5.5M4 14.5V20h5.5M4 20l5.5-5.5M14.5 20H20v-5.5M20 20l-5.5-5.5"/></svg><svg viewBox="0 0 24 24" class="m-exp-in"><path d="M9.5 3v6.5H3M9.5 9.5L3 3M14.5 3v6.5H21M14.5 9.5L21 3M9.5 21v-6.5H3M9.5 14.5L3 21M14.5 21v-6.5H21M14.5 14.5L21 21"/></svg><span>Expand</span></button>
     </div>
 
@@ -2360,6 +2421,14 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
       <div id="lwChart"></div>
       <div class="chart-status-banner" id="chartStatusBanner" role="status" aria-live="polite" hidden></div>
       <div class="chart-loading" id="chartLoading">Connecting to the market feed…</div>
+      <div class="qx-bar" id="qxBar" hidden role="group" aria-label="Quick Execution">
+        <div class="qx-btns">
+          <button type="button" class="qx-btn qx-sell" id="qxSell" onclick="QX.trade('sell')"><span>SELL</span><small id="qxBid">—</small></button>
+          <button type="button" class="qx-btn qx-close" id="qxClose" onclick="QX.closeAll()"><span>CLOSE</span><small id="qxCloseSub">no quick trade</small></button>
+          <button type="button" class="qx-btn qx-buy" id="qxBuy" onclick="QX.trade('buy')"><span>BUY</span><small id="qxAsk">—</small></button>
+        </div>
+        <div class="qx-meta" id="qxMeta" aria-live="polite"></div>
+      </div>
       <div class="price-tag" id="priceTag">—</div>
       <button class="ch-auto" id="chAuto" onclick="CH.autoScale()" title="Back to automatic price scale" aria-label="Reset price scale to auto">AUTO</button>
       <div class="ch-xline" id="chXLine"></div>
@@ -2808,7 +2877,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/oracle-analyst.js?v=v84-20261209"></script>
 <script defer src="/static/ctrader-trade.js?v=v85-20261209"></script>
 <script defer src="/static/decision-dna.js?v=v84-20261209"></script>
-<script defer src="/static/journal-v3.js?v=v87-20261211"></script>
+<script defer src="/static/journal-v3.js?v=v88-20261212"></script>
 <script defer src="/static/support-privacy.js?v=v84-20261209"></script>
 
 <script src="/vendor/lightweight-charts-drawing.umd.js?v=0.2.5"></script>
@@ -13160,6 +13229,7 @@ const OT = {
       aria0: (() => { const a = typeof jvAriaNow === 'function' ? jvAriaNow(order.symbol) : null; return a ? a.score : null; })(),
       mx: fill, mn: fill,                                                    // journal: best and worst price while open
       decisionId: order.decisionId || null,
+      mode: order.mode === 'quick' ? 'quick' : 'guided',                     // journal: quick trades compare with guided ones
       risk0: order.stopLoss != null ? Math.abs(otPnl(order.side, fill, order.stopLoss, order.volume, order.symbol) || 0) || null : null,
       realized: 0,
       margin, openTime: Date.now(), accountId: order.accountId,
@@ -13408,7 +13478,8 @@ const OT = {
                     risk0: p.risk0 ?? null, sl0_inferred: !!p.sl0_inferred,
                     mx: Number.isFinite(p.mx) ? Math.max(p.mx, exit) : null, mn: Number.isFinite(p.mn) ? Math.min(p.mn, exit) : null,
                     bal0: p.bal0 ?? null, spread0: p.spread0 ?? null, aria0: p.aria0 ?? null,
-                    r: p.risk0 > 0 ? +(pnl / p.risk0).toFixed(4) : null, final: fullClose, pnlEstimated: estimated });
+                    r: p.risk0 > 0 ? +(pnl / p.risk0).toFixed(4) : null, final: fullClose, pnlEstimated: estimated,
+                    mode: p.mode === 'quick' ? 'quick' : 'guided' });
     try { window.JV3?.onClose?.(); } catch (_) {}
     // Task 3.4: emit typed Decision DNA close events
     try {
@@ -14052,7 +14123,7 @@ const OT = {
     return `<div class="pos-row">
       <span class="pos-side ${side}">${side.toUpperCase()}</span>
       <span class="pos-main" data-ot-act="focus" data-ot-id="${pid}" style="cursor:pointer" title="Show this trade on the chart">
-        <span class="pos-l1"><span class="pos-sym">${esc(p.label)}</span><span class="pos-lots">${esc(p.volume)} lot</span></span>
+        <span class="pos-l1"><span class="pos-sym">${esc(p.label)}</span><span class="pos-lots">${esc(p.volume)} lot</span>${p.mode === 'quick' ? '<span class="qx-tag" title="Quick Execution trade">QUICK</span>' : ''}</span>
         <span class="pos-l2">${otFmtPx(p.symbol, p.entry)} → ${q.ok ? otFmtPx(p.symbol, cur) : '—'}
           · SL ${p.sl != null ? otFmtPx(p.symbol, p.sl) : '—'}${p.trail > 0 ? ' ↟' : ''} · TP ${p.tp != null ? otFmtPx(p.symbol, p.tp) : '—'}
           · margin ${otMoney(p.margin)}</span>
@@ -14122,6 +14193,393 @@ const OT = {
   },
 };
 
+/* ── Quick Execution (opt-in) ─────────────────────────────────────────────
+   One-tap BUY, SELL and CLOSE on the chart for traders who scalp. Off by
+   default: the guided ARIA flow (checklist, plan, ticket rules) stays the
+   default for everyone and is untouched by this module.
+
+   Before it can be switched on, the trader sets a size (fixed lot or risk %),
+   a max loss per trade, a daily loss cap and a cooldown, and confirms that
+   this mode skips the guided checks. Then it is a toggle in the toolbar.
+
+   Each quick trade gets a wide EMERGENCY stop in the background, where it
+   would lose the max loss per trade: protection against a spike or a dropped
+   connection, not a trading stop. Take profit is optional.
+   The daily loss cap does the main protecting: a new trade is refused when
+   today's loss plus every open trade stopped out plus this one could pass it,
+   and once today's loss reaches it Quick Execution locks until tomorrow.
+   A run of losses in a row locks the buttons for a cooldown.
+
+   It runs on the Paper (demo) account only. On a broker route (MT5, cTrader)
+   the buttons stay locked: a one-tap order there would skip the MT5 confirm
+   sheet and cTrader's review step, which is the owner's decision to make. */
+const QX = {
+  KEY: 'protrader.quick.v1',
+  DEF: { size: 'lots', lots: 0.1, riskPct: 0.5, maxLoss: 50, dailyCap: 150, streak: 3, coolMin: 15, tpOn: false, tpMoney: 50 },
+  st: { setup: null, ack: false, on: false, lockDay: null, streakFrom: 0 },
+  busy: false, _last: 0, _closing: false,
+
+  init() {
+    this.load();
+    this.render();
+    setInterval(() => { if (!document.hidden) this.render(); }, 500);
+  },
+  load() {
+    try {
+      const d = JSON.parse(localStorage.getItem(this.KEY) || 'null');
+      if (!d || typeof d !== 'object') return;
+      const setup = this.clean(d.setup), ack = !!setup && d.ack === true;
+      this.st = { setup, ack, on: ack && d.on === true,
+                  lockDay: typeof d.lockDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.lockDay) ? d.lockDay : null,
+                  streakFrom: Number.isFinite(+d.streakFrom) ? +d.streakFrom : 0 };
+    } catch (_) {}
+  },
+  save() { try { localStorage.setItem(this.KEY, JSON.stringify(this.st)); } catch (_) {} },
+
+  /* The setup's own rules; `bal` adds the limits that depend on the balance. */
+  problems(s, bal) {
+    const e = {}, n = v => Number.isFinite(v);
+    if (!s || typeof s !== 'object') return { general: 'No setup.' };
+    if (s.size !== 'lots' && s.size !== 'risk') e.size = 'Choose fixed lot or risk %.';
+    if (s.size === 'lots' && !(n(s.lots) && s.lots > 0 && s.lots <= 100)) e.lots = 'Enter a lot size above 0.';
+    if (s.size === 'risk' && !(n(s.riskPct) && s.riskPct > 0 && s.riskPct <= 5)) e.riskPct = 'Risk per trade must be above 0% and at most 5%.';
+    if (!(n(s.maxLoss) && s.maxLoss > 0)) e.maxLoss = 'Enter the most one trade may lose.';
+    if (!(n(s.dailyCap) && s.dailyCap > 0)) e.dailyCap = 'Enter a daily loss cap.';
+    else if (n(s.maxLoss) && s.dailyCap < s.maxLoss) e.dailyCap = 'The daily cap must be at least one max-loss trade.';
+    if (!(Number.isInteger(s.streak) && s.streak >= 1 && s.streak <= 10)) e.streak = 'Losses in a row: 1 to 10.';
+    if (!(Number.isInteger(s.coolMin) && s.coolMin >= 1 && s.coolMin <= 240)) e.coolMin = 'Cooldown: 1 to 240 minutes.';
+    if (s.tpOn && !(n(s.tpMoney) && s.tpMoney > 0)) e.tpMoney = 'Enter a take-profit amount, or switch it off.';
+    if (n(bal) && bal > 0) {
+      if (!e.maxLoss && s.maxLoss > bal * 0.10) e.maxLoss = `At most 10% of your balance (${otMoney(bal * 0.10)}) per trade.`;
+      if (!e.dailyCap && s.dailyCap > bal * 0.25) e.dailyCap = `At most 25% of your balance (${otMoney(bal * 0.25)}) a day.`;
+    }
+    return e;
+  },
+  clean(s) {
+    if (!s || typeof s !== 'object') return null;
+    const num = v => (v === '' || v == null) ? NaN : +v;
+    const out = { size: s.size === 'risk' ? 'risk' : s.size === 'lots' ? 'lots' : null,
+                  lots: num(s.lots), riskPct: num(s.riskPct), maxLoss: num(s.maxLoss), dailyCap: num(s.dailyCap),
+                  streak: Math.round(num(s.streak)), coolMin: Math.round(num(s.coolMin)), tpOn: s.tpOn === true, tpMoney: num(s.tpMoney) };
+    if (!out.tpOn && !Number.isFinite(out.tpMoney)) out.tpMoney = this.DEF.tpMoney;
+    if (out.size === 'lots' && !Number.isFinite(out.riskPct)) out.riskPct = this.DEF.riskPct;
+    if (out.size === 'risk' && !Number.isFinite(out.lots)) out.lots = this.DEF.lots;
+    return Object.keys(this.problems(out)).length ? null : out;
+  },
+
+  ready() { return !!(this.st.setup && this.st.ack); },
+  active() { return this.ready() && this.st.on; },
+  dayKey(t) { const d = new Date(t == null ? Date.now() : t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); },
+  route() { return typeof acctRoute === 'function' ? acctRoute() : { paper: true, label: 'Paper' }; },
+  routeBlock() {
+    const r = this.route();
+    return r.paper ? null : `Quick Execution runs on the Paper (demo) account only. Orders now go to ${r.label}: switch the account to Paper to use the quick buttons.`;
+  },
+
+  /* Today on the paper account: net P&L, today's loss (closed and open, as the
+     paper rules count it), the worst case if every open trade hit its stop,
+     and the run of losing trades since the last cooldown. */
+  day() {
+    const day0 = new Date(); day0.setHours(0, 0, 0, 0);
+    const today = (S.trades || []).filter(t => (t.closeTime || 0) >= day0.getTime());
+    const net = today.reduce((a, t) => a + (t.pnl || 0), 0);
+    const acct = typeof otAccount === 'function' ? otAccount() : null;
+    const upl = acct && Number.isFinite(acct.upl) ? acct.upl : 0;
+    const loss = Math.max(0, -(net + upl));
+    let worst = 0;
+    TR.positions.forEach(p => {
+      let v = null;
+      if (p.sl != null) v = otPnl(p.side, p.entry, p.sl, p.volume, p.symbol);
+      else { const q = otQuote(p.symbol); if (q.ok) v = otPnl(p.side, p.entry, p.side === 'buy' ? q.bid : q.ask, p.volume, p.symbol); }
+      if (v != null && v < 0) worst += -v;
+    });
+    const cap = this.st.setup ? this.st.setup.dailyCap : 0;
+    const room = cap - Math.max(0, worst - net);
+    const closed = paperPositions(today).filter(p => p.closeTime > this.st.streakFrom).sort((a, b) => a.closeTime - b.closeTime);
+    let streak = 0, lastLoss = 0;
+    for (let i = closed.length - 1; i >= 0; i--) {
+      if (closed[i].pnl < -0.005) { streak++; if (!lastLoss) lastLoss = closed[i].closeTime; } else break;
+    }
+    return { net, loss, worst, room, streak, lastLoss };
+  },
+  fmtLeft(ms) { const s = Math.max(0, Math.ceil(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); },
+  /* Locks: the daily cap (until tomorrow) and the cooldown (until it runs out). */
+  lock(d) {
+    const s = this.st.setup; if (!s) return null;
+    d = d || this.day();
+    const today = this.dayKey();
+    if (this.st.lockDay !== today && d.loss > 0 && d.loss >= s.dailyCap - 0.005) { this.st.lockDay = today; this.save(); }
+    if (this.st.lockDay === today)
+      return { kind: 'day', short: 'Locked until tomorrow', text: `Daily loss cap reached (${otMoney(s.dailyCap)}). Quick Execution is locked for the rest of the day. You can still close open trades.` };
+    if (d.streak >= s.streak && d.lastLoss) {
+      const until = d.lastLoss + s.coolMin * 60000, left = until - Date.now();
+      if (left > 0) return { kind: 'cool', until, short: `Cooldown ${this.fmtLeft(left)}`, text: `${d.streak} losing trade${d.streak === 1 ? '' : 's'} in a row. Take a breather: the buttons unlock in ${this.fmtLeft(left)}.` };
+      this.st.streakFrom = Date.now(); this.save();      // cooldown served: the count starts again
+    }
+    return null;
+  },
+
+  atr(id) {
+    if (S.sym !== id || !Array.isArray(S.candles) || S.candles.length < 20) return null;
+    const a = calcATR(S.candles.slice(-200), 14), v = a[a.length - 1];
+    return Number.isFinite(v) && v > 0 ? v : null;
+  },
+  /* Size, emergency stop and optional target for one tap on `side`, at the price now. */
+  plan(side, entryOverride) {
+    const s = this.st.setup, id = S.sym, sp = otSpec(id), q = otQuote(id);
+    if (!s) return { err: 'Set up Quick Execution first.' };
+    if (!q.ok) return { err: 'No price for this market yet.' };
+    if (q.stale) return { err: 'Price feed disconnected: quick trading is paused.' };
+    if (otMarketOpen(id) === false) return { err: `${sp.label} is closed for trading${otClosedNote(id)}.` };
+    const c = otConv(id);
+    if (c == null) return { err: 'No conversion rate for this pair, so the emergency stop cannot be priced.' };
+    const per = sp.contractSize * c;                     // money for a 1.0 price move on one lot
+    const entry = Number.isFinite(entryOverride) ? entryOverride : side === 'buy' ? q.ask : q.bid;
+    const minDist = otMinDist(id), step = sp.lotStep || 0.01, atr = this.atr(id);
+    let lots, budget;
+    if (s.size === 'risk') {
+      budget = Math.min(s.maxLoss, S.balance * s.riskPct / 100);
+      const dist0 = Math.max(3 * (atr || 0), 10 * minDist);   // a wide stop: three ATRs on this chart
+      if (!(dist0 > 0)) return { err: 'Not enough chart history yet to size by risk %.' };
+      lots = Math.floor(budget / (dist0 * per) / step + 1e-9) * step;
+      if (lots < sp.minLot - 1e-9) return { err: `${otMoney(budget)} is too little risk for the smallest ${sp.label} trade (${sp.minLot} lots) with a wide stop. Raise risk % or max loss.` };
+    } else {
+      budget = s.maxLoss;
+      lots = Math.floor(s.lots / step + 1e-9) * step;
+      if (lots < sp.minLot - 1e-9) return { err: `The smallest ${sp.label} trade is ${sp.minLot} lots. Change your quick lot size.` };
+    }
+    lots = +Math.min(sp.maxLot, lots).toFixed(6);
+    if (s.size === 'lots' && s.lots > sp.maxLot + 1e-9) return { err: `The largest ${sp.label} trade is ${sp.maxLot} lots. Change your quick lot size.` };
+    const dist = budget / (lots * per);
+    if (!(dist > minDist * 2)) return { err: `${lots} lots is too big for your ${otMoney(budget)} max loss on ${sp.label}: the emergency stop would sit right on the price. Use a smaller lot.` };
+    const tick = sp.tick;
+    // The stop is rounded toward the entry, so the loss at the stop never passes the max loss.
+    const sl = +(side === 'buy' ? Math.ceil((entry - dist) / tick - 1e-9) * tick : Math.floor((entry + dist) / tick + 1e-9) * tick).toFixed(sp.dp);
+    let tp = null;
+    if (s.tpOn) {
+      const td = Math.max(s.tpMoney / (lots * per), minDist);
+      tp = +(side === 'buy' ? Math.ceil((entry + td) / tick - 1e-9) * tick : Math.floor((entry - td) / tick + 1e-9) * tick).toFixed(sp.dp);
+    }
+    const lossAtStop = Math.abs(otPnl(side, entry, sl, lots, id) || 0);
+    return { id, side, lots, budget, entry, dist, sl, tp, atr, lossAtStop, label: sp.label,
+             tight: atr ? dist < atr * 1.5 : false };
+  },
+
+  /* Everything that must be true before a tap sends an order. */
+  check(side) {
+    if (!this.active()) return { err: 'Quick Execution is off.' };
+    const rb = this.routeBlock(); if (rb) return { err: rb };
+    const d = this.day(), lk = this.lock(d);
+    if (lk) return { err: lk.text, lock: lk };
+    const pl = this.plan(side);
+    if (pl.err) return pl;
+    if (pl.lossAtStop > d.room + 0.01) {
+      return { err: `Only ${otMoney(Math.max(0, d.room))} of today's ${otMoney(this.st.setup.dailyCap)} cap is left once every open trade's stop is counted. This trade can lose ${otMoney(pl.lossAtStop)}. Close a trade, or stop for today.` };
+    }
+    const need = otMarginFor(pl.id, pl.lots, pl.entry), acct = otAccount();
+    if (need == null) return { err: 'No conversion rate for this pair, so margin cannot be checked.' };
+    if (acct.unpriced > 0) return { err: 'An open trade has no live price, so free margin is unknown.' };
+    if (need > acct.free) return { err: `Not enough free margin: needs ${otMoney(need)}, free ${otMoney(acct.free)}.` };
+    return pl;
+  },
+
+  async trade(side) {
+    if (this.busy || Date.now() - this._last < 600 || TR.busy) return;
+    const pl = this.check(side);
+    if (pl.err) { showToast('⚡ ' + pl.err, 4200); this.render(); return; }
+    this.busy = true; this._last = Date.now(); this.render();
+    const order = { symbol: pl.id, side, orderType: 'market', volume: pl.lots, price: null,
+                    stopLoss: pl.sl, takeProfit: pl.tp, timeInForce: 'GTC', accountId: TR.acct.id,
+                    decisionId: null, tf: S.tf, mode: 'quick', _dnaReason: 'Quick execution' };
+    try {
+      const res = await Broker.submit(order);
+      if (res.status !== 'filled') { showToast(`✕ Quick ${side} rejected: ${res.reason || 'not filled'}`, 3600); return; }
+      // The stop and target follow the actual fill, so the max loss holds at the stop.
+      const at = this.plan(side, res.fillPrice);
+      if (!at.err) { order.stopLoss = at.sl; order.takeProfit = at.tp; }
+      OT.openPosition(order, res.fillPrice);
+    } catch (err) {
+      showToast(`✕ Quick ${side} failed: ${err && err.message || 'not sent'}`, 3600);
+    } finally {
+      this.busy = false;
+      OT.renderBook(); OT.save(); this.render();
+    }
+  },
+  mine() { return TR.positions.filter(p => p.mode === 'quick' && p.symbol === S.sym); },
+  /* CLOSE: every quick trade on this chart, at the market, in one tap. */
+  async closeAll() {
+    if (this._closing) return;
+    const list = this.mine().filter(p => !p._closing);
+    if (!list.length) { showToast('No quick trade open on this chart.', 2200); return; }
+    this._closing = true; this.render();
+    try { await Promise.all(list.map(p => OT.closePosition(p.id, null, 'Quick close'))); }
+    finally { this._closing = false; this.render(); }
+  },
+
+  toolbar() {
+    if (!this.ready()) { this.openSetup(); return; }
+    this.setOn(!this.st.on);
+  },
+  setOn(v) {
+    this.st.on = !!v && this.ready(); this.save(); this.render();
+    showToast(this.st.on ? '⚡ Quick Execution on: one-tap Buy, Sell and Close are on the chart.' : 'Quick Execution off: back to the guided ARIA flow.', 2800);
+  },
+
+  render() {
+    const el = id => document.getElementById(id);
+    const bar = el('qxBar');
+    ['qxToggle', 'qxToggleM'].forEach(n => { const tb = el(n); if (!tb) return;
+      if (tb.getAttribute('aria-pressed') !== String(this.active())) tb.setAttribute('aria-pressed', String(this.active()));
+      tb.title = this.ready() ? (this.active() ? 'Quick Execution is on. Tap to turn it off.' : 'Turn Quick Execution on') : 'Set up Quick Execution: one-tap Buy, Sell and Close'; });
+    if (!bar) return;
+    if (!this.active()) { if (!bar.hidden) bar.hidden = true; return; }
+    bar.hidden = false;
+    const s = this.st.setup, id = S.sym, q = otQuote(id), d = this.day();
+    const rb = this.routeBlock(), lk = rb ? null : this.lock(d);
+    const blocked = rb || lk;
+    const set = (n, t) => { const x = el(n); if (x && x.textContent !== t) x.textContent = t; };
+    set('qxBid', q.ok ? otFmtPx(id, q.bid) : '—');
+    set('qxAsk', q.ok ? otFmtPx(id, q.ask) : '—');
+    const mine = this.mine(), upl = mine.reduce((a, p) => { const v = q.ok ? otPnl(p.side, p.entry, p.side === 'buy' ? q.bid : q.ask, p.volume, p.symbol) : null; return a + (v || 0); }, 0);
+    set('qxCloseSub', mine.length ? `${mine.length} open · ${upl >= 0 ? '+' : ''}${otMoney(upl)}` : 'no quick trade');
+    const dis = (n, v) => { const x = el(n); if (x && x.disabled !== v) x.disabled = v; };
+    dis('qxSell', !!blocked || this.busy || !q.ok || q.stale);
+    dis('qxBuy', !!blocked || this.busy || !q.ok || q.stale);
+    dis('qxClose', !mine.length || this._closing);
+    ['qxSell', 'qxBuy'].forEach(n => el(n) && el(n).classList.toggle('busy', this.busy));
+    // The strip under the buttons: mode, size, the emergency stop, today against the cap, the losing run.
+    const pl = !blocked && q.ok ? this.plan('buy') : null;
+    const size = pl && !pl.err ? `${pl.lots} lots` : s.size === 'risk' ? `${s.riskPct}% risk` : `${s.lots} lots`;
+    const chips = [`<span class="qx-chip mode">⚡ QUICK · ${rb ? this.route().short : 'PAPER'}</span>`];
+    if (rb) chips.push(`<span class="qx-chip lock" title="${checkEscape(rb)}">Paper only</span>`);
+    else if (lk) chips.push(`<span class="qx-chip lock" title="${checkEscape(lk.text)}">🔒 ${checkEscape(lk.short)}</span>`);
+    chips.push(`<span class="qx-chip">${checkEscape(size)}</span>`);
+    chips.push(`<span class="qx-chip${pl && pl.tight ? ' warn' : ''}" title="Emergency stop: placed where a trade loses your max loss. Protection against spikes, not a trading stop.">E-stop ${otMoney(pl && !pl.err ? pl.lossAtStop : s.maxLoss, 0)}${pl && !pl.err && pl.atr ? '<span class="qx-long"> · ' + (pl.dist / pl.atr).toFixed(1) + '× ATR</span>' : ''}</span>`);
+    if (s.tpOn) chips.push(`<span class="qx-chip">TP +${otMoney(s.tpMoney, 0)}</span>`);
+    chips.push(`<span class="qx-chip${d.loss >= s.dailyCap * 0.75 ? ' warn' : ''}" title="Today's loss, closed and open, against your daily cap">Today ${d.loss >= 0.5 ? '−' : ''}${otMoney(d.loss, 0)} / ${otMoney(s.dailyCap, 0)}<span class="qx-long"> cap</span></span>`);
+    chips.push(`<span class="qx-chip${d.streak && d.streak >= s.streak - 1 ? ' warn' : ''}" title="Losing trades in a row. At ${s.streak} the buttons lock for ${s.coolMin} minutes."><span class="qx-long">Losses in a row </span><span class="qx-short">Losses </span>${d.streak}/${s.streak}</span>`);
+    chips.push(`<button type="button" class="qx-chip" onclick="QX.openSetup()" aria-label="Quick Execution settings">⚙<span class="qx-long"> Settings</span></button>`);
+    const html = chips.join('');
+    const meta = el('qxMeta'); if (meta && meta.innerHTML !== html) meta.innerHTML = html;
+    const reason = rb || (lk && lk.text) || '';
+    ['qxSell', 'qxBuy'].forEach(n => { const x = el(n); if (x) x.title = reason || (n === 'qxBuy' ? 'Buy at the market, one tap' : 'Sell at the market, one tap'); });
+  },
+
+  /* Quick against guided on the paper account: positions, win rate, net, average. */
+  compare() {
+    const all = paperPositions(S.trades || []);
+    const row = list => { const n = list.length, w = list.filter(p => p.won).length, net = list.reduce((a, p) => a + p.pnl, 0);
+      return { n, win: n ? Math.round(w / n * 100) : null, net, avg: n ? net / n : null }; };
+    return { quick: row(all.filter(p => p.mode === 'quick')), guided: row(all.filter(p => p.mode !== 'quick')) };
+  },
+
+  openSetup() {
+    const first = !this.ready(), d0 = this.day(), lk = this.ready() ? this.lock(d0) : null;
+    const s = Object.assign({}, this.DEF, this.st.setup || {});
+    const cmp = this.compare(), money = v => v == null ? '—' : (v > 0 ? '+' : '') + otMoney(v);
+    const cmpRow = (name, r) => `<tr><td>${name}</td><td>${r.n}</td><td>${r.win == null ? '—' : r.win + '%'}</td><td>${money(r.n ? r.net : null)}</td><td>${money(r.avg)}</td></tr>`;
+    const r = this.route();
+    const body = document.createElement('div');
+    body.innerHTML = `<div class="qx-body">
+      <p class="qx-lead">One-tap <b>Buy</b>, <b>Sell</b> and <b>Close</b> on the chart, for fast entries such as 1-minute scalps. The guided ARIA flow stays the default and does not change.</p>
+      ${lk ? `<p class="qx-preview bad" data-qx-locked>${checkEscape(lk.text)} Your limits cannot be changed until the lock ends.</p>` : ''}
+      <fieldset class="qx-sec" ${lk ? 'disabled' : ''} style="margin:0">
+        <h3>1 · Trade size</h3>
+        <div class="qx-row"><span class="qx-seg" role="group" aria-label="Size by"><button type="button" data-size="lots" aria-pressed="${s.size === 'lots'}">Fixed lot</button><button type="button" data-size="risk" aria-pressed="${s.size === 'risk'}">Risk %</button></span>
+          <label data-for="lots" ${s.size === 'lots' ? '' : 'hidden'}><input type="number" id="qxsLots" min="0.01" step="0.01" inputmode="decimal" value="${s.lots}"> lots every trade</label>
+          <label data-for="risk" ${s.size === 'risk' ? '' : 'hidden'}><input type="number" id="qxsRisk" min="0.1" max="5" step="0.1" inputmode="decimal" value="${s.riskPct}"> % of balance a trade</label></div>
+        <small data-for="risk" ${s.size === 'risk' ? '' : 'hidden'}>Risk % sizes each trade so the emergency stop sits about three ATRs away on the chart you are on.</small>
+      </fieldset>
+      <fieldset class="qx-sec" ${lk ? 'disabled' : ''} style="margin:0">
+        <h3>2 · Max loss per trade</h3>
+        <div class="qx-row"><label>$ <input type="number" id="qxsMax" min="1" step="1" inputmode="decimal" value="${s.maxLoss}"></label></div>
+        <small>Sets the <b>emergency stop</b>. It sits in the background where a trade would lose this much. It is wide on purpose: it only protects you from a spike or a dropped connection. You exit with CLOSE.</small>
+      </fieldset>
+      <fieldset class="qx-sec" ${lk ? 'disabled' : ''} style="margin:0">
+        <h3>3 · Daily loss cap and cooldown</h3>
+        <div class="qx-row"><label>Stop for the day at a loss of $ <input type="number" id="qxsCap" min="1" step="1" inputmode="decimal" value="${s.dailyCap}"></label></div>
+        <div class="qx-row"><label>Lock for <input type="number" id="qxsCool" min="1" max="240" step="1" inputmode="numeric" value="${s.coolMin}"> min</label><label>after <input type="number" id="qxsStreak" min="1" max="10" step="1" inputmode="numeric" value="${s.streak}"> losses in a row</label></div>
+        <small>The cap counts today's closed and open loss on this account. A new trade is refused if it could take you past the cap; at the cap, Quick Execution locks until tomorrow. The cooldown stops revenge trading.</small>
+      </fieldset>
+      <fieldset class="qx-sec" ${lk ? 'disabled' : ''} style="margin:0">
+        <h3>4 · Take profit <span style="font-weight:400;color:var(--tx-3)">(optional)</span></h3>
+        <div class="qx-row"><label><input type="checkbox" id="qxsTpOn" ${s.tpOn ? 'checked' : ''} style="width:18px;height:18px"> Close automatically at a profit of</label><label>$ <input type="number" id="qxsTp" min="1" step="1" inputmode="decimal" value="${s.tpMoney}" ${s.tpOn ? '' : 'disabled'}></label></div>
+      </fieldset>
+      <div class="qx-sec"><h3>Account</h3>
+        <div class="qx-acct"><div class="on"><b>Paper (demo)</b><span>Quick trades go here${r.paper ? ' · selected' : ''}</span></div>
+        <div><b>Live accounts</b><span>Not in Quick mode yet: MT5 and cTrader keep their confirm step</span></div></div>
+        ${r.paper ? '' : `<p class="qx-preview bad">Orders now go to ${checkEscape(r.label)}. The quick buttons stay locked until you switch to Paper.</p>`}
+      </div>
+      <p class="qx-preview" id="qxsPreview" aria-live="polite"></p>
+      <label class="qx-ack"><input type="checkbox" id="qxsAck" ${this.st.ack ? 'checked' : ''} ${lk ? 'disabled' : ''}><span>I understand Quick Execution <b>skips the guided checks</b>: no ARIA checklist, no planned stop and target, no per-trade risk rules. Only the limits above protect me.</span></label>
+      <div class="qx-sec"><h3>Quick against guided · Paper</h3>
+        <table class="qx-cmp"><thead><tr><th></th><th>Trades</th><th>Win rate</th><th>Net</th><th>Average</th></tr></thead><tbody>${cmpRow('⚡ Quick', cmp.quick)}${cmpRow('Guided', cmp.guided)}</tbody></table>
+        <small>Every quick trade is tagged "quick" in the journal. Filter by it there to compare.</small></div>
+      <p class="ws-error" id="qxsErr" role="alert" style="padding:0"></p>
+    </div>
+    <footer>${first ? '' : `<button type="button" class="ws-button qx-reset" data-qx="reset" ${lk ? 'disabled' : ''}>Reset setup</button>`}
+      ${!first && this.st.on ? '<button type="button" class="ws-button" data-qx="off">Turn off</button>' : ''}
+      <button type="button" class="ws-button" data-qx="cancel">Cancel</button>
+      <button type="button" class="ws-button ws-primary" data-qx="save" ${lk ? 'disabled' : ''}>${first || !this.st.on ? 'Save and turn on' : 'Save'}</button></footer>`;
+    const dlg = WS.dialog(first ? 'Set up Quick Execution' : 'Quick Execution', body);
+    dlg.classList.add('qx-dialog');
+    const $ = sel => dlg.querySelector(sel);
+    let size = s.size;
+    const read = () => ({ size, lots: parseFloat($('#qxsLots').value), riskPct: parseFloat($('#qxsRisk').value),
+      maxLoss: parseFloat($('#qxsMax').value), dailyCap: parseFloat($('#qxsCap').value),
+      streak: Number($('#qxsStreak').value), coolMin: Number($('#qxsCool').value),
+      tpOn: $('#qxsTpOn').checked, tpMoney: parseFloat($('#qxsTp').value) });
+    const map = { lots: '#qxsLots', riskPct: '#qxsRisk', maxLoss: '#qxsMax', dailyCap: '#qxsCap', streak: '#qxsStreak', coolMin: '#qxsCool', tpMoney: '#qxsTp' };
+    const preview = () => {
+      const v = read(), e = this.problems(v, S.balance);
+      Object.entries(map).forEach(([k, sel]) => $(sel).setAttribute('aria-invalid', String(!!e[k])));
+      const pv = $('#qxsPreview');
+      const firstErr = Object.values(e)[0];
+      if (firstErr) { pv.className = 'qx-preview bad'; pv.textContent = firstErr; return e; }
+      const keep = this.st.setup; this.st.setup = v;
+      const b = this.plan('buy');
+      this.st.setup = keep;
+      if (b.err) { pv.className = 'qx-preview bad'; pv.textContent = `On ${otSpec(S.sym).label} now: ${b.err}`; return e; }
+      const atrTxt = b.atr ? ` (${(b.dist / b.atr).toFixed(1)}× the chart's ATR)` : '';
+      pv.className = 'qx-preview';
+      pv.innerHTML = `On <b>${checkEscape(b.label)}</b> now: <b>${b.lots} lots</b>. Emergency stop ${otFmtPx(S.sym, b.dist)} away${atrTxt}, losing at most <b>${otMoney(b.lossAtStop)}</b>. `
+        + `${v.tpOn ? `Take profit at +${otMoney(v.tpMoney)}. ` : 'No take profit: you close. '}Up to ${Math.max(1, Math.floor(v.dailyCap / v.maxLoss))} max-loss trade${Math.floor(v.dailyCap / v.maxLoss) === 1 ? '' : 's'} fit in your daily cap.`
+        + (b.tight ? ' <span style="color:var(--amber-lt)">This stop is close for the chart: a smaller lot gives it more room.</span>' : '');
+      return e;
+    };
+    dlg.querySelectorAll('[data-size]').forEach(btn => btn.addEventListener('click', () => {
+      size = btn.dataset.size;
+      dlg.querySelectorAll('[data-size]').forEach(x => x.setAttribute('aria-pressed', String(x === btn)));
+      dlg.querySelectorAll('[data-for]').forEach(x => { x.hidden = x.dataset.for !== size; });
+      preview();
+    }));
+    $('#qxsTpOn').addEventListener('change', () => { $('#qxsTp').disabled = !$('#qxsTpOn').checked; preview(); });
+    dlg.querySelectorAll('input[type=number]').forEach(i => i.addEventListener('input', preview));
+    preview();
+    dlg.querySelector('[data-qx="cancel"]').onclick = () => dlg.close();
+    const off = dlg.querySelector('[data-qx="off"]'); if (off) off.onclick = () => { dlg.close(); this.setOn(false); };
+    const reset = dlg.querySelector('[data-qx="reset"]');
+    if (reset) reset.onclick = () => {
+      if (this.lock()) return;
+      this.st.setup = null; this.st.ack = false; this.st.on = false; this.save(); this.render(); dlg.close();
+      showToast('Quick Execution reset. It stays off until you set it up again.', 3000);
+    };
+    dlg.querySelector('[data-qx="save"]').onclick = () => {
+      if (this.ready() && this.lock()) return;          // limits are not loosened while locked
+      const e = preview(), err = $('#qxsErr');
+      if (Object.keys(e).length) { err.textContent = Object.values(e)[0]; return; }
+      if (!$('#qxsAck').checked) { err.textContent = 'Tick the box to confirm you understand this mode skips the guided checks.'; $('#qxsAck').focus(); return; }
+      const clean = this.clean(read());
+      if (!clean) { err.textContent = 'Check the highlighted fields.'; return; }
+      const turnOn = first || !this.st.on;
+      this.st.setup = clean; this.st.ack = true; this.save();
+      dlg.close();
+      if (turnOn) this.setOn(true); else { this.render(); showToast('Quick Execution limits saved.', 2400); }
+    };
+    return dlg;
+  },
+};
+
 // Kept for callers elsewhere in the app.
 function updateOpenPos() { OT.renderBook(); }
 
@@ -14146,7 +14604,7 @@ function paperPositions(trades) {
     const key = (t.id != null ? 'id' + t.id : t.sym + '|' + t.type) + '@' + t.entry;
     let p = g.get(key);
     if (!p) g.set(key, p = { key, id: t.id, sym: t.sym, pair: t.pair, type: t.type, entry: t.entry, pnl: 0, volume: 0, fills: 0,
-                             openTime: t.openTime || null, closeTime: 0, sl0: null, risk0: null, sl0_inferred: false });
+                             openTime: t.openTime || null, closeTime: 0, sl0: null, risk0: null, sl0_inferred: false, mode: t.mode === 'quick' ? 'quick' : 'guided' });
     p.pnl += t.pnl || 0; p.volume += t.volume || 0; p.fills++;
     p.closeTime = Math.max(p.closeTime, t.closeTime || 0);
     if (p.sl0 == null && t.sl0 != null) { p.sl0 = t.sl0; p.sl0_inferred = !!t.sl0_inferred; }
@@ -16228,7 +16686,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v87-journal';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v88-quick';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -16494,6 +16952,7 @@ function init() {
   renderGarden();
   renderPortfolio();
   OT.init();
+  QX.init();
   LIVE.init();
   MGMT.start();
   VIEW.restore();
