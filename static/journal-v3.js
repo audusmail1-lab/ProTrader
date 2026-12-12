@@ -158,7 +158,7 @@
         const key = 'paper|' + (t.id != null ? 'id' + t.id : t.sym + '|' + t.type) + '@' + t.entry;
         let p = g.get(key);
         if (!p) g.set(key, p = {key, account: 'paper', sym: t.sym, pair: t.pair, side: t.type, entry: t.entry, sl0: t.sl0, tp0: t.tp0, risk0: t.risk0 > 0 ? t.risk0 : null,
-          openTime: t.openTime, closeTime: 0, decisionId: t.decisionId, fromApp: true, ref: '#' + t.id, fills: [], tf: t.tf, bal0: t.bal0 || null, spread0: t.spread0 ?? null, aria0: t.aria0 ?? null});
+          openTime: t.openTime, closeTime: 0, decisionId: t.decisionId, fromApp: true, ref: '#' + t.id, fills: [], tf: t.tf, bal0: t.bal0 || null, spread0: t.spread0 ?? null, aria0: t.aria0 ?? null, mode: t.mode === 'quick' ? 'quick' : 'guided'});
         if (t.mx != null) p.mx = p.mx == null ? t.mx : Math.max(p.mx, t.mx); if (t.mn != null) p.mn = p.mn == null ? t.mn : Math.min(p.mn, t.mn);
         if (p.bal0 == null && t.bal0) p.bal0 = t.bal0;
         p.fills.push({closeTime: t.closeTime, c: cents(t.pnl), volume: t.volume, exit: t.exit, reason: t.reason});
@@ -204,7 +204,7 @@
     const NOTES = Object.fromEntries(Object.entries(D.notes || {}).filter(([k]) => k.startsWith('day:')).map(([k, v]) => [k.slice(4), v.text]));
 
     /* ── view state ── */
-    const ST = {acct: 'paper', tab: 'cal', unit: '$', y: 2026, m: 11, f: {pair: '', setup: '', res: '', aria: ''}, day: null, trade: null,
+    const ST = {acct: 'paper', tab: 'cal', unit: '$', y: 2026, m: 11, f: {pair: '', setup: '', res: '', aria: '', mode: ''}, day: null, trade: null,
       range: null, rangeMode: false, rangeA: null, hopen: null, sort: 'new', csv: false, all: false, tk: {pair: '', hour: null, aria: 7, since: 'none', losses: 0, today: 0}, rp: null};
     const months = [...new Set(POS.flatMap(p => p.fills.map(f => dayKey(f.closeTime).slice(0, 7))))].sort();
     const ariaBand = s => s == null ? 'none' : s >= 8 ? '80' : s === 7 ? '70' : 'low';
@@ -216,6 +216,7 @@
       if (f.setup && (p.setup || 'none') !== f.setup) return false;
       if (f.res && p.res !== f.res) return false;
       if (f.aria && ariaBand(p.aria) !== f.aria) return false;
+      if (f.mode && (p.mode || 'guided') !== f.mode) return false;
       if (ST.range) { const k = dayKey(p.closeTime); if (k < ST.range.a || k > ST.range.b) return false; }
       return true;
     }
@@ -286,7 +287,7 @@
       const sel = (k, all, items) => `<select id="jvf_${k}" data-f="${k}" class="${ST.f[k] ? 'on' : ''}" aria-label="${all}"><option value="">${all}</option>${items.map(([v, t]) => `<option value="${esc(v)}" ${ST.f[k] === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
       const any = Object.values(ST.f).some(Boolean) || ST.range;
       const rl = ST.range ? (ST.range.a === ST.range.b ? shortD(ST.range.a) : shortD(ST.range.a) + '–' + shortD(ST.range.b)) : '';
-      return `<div class="filters">${ST.range ? `<button class="rchip" id="jvclearRange" aria-label="Clear dates ${rl}">${rl} ✕</button>` : ''}${ST.tab === 'cal' && !ST.range ? `<button class="rchip ${ST.rangeMode ? 'pick' : ''}" id="jvpickRange" aria-pressed="${ST.rangeMode}">${ST.rangeMode ? (ST.rangeA ? 'Now tap the last day' : 'Tap the first day') : 'Pick dates'}</button>` : ''}${sel('pair', 'All pairs', pairs.map(p => [p, p]))}${sel('setup', 'All setups', setups.map(s => [s, s === 'none' ? 'No setup recorded' : s]))}${sel('res', 'Wins and losses', [['win', 'Wins'], ['loss', 'Losses'], ['flat', 'Break-even']])}${sel('aria', 'Any ARIA score', ['80', '70', 'low', 'none'].map(b => [b, 'ARIA ' + ARIA_LABEL[b]]))}${any ? '<button class="clear" id="jvclearF">Clear</button>' : ''}</div>`;
+      return `<div class="filters">${ST.range ? `<button class="rchip" id="jvclearRange" aria-label="Clear dates ${rl}">${rl} ✕</button>` : ''}${ST.tab === 'cal' && !ST.range ? `<button class="rchip ${ST.rangeMode ? 'pick' : ''}" id="jvpickRange" aria-pressed="${ST.rangeMode}">${ST.rangeMode ? (ST.rangeA ? 'Now tap the last day' : 'Tap the first day') : 'Pick dates'}</button>` : ''}${sel('pair', 'All pairs', pairs.map(p => [p, p]))}${sel('setup', 'All setups', setups.map(s => [s, s === 'none' ? 'No setup recorded' : s]))}${sel('res', 'Wins and losses', [['win', 'Wins'], ['loss', 'Losses'], ['flat', 'Break-even']])}${sel('aria', 'Any ARIA score', ['80', '70', 'low', 'none'].map(b => [b, 'ARIA ' + ARIA_LABEL[b]]))}${sel('mode', 'Guided and quick', [['guided', 'Guided only'], ['quick', 'Quick only']])}${any ? '<button class="clear" id="jvclearF">Clear</button>' : ''}</div>`;
     }
     function level(c, max) { if (!c) return ''; const k = Math.abs(c) / (max || 1); const n = k > 0.66 ? 3 : k > 0.25 ? 2 : 1; return (c > 0 ? 'p' : 'l') + n; }
     function renderCal() {
@@ -337,7 +338,7 @@
 
     function tradeRow(p) {
       return `<button class="trow" data-trade="${esc(p.key)}">
-        <span><span class="l1">${esc(p.pair)} <span class="side-b ${p.side}">${p.side}</span>${ST.acct === 'all' ? `<span class="chip ${p.account}">${SHORT[p.account]}</span>` : ''}${p.dec && !p.reviewed ? '<span class="chip todo">To review</span>' : ''}</span>
+        <span><span class="l1">${esc(p.pair)} <span class="side-b ${p.side}">${p.side}</span>${p.mode === 'quick' ? '<span class="chip">Quick</span>' : ''}${ST.acct === 'all' ? `<span class="chip ${p.account}">${SHORT[p.account]}</span>` : ''}${p.dec && !p.reviewed ? '<span class="chip todo">To review</span>' : ''}</span>
         <span class="l2">${ST.tab !== 'cal' ? esc(shortD(dayKey(p.closeTime))) + ' · ' : ''}${TIMEFMT.format(new Date(p.openTime))}–${TIMEFMT.format(new Date(p.closeTime))} · ${esc(p.setup || 'No setup recorded')}${p.aria != null ? ' · ARIA ' + p.aria * 10 + '%' : ''}</span></span>
         <span class="pl ${p.c > 0 ? 'pos' : p.c < 0 ? 'neg' : ''}">${money(p.c)}<small>${rTxt(p.r, 2)}</small></span></button>`;
     }
@@ -359,7 +360,7 @@
     function tradePanel(p) {
       const d = p.dec, emo = d && d.pre && d.pre.emotion, rev = d && d.review;
       let h = `${ST.day ? `<button class="back" data-back="1">‹ ${esc(DATEFMT.format(new Date(Date.parse(ST.day + 'T12:00:00Z'))))}</button>` : ''}
-        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><h3 style="margin:0">${esc(p.pair)}</h3><span class="side-b ${p.side}">${p.side}</span><span class="chip ${p.account}">${esc(ACCT[p.account].label)}</span></div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><h3 style="margin:0">${esc(p.pair)}</h3><span class="side-b ${p.side}">${p.side}</span><span class="chip ${p.account}">${esc(ACCT[p.account].label)}</span>${p.mode === 'quick' ? '<span class="chip">Quick entry</span>' : ''}</div>
         <div class="big-pl ${p.c > 0 ? 'pos' : p.c < 0 ? 'neg' : ''}" data-k="tradenet">${money(p.c)} <span style="font-size:18px;color:var(--ink2)">${rTxt(p.r, 2)}</span></div>`;
       { const c = p.candles, n = c ? c.length : 0, up = ST.rp && ST.rp.key === p.key ? ST.rp.i : n;
         h += `<div class="replay"><div class="cap" style="font-size:12px;font-weight:700;color:var(--ink2)">Trade replay · Deriv candles</div><div id="jvrpFig">${c === undefined ? '<p class="meta" style="margin:8px 0">Loading the price path…</p>' : n ? replaySVG(p, up) : '<p class="meta" style="margin:8px 0">No price history is available for this trade.</p>'}</div>
@@ -405,6 +406,7 @@
       const bandOrder = ['80', '70', 'low', 'none'];
       h += group('By ARIA score at entry', p => 'ARIA ' + ARIA_LABEL[ariaBand(p.aria)], (a, b) => bandOrder.indexOf(Object.keys(ARIA_LABEL).find(x => 'ARIA ' + ARIA_LABEL[x] === a[0])) - bandOrder.indexOf(Object.keys(ARIA_LABEL).find(x => 'ARIA ' + ARIA_LABEL[x] === b[0])));
       h += group('By setup', p => p.setup || 'No setup recorded');
+      h += group('Guided vs quick', p => p.mode === 'quick' ? 'Quick (one tap)' : 'Guided');
       h += group('By pair', p => p.pair);
       h += group('By time opened (2-hour blocks)', p => blockLabel(blockOf(p.openTime)), (a, b) => a[0] < b[0] ? -1 : 1);
       const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], wd = p => WD[(new Date(Date.parse(dayKey(p.openTime) + 'T12:00:00Z')).getUTCDay() + 6) % 7];
@@ -814,7 +816,7 @@
       if (ST.csv) {
         const q = v => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
         const f = ms => dayKey(ms) + ' ' + TIMEFMT.format(new Date(ms));
-        const csv = ['account,pair,side,opened_lagos,closed_lagos,lots,entry,exit,stop,target,net_usd,r,setup,aria,habits'].concat(rows.map(p => [SHORT[p.account], p.pair, p.side, f(p.openTime), f(p.closeTime), p.volume, p.entry, +p.exit.toFixed(5), p.sl0 ?? '', p.tp0 ?? '', (p.c / 100).toFixed(2), p.r == null ? '' : p.r.toFixed(2), p.setup || '', p.aria ?? '', [...p.flags].map(id => CK[id].name).join('; ')].map(q).join(','))).join('\n');
+        const csv = ['account,pair,side,opened_lagos,closed_lagos,lots,entry,exit,stop,target,net_usd,r,setup,aria,habits,entry_mode'].concat(rows.map(p => [SHORT[p.account], p.pair, p.side, f(p.openTime), f(p.closeTime), p.volume, p.entry, +p.exit.toFixed(5), p.sl0 ?? '', p.tp0 ?? '', (p.c / 100).toFixed(2), p.r == null ? '' : p.r.toFixed(2), p.setup || '', p.aria ?? '', [...p.flags].map(id => CK[id].name).join('; '), p.mode === 'quick' ? 'quick' : 'guided'].map(q).join(','))).join('\n');
         h += `<textarea class="note csv" readonly aria-label="CSV of these trades">${esc(csv)}</textarea><p class="hint">In the app this downloads as a file. ${rows.length} rows, matching the filters.</p>`;
       }
       h += `<div class="tlist">${shown.map(tradeRow).join('')}</div>${rows.length > 8 ? `<div class="acts"><button class="btn sm" id="jvallBtn">${ST.all ? 'Show fewer' : `Show all ${rows.length}`}</button></div>` : ''}</div>`;
@@ -824,7 +826,7 @@
     /* ── interaction ── */
     ROOT.addEventListener('click', e => {
       const t = e.target.closest('button,[data-close]'); if (!t) return;
-      if (t.dataset.acct) { ST.acct = t.dataset.acct; ST.f = {pair: '', setup: '', res: '', aria: ''}; ST.day = null; ST.trade = null; ST.hopen = null; return render(); }
+      if (t.dataset.acct) { ST.acct = t.dataset.acct; ST.f = {pair: '', setup: '', res: '', aria: '', mode: ''}; ST.day = null; ST.trade = null; ST.hopen = null; return render(); }
       if (t.dataset.tab) { ST.tab = t.dataset.tab; ST.trade = null; ST.rangeMode = false; ST.rangeA = null; if (ST.tab !== 'cal') ST.day = null; return render(); }
       if (t.dataset.unit) { ST.unit = t.dataset.unit; return render(); }
       if (t.id === 'jvprevM' || t.id === 'jvnextM') { const i = months.indexOf(monthKey()) + (t.id === 'jvprevM' ? -1 : 1); const [y, m] = months[Math.max(0, Math.min(months.length - 1, i))].split('-'); ST.y = +y; ST.m = +m - 1; ST.day = null; ST.trade = null; return render(); }
@@ -845,7 +847,7 @@
       if (t.dataset.trade) { ST.trade = t.dataset.trade; if (ST.tab === 'cal' && !ST.day) ST.day = dayKey(POS.find(p => p.key === ST.trade).closeTime); return render(); }
       if (t.dataset.back) { ST.trade = null; return render(); }
       if (t.dataset.close) { ST.day = null; ST.trade = null; return render(); }
-      if (t.id === 'jvclearF') { ST.f = {pair: '', setup: '', res: '', aria: ''}; ST.range = null; return render(); }
+      if (t.id === 'jvclearF') { ST.f = {pair: '', setup: '', res: '', aria: '', mode: ''}; ST.range = null; return render(); }
       if (t.id === 'jvreviewNext') { const p = scoped().filter(x => x.dec && !x.reviewed).sort((a, b) => a.closeTime - b.closeTime)[0]; if (p) { ST.trade = p.key; renderSide(); } return; }
       if (t.dataset.tag) { const p = POS.find(x => x.key === ST.trade); const i = p.tags.indexOf(t.dataset.tag); if (i < 0) p.tags.push(t.dataset.tag); else p.tags.splice(i, 1); t.classList.toggle('on'); t.setAttribute('aria-pressed', i < 0); HOOKS.saveTrade(p); return; }
       if (t.dataset.act) {

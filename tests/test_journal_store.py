@@ -67,6 +67,13 @@ def test_bad_fills_are_rejected_and_fields_cleaned(env):
     assert "evil" not in f and len(f["sym"]) == 32
 
 
+
+def test_quick_or_guided_entry_is_kept_and_nothing_else(env):
+    fills = [fill(11, mode="quick"), fill(12, mode="guided"), fill(13), fill(14, mode="<script>")]
+    assert env.c.post("/api/journal/paper", json={"fills": fills}, headers=H()).json()["stored"] == 4
+    got = {f["id"]: f.get("mode") for f in env.c.get("/api/journal/data", headers=H()).json()["paper"]}
+    assert got == {11: "quick", 12: "guided", 13: None, 14: None}
+
 def test_too_many_fills_in_one_post(env):
     assert env.c.post("/api/journal/paper", json={"fills": [fill(i) for i in range(501)]}, headers=H()).status_code == 400
 

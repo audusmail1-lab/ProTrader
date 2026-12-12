@@ -96,6 +96,8 @@ def clean_fill(raw: Any) -> Optional[dict]:
         v = raw.get(k)
         if isinstance(v, str) and v.strip():
             out[k] = v.strip()[:n]
+    if raw.get("mode") in ("quick", "guided"):
+        out["mode"] = raw["mode"]          # how it was entered: one-tap Quick or the guided flow
     out["final"] = raw.get("final") is not False
     if not all(k in out for k in ("entry", "exit", "pnl", "closeTime", "volume", "sym")):
         return None
