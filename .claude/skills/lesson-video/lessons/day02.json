@@ -1,0 +1,23 @@
+{
+ "day": "02",
+ "intro_head": ["Bid, ask", "and the spread"],
+ "hook1": ["Every trade", "starts with a cost."],
+ "hook2": ["It's on your", "screen. Let's find it."],
+ "checks": [
+  {"key": "ASK / BID", "desc": "the two prices on the ticket", "title": ["Check", "the two prices"],
+   "side": ["Two prices", "one for buying, one for selling"], "icon": "tag", "sec": "The two prices",
+   "steps": ["Open the Trade ticket", "ASK = price you pay to buy", "BID = price you get to sell"]},
+  {"key": "SPREAD", "desc": "the gap you pay on every trade", "title": ["Check", "the spread"],
+   "side": ["The gap", "ask minus bid, paid every time"], "icon": "gap", "sec": "The spread",
+   "steps": ["Find the number between them", "SPREAD = ASK − BID", "Paid win or lose"]}
+ ],
+ "rule_sec": "The rule",
+ "rule_steps": ["Read the spread first", "Buy at the ask, sell at the bid", "Count the gap as a cost"],
+ "src_tags": {"live": ["Live Deriv feed · BTC/USD · recorded 12 Dec 2026", "#2FBF9B"]},
+ "chapters": [],
+ "recorded": "Real PROTrader Workspace screen, live Deriv prices for BTC/USD on 12 Dec 2026. Paper account only; Buy and Sell were never clicked. Presenter: AI video of Joel Audu from his own photos and voice.",
+ "next": "Subscribe for Day 03",
+ "extra": {
+  "formula": "<div class=\"card\" style=\"position:absolute;left:80px;top:330px;width:960px;padding:48px 44px\"><div style=\"font-size:26px;font-weight:600;color:#7D8CA3;letter-spacing:3px\">THE SPREAD</div><div style=\"font-size:84px;font-weight:700;margin-top:26px\"><span style=\"color:#4F8CFF\">ASK</span> <span class=\"g\">−</span> <span style=\"color:#2FBF9B\">BID</span> <span class=\"g\">=</span> <span style=\"color:#F2B33D\">SPREAD</span></div><div style=\"font-size:30px;color:#A9B6C8;margin-top:22px\">You pay it on every trade, win or lose.</div></div>"
+ }
+}
