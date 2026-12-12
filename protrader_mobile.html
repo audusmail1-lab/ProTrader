@@ -12777,8 +12777,8 @@ const OT = {
     const step = otSpec(S.sym).lotStep;
     return step >= 1 ? 0 : String(step).split('.')[1].length;
   },
-  snapVolume(v) {
-    const s = otSpec(S.sym);
+  snapVolume(v, sym) {
+    const s = otSpec(sym || S.sym);
     const snapped = Math.round(v / s.lotStep) * s.lotStep;
     return +snapped.toFixed(6);
   },
@@ -13438,7 +13438,7 @@ const OT = {
     const p = TR.positions.find(x => x.id === id);
     if (!p) return;
     const s = otSpec(p.symbol);
-    let half = this.snapVolume(p.volume / 2);
+    let half = this.snapVolume(p.volume / 2, p.symbol);
     if (half < s.minLot) { showToast(`Partial close needs at least ${s.minLot} lots`, 3000); return; }
     if (p.volume - half < s.minLot) { showToast(`Remainder would fall below the ${s.minLot} minimum lot`, 3400); return; }
     return this.closePosition(id, half, 'Partial close');
