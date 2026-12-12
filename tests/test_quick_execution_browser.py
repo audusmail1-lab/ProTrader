@@ -71,7 +71,7 @@ def toggle(page):
 
 
 def turn_on(page, **over):
-    """Set up through the real dialog: fixed 0.10 lots, $50 max loss, $150 cap, 3 losses / 15 min."""
+    """Set up through the real dialog: fixed 0.10 lots, 1% max loss, 3% daily cap, 3 losses / 15 min."""
     page.click(toggle(page))
     page.wait_for_selector("dialog.qx-dialog[open]")
     for sel, v in over.items():
@@ -83,12 +83,13 @@ def turn_on(page, **over):
 
 
 def today_loss(page, n, pnl, ago_ms=1000):
-    """n closed paper trades today with this P&L each, the last one `ago_ms` ago, as separate positions."""
+    """n closed paper trades today with this P&L each, the last one `ago_ms` ago, as separate positions.
+    The balance moves with them, as a real close moves it."""
     run(page, f"""(() => {{ const now = Date.now(); window.__tid = (window.__tid || 900);
       for (let i = 0; i < {n}; i++) S.trades.push({{ id: ++window.__tid, sym: 'frxEURUSD', pair: 'EUR/USD', type: 'buy', volume: 0.1,
         entry: 1.084, exit: 1.083, pnl: {pnl}, openTime: now - 60000 * ({n} - i) - 5000, closeTime: now - {ago_ms} - 1000 * ({n} - 1 - i),
         won: {str(True).lower()} && {pnl} > 0, reason: 'Quick close', mode: 'quick' }});
-      QX.render(); }})()""")
+      S.balance += {n} * {pnl}; QX.render(); }})()""")
 
 
 def check_off_by_default(page):
@@ -107,27 +108,57 @@ def check_off_by_default(page):
 
 
 def check_setup_needs_acknowledgement_and_sane_limits(page):
+    """The limits are percentages of the account and can't be set looser than 1% a trade, 3% a day."""
     fresh(page)
     page.click(toggle(page))
     page.wait_for_selector("dialog.qx-dialog[open]")
+    d = run(page, "({ max: document.getElementById('qxsMax').value, cap: document.getElementById('qxsCap').value, money: [...document.querySelectorAll('[data-qx-money]')].map(e => e.textContent) })")
+    assert d["max"] == "1" and d["cap"] == "3" and d["money"] == ["= $100.00 now", "= $300.00 today"], d
     page.click('[data-qx="save"]')
     assert "skips the guided checks" in page.text_content("#qxsErr"), page.text_content("#qxsErr")
     assert not run(page, "QX.ready()")
-    page.fill("#qxsCap", "20")            # a cap below one max-loss trade
     page.check("#qxsAck")
+    page.fill("#qxsMax", "2")            # looser than the 1% rule
+    page.click('[data-qx="save"]')
+    assert "at most 1%" in page.text_content("#qxsErr"), page.text_content("#qxsErr")
+    page.fill("#qxsMax", "1")
+    page.fill("#qxsCap", "5")            # looser than the 3% rule
+    page.click('[data-qx="save"]')
+    assert "at most 3%" in page.text_content("#qxsErr"), page.text_content("#qxsErr")
+    page.fill("#qxsCap", "0.5")          # a cap below one max-loss trade
     page.click('[data-qx="save"]')
     assert "at least one max-loss trade" in page.text_content("#qxsErr"), page.text_content("#qxsErr")
-    page.fill("#qxsCap", "2000")
-    page.fill("#qxsMax", "1500")         # 15% of the account on one trade
-    page.click('[data-qx="save"]')
-    assert "10% of your balance" in page.text_content("#qxsErr"), page.text_content("#qxsErr")
-    page.fill("#qxsMax", "50")
-    page.fill("#qxsCap", "150")
+    page.fill("#qxsMax", "0.5")          # tighter than the rules is allowed
+    page.fill("#qxsCap", "2")
     page.click('[data-qx="save"]')
     page.wait_for_timeout(100)
-    r = run(page, "({ active: QX.active(), hidden: document.getElementById('qxBar').hidden, stored: JSON.parse(localStorage.getItem(QX.KEY)) })")
+    r = run(page, "({ active: QX.active(), hidden: document.getElementById('qxBar').hidden, stored: JSON.parse(localStorage.getItem(QX.KEY)), lim: QX.limits() })")
     assert r["active"] and not r["hidden"], r
-    assert r["stored"]["ack"] is True and r["stored"]["setup"]["maxLoss"] == 50 and r["stored"]["setup"]["dailyCap"] == 150, r
+    assert r["stored"]["ack"] is True and r["stored"]["setup"]["maxLossPct"] == 0.5 and r["stored"]["setup"]["dailyCapPct"] == 2, r
+    assert r["lim"]["maxLoss"] == 50 and r["lim"]["dailyCap"] == 200, r
+    # a setup stored looser than the rules (edited by hand, or the old dollar setup) is not loaded
+    for bad in ('{"maxLossPct": 5, "dailyCapPct": 3}', '{"maxLoss": 500, "dailyCap": 1500}'):
+        run(page, """(() => { const st = JSON.parse(localStorage.getItem(QX.KEY)); Object.assign(st.setup, %s);
+            if (st.setup.maxLoss) { delete st.setup.maxLossPct; delete st.setup.dailyCapPct; }
+            localStorage.setItem(QX.KEY, JSON.stringify(st)); QX.load(); QX.render(); })()""" % bad)
+        assert run(page, "({ ready: QX.ready(), on: QX.active() })") == {"ready": False, "on": False}, bad
+        run(page, "localStorage.setItem(QX.KEY, JSON.stringify({ setup: Object.assign({}, QX.DEF), ack: true, on: true })); QX.load()")
+
+
+def check_limits_follow_the_account(page):
+    """1% of the lower of balance and equity a trade; 3% of today's starting equity a day."""
+    fresh(page)
+    turn_on(page)
+    run(page, "S.balance = 20000; QX.render()")
+    assert run(page, "QX.limits()") == {"base": 20000, "start": 20000, "maxLoss": 200, "dailyCap": 600}
+    page.click("#qxBuy")
+    page.wait_for_timeout(150)
+    loss = run(page, "(() => { const p = TR.positions[0]; return otPnl(p.side, p.entry, p.sl, p.volume, p.symbol); })()")
+    assert -200 - 1e-6 <= loss <= -199, loss
+    # the open trade is 40 pips down: equity 19,960, so the next trade's max loss is 1% of that
+    run(page, "window.__px = 1.08008; QX.render()")
+    lim = run(page, "QX.limits()")
+    assert lim["base"] == 19960 and lim["maxLoss"] == 199.6 and lim["dailyCap"] == 600, lim
 
 
 def check_buy_has_an_emergency_stop_at_the_max_loss(page):
@@ -140,8 +171,8 @@ def check_buy_has_an_emergency_stop_at_the_max_loss(page):
     assert p and p["side"] == "buy" and p["volume"] == 0.1 and p["mode"] == "quick", p
     assert p["entry"] == 1.08408, p                       # filled at the ask
     assert p["tp"] is None, "no forced take profit"
-    assert -50.0 - 1e-6 <= p["loss"] <= -49.0, p          # the stop loses the max loss, never more
-    assert abs(p["sl"] - 1.07908) < 1e-9, p               # 50 pips on 0.10 lots of EUR/USD = $50
+    assert -100.0 - 1e-6 <= p["loss"] <= -99.0, p        # the stop loses the max loss (1% of 10,000), never more
+    assert abs(p["sl"] - 1.07408) < 1e-9, p               # 100 pips on 0.10 lots of EUR/USD = $100
     # the guided ticket was not touched
     assert run(page, "TK.slOn === false || TK.slOn === true") and run(page, "document.querySelectorAll('#positionsPane .qx-tag').length") == 1
 
@@ -161,7 +192,7 @@ def check_sell_with_optional_take_profit(page):
     assert p["side"] == "sell" and p["entry"] == 1.084, p
     assert p["sl"] > p["entry"] and p["tp"] < p["entry"], p
     assert 30 - 1e-6 <= p["win"] <= 31, p
-    assert -50 - 1e-6 <= p["loss"] <= -49, p
+    assert -100 - 1e-6 <= p["loss"] <= -99, p
 
 
 def check_close_is_one_tap_and_tagged_quick(page):
@@ -189,20 +220,22 @@ def check_close_is_one_tap_and_tagged_quick(page):
 def check_daily_cap_room_and_lock(page):
     fresh(page)
     turn_on(page)
-    today_loss(page, 1, -60)             # $90 of room
-    page.click("#qxBuy")                 # this one can lose $50: allowed
+    today_loss(page, 1, -150)            # $150 of the $300 cap left; a trade can lose 1% of 9,850 = $98.50
+    page.click("#qxBuy")                 # allowed
     page.wait_for_timeout(700)
     assert run(page, "TR.positions.length") == 1
-    page.click("#qxSell")                # $40 left once the open trade's stop counts: refused
+    page.click("#qxSell")                # $51.50 left once the open trade's stop counts: refused
     page.wait_for_timeout(150)
     assert run(page, "TR.positions.length") == 1, "a trade that could pass the cap is refused"
     msg = run(page, "document.getElementById('voiceText').textContent")
-    assert "Only $40" in msg and "can lose $50" in msg, msg
-    # another loss closes on the account: today's loss reaches the $150 cap
-    today_loss(page, 1, -90)
+    # the open buy is $0.80 down (the spread), so 1% of the lower equity: $98.49, the stop rounded inside it
+    assert "Only $51.50" in msg and "$300.00 cap" in msg and "can lose $98.40" in msg, msg
+    # another loss closes on the account: today's loss reaches the 3% cap
+    today_loss(page, 1, -150)
     page.wait_for_timeout(600)
     r = run(page, "({ lock: QX.lock(), day: QX.st.lockDay, sell: document.getElementById('qxSell').disabled, buy: document.getElementById('qxBuy').disabled, close: document.getElementById('qxClose').disabled, meta: document.getElementById('qxMeta').textContent })")
     assert r["lock"] and r["lock"]["kind"] == "day" and r["day"] == run(page, "QX.dayKey()"), r
+    assert "3% of the account" in r["lock"]["text"], r
     assert r["sell"] and r["buy"] and not r["close"], ("entries lock, exiting stays one tap", r)
     assert "Locked until tomorrow" in r["meta"], r
     run(page, "QX.trade('buy')")
@@ -263,7 +296,7 @@ def check_risk_percent_sizes_to_a_wide_stop(page):
     run(page, "QX.openSetup()")
     page.wait_for_selector("dialog.qx-dialog[open]")
     page.click('[data-size="risk"]')
-    page.fill("#qxsRisk", "0.3")          # $30, under the $50 max loss
+    page.fill("#qxsRisk", "0.3")          # $30, under the 1% ($100) max loss
     page.click('[data-qx="save"]')
     page.wait_for_timeout(100)
     page.click("#qxBuy")
@@ -309,6 +342,7 @@ def main():
                 ("off by default", check_off_by_default),
                 ("setup needs the acknowledgement and sane limits", check_setup_needs_acknowledgement_and_sane_limits),
                 ("buy carries an emergency stop at the max loss", check_buy_has_an_emergency_stop_at_the_max_loss),
+                ("limits follow the account: 1% a trade, 3% a day", check_limits_follow_the_account),
                 ("sell with the optional take profit", check_sell_with_optional_take_profit),
                 ("close is one tap and trades are tagged quick", check_close_is_one_tap_and_tagged_quick),
                 ("daily cap: room check and lock for the day", check_daily_cap_room_and_lock),
