@@ -892,7 +892,16 @@
     root.addEventListener('click', e => { if (e.target.closest('[data-jvclose]')) close(); });
     try { if (typeof loadAcademyCatalog === 'function') await loadAcademyCatalog(); } catch (_) {}
     let D;
-    try { D = await load(); } catch (e) { root.innerHTML = '<div class="jvload">The journal could not load. Check your connection and try again.</div>'; return; }
+    try { D = await load(); } catch (e) {
+      // No close button, no Escape handler and no survived click-to-close path
+      // existed here — a load failure (an unexpected throw; load() itself
+      // swallows network errors) left the full-screen, scroll-locked dialog
+      // with nothing in it the trader could tap or press to get out of.
+      root.innerHTML = '<button class="jvclose" type="button" data-jvclose="1" aria-label="Close the journal">✕</button><div class="jvload">The journal could not load. Check your connection and try again.</div>';
+      const onErrKey = e2 => { if (!root.isConnected) return document.removeEventListener('keydown', onErrKey); if (e2.key === 'Escape') close(); };
+      document.addEventListener('keydown', onErrKey);
+      return;
+    }
     if (!root.isConnected) return;
     root.innerHTML = MARKUP + '<main class="wrap"><div class="grid"><section class="card" id="jvmainCard" aria-live="polite"></section><aside class="side" id="jvside"></aside></div></main>';
     const src = root.querySelector('#jvsrc');
