@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v88-quick', () => {
-  assert.match(html, /const SHELL_BUILD = 'v88-quick';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v88-quick';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v89-type', () => {
+  assert.match(html, /const SHELL_BUILD = 'v89-type';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v89-type';/);
   for (const asset of [
     '/static/candle-store.js?v=v84-20261209',
     '/static/decision-dna.js?v=v84-20261209',
