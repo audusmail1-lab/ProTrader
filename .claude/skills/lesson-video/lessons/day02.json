@@ -1,20 +1,87 @@
 {
  "day": "02",
- "intro_head": ["Bid, ask", "and the spread"],
- "hook1": ["Every trade", "starts with a cost."],
- "hook2": ["It's on your", "screen. Let's find it."],
+ "intro_head": [
+  "Bid, ask",
+  "and the spread"
+ ],
+ "hook1": [
+  "Every trade",
+  "starts with a cost."
+ ],
+ "hook2": [
+  "It's on your",
+  "screen. Let's find it."
+ ],
  "checks": [
-  {"key": "ASK / BID", "desc": "the two prices on the ticket", "title": ["Check", "the two prices"],
-   "side": ["Two prices", "one for buying, one for selling"], "icon": "tag", "sec": "The two prices",
-   "steps": ["Open the Trade ticket", "ASK = price you pay to buy", "BID = price you get to sell"]},
-  {"key": "SPREAD", "desc": "the gap you pay on every trade", "title": ["Check", "the spread"],
-   "side": ["The gap", "ask minus bid, paid every time"], "icon": "gap", "sec": "The spread",
-   "steps": ["Find the number between them", "SPREAD = ASK − BID", "Paid win or lose"]}
+  {
+   "key": "ASK / BID",
+   "desc": "the two prices on the ticket",
+   "title": [
+    "Check",
+    "the two prices"
+   ],
+   "side": [
+    "Two prices",
+    "one for buying, one for selling"
+   ],
+   "icon": "tag",
+   "sec": "The two prices",
+   "steps": [
+    "Open the Trade ticket",
+    "ASK = price you pay to buy",
+    "BID = price you get to sell"
+   ]
+  },
+  {
+   "key": "SPREAD",
+   "desc": "the gap you pay on every trade",
+   "title": [
+    "Check",
+    "the spread"
+   ],
+   "side": [
+    "The gap",
+    "ask minus bid, paid every time"
+   ],
+   "icon": "gap",
+   "sec": "The spread",
+   "steps": [
+    "Find the number between them",
+    "SPREAD = ASK − BID",
+    "Paid win or lose"
+   ]
+  }
  ],
  "rule_sec": "The rule",
- "rule_steps": ["Read the spread first", "Buy at the ask, sell at the bid", "Count the gap as a cost"],
- "src_tags": {"live": ["Live Deriv feed · BTC/USD · recorded 12 Dec 2026", "#2FBF9B"]},
- "chapters": [],
+ "rule_steps": [
+  "Read the spread first",
+  "Buy at the ask, sell at the bid",
+  "Count the gap as a cost"
+ ],
+ "src_tags": {
+  "live": [
+   "Live Deriv feed · BTC/USD · recorded 12 Dec 2026",
+   "#2FBF9B"
+  ]
+ },
+ "chapters": [
+  [
+   "0:00",
+   "Every trade starts with a cost"
+  ],
+  [
+   "0:17",
+   "Check 1: ASK and BID"
+  ],
+  [
+   "0:27",
+   "Check 2: the spread"
+  ],
+  [
+   "0:37",
+   "The rule, and what's next"
+  ]
+ ],
  "recorded": "Real PROTrader Workspace screen, live Deriv prices for BTC/USD on 12 Dec 2026. Paper account only; Buy and Sell were never clicked. Presenter: AI video of Joel Audu from his own photos and voice.",
  "next": "Subscribe for Day 03",
  "extra": {
