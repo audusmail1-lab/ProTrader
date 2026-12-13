@@ -63,6 +63,10 @@ Every chapter must be ≥ 10 s for YouTube to show chapters; merge short beats i
 - Zoom crop `crop=W:H:X:Y` on the 1920×1080 recording; a highlight box at full-frame (x,y,w,h)
   lands at ((x-X)·1410/W+60, (y-Y)·1410/W+60, w·1410/W, h·1410/W) on the card.
 - `fps=30` before `trim`: Playwright webm is variable frame rate.
+- Cut each section as soon as its take lands: `python3 lessons/dayNN.cut.py WORKDIR C`
+  rebuilds only section C; with no letters and all six takes present it builds and assembles all.
+- Keep every file in the session scratchpad: the worker can restart mid-task and in-flight
+  commands are lost, but files and Higgsfield jobs survive. Re-run the step, don't resubmit a take.
 
 ## 5. Check and deliver
 - Transcribe the final audio (Creative Claw `transcribe`, ~2 credits) and compare to the script.
