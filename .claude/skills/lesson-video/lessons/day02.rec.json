@@ -1,0 +1,9 @@
+{"pair": "cryBTCUSD", "steps": [
+ {"do": "wait", "ms": 3000, "mark": "overview"},
+ {"do": "click", "sel": ".rtab:has-text(\"Trade\")", "mark": "trade_click", "after": 2500},
+ {"do": "hover", "sel": ".ot-q.ask", "mark": "ask", "after": 3500},
+ {"do": "hover", "sel": ".ot-q.bid", "mark": "bid", "after": 3500},
+ {"do": "hover", "sel": ".ot-spread", "mark": "spread", "after": 3500},
+ {"do": "hover", "sel": "#otSideBuy", "mark": "buy", "after": 3500},
+ {"do": "hover", "sel": "#otSideSell", "mark": "sell", "after": 3500}
+]}
