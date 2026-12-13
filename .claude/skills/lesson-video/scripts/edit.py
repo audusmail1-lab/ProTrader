@@ -74,9 +74,19 @@ def segment(name,take,a0,a1,shots):
 
 def assemble(segments, final):
     """Join segments, level to -16 LUFS / -1.5 dBTP for YouTube, move moov to the front."""
-    lst = OUT + 'all.txt'
+    # Audio is padded or trimmed to each segment's exact video length before joining. A plain
+    # concat collapses the gap when a segment's audio is shorter than its picture, and over a
+    # long video the voice then drifts seconds ahead of the screen.
+    lst, alst = OUT + 'all.txt', OUT + 'all_audio.txt'
     open(lst, 'w').write(''.join(f"file '{OUT}{s}.mp4'\n" for s in segments))
-    run(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', lst, '-c:v', 'copy',
+    for s in segments:
+        vd = float(subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                                            'stream=duration', '-of', 'csv=p=0', f'{OUT}{s}.mp4']))
+        run(['ffmpeg', '-y', '-loglevel', 'error', '-i', f'{OUT}{s}.mp4', '-vn', '-af',
+             f'apad=whole_dur={vd:.4f},atrim=0:{vd:.4f}', '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', f'{OUT}{s}.a.wav'])
+    open(alst, 'w').write(''.join(f"file '{OUT}{s}.a.wav'\n" for s in segments))
+    run(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', lst, '-f', 'concat', '-safe', '0', '-i', alst,
+         '-map', '0:v', '-map', '1:a', '-c:v', 'copy',
          '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-c:a', 'aac', '-ar', '48000', '-b:a', '192k',
          '-movflags', '+faststart', final])
     return final

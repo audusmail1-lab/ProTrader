@@ -69,7 +69,11 @@ Every chapter must be ≥ 10 s for YouTube to show chapters; merge short beats i
   commands are lost, but files and Higgsfield jobs survive. Re-run the step, don't resubmit a take.
 
 ## 5. Check and deliver
-- Transcribe the final audio (Creative Claw `transcribe`, ~2 credits) and compare to the script.
+- Transcribe the final audio (Creative Claw `transcribe`, ~2 credits, or free locally with
+  sherpa-onnx + Whisper base.en) and compare it to the script **per segment, at its place in the
+  timeline**. A line heard seconds early means the audio has drifted from the picture.
+- `ffprobe` the final: audio and video durations must match within ~0.2 s. `edit.assemble` pads
+  each segment's audio to its video length for this reason; keep that if you change it.
 - Measure loudness (target −16 LUFS, peak ≤ −1.5 dBTP) and look at a frame every 2 s.
 - Deliver the MP4, `YOUTUBE_DESCRIPTION.txt` (title, chapters from the real segment lengths,
   checklist, "How this was recorded" with the recording date and the AI-presenter disclosure,
