@@ -11,6 +11,7 @@ retracement_data.db
 .claude/*
 !.claude/skills/
 !.claude/lessons/
+!.claude/settings.json
 .DS_Store
 
 # packaged mac launcher (rebuild locally, don't version)
