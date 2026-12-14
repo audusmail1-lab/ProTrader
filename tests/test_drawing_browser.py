@@ -60,7 +60,7 @@ def main():
         ctx, pg, errs = desktop(b)
         # 0. the old engine's drawings came through: times were 0 so the price-only ones still load
         st = pg.evaluate("({sym: S.sym, bar: !document.getElementById('dtBar').hidden, groups: [...document.querySelectorAll('#dtBar .dt-group')].length, dropdown: !!document.querySelector('details#chartTools'), tools: DT.GROUPS.reduce((n, g) => n + g.tools.length, 0)})")
-        assert st['bar'] and st['groups'] == 6 and not st['dropdown'] and st['tools'] >= 80, st
+        assert st['bar'] and st["groups"] == 7 and not st['dropdown'] and st['tools'] >= 80, st
         print('ok  left tools bar with TradingView groups,', st['tools'], 'tools; the dropdown is gone')
         pg.evaluate("selectPair('R_75')"); pg.wait_for_function("S.sym === 'R_75' && S.candles.length > 200", timeout=20000); pg.wait_for_timeout(500)
         mig = pg.evaluate("DT.drawings().map(d => ({kind: d.kind, name: d.name, locked: !!d.locked, style: d.style.lineStyle, w: d.style.width, rb: d.riskBudget, n: d.points.length}))")
@@ -93,7 +93,7 @@ def main():
         pg.click('#dtFloat [aria-label="Line width"]'); pg.wait_for_selector('.dt-pop'); pg.click('.dt-pop .dt-pop-item:nth-child(3)')
         s = pg.evaluate("({c: DT.drawings()[0].style.color, w: DT.drawings()[0].style.width, past: DT.state.past.length})")
         assert s['c'] == 'rgba(242, 54, 69, 0.5)' and s['w'] == 3 and s['past'] == 4, s     # placed, colour, opacity, width
-        pg.click('#dtBar [data-id="undo"]'); pg.click('#dtBar [data-id="undo"]')
+        pg.click('#dtFav [data-id="undo"]'); pg.click('#dtFav [data-id="undo"]')
         s2 = pg.evaluate("({c: DT.drawings()[0].style.color, w: DT.drawings()[0].style.width})")
         assert s2['w'] == 2 and s2['c'] == '#f23645', s2
         pg.keyboard.press('Control+z'); pg.wait_for_timeout(50)
@@ -123,7 +123,7 @@ def main():
         pg.keyboard.press('Delete'); pg.wait_for_timeout(50)
         r3 = pg.evaluate("DT.drawings().find(d => d.kind === 'rectangle')")
         assert r3 and r3['points'] == r2['points'], r3
-        pg.click('#dtBar [data-id="objects"]'); pg.wait_for_selector('dialog.ws-dialog')
+        pg.click('button[onclick="WS.openObjects()"]'); pg.wait_for_selector('dialog.ws-dialog')
         rows = pg.evaluate("[...document.querySelectorAll('dialog .ws-object .ws-object-name')].map(b => b.textContent)")
         assert rows == ['Trend line', 'Rectangle'], rows
         pg.click('dialog .ws-object:nth-child(2) [data-lock]'); pg.click('dialog header button')
@@ -192,6 +192,54 @@ def main():
         t2 = pg.evaluate("id => DT.manager().get(id)", tl)
         assert t2['style']['extendRight'] is True and t2['visibility']['days']['on'] is False, t2
         print('ok  Alt+H arms a horizontal line; settings dialog: Style / Text / Coordinates / Visibility')
+
+        # 11. picker: '/' searches every group; Enter arms the first hit; the group button then shows that tool
+        pg.keyboard.press('Escape'); pg.evaluate("DT.deselect()")
+        pg.keyboard.press('/'); pg.wait_for_selector('.dt-picker input:focus')
+        pg.keyboard.type('pitchfork'); pg.wait_for_timeout(50)
+        hits = pg.evaluate("[...document.querySelectorAll('.dt-picker .dt-item')].map(b => b.dataset.kind)")
+        assert hits and all('pitchfork' in k for k in hits), hits
+        pg.keyboard.press('Enter'); assert pg.evaluate("DT.manager().tool()") == 'pitchfork'
+        assert not pg.query_selector('.dt-picker')
+        assert pg.evaluate("document.querySelector('#dtBar [data-group=\"fib\"]').title").endswith('Pitchfork')
+        pg.keyboard.press('Escape')
+        pg.click('#dtBar [data-group="lines"]'); pg.wait_for_selector('.dt-picker .dt-pk-recent')
+        assert pg.evaluate("[...document.querySelectorAll('.dt-pk-recent .dt-chip')].map(b => b.dataset.kind)")[0] == 'pitchfork'
+        rail = pg.evaluate("(() => { const b = document.getElementById('dtBar'); return b.scrollHeight <= b.clientHeight + 1; })()")
+        assert rail, 'the rail scrolls: some buttons are hidden'
+        pg.keyboard.press('Escape')
+        print('ok  picker: / search across groups, Enter arms, recent tools, group button remembers; the rail fits')
+
+        # 12. favourites bar arms a starred tool; a line shows its live readout; the style panel saves a default
+        fav = pg.evaluate("[...document.querySelectorAll('#dtFav .dt-favb')].map(b => b.dataset.kind)")
+        assert fav[:2] == ['trend-line', 'horizontal-line'] and pg.evaluate("!document.getElementById('dtFav').hidden"), fav
+        pg.click('#dtFav [data-kind="trend-line"]'); assert pg.evaluate("DT.manager().tool()") == 'trend-line'
+        a1 = xy(pg, -35, bar(pg, -35)['low']); a2 = xy(pg, -22, bar(pg, -22)['high'])
+        pg.mouse.click(*a1); pg.wait_for_timeout(60); pg.mouse.move(*a2, steps=4); pg.wait_for_timeout(120)
+        live = pg.evaluate("(() => { const r = document.getElementById('dtRead'); return r && !r.hidden ? r.textContent : null; })()")
+        assert live and 'bars' in live and '°' in live, live
+        pg.mouse.click(*a2); pg.wait_for_timeout(150)
+        sel = pg.evaluate("(() => { const r = document.getElementById('dtRead'); return r && !r.hidden ? r.textContent : null; })()")
+        assert sel and '13 bars' in sel, sel
+        pg.click('#dtFloat [aria-label="Settings"]'); pg.wait_for_selector('#dtPanel')
+        pg.click('#dtPanel [data-seg="width"] [data-v="3"]'); pg.click('#dtPanel [data-c="#F0564F"]'); pg.click('#dtPanel [data-def]')
+        new = pg.evaluate("DT.drawings()[DT.drawings().length - 1]")
+        assert new['style']['width'] == 3 and new['style']['color'].lower() == '#f0564f', new['style']
+        pg.keyboard.press('Escape'); pg.evaluate("DT.deselect()"); pg.wait_for_timeout(50)
+        assert not pg.query_selector('#dtPanel')
+        pg.evaluate("DT.arm('trend-line')"); b1 = xy(pg, -30, bar(pg, -30)['low']); b2 = xy(pg, -15, bar(pg, -15)['high'])
+        pg.mouse.click(*b1); pg.wait_for_timeout(60); pg.mouse.click(*b2); pg.wait_for_timeout(150)
+        nxt = pg.evaluate("DT.drawings()[DT.drawings().length - 1].style")
+        assert nxt['width'] == 3 and nxt['color'].lower() == '#f0564f', nxt
+        print('ok  favourites bar, live readout while drawing and selected, style panel: Save as default styles the next line')
+
+        # 13. icons: a picked icon is drawn and saved with its mark
+        pg.click('#dtBar [data-group="icons"]'); pg.wait_for_selector('.dt-picker .dt-glyph')
+        pg.click('.dt-picker .dt-glyph[data-glyph="4"]'); assert pg.evaluate("DT.manager().tool()") == 'font-icon'
+        pg.mouse.click(*xy(pg, -25, bar(pg, -25)['high'])); pg.wait_for_timeout(450)
+        ic = json.loads(pg.evaluate("localStorage.getItem('protrader.drawings.v1')"))['R_75'][-1]
+        assert ic['kind'] == 'font-icon' and ic.get('glyph', '').startswith('<svg'), ic
+        print('ok  icons: picked mark drawn and saved')
         assert not errs, errs
         ctx.close()
 
