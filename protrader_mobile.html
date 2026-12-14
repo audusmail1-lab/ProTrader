@@ -1515,6 +1515,12 @@ svg.ico{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.7;st
 .feed-badge{display:inline-flex;align-items:center;gap:5px;margin-left:2px;white-space:nowrap}
 .ws-badge::before{content:'Feed · '}
 .sym-sub,.sym-caret,.acct-switch,.ws-rail-only{display:none}
+.pico{display:inline-flex;align-items:center;flex:none;vertical-align:middle;margin-right:8px}
+.pico-f{width:18px;height:18px;border-radius:50%;box-shadow:0 0 0 1.5px var(--bg-2,#0d121b)}
+.pico-f+.pico-f{margin-left:-6px;transform:translateY(5px)}
+.pico-emoji{font-size:15px}
+.logo-app{display:none}
+
 .acct-chip{display:inline-flex;align-items:center;gap:7px;padding:5px 10px;border-radius:8px;border:1px solid var(--amber);color:var(--amber);background:rgba(242,179,61,.08);font-size:var(--fs-1);font-weight:600;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;cursor:pointer;transition:background var(--t1)}
 .acct-chip:hover{background:rgba(242,179,61,.16)}
 .acct-chip .acct-dot{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
@@ -2440,6 +2446,13 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   .topbar-right .icon-btn,.topbar-right .voice-btn{width:40px;height:40px;border:0;background:transparent;color:var(--tx-2)}
   .topbar-right .acct-me{border-radius:50%;background:rgba(255,255,255,.08)}
   .ws-bar .ws-rail-only{display:flex}
+  .topbar .logo-app{display:block;width:30px;height:30px;border-radius:8px;filter:none;margin-right:0}
+  .topbar .logo-old{display:none}
+  .sym-chip .sym-flag{font-size:0;display:flex}
+  .sym-chip .pico{margin-right:0}
+  .sym-chip .pico-f{width:24px;height:24px;box-shadow:0 0 0 2px #0a0e16}
+  .sym-chip .pico-f+.pico-f{margin-left:-8px;transform:translateY(6px)}
+  .pair-row .pico-f{box-shadow:0 0 0 1.5px #0d121b}
   .app>.topbar{gap:12px}
   .sym-chip,.sym-chip:hover,[data-theme] .sym-chip,[data-theme] .sym-chip:hover{border:0!important;background:transparent!important;box-shadow:none!important}
   .topbar-right #acctBtn{order:3}
@@ -2471,7 +2484,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <header class="topbar">
   <!-- Logo -->
   <div class="logo">
-    <svg class="logo-icon" viewBox="0 0 28 28" fill="none">
+    <img class="logo-icon logo-app" src="/static/icon-192.png" alt="" width="28" height="28"/>
+    <svg class="logo-icon logo-old" viewBox="0 0 28 28" fill="none">
       <rect width="28" height="28" rx="6" fill="url(#lg1)"/>
       <path d="M7 14l5 5 9-9" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
       <circle cx="22" cy="7" r="3" fill="#34D399" opacity=".9"/>
@@ -2484,7 +2498,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 
   <!-- Symbol chip -->
   <button class="sym-chip" id="symChip" onclick="togglePairMenu()">
-    <span class="sym-flag" id="symFlag">🌍</span>
+    <span class="sym-flag" id="symFlag"><span class="pico" aria-hidden="true"><svg class="pico-f" viewBox="0 0 20 20"></svg><svg class="pico-f" viewBox="0 0 20 20"></svg></span></span>
     <span class="sym-name"><span id="symLabel">EUR/USD</span><span class="sym-sub" id="symSub">Euro · US Dollar</span></span>
     <svg class="sym-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
   </button>
@@ -3453,7 +3467,7 @@ function buildPairList(filter = '') {
       const srcCls = pp.src === 'Deriv' ? 'deriv' : pp.live ? 'live' : 'sim';
       h += `<div class="pair-row ${p.id === S.sym ? 'active' : ''}" data-id="${p.id}" onclick="selectPair('${p.id}')">
         <div>
-          <div class="pname">${p.flag} ${p.label}</div>
+          <div class="pname">${pairIcon(p)}${p.label}</div>
         </div>
         <div style="text-align:right">
           <div class="pprice">${px}</div>
@@ -3885,10 +3899,32 @@ function seedCandles() {
 function hideChartLoading() { const el = document.getElementById('chartLoading'); if (el) el.hidden = true; }
 
 function getSession() { return marketSession(S.sym); }
+// Pair icons: two small round flags drawn here (base over quote), or a coin
+// for metals and crypto. Markets without one keep their emoji.
+const FLAG_SVG = {
+  EUR: '<rect width="20" height="20" fill="#1E3FA0"/>' + Array.from({length:12},(_, i) => { const a = i * Math.PI / 6; return `<circle cx="${(10 + 5.6 * Math.cos(a)).toFixed(2)}" cy="${(10 + 5.6 * Math.sin(a)).toFixed(2)}" r="1" fill="#FFCC00"/>`; }).join(''),
+  USD: '<rect width="20" height="20" fill="#fff"/>' + [0,3,6,9,12,15,18].map(y => `<rect y="${y}" width="20" height="1.6" fill="#C8102E"/>`).join('') + '<rect width="10" height="10.6" fill="#1F3A7A"/><circle cx="3" cy="3" r=".7" fill="#fff"/><circle cx="6.5" cy="3" r=".7" fill="#fff"/><circle cx="4.7" cy="5.5" r=".7" fill="#fff"/><circle cx="3" cy="8" r=".7" fill="#fff"/><circle cx="6.5" cy="8" r=".7" fill="#fff"/>',
+  GBP: '<rect width="20" height="20" fill="#1F3A7A"/><path d="M0 0L20 20M20 0L0 20" stroke="#fff" stroke-width="4"/><path d="M0 0L20 20M20 0L0 20" stroke="#C8102E" stroke-width="1.4"/><path d="M10 0V20M0 10H20" stroke="#fff" stroke-width="6"/><path d="M10 0V20M0 10H20" stroke="#C8102E" stroke-width="3.2"/>',
+  JPY: '<rect width="20" height="20" fill="#fff"/><circle cx="10" cy="10" r="4.8" fill="#BC002D"/>',
+  AUD: '<rect width="20" height="20" fill="#1F3A7A"/><path d="M0 0L10 10M10 0L0 10" stroke="#fff" stroke-width="2"/><path d="M5 0V10M0 5H10" stroke="#fff" stroke-width="2.6"/><path d="M5 0V10M0 5H10" stroke="#C8102E" stroke-width="1.3"/><circle cx="5" cy="15" r="1.6" fill="#fff"/><circle cx="15" cy="5" r="1" fill="#fff"/><circle cx="13" cy="10" r="1" fill="#fff"/><circle cx="16.5" cy="11" r="1" fill="#fff"/><circle cx="15" cy="16" r="1.1" fill="#fff"/>',
+  NZD: '<rect width="20" height="20" fill="#1F3A7A"/><path d="M0 0L10 10M10 0L0 10" stroke="#fff" stroke-width="2"/><path d="M5 0V10M0 5H10" stroke="#fff" stroke-width="2.6"/><path d="M5 0V10M0 5H10" stroke="#C8102E" stroke-width="1.3"/><circle cx="15" cy="5" r="1.1" fill="#C8102E" stroke="#fff" stroke-width=".5"/><circle cx="13" cy="10" r="1.1" fill="#C8102E" stroke="#fff" stroke-width=".5"/><circle cx="16.6" cy="9.5" r="1" fill="#C8102E" stroke="#fff" stroke-width=".5"/><circle cx="15" cy="15.5" r="1.2" fill="#C8102E" stroke="#fff" stroke-width=".5"/>',
+  CAD: '<rect width="20" height="20" fill="#fff"/><rect width="5" height="20" fill="#D52B1E"/><rect x="15" width="5" height="20" fill="#D52B1E"/><path d="M10 5l1 2.2 1.6-.6-.5 2.8 1.6-.8-.4 1.6 1.2.6-2.6 2 .3 1.2H10.4V16h-.8v-2H7.4l.3-1.2-2.6-2 1.2-.6-.4-1.6 1.6.8-.5-2.8 1.6.6z" fill="#D52B1E"/>',
+  CHF: '<rect width="20" height="20" fill="#D52B1E"/><path d="M8.4 4.5h3.2v3.9h3.9v3.2h-3.9v3.9H8.4v-3.9H4.5V8.4h3.9z" fill="#fff"/>',
+  XAU: '<defs><radialGradient id="gAu" cx=".35" cy=".3"><stop offset="0" stop-color="#FFE9A3"/><stop offset="1" stop-color="#C9962B"/></radialGradient></defs><rect width="20" height="20" fill="url(#gAu)"/><text x="10" y="13.4" text-anchor="middle" font-size="8" font-weight="700" fill="#6B4A0B" font-family="Inter,sans-serif">Au</text>',
+  XAG: '<defs><radialGradient id="gAg" cx=".35" cy=".3"><stop offset="0" stop-color="#F4F6FA"/><stop offset="1" stop-color="#9AA3B2"/></radialGradient></defs><rect width="20" height="20" fill="url(#gAg)"/><text x="10" y="13.4" text-anchor="middle" font-size="8" font-weight="700" fill="#465061" font-family="Inter,sans-serif">Ag</text>',
+  BTC: '<rect width="20" height="20" fill="#F7931A"/><text x="10" y="14.4" text-anchor="middle" font-size="12" font-weight="700" fill="#fff" font-family="Inter,sans-serif">₿</text>',
+  ETH: '<rect width="20" height="20" fill="#627EEA"/><path d="M10 3.5l-4 6.7 4 2.4 4-2.4zM6 11l4 5.5 4-5.5-4 2.4z" fill="#fff"/>',
+};
+function flagCircle(code) { return `<svg class="pico-f" viewBox="0 0 20 20">${FLAG_SVG[code]}</svg>`; }
+function pairIcon(p) {
+  const m = /^([A-Z]{3})\/([A-Z]{3})$/.exec(p && p.label || '');
+  if (m && FLAG_SVG[m[1]] && FLAG_SVG[m[2]]) return `<span class="pico" aria-hidden="true">${flagCircle(m[1])}${flagCircle(m[2])}</span>`;
+  return `<span class="pico pico-emoji" aria-hidden="true">${p && p.flag || ''}</span>`;
+}
 // The header names both currencies of a forex pair under its symbol.
 const CCY_NAME = { EUR:'Euro', USD:'US Dollar', GBP:'Pound', JPY:'Yen', AUD:'Aussie Dollar', CAD:'Canadian Dollar', CHF:'Swiss Franc', NZD:'Kiwi Dollar', XAU:'Gold', XAG:'Silver' };
 function symSubtitle(p) { const m = /^([A-Z]{3})\/([A-Z]{3})$/.exec(p && p.label || ''); return m && CCY_NAME[m[1]] && CCY_NAME[m[2]] ? `${CCY_NAME[m[1]]} · ${CCY_NAME[m[2]]}` : ''; }
-function symChipHTML(p) { return `<span class="sym-flag">${p.flag}</span><span class="sym-name"><span id="symLabel">${p.label}</span><span class="sym-sub" id="symSub">${symSubtitle(p)}</span></span><svg class="sym-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`; }
+function symChipHTML(p) { return `<span class="sym-flag">${pairIcon(p)}</span><span class="sym-name"><span id="symLabel">${p.label}</span><span class="sym-sub" id="symSub">${symSubtitle(p)}</span></span><svg class="sym-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`; }
 // Context only: a session never pauses analysis, markups or the checklist.
 function marketSession(sym, t = Date.now() / 1000) {
   const market = (typeof PAIR_MAP !== 'undefined' && PAIR_MAP[sym] || {}).market;
@@ -3910,6 +3946,8 @@ function updateTopbar() {
   const chgPct = normalizeChg(S.sym, pairPrices[S.sym]?.chg || 0);
   const el = document.getElementById('livePrice');
   setLivePrice(el, refPrice, dp);
+  const chip = document.getElementById('symChip');
+  if (chip && chip.dataset && chip.dataset.sym !== S.sym && typeof PAIR_MAP !== 'undefined' && PAIR_MAP[S.sym]) { chip.innerHTML = symChipHTML(PAIR_MAP[S.sym]); chip.dataset.sym = S.sym; }
   const chgEl = document.getElementById('liveChg');
   chgEl.textContent = formatPct(S.sym, chgPct);
   chgEl.className = 'live-chg ' + chgDir(S.sym, chgPct);
@@ -16876,7 +16914,7 @@ function renderPairSheet(filter) {
       const cur = p.id === S.sym;
       html += `<div class="pair-row ${cur ? 'active' : ''}" data-id="${p.id}" style="min-height:48px" onclick="selectPair('${p.id}');document.getElementById('pairSheet').classList.remove('open');syncMobileNav('chart')">
         <div style="display:flex;align-items:center;gap:8px;min-width:0">
-          <span style="font-size:14px">${p.flag}</span>
+          ${pairIcon(p)}
           <div style="min-width:0"><div class="pname">${p.label}${cur ? ' <span style="color:var(--blue-lt);font-size:12px;font-weight:600">● ON CHART</span>' : ''}</div><div class="psym">${p.id}</div></div>
         </div>
         <div style="text-align:right;flex-shrink:0">
@@ -17418,7 +17456,7 @@ const FAV = {
   },
 };
 FAV.load();
-buildPairList=function(filter=''){const el=safeEl('pairList');if(!el)return;if(typeof ensureAllQuotes==='function'&&S.wsConnected&&!_allQuotesWanted&&!(typeof OT!=='undefined'&&OT._quotesDeferred)&&marketListVisible())ensureAllQuotes();const f=String(filter).toLowerCase();let h='';FAV.groups().forEach(g=>{const items=g.items.filter(p=>!f||p.label.toLowerCase().includes(f)||p.sym.toLowerCase().includes(f)||p.id.toLowerCase().includes(f)||g.g.toLowerCase().includes(f));if(!items.length)return;h+=`<div class="group-lbl ${g.fav?'fav':''}">${g.fav?'★ ':''}${g.g}</div>`;items.forEach(p=>{const pp=pairPrices[p.id]||{},age=pp.ts?Date.now()-pp.ts:Infinity,stale=age>NEXUS.staleMs,px=(pp.ts&&Number.isFinite(pp.price))?pp.price.toFixed(p.dp):'—',chg=normalizeChg(p.id,Number.isFinite(pp.chg)?pp.chg:0),chgStr=pp.ts?formatPct(p.id,chg,2):'<span class="pq-none">No quote</span>',srcCls=stale?'sim':(pp.src==='Deriv'?'deriv':pp.live?'live':'sim');h+=`<div class="pair-row ${p.id===S.sym?'active':''}" data-id="${g.fav?'fav:':''}${p.id}" onclick="selectPair('${p.id}')" title="${pp.src||'Waiting'} ${pp.ts?('· '+Math.round(age/1000)+'s ago'):''}"><div><div class="pname">${p.flag} ${p.label}</div><div class="psym">${p.sym!==p.label?p.sym:''} ${stale&&pp.ts?'<span class="feed-status stale">STALE</span>':''}</div></div><div style="text-align:right"><div class="pprice">${px}</div><div class="pchg ${pp.ts?chgDir(p.id,chg):'flat'}">${chgStr} <span class="ws-indicator ${srcCls}" style="display:inline-block"></span></div></div>${FAV.star(p.id)}</div>`})});patchRows(el,h||'<div style="padding:16px;color:var(--tx-3);font-size:12px">No instruments found.</div>')};
+buildPairList=function(filter=''){const el=safeEl('pairList');if(!el)return;if(typeof ensureAllQuotes==='function'&&S.wsConnected&&!_allQuotesWanted&&!(typeof OT!=='undefined'&&OT._quotesDeferred)&&marketListVisible())ensureAllQuotes();const f=String(filter).toLowerCase();let h='';FAV.groups().forEach(g=>{const items=g.items.filter(p=>!f||p.label.toLowerCase().includes(f)||p.sym.toLowerCase().includes(f)||p.id.toLowerCase().includes(f)||g.g.toLowerCase().includes(f));if(!items.length)return;h+=`<div class="group-lbl ${g.fav?'fav':''}">${g.fav?'★ ':''}${g.g}</div>`;items.forEach(p=>{const pp=pairPrices[p.id]||{},age=pp.ts?Date.now()-pp.ts:Infinity,stale=age>NEXUS.staleMs,px=(pp.ts&&Number.isFinite(pp.price))?pp.price.toFixed(p.dp):'—',chg=normalizeChg(p.id,Number.isFinite(pp.chg)?pp.chg:0),chgStr=pp.ts?formatPct(p.id,chg,2):'<span class="pq-none">No quote</span>',srcCls=stale?'sim':(pp.src==='Deriv'?'deriv':pp.live?'live':'sim');h+=`<div class="pair-row ${p.id===S.sym?'active':''}" data-id="${g.fav?'fav:':''}${p.id}" onclick="selectPair('${p.id}')" title="${pp.src||'Waiting'} ${pp.ts?('· '+Math.round(age/1000)+'s ago'):''}"><div><div class="pname">${pairIcon(p)}${p.label}</div><div class="psym">${p.sym!==p.label?p.sym:''} ${stale&&pp.ts?'<span class="feed-status stale">STALE</span>':''}</div></div><div style="text-align:right"><div class="pprice">${px}</div><div class="pchg ${pp.ts?chgDir(p.id,chg):'flat'}">${chgStr} <span class="ws-indicator ${srcCls}" style="display:inline-block"></span></div></div>${FAV.star(p.id)}</div>`})});patchRows(el,h||'<div style="padding:16px;color:var(--tx-3);font-size:12px">No instruments found.</div>')};
 buildTickerData=function(){tickerItems=[];TICKER_IDS.forEach(id=>{const p=PAIR_MAP[id],pp=pairPrices[id];if(!p||!pp||!pp.ts||!Number.isFinite(pp.price))return;tickerItems.push({id,name:p.label,price:pp.price.toFixed(p.dp),chg:normalizeChg(id,pp.chg||0)})});renderTicker()};
 
 const _initOriginal=init;init=function(){loadQuoteCache();_initOriginal();setInterval(()=>{if(!document.hidden){updateFeedBadge();updateTimestamp();}},1000);const chip=safeEl('symChip');if(chip)chip.title='Click to switch instruments. Vol 50 (1s) now uses 1HZ50V live Deriv ticks.';const wsBadge=safeEl('wsBadge');if(wsBadge)wsBadge.insertAdjacentHTML('afterend','<span class="feed-status" id="feedHealth">RT</span>');setInterval(()=>{if(document.hidden||isMobile())return;const fh=safeEl('feedHealth'),q=pairPrices[S.sym];if(!fh)return;const age=q?.ts?Date.now()-q.ts:Infinity;fh.className='feed-status '+(age>NEXUS.staleMs?'stale':'');fh.textContent=age>NEXUS.staleMs?'STALE GUARD':'RT'},1000)};
