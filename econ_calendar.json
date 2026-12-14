@@ -1,0 +1,1224 @@
+{
+ "built": "2026-12-14",
+ "covers_until": 1829482200,
+ "events": [
+  {
+   "id": "fomc-20261209",
+   "note": "",
+   "period": "with new projections",
+   "series": "fomc",
+   "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "t": 1796842800,
+   "usual_time": true
+  },
+  {
+   "id": "us-cpi-20261210",
+   "note": "",
+   "period": "November 2026",
+   "series": "us-cpi",
+   "source_url": "https://www.bls.gov/schedule/2026/12_sched_list.htm",
+   "t": 1796909400,
+   "usual_time": false
+  },
+  {
+   "id": "us-ppi-20261215",
+   "note": "",
+   "period": "November 2026",
+   "series": "us-ppi",
+   "source_url": "https://www.bls.gov/schedule/2026/12_sched_list.htm",
+   "t": 1797341400,
+   "usual_time": false
+  },
+  {
+   "id": "us-ecec-20261216",
+   "note": "",
+   "period": "September 2026",
+   "series": "us-ecec",
+   "source_url": "https://www.bls.gov/schedule/2026/12_sched_list.htm",
+   "t": 1797433200,
+   "usual_time": false
+  },
+  {
+   "id": "ecb-20261217",
+   "note": "",
+   "period": "",
+   "series": "ecb",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html",
+   "t": 1797513300,
+   "usual_time": true
+  },
+  {
+   "id": "us-impx-20261217",
+   "note": "",
+   "period": "November 2026",
+   "series": "us-impx",
+   "source_url": "https://www.bls.gov/schedule/2026/12_sched_list.htm",
+   "t": 1797514200,
+   "usual_time": false
+  },
+  {
+   "id": "us-state-20261218",
+   "note": "",
+   "period": "November 2026",
+   "series": "us-state",
+   "source_url": "https://www.bls.gov/schedule/2026/12_sched_list.htm",
+   "t": 1797606000,
+   "usual_time": false
+  },
+  {
+   "id": "us-gdp-20261223",
+   "imp": "lo",
+   "note": "",
+   "period": "Q3 2026, third estimate",
+   "series": "us-gdp",
+   "source_url": "https://www.bea.gov/news/schedule/full",
+   "t": 1798032600,
+   "usual_time": false
+  },
+  {
+   "id": "us-pce-20261223",
+   "note": "",
+   "period": "November 2026",
+   "series": "us-pce",
+   "source_url": "https://www.bea.gov/news/schedule/full",
+   "t": 1798032600,
+   "usual_time": false
+  },
+  {
+   "id": "fomc-min-20261230",
+   "note": "Three weeks after the decision, per the Fed's stated rule; the Fed confirms each date.",
+   "period": "December 2026 meeting",
+   "series": "fomc-min",
+   "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "t": 1798657200,
+   "usual_time": true
+  },
+  {
+   "id": "us-jolts-20270105",
+   "note": "",
+   "period": "November 2026",
+   "series": "us-jolts",
+   "source_url": "https://www.bls.gov/schedule/2027/home.htm",
+   "t": 1799161200,
+   "usual_time": false
+  },
+  {
+   "id": "ea-hicp-20270106",
+   "note": "",
+   "period": "December 2026",
+   "series": "ea-hicp",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/statscal/ges/html/sthicp.en.html",
+   "t": 1799229600,
+   "usual_time": true
+  },
+  {
+   "id": "us-jobs-20270108",
+   "note": "",
+   "period": "December 2026",
+   "series": "us-jobs",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1799415000,
+   "usual_time": false
+  },
+  {
+   "id": "us-cpi-20270113",
+   "note": "",
+   "period": "December 2026",
+   "series": "us-cpi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1799847000,
+   "usual_time": false
+  },
+  {
+   "id": "us-ppi-20270114",
+   "note": "",
+   "period": "December 2026",
+   "series": "us-ppi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1799933400,
+   "usual_time": false
+  },
+  {
+   "id": "us-retail-20270115",
+   "note": "",
+   "period": "December 2026",
+   "series": "us-retail",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1800019800,
+   "usual_time": true
+  },
+  {
+   "id": "fomc-20270127",
+   "note": "Each meeting date is tentative until confirmed at the meeting before it (Fed).",
+   "period": "",
+   "series": "fomc",
+   "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "t": 1801076400,
+   "usual_time": true
+  },
+  {
+   "id": "us-gdp-20270128",
+   "note": "",
+   "period": "Q4 2026, advance",
+   "series": "us-gdp",
+   "source_url": "https://www.bea.gov/news/schedule/next-year",
+   "t": 1801143000,
+   "usual_time": false
+  },
+  {
+   "id": "us-pce-20270128",
+   "note": "",
+   "period": "December 2026",
+   "series": "us-pce",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1801143000,
+   "usual_time": false
+  },
+  {
+   "id": "ea-hicp-20270202",
+   "note": "",
+   "period": "January 2027",
+   "series": "ea-hicp",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/statscal/ges/html/sthicp.en.html",
+   "t": 1801562400,
+   "usual_time": true
+  },
+  {
+   "id": "ecb-20270204",
+   "note": "",
+   "period": "",
+   "series": "ecb",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html",
+   "t": 1801746900,
+   "usual_time": true
+  },
+  {
+   "id": "us-jobs-20270205",
+   "note": "",
+   "period": "January 2027",
+   "series": "us-jobs",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1801834200,
+   "usual_time": false
+  },
+  {
+   "id": "us-cpi-20270211",
+   "note": "",
+   "period": "January 2027",
+   "series": "us-cpi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1802352600,
+   "usual_time": false
+  },
+  {
+   "id": "us-ppi-20270212",
+   "note": "",
+   "period": "January 2027",
+   "series": "us-ppi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1802439000,
+   "usual_time": false
+  },
+  {
+   "id": "us-retail-20270217",
+   "note": "",
+   "period": "January 2027",
+   "series": "us-retail",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1802871000,
+   "usual_time": true
+  },
+  {
+   "id": "fomc-min-20270217",
+   "note": "Three weeks after the decision, per the Fed's stated rule; the Fed confirms each date.",
+   "period": "January 2027 meeting",
+   "series": "fomc-min",
+   "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "t": 1802890800,
+   "usual_time": true
+  },
+  {
+   "id": "us-gdp-20270225",
+   "imp": "md",
+   "note": "",
+   "period": "Q4 2026, second estimate",
+   "series": "us-gdp",
+   "source_url": "https://www.bea.gov/news/schedule/next-year",
+   "t": 1803562200,
+   "usual_time": false
+  },
+  {
+   "id": "us-pce-20270225",
+   "note": "",
+   "period": "January 2027",
+   "series": "us-pce",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1803562200,
+   "usual_time": false
+  },
+  {
+   "id": "ea-hicp-20270302",
+   "note": "",
+   "period": "February 2027",
+   "series": "ea-hicp",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/statscal/ges/html/sthicp.en.html",
+   "t": 1803981600,
+   "usual_time": true
+  },
+  {
+   "id": "us-jobs-20270305",
+   "note": "",
+   "period": "February 2027",
+   "series": "us-jobs",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1804253400,
+   "usual_time": false
+  },
+  {
+   "id": "us-cpi-20270310",
+   "note": "",
+   "period": "February 2027",
+   "series": "us-cpi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1804685400,
+   "usual_time": false
+  },
+  {
+   "id": "us-ppi-20270312",
+   "note": "",
+   "period": "February 2027",
+   "series": "us-ppi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1804858200,
+   "usual_time": false
+  },
+  {
+   "id": "us-retail-20270316",
+   "note": "",
+   "period": "February 2027",
+   "series": "us-retail",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1805200200,
+   "usual_time": true
+  },
+  {
+   "id": "fomc-20270317",
+   "note": "Each meeting date is tentative until confirmed at the meeting before it (Fed).",
+   "period": "with new projections",
+   "series": "fomc",
+   "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "t": 1805306400,
+   "usual_time": true
+  },
+  {
+   "id": "ecb-20270318",
+   "note": "",
+   "period": "",
+   "series": "ecb",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html",
+   "t": 1805375700,
+   "usual_time": true
+  },
+  {
+   "id": "us-gdp-20270331",
+   "imp": "lo",
+   "note": "",
+   "period": "Q4 2026, third estimate",
+   "series": "us-gdp",
+   "source_url": "https://www.bea.gov/news/schedule/next-year",
+   "t": 1806496200,
+   "usual_time": false
+  },
+  {
+   "id": "us-pce-20270331",
+   "note": "",
+   "period": "February 2027",
+   "series": "us-pce",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1806496200,
+   "usual_time": false
+  },
+  {
+   "id": "ea-hicp-20270401",
+   "note": "",
+   "period": "March 2027",
+   "series": "ea-hicp",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/statscal/ges/html/sthicp.en.html",
+   "t": 1806570000,
+   "usual_time": true
+  },
+  {
+   "id": "us-jobs-20270402",
+   "note": "",
+   "period": "March 2027",
+   "series": "us-jobs",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1806669000,
+   "usual_time": false
+  },
+  {
+   "id": "fomc-min-20270407",
+   "note": "Three weeks after the decision, per the Fed's stated rule; the Fed confirms each date.",
+   "period": "March 2027 meeting",
+   "series": "fomc-min",
+   "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "t": 1807120800,
+   "usual_time": true
+  },
+  {
+   "id": "us-cpi-20270413",
+   "note": "",
+   "period": "March 2027",
+   "series": "us-cpi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1807619400,
+   "usual_time": false
+  },
+  {
+   "id": "us-ppi-20270414",
+   "note": "",
+   "period": "March 2027",
+   "series": "us-ppi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1807705800,
+   "usual_time": false
+  },
+  {
+   "id": "us-retail-20270416",
+   "note": "",
+   "period": "March 2027",
+   "series": "us-retail",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1807878600,
+   "usual_time": true
+  },
+  {
+   "id": "fomc-20270428",
+   "note": "Each meeting date is tentative until confirmed at the meeting before it (Fed).",
+   "period": "",
+   "series": "fomc",
+   "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "t": 1808935200,
+   "usual_time": true
+  },
+  {
+   "id": "ecb-20270429",
+   "note": "",
+   "period": "",
+   "series": "ecb",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html",
+   "t": 1809000900,
+   "usual_time": true
+  },
+  {
+   "id": "us-gdp-20270429",
+   "note": "",
+   "period": "Q1 2027, advance",
+   "series": "us-gdp",
+   "source_url": "https://www.bea.gov/news/schedule/next-year",
+   "t": 1809001800,
+   "usual_time": false
+  },
+  {
+   "id": "us-pce-20270429",
+   "note": "",
+   "period": "March 2027",
+   "series": "us-pce",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1809001800,
+   "usual_time": false
+  },
+  {
+   "id": "ea-hicp-20270503",
+   "note": "",
+   "period": "April 2027",
+   "series": "ea-hicp",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/statscal/ges/html/sthicp.en.html",
+   "t": 1809334800,
+   "usual_time": true
+  },
+  {
+   "id": "us-jobs-20270507",
+   "note": "",
+   "period": "April 2027",
+   "series": "us-jobs",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1809693000,
+   "usual_time": false
+  },
+  {
+   "id": "us-cpi-20270512",
+   "note": "",
+   "period": "April 2027",
+   "series": "us-cpi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1810125000,
+   "usual_time": false
+  },
+  {
+   "id": "us-ppi-20270513",
+   "note": "",
+   "period": "April 2027",
+   "series": "us-ppi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1810211400,
+   "usual_time": false
+  },
+  {
+   "id": "us-retail-20270514",
+   "note": "",
+   "period": "April 2027",
+   "series": "us-retail",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1810297800,
+   "usual_time": true
+  },
+  {
+   "id": "fomc-min-20270519",
+   "note": "Three weeks after the decision, per the Fed's stated rule; the Fed confirms each date.",
+   "period": "April 2027 meeting",
+   "series": "fomc-min",
+   "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "t": 1810749600,
+   "usual_time": true
+  },
+  {
+   "id": "us-gdp-20270527",
+   "imp": "md",
+   "note": "",
+   "period": "Q1 2027, second estimate",
+   "series": "us-gdp",
+   "source_url": "https://www.bea.gov/news/schedule/next-year",
+   "t": 1811421000,
+   "usual_time": false
+  },
+  {
+   "id": "us-pce-20270527",
+   "note": "",
+   "period": "April 2027",
+   "series": "us-pce",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1811421000,
+   "usual_time": false
+  },
+  {
+   "id": "ea-hicp-20270601",
+   "note": "",
+   "period": "May 2027",
+   "series": "ea-hicp",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/statscal/ges/html/sthicp.en.html",
+   "t": 1811840400,
+   "usual_time": true
+  },
+  {
+   "id": "us-jobs-20270604",
+   "note": "",
+   "period": "May 2027",
+   "series": "us-jobs",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1812112200,
+   "usual_time": false
+  },
+  {
+   "id": "fomc-20270609",
+   "note": "Each meeting date is tentative until confirmed at the meeting before it (Fed).",
+   "period": "with new projections",
+   "series": "fomc",
+   "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "t": 1812564000,
+   "usual_time": true
+  },
+  {
+   "id": "ecb-20270610",
+   "note": "",
+   "period": "",
+   "series": "ecb",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html",
+   "t": 1812629700,
+   "usual_time": true
+  },
+  {
+   "id": "us-cpi-20270610",
+   "note": "",
+   "period": "May 2027",
+   "series": "us-cpi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1812630600,
+   "usual_time": false
+  },
+  {
+   "id": "us-ppi-20270611",
+   "note": "",
+   "period": "May 2027",
+   "series": "us-ppi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1812717000,
+   "usual_time": false
+  },
+  {
+   "id": "us-retail-20270616",
+   "note": "",
+   "period": "May 2027",
+   "series": "us-retail",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1813149000,
+   "usual_time": true
+  },
+  {
+   "id": "us-gdp-20270625",
+   "imp": "lo",
+   "note": "",
+   "period": "Q1 2027, third estimate",
+   "series": "us-gdp",
+   "source_url": "https://www.bea.gov/news/schedule/next-year",
+   "t": 1813926600,
+   "usual_time": false
+  },
+  {
+   "id": "us-pce-20270625",
+   "note": "",
+   "period": "May 2027",
+   "series": "us-pce",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1813926600,
+   "usual_time": false
+  },
+  {
+   "id": "fomc-min-20270630",
+   "note": "Three weeks after the decision, per the Fed's stated rule; the Fed confirms each date.",
+   "period": "June 2027 meeting",
+   "series": "fomc-min",
+   "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "t": 1814378400,
+   "usual_time": true
+  },
+  {
+   "id": "ea-hicp-20270701",
+   "note": "",
+   "period": "June 2027",
+   "series": "ea-hicp",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/statscal/ges/html/sthicp.en.html",
+   "t": 1814432400,
+   "usual_time": true
+  },
+  {
+   "id": "us-jobs-20270702",
+   "note": "",
+   "period": "June 2027",
+   "series": "us-jobs",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1814531400,
+   "usual_time": false
+  },
+  {
+   "id": "us-cpi-20270714",
+   "note": "",
+   "period": "June 2027",
+   "series": "us-cpi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1815568200,
+   "usual_time": false
+  },
+  {
+   "id": "us-ppi-20270715",
+   "note": "",
+   "period": "June 2027",
+   "series": "us-ppi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1815654600,
+   "usual_time": false
+  },
+  {
+   "id": "us-retail-20270716",
+   "note": "",
+   "period": "June 2027",
+   "series": "us-retail",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1815741000,
+   "usual_time": true
+  },
+  {
+   "id": "ecb-20270722",
+   "note": "",
+   "period": "",
+   "series": "ecb",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html",
+   "t": 1816258500,
+   "usual_time": true
+  },
+  {
+   "id": "fomc-20270728",
+   "note": "Each meeting date is tentative until confirmed at the meeting before it (Fed).",
+   "period": "",
+   "series": "fomc",
+   "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "t": 1816797600,
+   "usual_time": true
+  },
+  {
+   "id": "us-gdp-20270729",
+   "note": "",
+   "period": "Q2 2027, advance",
+   "series": "us-gdp",
+   "source_url": "https://www.bea.gov/news/schedule/next-year",
+   "t": 1816864200,
+   "usual_time": false
+  },
+  {
+   "id": "us-pce-20270729",
+   "note": "",
+   "period": "June 2027",
+   "series": "us-pce",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1816864200,
+   "usual_time": false
+  },
+  {
+   "id": "ea-hicp-20270803",
+   "note": "",
+   "period": "July 2027",
+   "series": "ea-hicp",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/statscal/ges/html/sthicp.en.html",
+   "t": 1817283600,
+   "usual_time": true
+  },
+  {
+   "id": "us-jobs-20270806",
+   "note": "",
+   "period": "July 2027",
+   "series": "us-jobs",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1817555400,
+   "usual_time": false
+  },
+  {
+   "id": "us-ppi-20270810",
+   "note": "",
+   "period": "July 2027",
+   "series": "us-ppi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1817901000,
+   "usual_time": false
+  },
+  {
+   "id": "us-cpi-20270811",
+   "note": "",
+   "period": "July 2027",
+   "series": "us-cpi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1817987400,
+   "usual_time": false
+  },
+  {
+   "id": "us-retail-20270816",
+   "note": "",
+   "period": "July 2027",
+   "series": "us-retail",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1818419400,
+   "usual_time": true
+  },
+  {
+   "id": "fomc-min-20270818",
+   "note": "Three weeks after the decision, per the Fed's stated rule; the Fed confirms each date.",
+   "period": "July 2027 meeting",
+   "series": "fomc-min",
+   "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "t": 1818612000,
+   "usual_time": true
+  },
+  {
+   "id": "us-gdp-20270825",
+   "imp": "md",
+   "note": "",
+   "period": "Q2 2027, second estimate",
+   "series": "us-gdp",
+   "source_url": "https://www.bea.gov/news/schedule/next-year",
+   "t": 1819197000,
+   "usual_time": false
+  },
+  {
+   "id": "us-pce-20270825",
+   "note": "",
+   "period": "July 2027",
+   "series": "us-pce",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1819197000,
+   "usual_time": false
+  },
+  {
+   "id": "ea-hicp-20270901",
+   "note": "",
+   "period": "August 2027",
+   "series": "ea-hicp",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/statscal/ges/html/sthicp.en.html",
+   "t": 1819789200,
+   "usual_time": true
+  },
+  {
+   "id": "us-jobs-20270903",
+   "note": "",
+   "period": "August 2027",
+   "series": "us-jobs",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1819974600,
+   "usual_time": false
+  },
+  {
+   "id": "ecb-20270909",
+   "note": "",
+   "period": "",
+   "series": "ecb",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html",
+   "t": 1820492100,
+   "usual_time": true
+  },
+  {
+   "id": "us-ppi-20270910",
+   "note": "",
+   "period": "August 2027",
+   "series": "us-ppi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1820579400,
+   "usual_time": false
+  },
+  {
+   "id": "us-cpi-20270914",
+   "note": "",
+   "period": "August 2027",
+   "series": "us-cpi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1820925000,
+   "usual_time": false
+  },
+  {
+   "id": "fomc-20270915",
+   "note": "Each meeting date is tentative until confirmed at the meeting before it (Fed).",
+   "period": "with new projections",
+   "series": "fomc",
+   "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "t": 1821031200,
+   "usual_time": true
+  },
+  {
+   "id": "us-retail-20270916",
+   "note": "",
+   "period": "August 2027",
+   "series": "us-retail",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1821097800,
+   "usual_time": true
+  },
+  {
+   "id": "us-gdp-20270930",
+   "imp": "lo",
+   "note": "",
+   "period": "Q2 2027, third estimate",
+   "series": "us-gdp",
+   "source_url": "https://www.bea.gov/news/schedule/next-year",
+   "t": 1822307400,
+   "usual_time": false
+  },
+  {
+   "id": "us-pce-20270930",
+   "note": "",
+   "period": "August 2027",
+   "series": "us-pce",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1822307400,
+   "usual_time": false
+  },
+  {
+   "id": "ea-hicp-20271001",
+   "note": "",
+   "period": "September 2027",
+   "series": "ea-hicp",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/statscal/ges/html/sthicp.en.html",
+   "t": 1822381200,
+   "usual_time": true
+  },
+  {
+   "id": "fomc-min-20271006",
+   "note": "Three weeks after the decision, per the Fed's stated rule; the Fed confirms each date.",
+   "period": "September 2027 meeting",
+   "series": "fomc-min",
+   "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "t": 1822845600,
+   "usual_time": true
+  },
+  {
+   "id": "us-jobs-20271008",
+   "note": "",
+   "period": "September 2027",
+   "series": "us-jobs",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1822998600,
+   "usual_time": false
+  },
+  {
+   "id": "us-cpi-20271014",
+   "note": "",
+   "period": "September 2027",
+   "series": "us-cpi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1823517000,
+   "usual_time": false
+  },
+  {
+   "id": "us-ppi-20271015",
+   "note": "",
+   "period": "September 2027",
+   "series": "us-ppi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1823603400,
+   "usual_time": false
+  },
+  {
+   "id": "us-retail-20271015",
+   "note": "",
+   "period": "September 2027",
+   "series": "us-retail",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1823603400,
+   "usual_time": true
+  },
+  {
+   "id": "ecb-20271028",
+   "note": "",
+   "period": "",
+   "series": "ecb",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html",
+   "t": 1824725700,
+   "usual_time": true
+  },
+  {
+   "id": "us-gdp-20271028",
+   "note": "",
+   "period": "Q3 2027, advance",
+   "series": "us-gdp",
+   "source_url": "https://www.bea.gov/news/schedule/next-year",
+   "t": 1824726600,
+   "usual_time": false
+  },
+  {
+   "id": "us-pce-20271028",
+   "note": "",
+   "period": "September 2027",
+   "series": "us-pce",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1824726600,
+   "usual_time": false
+  },
+  {
+   "id": "ea-hicp-20271104",
+   "note": "",
+   "period": "October 2027",
+   "series": "ea-hicp",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/statscal/ges/html/sthicp.en.html",
+   "t": 1825322400,
+   "usual_time": true
+  },
+  {
+   "id": "us-jobs-20271105",
+   "note": "",
+   "period": "October 2027",
+   "series": "us-jobs",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1825417800,
+   "usual_time": false
+  },
+  {
+   "id": "us-cpi-20271110",
+   "note": "",
+   "period": "October 2027",
+   "series": "us-cpi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1825853400,
+   "usual_time": false
+  },
+  {
+   "id": "us-ppi-20271112",
+   "note": "",
+   "period": "October 2027",
+   "series": "us-ppi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1826026200,
+   "usual_time": false
+  },
+  {
+   "id": "us-retail-20271116",
+   "note": "",
+   "period": "October 2027",
+   "series": "us-retail",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1826371800,
+   "usual_time": true
+  },
+  {
+   "id": "fomc-20271117",
+   "note": "Each meeting date is tentative until confirmed at the meeting before it (Fed).",
+   "period": "with new projections",
+   "series": "fomc",
+   "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "t": 1826478000,
+   "usual_time": true
+  },
+  {
+   "id": "us-gdp-20271124",
+   "imp": "md",
+   "note": "",
+   "period": "Q3 2027, second estimate",
+   "series": "us-gdp",
+   "source_url": "https://www.bea.gov/news/schedule/next-year",
+   "t": 1827063000,
+   "usual_time": false
+  },
+  {
+   "id": "us-pce-20271124",
+   "note": "",
+   "period": "October 2027",
+   "series": "us-pce",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1827063000,
+   "usual_time": false
+  },
+  {
+   "id": "ea-hicp-20271201",
+   "note": "",
+   "period": "November 2027",
+   "series": "ea-hicp",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/statscal/ges/html/sthicp.en.html",
+   "t": 1827655200,
+   "usual_time": true
+  },
+  {
+   "id": "us-jobs-20271203",
+   "note": "",
+   "period": "November 2027",
+   "series": "us-jobs",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1827840600,
+   "usual_time": false
+  },
+  {
+   "id": "fomc-min-20271208",
+   "note": "Three weeks after the decision, per the Fed's stated rule; the Fed confirms each date.",
+   "period": "November 2027 meeting",
+   "series": "fomc-min",
+   "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "t": 1828292400,
+   "usual_time": true
+  },
+  {
+   "id": "us-cpi-20271210",
+   "note": "",
+   "period": "November 2027",
+   "series": "us-cpi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1828445400,
+   "usual_time": false
+  },
+  {
+   "id": "us-ppi-20271215",
+   "note": "",
+   "period": "November 2027",
+   "series": "us-ppi",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1828877400,
+   "usual_time": false
+  },
+  {
+   "id": "us-retail-20271215",
+   "note": "",
+   "period": "November 2027",
+   "series": "us-retail",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1828877400,
+   "usual_time": true
+  },
+  {
+   "id": "ecb-20271216",
+   "note": "",
+   "period": "",
+   "series": "ecb",
+   "source_url": "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html",
+   "t": 1828962900,
+   "usual_time": true
+  },
+  {
+   "id": "us-gdp-20271222",
+   "imp": "lo",
+   "note": "",
+   "period": "Q3 2027, third estimate",
+   "series": "us-gdp",
+   "source_url": "https://www.bea.gov/news/schedule/next-year",
+   "t": 1829482200,
+   "usual_time": false
+  },
+  {
+   "id": "us-pce-20271222",
+   "note": "",
+   "period": "November 2027",
+   "series": "us-pce",
+   "source_url": "https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf",
+   "t": 1829482200,
+   "usual_time": false
+  }
+ ],
+ "series": {
+  "ea-hicp": {
+   "cur": "EUR",
+   "imp": "hi",
+   "kind": "infl",
+   "link": "https://www.ecb.europa.eu/press/calendars/statscal/ges/html/sthicp.en.html",
+   "short": "euro-area inflation",
+   "src": "eurostat",
+   "title": "Euro area inflation, flash estimate (HICP)",
+   "unit": "%",
+   "what": "The first estimate of euro-area inflation for last month."
+  },
+  "ecb": {
+   "cur": "EUR",
+   "imp": "hi",
+   "kind": "cb",
+   "link": "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html",
+   "short": "the ECB decision",
+   "src": "ecb",
+   "title": "ECB interest-rate decision",
+   "unit": "",
+   "what": "The European Central Bank sets euro interest rates."
+  },
+  "fomc": {
+   "cur": "USD",
+   "imp": "hi",
+   "kind": "cb",
+   "link": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "short": "the Fed decision",
+   "src": "fed",
+   "title": "Fed interest-rate decision (FOMC statement)",
+   "unit": "",
+   "what": "The Federal Reserve sets US interest rates. The statement and outlook move every dollar market."
+  },
+  "fomc-min": {
+   "cur": "USD",
+   "imp": "md",
+   "kind": "cb",
+   "link": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "short": "the Fed minutes",
+   "src": "fed",
+   "title": "FOMC minutes",
+   "unit": "",
+   "what": "The detailed record of the Fed's last meeting, three weeks later."
+  },
+  "us-cpi": {
+   "cur": "USD",
+   "imp": "hi",
+   "kind": "infl",
+   "link": "https://www.bls.gov/cpi/",
+   "short": "US CPI",
+   "src": "bls",
+   "title": "US Consumer Price Index",
+   "unit": "%",
+   "what": "Prices people pay for goods and services: the main US inflation measure."
+  },
+  "us-ecec": {
+   "cur": "USD",
+   "imp": "lo",
+   "kind": "jobs",
+   "link": "https://www.bls.gov/ncs/",
+   "short": "US employment costs",
+   "src": "bls",
+   "title": "US Employer Costs for Employee Compensation",
+   "unit": "",
+   "what": "How much US employers spend on pay and benefits. Usually a small mover."
+  },
+  "us-gdp": {
+   "cur": "USD",
+   "imp": "hi",
+   "kind": "growth",
+   "link": "https://www.bea.gov/data/gdp/gross-domestic-product",
+   "short": "US GDP",
+   "src": "bea",
+   "title": "US Gross Domestic Product",
+   "unit": "%",
+   "what": "How fast the US economy grew. The first (advance) estimate moves markets most."
+  },
+  "us-impx": {
+   "cur": "USD",
+   "imp": "md",
+   "kind": "infl",
+   "link": "https://www.bls.gov/mxp/",
+   "short": "US import prices",
+   "src": "bls",
+   "title": "US Import and Export Price Indexes",
+   "unit": "%",
+   "what": "Prices of goods the US buys and sells abroad: a smaller inflation clue."
+  },
+  "us-jobs": {
+   "cur": "USD",
+   "imp": "hi",
+   "kind": "jobs",
+   "link": "https://www.bls.gov/ces/",
+   "short": "US jobs report",
+   "src": "bls",
+   "title": "US Employment Situation (jobs report)",
+   "unit": "k",
+   "what": "How many jobs the US added and the unemployment rate. One of the biggest market movers."
+  },
+  "us-jolts": {
+   "cur": "USD",
+   "imp": "md",
+   "kind": "jobs",
+   "link": "https://www.bls.gov/jlt/",
+   "short": "US job openings",
+   "src": "bls",
+   "title": "US Job Openings and Labor Turnover (JOLTS)",
+   "unit": "m",
+   "what": "How many jobs US employers are trying to fill."
+  },
+  "us-pce": {
+   "cur": "USD",
+   "imp": "hi",
+   "kind": "infl",
+   "link": "https://www.bea.gov/data/personal-consumption-expenditures-price-index",
+   "short": "US PCE inflation",
+   "src": "bea",
+   "title": "US Personal Income and Outlays (PCE inflation)",
+   "unit": "%",
+   "what": "Household income, spending and PCE prices: the inflation measure the Fed targets."
+  },
+  "us-ppi": {
+   "cur": "USD",
+   "imp": "hi",
+   "kind": "infl",
+   "link": "https://www.bls.gov/ppi/",
+   "short": "US PPI",
+   "src": "bls",
+   "title": "US Producer Price Index",
+   "unit": "%",
+   "what": "What businesses pay for goods and services: an early sign of where inflation is heading."
+  },
+  "us-retail": {
+   "cur": "USD",
+   "imp": "hi",
+   "kind": "growth",
+   "link": "https://www.census.gov/retail/index.html",
+   "short": "US retail sales",
+   "src": "census",
+   "title": "US Retail Sales (advance)",
+   "unit": "%",
+   "what": "How much US shoppers spent last month."
+  },
+  "us-state": {
+   "cur": "USD",
+   "imp": "lo",
+   "kind": "jobs",
+   "link": "https://www.bls.gov/lau/",
+   "short": "US state jobs data",
+   "src": "bls",
+   "title": "US State Employment and Unemployment",
+   "unit": "",
+   "what": "Jobs numbers for each US state. It rarely moves markets."
+  }
+ }
+}

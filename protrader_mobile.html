@@ -2880,6 +2880,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 
           <!-- the rules, as a coach: where the risk is and one-tap ways to fit -->
           <div class="ot-coach" id="otCoach" style="display:none"></div>
+          <!-- the trader's news-pause rule, checked against this order (static/events-v1.js) -->
+          <div class="ot-coach ot-events" id="otEvents" style="display:none"></div>
           <!-- the trader's own history, checked against this order (advice only, static/journal-v3.js) -->
           <div class="ot-coach ot-journal" id="otJournal" style="display:none"></div>
 
@@ -3085,6 +3087,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/ctrader-trade.js?v=v85-20261209"></script>
 <script defer src="/static/decision-dna.js?v=v84-20261209"></script>
 <script defer src="/static/journal-v3.js?v=v88-20261212"></script>
+<script defer src="/static/events-v1.js?v=v89-20261214"></script>
 <script defer src="/static/support-privacy.js?v=v84-20261209"></script>
 
 <script src="/vendor/lightweight-charts-drawing.umd.js?v=0.2.5"></script>
@@ -13188,7 +13191,16 @@ const OT = {
   },
 
   /* -- validation -- */
+  /* The trader's news-pause rule (static/events-v1.js) applies to every route: in "block" mode, or
+     "tick" mode before the box is ticked, a new order waits. Closing and protecting are never held. */
   validate() {
+    const e = this.validateCore();
+    try {
+      if (window.EVX && EVX.on) { const g = EVX.ticket(S.sym, S.riskPct); if (g && g.block && !e.general) e.general = g.msg; }
+    } catch (_) {}
+    return e;
+  },
+  validateCore() {
     if ((typeof CTR !== 'undefined' && CTR.routing())) return (this.errs = CTR.validate());   // cTrader sizes from the stop
     if (CT_CHART.mode) return CT_CHART.validate();
     const id = S.sym, s = otSpec(id), q = otQuote(id), e = {};
@@ -13386,6 +13398,11 @@ const OT = {
         dnaDecisionId = dnaRes?.decisionId || null;
       } catch (_) {}
     }
+    // record the order with the news around it: inside the pause or not, rule kept or broken
+    try {
+      if (window.EVX && EVX.on) { const rt = acctRoute(); EVX.onOrder({ sym: S.sym, side: TK.side, riskPct: S.riskPct, decisionId: dnaDecisionId,
+        account: rt.kind === 'paper' ? 'paper' : rt.kind + (rt.real ? '-real' : '-demo') }); }
+    } catch (_) {}
     TR.busy = true; TR.lastSubmit = Date.now();
     this.render();
     this.status('Submitting…', 'pend');
@@ -14163,6 +14180,14 @@ const OT = {
       coach.innerHTML = c ? `<b class="t">${esc(c.title)}</b>${esc(c.text)}${this._coachActs.length ? `<div class="acts">${this._coachActs.map((x, idx) =>
           `<button type="button" data-ot-coach="${idx}">${esc(x.label)}${x.sub ? `<small>${esc(x.sub)}</small>` : ''}</button>`).join('')}</div>` : ''}${c.hint ? `<div class="hint">${esc(c.hint)}</div>` : ''}` : '';
     }
+    // the news-pause rule: what is coming up, and whether the rule holds this order
+    const evw = el('otEvents');
+    if (evw) {
+      let g = null;
+      try { g = window.EVX && EVX.on ? EVX.ticket(S.sym, S.riskPct) : null; } catch (_) {}
+      evw.style.display = g && g.show ? '' : 'none';
+      if (g && g.show && evw._h !== g.html) { evw.innerHTML = g.html; evw._h = g.html; }
+    }
     // from the journal: the trader's own costly patterns that match this order. Never blocks it.
     const jw = el('otJournal');
     if (jw && window.JV3 && typeof JV3.ticketAdvice === 'function' && (!this._jvAt || Date.now() - this._jvAt > 4000 || this._jvSym !== S.sym)) {
@@ -14634,6 +14659,10 @@ const QX = {
     const rb = this.routeBlock(); if (rb) return { err: rb };
     const d = this.day(), lk = this.lock(d);
     if (lk) return { err: lk.text, lock: lk };
+    try {
+      const nw = window.EVX && EVX.on ? EVX.ticket(S.sym, null) : null;
+      if (nw && nw.inWindow && EVX.policy().action !== 'warn') return { err: EVX.policy().action === 'block' ? nw.msg : 'News pause: your rule asks you to confirm trades now, so use the order ticket.' };
+    } catch (_) {}
     const pl = this.plan(side);
     if (pl.err) return pl;
     if (pl.lossAtStop > d.room + 0.01) {
@@ -14651,6 +14680,9 @@ const QX = {
     const pl = this.check(side);
     if (pl.err) { showToast('⚡ ' + pl.err, 4200); this.render(); return; }
     this.busy = true; this._last = Date.now(); this.render();
+    try {
+      if (window.EVX && EVX.on) { const nw = EVX.ticket(S.sym, null); EVX.onOrder({ sym: pl.id, side, account: 'paper' }); if (nw && nw.inWindow) showToast('⚡ Inside your news pause: recorded as breaking your rule.', 3600); }
+    } catch (_) {}
     const order = { symbol: pl.id, side, orderType: 'market', volume: pl.lots, price: null,
                     stopLoss: pl.sl, takeProfit: pl.tp, timeInForce: 'GTC', accountId: TR.acct.id,
                     decisionId: null, tf: S.tf, mode: 'quick', _dnaReason: 'Quick execution' };
@@ -16951,7 +16983,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v93-geist';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v94-events';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },

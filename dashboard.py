@@ -112,6 +112,11 @@ except ImportError:
 import journal_store as _journal_store
 _journal_store.mount(app, accounts_mod=_accounts)
 
+# Economic events and official news (see econ_events.py): calendar, coverage per market, the
+# trader's news-pause rule and its record. Off unless ECON_EVENTS=1; never places an order.
+import econ_events as _econ_events
+_econ_events.mount(app, accounts_mod=_accounts)
+
 import ctrader_link as _ctrader_link
 from ctrader_production import install_demo_release as _install_ctrader_production
 _ctrader_link.install(app, _accounts.user_from_request, _ctrader_link.Config.read(os.environ))

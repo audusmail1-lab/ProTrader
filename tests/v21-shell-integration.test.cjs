@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v93-geist', () => {
-  assert.match(html, /const SHELL_BUILD = 'v93-geist';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v93-geist';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v94-events', () => {
+  assert.match(html, /const SHELL_BUILD = 'v94-events';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v94-events';/);
   for (const asset of [
     '/static/candle-store.js?v=v84-20261209',
     '/static/decision-dna.js?v=v84-20261209',
@@ -28,6 +28,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v93-
     '/static/oracle-evidence.js?v=v84-20261209',
     '/static/oracle-analyst.js?v=v84-20261209',
     '/static/ctrader-trade.js?v=v85-20261209',
+    '/static/events-v1.js?v=v89-20261214',
   ]) {
     assert.ok(html.includes(asset), `protrader_mobile.html missing ${asset}`);
     assert.ok(sw.includes(asset), `static/sw.js missing ${asset}`);

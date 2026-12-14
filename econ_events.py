@@ -1,0 +1,860 @@
+"""Economic events and official news for the workspace (stage 1: US and euro area).
+
+Read-only with respect to trading: nothing here can place, change or close an order. It serves
+the official release calendar (econ_calendar.json, built by scripts/econ_calendar_build.py from
+each publisher's own schedule), official news from the Federal Reserve and ECB feeds, how much of
+each market's news is covered, price reactions measured from Deriv candles, each trader's news-pause
+rule and plans, and the record of whether the rule was kept.
+
+Rights are enforced, not remembered: every item carries the source it came from, and a source
+without a record in SOURCES is dropped. Only sources marked `drives` feed warnings.
+
+Off unless ECON_EVENTS=1. The database lives on the persistent disk (/var/data/econ.db) when mounted.
+"""
+from __future__ import annotations
+
+import asyncio
+import email.utils
+import html
+import json
+import logging
+import math
+import os
+import re
+import sqlite3
+import statistics
+import threading
+import time
+import urllib.request
+import xml.etree.ElementTree as ET
+from contextlib import contextmanager
+from typing import Any, Optional
+
+from fastapi import APIRouter, FastAPI, Request
+from fastapi.responses import JSONResponse
+
+log = logging.getLogger("econ_events")
+HERE = os.path.dirname(os.path.abspath(__file__))
+CALENDAR_FILE = os.path.join(HERE, "econ_calendar.json")
+UA = "PROTrader economic calendar (+https://app.protraderacademy.company)"
+_lock = threading.Lock()
+_writes: dict[str, list[float]] = {}
+WRITES_PER_MINUTE = 30
+MAX_LOG_PER_USER = 2000
+MAX_PLANS_PER_USER = 300
+
+
+def enabled() -> bool:
+    return os.environ.get("ECON_EVENTS", "").strip() == "1"
+
+
+# ── What we may do with each source ──────────────────────────────────────────
+SOURCES: dict[str, dict] = {
+    "fed": {"name": "Federal Reserve", "show": "full", "summary": True, "drives": True,
+            "rights": "US government work: free to show in full and to summarise"},
+    "bls": {"name": "U.S. Bureau of Labor Statistics", "show": "full", "summary": True, "drives": True,
+            "rights": "US government work: free to show in full and to summarise"},
+    "bea": {"name": "U.S. Bureau of Economic Analysis", "show": "full", "summary": True, "drives": True,
+            "rights": "US government work: free to show in full and to summarise"},
+    "census": {"name": "U.S. Census Bureau", "show": "full", "summary": True, "drives": True,
+               "rights": "US government work: free to show in full and to summarise"},
+    "ecb": {"name": "European Central Bank", "show": "cite", "summary": False, "drives": True,
+            "rights": "Reuse allowed if shown accurately with the ECB named as the source: no rewording"},
+    "eurostat": {"name": "Eurostat (dates from the ECB statistical calendar)", "show": "dates", "summary": False, "drives": True,
+                 "rights": "Release dates only"},
+    "instructor": {"name": "Your instructor", "show": "full", "summary": True, "drives": True,
+                   "rights": "Forecasts and results entered in PROTrader, with who entered them"},
+    "deriv": {"name": "Deriv prices", "show": "full", "summary": True, "drives": True,
+              "rights": "Prices PROTrader already streams; used to measure reactions"},
+}
+FEEDS = [
+    {"src": "fed", "kind": "monetary", "url": "https://www.federalreserve.gov/feeds/press_monetary.xml"},
+    {"src": "fed", "kind": "speech", "url": "https://www.federalreserve.gov/feeds/speeches.xml"},
+    {"src": "fed", "kind": "testimony", "url": "https://www.federalreserve.gov/feeds/testimony.xml"},
+    {"src": "ecb", "kind": "press", "url": "https://www.ecb.europa.eu/rss/press.html"},
+]
+
+# ── Coverage: which news each market needs, and which we cover in stage 1 ────
+COVERED = {"USD": "the Fed, CPI, PPI, jobs, GDP, PCE and retail sales",
+           "EUR": "ECB decisions and flash inflation (not yet GDP or business surveys)"}
+NEED_NAMES = {"USD": "US", "EUR": "euro area", "GBP": "UK", "JPY": "Japan", "AUD": "Australia", "CAD": "Canada",
+              "CHF": "Switzerland", "NZD": "New Zealand", "MXN": "Mexico", "PLN": "Poland", "CNY": "China",
+              "EARN": "company earnings", "CRYPTO": "crypto-specific news", "BASKET": "the other currencies in the basket"}
+_FX = re.compile(r"^frx([A-Z]{3})([A-Z]{3})$")
+_SPECIAL = {
+    "frxNAS100": ["USD", "EARN"], "frxSPX500": ["USD", "EARN"], "frxUS30": ["USD", "EARN"],
+    "OTC_FTSE": ["GBP", "EARN"], "OTC_GDAXI": ["EUR", "EARN"], "OTC_FCHI": ["EUR", "EARN"], "OTC_SX5E": ["EUR", "EARN"],
+    "OTC_AEX": ["EUR", "EARN"], "OTC_SSMI": ["CHF", "EARN"], "OTC_N225": ["JPY", "EARN"],
+    "OTC_HSI": ["USD", "CNY", "EARN"], "OTC_AS51": ["AUD", "CNY", "EARN"],
+    "WLDUSD": ["USD", "BASKET"], "WLDEUR": ["EUR", "BASKET"], "WLDGBP": ["GBP", "BASKET"], "WLDAUD": ["AUD", "BASKET"],
+    "WLDXAU": ["USD", "BASKET"], "cryBTCUSD": ["USD", "CRYPTO"], "cryETHUSD": ["USD", "CRYPTO"],
+}
+METALS = {"XAU", "XAG", "XPT", "XPD"}
+# markets whose reaction is measured after each release (kept small so Deriv is asked little)
+REACT_MARKETS = {
+    "USD": ["frxXAUUSD", "frxXAGUSD", "frxEURUSD", "frxGBPUSD", "frxUSDJPY", "frxAUDUSD", "frxUSDCAD", "frxUSDCHF",
+            "frxNAS100", "frxSPX500", "frxUS30", "cryBTCUSD"],
+    "EUR": ["frxEURUSD", "frxEURGBP", "frxEURJPY", "OTC_GDAXI", "OTC_SX5E", "OTC_FCHI"],
+}
+KS = (1, 5, 15, 60)
+
+
+def _catalogue() -> dict[str, dict]:
+    """The terminal's market list (89, from sentinel_core), as {id: {label, group, deriv, synthetic}}."""
+    try:
+        import sentinel_core as sc
+        out = {}
+        for m in sc.CATALOGUE:
+            real = m.mode == "real" or m.id.startswith("WLD")   # Deriv builds baskets from real currency prices
+            out[m.id] = {"id": m.id, "label": m.label, "group": m.group, "deriv": m.deriv, "synthetic": not real}
+        return out
+    except Exception:   # pragma: no cover - the catalogue ships with the app
+        return {}
+
+
+def needs(market_id: str) -> list[str]:
+    if market_id in _SPECIAL:
+        return list(_SPECIAL[market_id])
+    m = _FX.match(market_id or "")
+    if m:
+        a, b = m.group(1), m.group(2)
+        if a in METALS:
+            return [b]
+        return [a, b]
+    return []
+
+
+def coverage(market_id: str, cat: Optional[dict] = None) -> dict:
+    cat = cat if cat is not None else _catalogue()
+    info = cat.get(market_id) or {}
+    if info.get("synthetic") or not needs(market_id):
+        return {"market": market_id, "label": info.get("label", market_id), "status": "na", "need": [], "covered": [], "missing": [],
+                "text": "Not moved by economic news: Deriv generates it from random numbers. No news pause, no event warnings."}
+    need = needs(market_id)
+    cov = [x for x in need if x in COVERED]
+    miss = [x for x in need if x not in COVERED]
+    status = "main" if not miss else "partial" if cov else "none"
+    covt = "; ".join(f"{NEED_NAMES[x]}: {COVERED[x]}" for x in cov)
+    misst = ", ".join(NEED_NAMES[x] for x in miss)
+    text = (f"Main scheduled news covered ({covt}). Smaller releases and unscheduled news are not." if status == "main"
+            else f"Partly covered ({covt}). Not included yet: {misst}." if status == "partial"
+            else f"Not covered yet: {misst} news. No news warnings for this market yet.")
+    return {"market": market_id, "label": info.get("label", market_id), "group": info.get("group", ""), "status": status,
+            "need": need, "covered": cov, "missing": miss, "text": text}
+
+
+def affects(cur: str, market_id: str) -> bool:
+    return cur in needs(market_id)
+
+
+# ── Storage ──────────────────────────────────────────────────────────────────
+def _db_path() -> str:
+    want = os.getenv("ECON_DB", "").strip()
+    if not want and os.path.ismount("/var/data"):
+        want = "/var/data/econ.db"
+    return want or os.path.join(HERE, "econ.db")
+
+
+@contextmanager
+def _db():
+    con = sqlite3.connect(_db_path(), timeout=10)
+    con.row_factory = sqlite3.Row
+    try:
+        con.execute("PRAGMA journal_mode=WAL")
+        con.executescript("""
+            CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, series TEXT NOT NULL, t INTEGER NOT NULL,
+                period TEXT, note TEXT, usual_time INTEGER, source_url TEXT, imp TEXT,
+                prev REAL, prev_by TEXT, actual REAL, actual_by TEXT, actual_at REAL,
+                forecast REAL, forecast_by TEXT, forecast_note TEXT, forecast_at REAL, updated REAL);
+            CREATE INDEX IF NOT EXISTS events_t ON events(t);
+            CREATE TABLE IF NOT EXISTS articles(id TEXT PRIMARY KEY, src TEXT NOT NULL, kind TEXT, t INTEGER NOT NULL,
+                title TEXT NOT NULL, descr TEXT, link TEXT, cur TEXT, topics TEXT, imp TEXT, event_id TEXT, fetched REAL);
+            CREATE INDEX IF NOT EXISTS articles_t ON articles(t);
+            CREATE TABLE IF NOT EXISTS reactions(event_id TEXT NOT NULL, market TEXT NOT NULL, k INTEGER NOT NULL,
+                move REAL NOT NULL, PRIMARY KEY(event_id, market, k));
+            CREATE TABLE IF NOT EXISTS normal15(market TEXT NOT NULL, hour INTEGER NOT NULL, value REAL NOT NULL,
+                n INTEGER NOT NULL, computed REAL NOT NULL, PRIMARY KEY(market, hour));
+            CREATE TABLE IF NOT EXISTS prefs(uid TEXT PRIMARY KEY, policy TEXT, plans TEXT, updated REAL);
+            CREATE TABLE IF NOT EXISTS policy_log(id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL, t REAL NOT NULL, body TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS policy_log_uid ON policy_log(uid, t);
+            CREATE TABLE IF NOT EXISTS health(src TEXT PRIMARY KEY, ok_at REAL, err_at REAL, err TEXT, n INTEGER);
+            CREATE TABLE IF NOT EXISTS audit(t REAL NOT NULL, uid TEXT, action TEXT NOT NULL, body TEXT);
+        """)
+        yield con
+        con.commit()
+    finally:
+        con.close()
+
+
+_calendar_cache: dict = {}
+
+
+def calendar_doc() -> dict:
+    if not _calendar_cache:
+        try:
+            with open(CALENDAR_FILE) as f:
+                _calendar_cache.update(json.load(f))
+        except Exception as e:   # pragma: no cover
+            log.warning("econ calendar unreadable: %s", e)
+            _calendar_cache.update({"series": {}, "events": [], "covers_until": 0})
+    return _calendar_cache
+
+
+def seed() -> int:
+    """Load the official calendar: new rows are added, schedule fields refreshed, entered values kept."""
+    doc = calendar_doc()
+    n = 0
+    with _db() as db:
+        for r in doc.get("events", []):
+            imp = r.get("imp") or (doc["series"].get(r["series"]) or {}).get("imp", "md")
+            cur = db.execute("SELECT id FROM events WHERE id=?", (r["id"],)).fetchone()
+            if cur:
+                db.execute("UPDATE events SET series=?, t=?, period=?, note=?, usual_time=?, source_url=?, imp=? WHERE id=?",
+                           (r["series"], int(r["t"]), r.get("period", ""), r.get("note", ""), int(bool(r.get("usual_time"))),
+                            r.get("source_url", ""), imp, r["id"]))
+            else:
+                db.execute("INSERT INTO events(id, series, t, period, note, usual_time, source_url, imp, updated) VALUES(?,?,?,?,?,?,?,?,?)",
+                           (r["id"], r["series"], int(r["t"]), r.get("period", ""), r.get("note", ""), int(bool(r.get("usual_time"))),
+                            r.get("source_url", ""), imp, time.time()))
+                n += 1
+    return n
+
+
+def _num(v: Any) -> Optional[float]:
+    if isinstance(v, bool) or v is None or v == "":
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) and abs(f) < 1e9 else None
+
+
+def _event_out(row: sqlite3.Row, series: dict) -> dict:
+    s = series.get(row["series"]) or {}
+    d = {k: row[k] for k in row.keys()}
+    d.update({"src": s.get("src"), "cur": s.get("cur"), "kind": s.get("kind"), "unit": s.get("unit", ""),
+              "title": s.get("title", row["series"]), "short": s.get("short", ""), "what": s.get("what", ""),
+              "usual_time": bool(row["usual_time"])})
+    return d
+
+
+def events_between(t0: int, t1: int) -> list[dict]:
+    series = calendar_doc().get("series", {})
+    with _db() as db:
+        rows = db.execute("SELECT * FROM events WHERE t>=? AND t<=? ORDER BY t, id", (int(t0), int(t1))).fetchall()
+        out = [_event_out(r, series) for r in rows]
+        ids = [e["id"] for e in out]
+        rx: dict[str, dict] = {}
+        if ids:
+            q = "SELECT event_id, market, k, move FROM reactions WHERE event_id IN (%s)" % ",".join("?" * len(ids))
+            for r in db.execute(q, ids):
+                rx.setdefault(r["event_id"], {}).setdefault(r["market"], {})[str(r["k"])] = r["move"]
+    for e in out:
+        e["reactions"] = rx.get(e["id"], {})
+    return out
+
+
+def usual_moves(series_id: str, before_t: int, min_n: int = 3) -> dict:
+    """Median absolute 15-minute move after past releases of this series, per market."""
+    with _db() as db:
+        rows = db.execute("""SELECT r.market, r.move FROM reactions r JOIN events e ON e.id=r.event_id
+                             WHERE e.series=? AND e.t<? AND r.k=15 ORDER BY e.t DESC""", (series_id, int(before_t))).fetchall()
+    by: dict[str, list[float]] = {}
+    for r in rows:
+        by.setdefault(r["market"], [])
+        if len(by[r["market"]]) < 12:
+            by[r["market"]].append(abs(r["move"]))
+    return {m: {"median": round(statistics.median(v), 3), "n": len(v)} if len(v) >= min_n else {"median": None, "n": len(v)}
+            for m, v in by.items()}
+
+
+def normal_moves() -> dict:
+    with _db() as db:
+        return {f'{r["market"]}|{r["hour"]}': {"value": r["value"], "n": r["n"]} for r in db.execute("SELECT * FROM normal15")}
+
+
+def _audit(db, uid: str, action: str, body: dict) -> None:
+    db.execute("INSERT INTO audit(t, uid, action, body) VALUES(?,?,?,?)", (time.time(), uid, action, json.dumps(body)[:2000]))
+
+
+def set_value(event_id: str, field: str, value: Optional[float], by: str, note: Optional[str] = None, uid: str = "") -> bool:
+    if field not in ("forecast", "actual", "prev"):
+        return False
+    with _db() as db:
+        if not db.execute("SELECT 1 FROM events WHERE id=?", (event_id,)).fetchone():
+            return False
+        now = time.time()
+        if field == "forecast":
+            db.execute("UPDATE events SET forecast=?, forecast_by=?, forecast_note=?, forecast_at=?, updated=? WHERE id=?",
+                       (value, by if value is not None else None, (note or "")[:160] if value is not None else None, now, now, event_id))
+        elif field == "actual":
+            db.execute("UPDATE events SET actual=?, actual_by=?, actual_at=?, updated=? WHERE id=?",
+                       (value, by if value is not None else None, now if value is not None else None, now, event_id))
+        else:
+            db.execute("UPDATE events SET prev=?, prev_by=?, updated=? WHERE id=?", (value, by if value is not None else None, now, event_id))
+        _audit(db, uid, f"set_{field}", {"event": event_id, "value": value, "by": by, "note": note})
+    return True
+
+
+# ── Official feeds ───────────────────────────────────────────────────────────
+def _txt(el, tag) -> str:
+    x = el.find(tag)
+    return (x.text or "").strip() if x is not None and x.text else ""
+
+
+def classify(src: str, kind: str, title: str) -> tuple[str, list[str], str]:
+    """(currency, topics, impact) for an official item, from its feed and title."""
+    low = title.lower()
+    if src == "fed":
+        if kind == "monetary":
+            imp = ("hi" if ("fomc statement" in low or "economic projections" in low)
+                   else "md" if "minutes of the federal open market committee" in low else "lo")
+            return "USD", ["cb", "rates"], imp
+        return "USD", ["cb"], "md" if kind == "testimony" else "lo"
+    if src == "ecb":
+        if "monetary policy decision" in low or "monetary policy statement" in low or "monetary policy decisions" in low:
+            return "EUR", ["cb", "rates"], "hi"
+        if "lagarde" in low:
+            return "EUR", ["cb"], "md"
+        return "EUR", ["cb"], "lo"
+    return "", [], "lo"
+
+
+def parse_rss(text: str, src: str, kind: str) -> list[dict]:
+    if src not in SOURCES:
+        return []   # no rights record, no item
+    root = ET.fromstring(text.lstrip("﻿").strip())
+    out = []
+    for it in root.iter("item"):
+        title = re.sub(r"\s+", " ", html.unescape(_txt(it, "title")))
+        link = _txt(it, "link").replace("europa.eu//", "europa.eu/")
+        guid = _txt(it, "guid") or link
+        if not title or not link.startswith("https://"):
+            continue
+        try:
+            t = int(email.utils.parsedate_to_datetime(_txt(it, "pubDate")).timestamp())
+        except Exception:
+            continue
+        descr = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", _txt(it, "description")))).strip()
+        if descr.strip().lower() == title.strip().lower():
+            descr = ""
+        cur, topics, imp = classify(src, kind, title)
+        out.append({"id": f"{src}:{guid}"[:300], "src": src, "kind": kind, "t": t, "title": title[:300], "descr": descr[:600],
+                    "link": link[:500], "cur": cur, "topics": topics, "imp": imp})
+    return out
+
+
+def store_articles(items: list[dict]) -> int:
+    n = 0
+    with _db() as db:
+        evs = db.execute("SELECT id, series, t FROM events WHERE series IN ('fomc','fomc-min','ecb')").fetchall()
+        for a in items:
+            if a["src"] not in SOURCES:
+                continue
+            ev = None
+            for e in evs:
+                fam = "fed" if e["series"].startswith("fomc") else "ecb"
+                if fam == a["src"] and abs(e["t"] - a["t"]) <= 1800 and a["imp"] in ("hi", "md"):
+                    ev = e["id"]
+            if db.execute("SELECT 1 FROM articles WHERE id=?", (a["id"],)).fetchone():
+                continue
+            db.execute("INSERT INTO articles(id, src, kind, t, title, descr, link, cur, topics, imp, event_id, fetched) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (a["id"], a["src"], a["kind"], a["t"], a["title"], a["descr"], a["link"], a["cur"], ",".join(a["topics"]),
+                        a["imp"], ev, time.time()))
+            n += 1
+    return n
+
+
+def _health(src: str, ok: bool, err: str = "") -> None:
+    with _db() as db:
+        row = db.execute("SELECT n FROM health WHERE src=?", (src,)).fetchone()
+        if ok:
+            db.execute("INSERT INTO health(src, ok_at, err_at, err, n) VALUES(?,?,NULL,'',0) ON CONFLICT(src) DO UPDATE SET ok_at=excluded.ok_at, n=0", (src, time.time()))
+        else:
+            n = (row["n"] if row else 0) + 1
+            db.execute("INSERT INTO health(src, ok_at, err_at, err, n) VALUES(?,NULL,?,?,?) ON CONFLICT(src) DO UPDATE SET err_at=excluded.err_at, err=excluded.err, n=?",
+                       (src, time.time(), err[:200], n, n))
+
+
+def health() -> dict:
+    with _db() as db:
+        return {r["src"]: {"ok_at": r["ok_at"], "err_at": r["err_at"], "err": r["err"], "misses": r["n"]} for r in db.execute("SELECT * FROM health")}
+
+
+def _get(url: str, timeout: int = 20, data: Optional[bytes] = None, headers: Optional[dict] = None) -> str:
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": UA, **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:   # noqa: S310 - fixed official https URLs
+        return r.read(2_000_000).decode("utf-8", "replace")
+
+
+def fetch_feeds() -> int:
+    n = 0
+    for f in FEEDS:
+        key = f"{f['src']}:{f['kind']}"
+        try:
+            n += store_articles(parse_rss(_get(f["url"]), f["src"], f["kind"]))
+            _health(key, True)
+        except Exception as e:
+            _health(key, False, f"{type(e).__name__}: {e}")
+    return n
+
+
+# ── Results from the BLS public data API (needs BLS_API_KEY; otherwise the instructor enters them) ──
+BLS_SERIES = {"us-cpi": ("CUSR0000SA0", "pct"), "us-ppi": ("WPSFD4", "pct"), "us-jobs": ("CES0000000001", "diff")}
+MONTHN = {m: i + 1 for i, m in enumerate(["January", "February", "March", "April", "May", "June", "July", "August",
+                                          "September", "October", "November", "December"])}
+
+
+def bls_values(series_kind: str, data: list[dict]) -> dict:
+    """{(year, month): value} change series from BLS rows: % m/m to 1 dp, or the level change (thousands)."""
+    pts = sorted(((int(r["year"]), int(r["period"][1:]), float(r["value"])) for r in data
+                  if str(r.get("period", "")).startswith("M") and r.get("period") != "M13" and _num(r.get("value")) is not None))
+    out = {}
+    for (y0, m0, v0), (y1, m1, v1) in zip(pts, pts[1:]):
+        if (y1 * 12 + m1) - (y0 * 12 + m0) != 1:
+            continue
+        out[(y1, m1)] = round((v1 / v0 - 1) * 100, 1) if series_kind == "pct" else round(v1 - v0)
+    return out
+
+
+def apply_bls(event: dict, changes: dict) -> tuple[Optional[float], Optional[float]]:
+    """(actual, previous) for an event from the change series, or None where the month is not out yet."""
+    m = re.match(r"^([A-Za-z]+) (\d{4})$", event.get("period") or "")
+    if not m or m.group(1) not in MONTHN:
+        return None, None
+    y, mo = int(m.group(2)), MONTHN[m.group(1)]
+    py, pm = (y - 1, 12) if mo == 1 else (y, mo - 1)
+    return changes.get((y, mo)), changes.get((py, pm))
+
+
+def fetch_bls(now: float) -> int:
+    key = os.environ.get("BLS_API_KEY", "").strip()
+    if not key:
+        return 0
+    series = calendar_doc().get("series", {})
+    with _db() as db:
+        rows = db.execute("SELECT * FROM events WHERE series IN ('us-cpi','us-ppi','us-jobs') AND t>=? AND t<=? AND actual IS NULL",
+                          (int(now - 86400 * 3), int(now + 86400 * 20))).fetchall()
+    evs = [_event_out(r, series) for r in rows]
+    if not evs:
+        return 0
+    ids = sorted({BLS_SERIES[e["series"]][0] for e in evs})
+    y = time.gmtime(now).tm_year
+    body = json.dumps({"seriesid": ids, "registrationkey": key, "startyear": str(y - 1), "endyear": str(y)}).encode()
+    try:
+        doc = json.loads(_get("https://api.bls.gov/publicAPI/v2/timeseries/data/", data=body, headers={"Content-Type": "application/json"}))
+        if doc.get("status") != "REQUEST_SUCCEEDED":
+            raise RuntimeError("; ".join(doc.get("message") or ["BLS API refused the request"]))
+        _health("bls:api", True)
+    except Exception as e:
+        _health("bls:api", False, f"{type(e).__name__}: {e}")
+        return 0
+    by = {s["seriesID"]: s.get("data", []) for s in (doc.get("Results") or {}).get("series", [])}
+    n = 0
+    for e in evs:
+        sid, kind = BLS_SERIES[e["series"]]
+        act, prev = apply_bls(e, bls_values(kind, by.get(sid, [])))
+        if prev is not None and e.get("prev") is None:
+            set_value(e["id"], "prev", prev, "BLS data API")
+        if act is not None and now >= e["t"]:
+            set_value(e["id"], "actual", act, "BLS data API")
+            n += 1
+    return n
+
+
+# ── Reactions from Deriv candles ─────────────────────────────────────────────
+def reaction_moves(t: int, candles: list[dict]) -> dict[int, float]:
+    """Move in % from the price at the release minute to the close k minutes later."""
+    by = {int(c["time"]): c for c in candles}
+    base = by.get(t)
+    if not base or not base.get("open"):
+        return {}
+    p0 = float(base["open"])
+    out = {}
+    for k in KS:
+        c = by.get(t + (k - 1) * 60)
+        if c:
+            out[k] = round((float(c["close"]) / p0 - 1) * 100, 3)
+    return out
+
+
+def normal_from(candles15: list[dict], hour: int) -> Optional[tuple[float, int]]:
+    """Median absolute 15-minute move (%) in this UTC hour on the days given."""
+    vals = [abs(c["close"] / c["open"] - 1) * 100 for c in candles15
+            if time.gmtime(c["time"]).tm_hour == hour and c["open"] and time.gmtime(c["time"]).tm_wday < 5]
+    return (round(statistics.median(vals), 4), len(vals)) if len(vals) >= 8 else None
+
+
+async def _deriv_many(reqs: list[tuple[str, dict]]) -> dict[str, list[dict]]:
+    import websockets
+    from sentinel_core import DERIV_WS_URL
+    out: dict[str, list[dict]] = {}
+    async with websockets.connect(DERIV_WS_URL, max_size=2 ** 24, open_timeout=15) as ws:
+        for key, q in reqs:
+            await ws.send(json.dumps(q))
+            msg = json.loads(await asyncio.wait_for(ws.recv(), 20))
+            if msg.get("error"):
+                out[key] = []
+                continue
+            out[key] = [{"time": int(c["epoch"]), "open": float(c["open"]), "high": float(c["high"]),
+                         "low": float(c["low"]), "close": float(c["close"])} for c in msg.get("candles", [])]
+    return out
+
+
+_react_tried: dict[str, float] = {}
+
+
+def measure_reactions(now: float) -> int:
+    """For releases in the last 3 days, fill +1/+5/+15/+60 minute moves once each mark has passed."""
+    cat = _catalogue()
+    series = calendar_doc().get("series", {})
+    with _db() as db:
+        rows = db.execute("SELECT * FROM events WHERE t<=? AND t>=?", (int(now - 120), int(now - 3 * 86400))).fetchall()
+        have = {(r["event_id"], r["market"], r["k"]) for r in db.execute(
+            "SELECT event_id, market, k FROM reactions WHERE event_id IN (SELECT id FROM events WHERE t>=?)", (int(now - 3 * 86400),))}
+        normals = {(r["market"], r["hour"]): r["computed"] for r in db.execute("SELECT market, hour, computed FROM normal15")}
+    done = 0
+    for r in rows:
+        e = _event_out(r, series)
+        mkts = [m for m in REACT_MARKETS.get(e["cur"] or "", []) if m in cat]
+        due = [k for k in KS if now >= e["t"] + k * 60 + 60]
+        missing = [m for m in mkts if any((e["id"], m, k) not in have for k in due)]
+        if not missing or now - _react_tried.get(e["id"], 0) < 120:
+            continue
+        _react_tried[e["id"]] = now
+        end = min(int(now), e["t"] + 61 * 60)
+        reqs = [(m, {"ticks_history": cat[m]["deriv"], "adjust_start_time": 1, "start": e["t"] - 600, "end": end,
+                     "granularity": 60, "style": "candles"}) for m in missing]
+        hour = time.gmtime(e["t"]).tm_hour
+        reqs += [(f"n15:{m}", {"ticks_history": cat[m]["deriv"], "adjust_start_time": 1, "count": 2000, "end": "latest",
+                               "granularity": 900, "style": "candles"})
+                 for m in missing if now - normals.get((m, hour), 0) > 86400]
+        try:
+            got = asyncio.run(_deriv_many(reqs))
+            _health("deriv:reactions", True)
+        except Exception as ex:
+            _health("deriv:reactions", False, f"{type(ex).__name__}: {ex}")
+            continue
+        with _db() as db:
+            for m in missing:
+                for k, mv in reaction_moves(e["t"], got.get(m, [])).items():
+                    if k not in due or (e["id"], m, k) in have:   # not closed yet, or already measured
+                        continue
+                    db.execute("INSERT OR REPLACE INTO reactions(event_id, market, k, move) VALUES(?,?,?,?)", (e["id"], m, k, mv))
+                    done += 1
+                nm = normal_from(got.get(f"n15:{m}", []), hour) if f"n15:{m}" in got else None
+                if nm:
+                    db.execute("INSERT OR REPLACE INTO normal15(market, hour, value, n, computed) VALUES(?,?,?,?,?)", (m, hour, nm[0], nm[1], now))
+        break   # one release per pass keeps each pass short
+    return done
+
+
+# ── Background loop ──────────────────────────────────────────────────────────
+_started = False
+_last: dict[str, float] = {}
+
+
+def _near_release(now: float, fams: tuple[str, ...]) -> bool:
+    with _db() as db:
+        q = "SELECT series FROM events WHERE t>=? AND t<=?"
+        return any(r["series"].split("-")[0] in fams for r in db.execute(q, (int(now - 600), int(now + 120))))
+
+
+def tick(now: Optional[float] = None) -> None:
+    now = now or time.time()
+    feed_every = 30 if _near_release(now, ("fomc", "ecb")) else 300
+    if now - _last.get("feeds", 0) >= feed_every:
+        _last["feeds"] = now
+        fetch_feeds()
+    bls_every = 60 if _near_release(now, ("us",)) else 3600
+    if now - _last.get("bls", 0) >= bls_every:
+        _last["bls"] = now
+        fetch_bls(now)
+    if now - _last.get("react", 0) >= 30:
+        _last["react"] = now
+        measure_reactions(now)
+
+
+def start() -> None:
+    global _started
+    if _started or not enabled() or os.environ.get("PROTRADER_LOCAL_PREVIEW") == "1":
+        return
+    _started = True
+
+    def loop():
+        try:
+            seed()
+        except Exception as e:   # pragma: no cover
+            log.warning("econ seed failed: %s", e)
+        while True:
+            try:
+                tick()
+            except Exception as e:   # pragma: no cover
+                log.warning("econ tick failed: %s", e)
+            time.sleep(15)
+    threading.Thread(target=loop, name="econ-events", daemon=True).start()
+
+
+# ── Per-user rule, plans and the kept/broken record ─────────────────────────
+DEFAULT_POLICY = {"before": 30, "after": 15, "thr": "hi", "action": "warn", "evMax": 1.0}
+_CHOICES = {"before": (15, 30, 60), "after": (5, 15, 30), "thr": ("hi", "md"), "action": ("warn", "tick", "block"), "evMax": (0.5, 1.0)}
+ACTS = ("out", "after", "half", "close")
+
+
+def clean_policy(raw: Any) -> dict:
+    out = dict(DEFAULT_POLICY)
+    if isinstance(raw, dict):
+        for k, opts in _CHOICES.items():
+            v = raw.get(k)
+            if k in ("before", "after"):
+                v = int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
+            if k == "evMax":
+                v = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
+            if v in opts:
+                out[k] = v
+    return out
+
+
+def clean_plan(raw: Any) -> Optional[dict]:
+    if not isinstance(raw, dict) or raw.get("act") not in ACTS:
+        return None
+    out = {"act": raw["act"], "saved": time.time()}
+    for k in ("hot", "cool", "inline"):
+        v = raw.get(k)
+        if isinstance(v, str) and v.strip():
+            out[k] = v.strip()[:200]
+    return out
+
+
+def clean_log(raw: Any) -> Optional[dict]:
+    if not isinstance(raw, dict):
+        return None
+    mk = raw.get("market")
+    if not isinstance(mk, str) or not re.match(r"^[A-Za-z0-9_]{2,24}$", mk):
+        return None
+    out: dict[str, Any] = {"market": mk, "inWindow": bool(raw.get("inWindow")), "kept": bool(raw.get("kept"))}
+    for k in ("event", "side", "account", "decisionId", "posId", "action"):
+        v = raw.get(k)
+        if isinstance(v, str) and re.match(r"^[A-Za-z0-9_.:@|-]{1,80}$", v):
+            out[k] = v
+    m = _num(raw.get("minutes"))
+    if m is not None:
+        out["minutes"] = int(max(-100000, min(100000, m)))
+    rp = _num(raw.get("riskPct"))
+    if rp is not None:
+        out["riskPct"] = round(max(0, min(100, rp)), 3)
+    return out
+
+
+def _limited(uid: str) -> bool:
+    now = time.time()
+    with _lock:
+        w = [t for t in _writes.get(uid, []) if now - t < 60]
+        if len(w) >= WRITES_PER_MINUTE:
+            _writes[uid] = w
+            return True
+        w.append(now)
+        _writes[uid] = w
+    return False
+
+
+def get_prefs(uid: str) -> dict:
+    with _db() as db:
+        r = db.execute("SELECT policy, plans FROM prefs WHERE uid=?", (uid,)).fetchone()
+    return {"policy": clean_policy(json.loads(r["policy"]) if r and r["policy"] else None),
+            "plans": json.loads(r["plans"]) if r and r["plans"] else {}}
+
+
+def export_user_data(user_id) -> dict:
+    uid = str(user_id)
+    p = get_prefs(uid)
+    with _db() as db:
+        lg = [json.loads(r["body"]) | {"t": r["t"]} for r in db.execute("SELECT t, body FROM policy_log WHERE uid=? ORDER BY t", (uid,))]
+    return {"newsPolicy": p["policy"], "newsPlans": p["plans"], "newsPolicyLog": lg}
+
+
+def delete_user_data(user_id) -> int:
+    uid = str(user_id)
+    with _db() as db:
+        n = db.execute("DELETE FROM policy_log WHERE uid=?", (uid,)).rowcount
+        n += db.execute("DELETE FROM prefs WHERE uid=?", (uid,)).rowcount
+    return n
+
+
+# ── News feed: official articles plus released calendar events ──────────────
+def news_items(since: int, until: int, limit: int = 200) -> list[dict]:
+    with _db() as db:
+        arts = [dict(r) for r in db.execute("SELECT * FROM articles WHERE t>=? AND t<=? ORDER BY t DESC LIMIT ?", (since, until, limit))]
+    for a in arts:
+        a["topics"] = [x for x in (a.get("topics") or "").split(",") if x]
+        a["type"] = "official"
+        a["rights"] = SOURCES.get(a["src"], {}).get("show", "")
+        a.pop("fetched", None)
+    return arts
+
+
+# ── HTTP ─────────────────────────────────────────────────────────────────────
+def mount(app: FastAPI, accounts_mod) -> APIRouter:
+    r = APIRouter()
+
+    def user(request: Request):
+        try:
+            return accounts_mod.user_from_request(request)
+        except Exception:
+            return None
+
+    def off():
+        return JSONResponse({"enabled": False}, headers={"Cache-Control": "no-store"})
+
+    def cross(request: Request) -> bool:
+        site = (request.headers.get("sec-fetch-site") or "").lower()
+        return bool(site) and site not in ("same-origin", "none")
+
+    @r.get("/api/events/status", include_in_schema=False)
+    def status(request: Request):
+        if not enabled():
+            return off()
+        u = user(request)
+        doc = calendar_doc()
+        return JSONResponse({"enabled": True, "now": time.time(), "covered": COVERED, "coversUntil": doc.get("covers_until"),
+                             "calendarBuilt": doc.get("built"), "health": health(), "signedIn": bool(u),
+                             "instructor": bool(u and u.get("role") == "teacher"),
+                             "blsApi": bool(os.environ.get("BLS_API_KEY", "").strip()),
+                             "sources": SOURCES}, headers={"Cache-Control": "no-store"})
+
+    @r.get("/api/events/coverage", include_in_schema=False)
+    def cov():
+        if not enabled():
+            return off()
+        cat = _catalogue()
+        return JSONResponse({"markets": {m: coverage(m, cat) for m in cat}, "needNames": NEED_NAMES, "covered": COVERED},
+                            headers={"Cache-Control": "public, max-age=300"})
+
+    @r.get("/api/events/calendar", include_in_schema=False)
+    def cal(request: Request, start: int = 0, end: int = 0):
+        if not enabled():
+            return off()
+        now = int(time.time())
+        start = start or now - 7 * 86400
+        end = end or now + 14 * 86400
+        if end - start > 120 * 86400:
+            end = start + 120 * 86400
+        evs = events_between(start, end)
+        usual = {s: usual_moves(s, now) for s in {e["series"] for e in evs}}
+        return JSONResponse({"events": evs, "usual": usual, "normal": normal_moves(), "now": time.time()},
+                            headers={"Cache-Control": "no-store"})
+
+    @r.get("/api/news/feed", include_in_schema=False)
+    def feed(request: Request, since: int = 0, until: int = 0):
+        if not enabled():
+            return off()
+        now = int(time.time())
+        return JSONResponse({"items": news_items(since or now - 21 * 86400, until or now), "health": health(), "now": time.time()},
+                            headers={"Cache-Control": "no-store"})
+
+    async def body_of(request: Request):
+        try:
+            return await request.json()
+        except Exception:
+            return None
+
+    @r.post("/api/events/value", include_in_schema=False)
+    async def value(request: Request):
+        if not enabled():
+            return off()
+        u = user(request)
+        if not u or u.get("role") != "teacher":
+            return JSONResponse({"error": "Only an instructor can enter forecasts and results."}, status_code=403)
+        if cross(request):
+            return JSONResponse({"error": "Cross-site request refused."}, status_code=403)
+        if _limited(str(u["id"])):
+            return JSONResponse({"error": "Saving too often."}, status_code=429)
+        b = await body_of(request)
+        if not isinstance(b, dict) or not isinstance(b.get("id"), str) or b.get("field") not in ("forecast", "actual", "prev"):
+            return JSONResponse({"error": "Send id, field and value."}, status_code=400)
+        v = None if b.get("value") in (None, "") else _num(b.get("value"))
+        if b.get("value") not in (None, "") and v is None:
+            return JSONResponse({"error": "That is not a number."}, status_code=400)
+        name = (u.get("name") or "Instructor").split(" ")[0][:40] + " (instructor)"
+        note = b.get("note") if isinstance(b.get("note"), str) else None
+        if not set_value(b["id"], b["field"], v, name, note, str(u["id"])):
+            return JSONResponse({"error": "No such event."}, status_code=404)
+        return JSONResponse({"ok": True})
+
+    @r.get("/api/events/prefs", include_in_schema=False)
+    def prefs_get(request: Request):
+        if not enabled():
+            return off()
+        u = user(request)
+        if not u:
+            return JSONResponse({"error": "Sign in to keep your rule on every device."}, status_code=401)
+        uid = str(u["id"])
+        p = get_prefs(uid)
+        with _db() as db:
+            lg = [json.loads(x["body"]) | {"t": x["t"]} for x in db.execute(
+                "SELECT t, body FROM policy_log WHERE uid=? ORDER BY t DESC LIMIT 200", (uid,))]
+        return JSONResponse({**p, "log": lg}, headers={"Cache-Control": "no-store"})
+
+    @r.post("/api/events/prefs", include_in_schema=False)
+    async def prefs_set(request: Request):
+        if not enabled():
+            return off()
+        u = user(request)
+        if not u:
+            return JSONResponse({"error": "Sign in to keep your rule on every device."}, status_code=401)
+        if cross(request):
+            return JSONResponse({"error": "Cross-site request refused."}, status_code=403)
+        uid = str(u["id"])
+        if _limited(uid):
+            return JSONResponse({"error": "Saving too often."}, status_code=429)
+        b = await body_of(request)
+        if not isinstance(b, dict):
+            return JSONResponse({"error": "Send JSON."}, status_code=400)
+        cur = get_prefs(uid)
+        pol = clean_policy(b["policy"]) if "policy" in b else cur["policy"]
+        plans = cur["plans"]
+        if isinstance(b.get("plan"), dict) and isinstance(b["plan"].get("event"), str) and re.match(r"^[a-z0-9-]{3,40}$", b["plan"]["event"]):
+            pl = clean_plan(b["plan"])
+            if pl:
+                plans[b["plan"]["event"]] = pl
+            else:
+                plans.pop(b["plan"]["event"], None)
+            if len(plans) > MAX_PLANS_PER_USER:
+                for k in sorted(plans, key=lambda k: plans[k].get("saved", 0))[:len(plans) - MAX_PLANS_PER_USER]:
+                    plans.pop(k, None)
+        with _db() as db:
+            db.execute("INSERT INTO prefs(uid, policy, plans, updated) VALUES(?,?,?,?) ON CONFLICT(uid) DO UPDATE SET policy=excluded.policy, plans=excluded.plans, updated=excluded.updated",
+                       (uid, json.dumps(pol), json.dumps(plans), time.time()))
+        return JSONResponse({"ok": True, "policy": pol, "plans": plans})
+
+    @r.post("/api/events/log", include_in_schema=False)
+    async def log_order(request: Request):
+        if not enabled():
+            return off()
+        u = user(request)
+        if not u:
+            return JSONResponse({"error": "Sign in to keep this record."}, status_code=401)
+        if cross(request):
+            return JSONResponse({"error": "Cross-site request refused."}, status_code=403)
+        uid = str(u["id"])
+        if _limited(uid):
+            return JSONResponse({"error": "Saving too often."}, status_code=429)
+        row = clean_log(await body_of(request))
+        if not row:
+            return JSONResponse({"error": "Send market, inWindow and kept."}, status_code=400)
+        with _db() as db:
+            db.execute("INSERT INTO policy_log(uid, t, body) VALUES(?,?,?)", (uid, time.time(), json.dumps(row)))
+            n = db.execute("SELECT COUNT(*) FROM policy_log WHERE uid=?", (uid,)).fetchone()[0]
+            if n > MAX_LOG_PER_USER:
+                db.execute("DELETE FROM policy_log WHERE id IN (SELECT id FROM policy_log WHERE uid=? ORDER BY t LIMIT ?)", (uid, n - MAX_LOG_PER_USER))
+        return JSONResponse({"ok": True})
+
+    app.include_router(r)
+    if enabled():
+        try:
+            seed()
+        except Exception as e:   # pragma: no cover
+            log.warning("econ seed failed: %s", e)
+        start()
+    return r
