@@ -153,7 +153,7 @@ def main():
         pg.keyboard.down('Shift'); pg.mouse.click(*p1); pg.keyboard.up('Shift'); pg.wait_for_timeout(60); pg.mouse.move(*p2); pg.mouse.click(*p2); pg.wait_for_timeout(120)
         m = pg.evaluate("({n: DT.manager().drawings().length, kinds: DT.manager().drawings().map(d => d.kind), saved: (DT.state.bySym.R_75 || []).length})")
         assert m['n'] == n + 1 and 'date-and-price-range' in m['kinds'] and m['saved'] == n, m
-        e = xy(pg, -70, bar(pg, -70)['close']); pg.mouse.click(*e); pg.wait_for_timeout(120)
+        e = xy(pg, -60, bar(pg, -60)['close']); pg.mouse.click(*e); pg.wait_for_timeout(120)
         assert pg.evaluate("DT.manager().drawings().length") == n, 'measure should vanish on the next click'
         print('ok  measure (Shift+click): temporary, never saved')
 

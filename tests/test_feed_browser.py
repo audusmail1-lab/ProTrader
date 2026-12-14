@@ -52,7 +52,7 @@ try:
     pg.wait_for_function("DAY.st.frxEURUSD && DAY.st.frxEURUSD.open>0", timeout=10000); pg.wait_for_timeout(300)
     d=pg.evaluate("({open:DAY.st.frxEURUSD.open, hi:DAY.st.frxEURUSD.high, lo:DAY.st.frxEURUSD.low, px:pairPrices.frxEURUSD.price, chg:pairPrices.frxEURUSD.chg, topH:+document.getElementById('topH').textContent, topL:+document.getElementById('topL').textContent, hdr:document.getElementById('liveChg').textContent})")
     assert abs(d['chg']-(d['px']-d['open'])/d['open']*100)<1e-6 and abs(d['topH']-max(d['hi'],d['px']))<1e-4 and abs(d['topL']-min(d['lo'],d['px']))<1e-4, d
-    assert d['hdr'].startswith('+') and abs(float(d['hdr'].rstrip('%'))-d['chg'])<0.001, d
+    assert d['hdr'] == f"+{d['chg']:.2f}%", d   # the header uses the app's one change format: sign + 2 decimals
     print('ok  day open/high/low on the main socket; one % change definition', d['hdr'])
     # 4. local-time axis and the clock agree; UTC toggle
     lbl=pg.evaluate("[TZ.tick(S.candles[S.candles.length-1].time,3), new Date(S.candles[S.candles.length-1].time*1000).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}), document.getElementById('updateTs').textContent.slice(0,5)]")
