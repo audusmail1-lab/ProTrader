@@ -2410,7 +2410,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   .ws-bar button{min-height:48px}
   .ws-bar .ws-ico{width:22px;height:22px}
   .rpanel-tabs{gap:0;padding:0 8px;overflow:hidden}
-  .rpanel-tabs .rtab{padding:0 7px;font-size:14px}
+  .rpanel-tabs .rtab{padding:0 6px;font-size:14px}
   /* header, exactly as the mock-up: symbol with its name, quiet stats, four things on the right */
   .sym-chip{display:flex;align-items:center;gap:10px;padding:4px 8px;height:auto}
   .sym-chip .sym-flag{font-size:22px}
@@ -2446,6 +2446,11 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   .topbar-right .icon-btn,.topbar-right .voice-btn{width:40px;height:40px;border:0;background:transparent;color:var(--tx-2)}
   .topbar-right .acct-me{border-radius:50%;background:rgba(255,255,255,.08)}
   .ws-bar .ws-rail-only{display:flex}
+  /* Portfolio, Timeframes, Learn and Rules open from the left bar; the panel keeps five tabs on one row */
+  .ws-bar .ws-sep{display:block;width:24px;height:1px;min-height:1px;background:rgba(255,255,255,.1);margin:4px auto;padding:0}
+  @media (max-height:780px){.ws-bar button{min-height:42px}}
+  .ws-bar .ws-go.ws-go-on{background:rgba(79,140,255,.16);color:#8DB4FF;box-shadow:inset 2px 0 0 #4F8CFF}
+  .rpanel-tabs .rtab[data-tab=portfolio],.rpanel-tabs .rtab[data-tab=mtf],.rpanel-tabs #lessonEntry,.rpanel-tabs .rtab[data-tab=laws]{display:none}
   .topbar .logo-app{display:block;width:30px;height:30px;border-radius:8px;filter:none;margin-right:0}
   .topbar .logo-old{display:none}
   .sym-chip .sym-flag{font-size:0;display:flex}
@@ -2553,6 +2558,11 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   <button type="button" id="wsTogAnalysis" aria-controls="rightPanel" onclick="WS.toggle('analysis')" title="Show or hide Analysis / Trade"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg><span class="ws-lbl">Analysis</span></button>
   <button type="button" id="wsTogDock" aria-controls="tradeDock" onclick="WS.toggle('dock')" title="Show or hide positions, orders and the scanner"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg><span class="ws-lbl">Positions</span></button>
   <button type="button" id="wsTogTools" aria-controls="chartTools" onclick="WS.toggle('tools')" title="Show or hide the drawing tools"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21l6-6M14 4l6 6-9 9H5v-6z"/></svg><span class="ws-lbl">Tools</span></button>
+  <span class="ws-sep ws-rail-only" aria-hidden="true"></span>
+  <button type="button" class="ws-rail-only ws-go" data-go="portfolio" onclick="WS.go('portfolio')" title="Portfolio" aria-label="Open Portfolio"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 109 9h-9z"/><path d="M15 3.5A9 9 0 0120.5 9H15z"/></svg><span class="ws-lbl">Portfolio</span></button>
+  <button type="button" class="ws-rail-only ws-go" data-go="mtf" onclick="WS.go('mtf')" title="Timeframes" aria-label="Open Timeframes"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/></svg><span class="ws-lbl">Timeframes</span></button>
+  <button type="button" class="ws-rail-only ws-go" data-go="learn" onclick="WS.go('learn')" title="Learn" aria-label="Open Learn"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-4 10 4-10 4z"/><path d="M6 9v5c0 1.7 2.7 3 6 3s6-1.3 6-3V9"/></svg><span class="ws-lbl">Learn</span></button>
+  <button type="button" class="ws-rail-only ws-go" data-go="laws" onclick="WS.go('laws')" title="Rules" aria-label="Open Rules"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/><path d="M9 8h6M9 12h4"/></svg><span class="ws-lbl">Rules</span></button>
   <span class="ws-spacer"></span>
   <button type="button" class="ws-rail-only" onclick="toggleTheme()" title="Light or dark mode"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg><span class="ws-lbl">Theme</span></button>
   <button type="button" class="ws-rail-only" onclick="toggleShortcutsHelp()" title="Help and keyboard shortcuts (?)"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/></svg><span class="ws-lbl">Help</span></button>
@@ -16076,6 +16086,7 @@ function setRTab(tab, btn) {
   // the panes share one scrolling body: a new tab starts at its top, and its chip comes into view
   if (tab !== setRTab._last) { const body = document.querySelector('.right-panel .rpanel-body'); if (body) body.scrollTop = 0; }
   setRTab._last = tab;
+  document.querySelectorAll('.ws-go').forEach(b => { const on = b.dataset.go === tab; b.classList.toggle('ws-go-on', on); b.setAttribute('aria-pressed', String(on)); });
   try { document.querySelector(`.rtab[data-tab="${tab}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (_) {}
   if (isMobile()) syncMobileNav(tab === 'trade' || tab === 'portfolio' ? tab : 'check');
 }
@@ -16131,6 +16142,12 @@ const WS = {
     const db = document.getElementById('wsDockBtn'); if (db) db.textContent = s.dock ? 'Collapse' : 'Expand';
     syncRightPanelAccessibility();
     if (typeof CH !== 'undefined' && CH.ready) requestAnimationFrame(() => { CH.resize && CH.resize(); requestChartRedraw(); });
+  },
+  /* the left bar's Portfolio, Timeframes, Learn and Rules: open the analysis panel if it is hidden, then the screen */
+  go(tab) {
+    if (!this.st.analysis) { this.st.analysis = true; this.save(); this.apply(); }
+    if (tab === 'learn') { if (typeof LessonPractice !== 'undefined') LessonPractice.open(); return; }
+    setRTab(tab);
   },
   toggle(k) {
     if (isMobile()) {
@@ -16983,7 +17000,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v97-note-saved';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v98-left-bar';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
