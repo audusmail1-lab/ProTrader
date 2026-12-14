@@ -2345,6 +2345,65 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   .chk-actions .chk-score-explain{flex:1 1 0;min-height:40px;padding:8px 12px;border-radius:10px;background:var(--bg-3);color:var(--tx-1);text-align:center;font-size:13px;font-weight:500}
   .chk-actions .chk-score-explain:hover{background:var(--bg-4)}
   .chk-moretog{font-size:13px}
+  /* ── match the approved Inter mock-up: floating rounded panels on a deep gradient ── */
+  body{background:radial-gradient(1200px 600px at 60% -10%,#121a2b 0%,#06080D 55%) fixed,#06080D}
+  .app{background:transparent}
+  .app>.topbar{background:transparent;border-bottom:0}
+  .app>.ws-bar{margin:0 0 8px 8px;border:1px solid rgba(255,255,255,.06);border-radius:16px;background:rgba(12,16,24,.82)}
+  .workspace{gap:8px;padding:0 8px 8px;background:transparent}
+  .workspace>.sidebar,.workspace>.center,.workspace>.right-panel{border:1px solid rgba(255,255,255,.06);border-radius:16px;background:rgba(12,16,24,.82);overflow:hidden}
+  .workspace>.ws-grip{opacity:0}
+  .right-panel>.ws-heading{display:none}
+  .sidebar>.ws-heading{height:48px;font-size:14px}
+  .search-wrap{border-radius:10px;background:rgba(255,255,255,.03);border-color:rgba(255,255,255,.08)}
+  /* header: the name beside the mark, a big light price with the pips standing out */
+  .topbar .logo{width:auto;padding-left:16px;gap:10px}
+  .topbar .logo .logo-pro,.topbar .logo .logo-trader{display:inline;font-size:15px;font-weight:600;letter-spacing:-.2px;color:var(--tx-1);background:none;-webkit-text-fill-color:currentColor}
+  .topbar .logo .logo-trader{margin-left:-10px}
+  .live-price,[data-theme="dark"] .live-price{font-size:32px;font-weight:300;letter-spacing:-.8px;color:var(--tx-2);line-height:1}
+  .live-price .lp-pip{font-size:38px;font-weight:500;color:var(--tx-1);letter-spacing:-1px}
+  .live-price .lp-frac{font-size:15px;font-weight:500;color:var(--tx-2);vertical-align:super;margin-left:1px}
+  .live-price.flash-up .lp-pip{color:var(--green-lt)}.live-price.flash-dn .lp-pip{color:var(--red-lt)}
+  .acct-chip{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);padding:6px 16px}
+  /* chart toolbar: the timeframes sit in one pill */
+  .chart-toolbar{gap:4px;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,.05);background:transparent}
+  .chart-toolbar .tf-btn{margin:0;border:0;border-radius:0;background:rgba(255,255,255,.04);padding:6px 12px;min-height:32px;font-size:13px;font-weight:500;color:var(--tx-2);box-shadow:none}
+  .chart-toolbar .m-tf+.tf-btn{border-radius:999px 0 0 999px;padding-left:16px}
+  .chart-toolbar .tf-btn:has(+.ws-draw-menu){border-radius:0 999px 999px 0;padding-right:16px;margin-right:10px}
+  .chart-toolbar .tf-btn.active{color:var(--tx-1);background:rgba(255,255,255,.04);box-shadow:inset 0 0 0 100px rgba(255,255,255,.08);border-radius:999px}
+  .chart-toolbar .ws-button,.chart-toolbar .ws-menu>summary{border:0;background:transparent;color:var(--tx-2);font-size:13px;font-weight:500}
+  .chart-toolbar .ws-button:hover,.chart-toolbar .ws-menu>summary:hover{color:var(--tx-1);background:rgba(255,255,255,.05)}
+  .chart-wrap,.chart-row{background:transparent}
+  /* drawing tools: a small floating panel over the chart's left edge */
+  #dtBar{flex:0 0 44px;align-self:flex-start;margin:12px 0 12px 12px;padding:6px 0;border:1px solid rgba(255,255,255,.07);border-radius:12px;background:rgba(16,21,32,.92);max-height:calc(100% - 24px)}
+  /* chart legend: symbol and source, then the bar's numbers, no box */
+  .ohlc-bar{background:transparent;border:0;box-shadow:none;backdrop-filter:none;padding:0;font-size:13px;flex-wrap:wrap;row-gap:4px;max-width:70%}
+  .ohlc-bar[data-title]::before{content:attr(data-title);flex-basis:100%;font-size:15px;font-weight:600;color:var(--tx-1)}
+  .ohlc-lbl{color:var(--tx-3)}
+  /* setups under the chart: numbered cards with a fit bar */
+  .bottom-strip{background:transparent;border-top:1px solid rgba(255,255,255,.05)}
+  #scannerPane{counter-reset:pat;gap:12px;padding:12px 14px}
+  .pattern-card,[data-theme] .pattern-card{counter-increment:pat;border:1px solid rgba(255,255,255,.07)!important;border-radius:12px;background:rgba(255,255,255,.025);padding:12px 14px;gap:10px;min-width:220px}
+  .pattern-card .pat-name{font-size:15px;font-weight:600;color:var(--tx-1);white-space:nowrap}
+  .pattern-card .pat-name::before{content:counter(pat);display:inline-grid;place-items:center;width:20px;height:20px;margin-right:8px;border-radius:50%;background:rgba(255,255,255,.08);font-size:12px;font-weight:500;color:var(--tx-2);vertical-align:1px}
+  .pattern-card .pat-tf{color:var(--tx-3);font-size:12px;margin-top:3px;padding-left:28px}
+  .pattern-card .pat-conf{background:transparent;border:0;padding:0;font-size:13px;font-weight:500;color:var(--tx-2)}
+  .pattern-card .pat-dir{background:transparent!important;border:0;padding:0;font-size:13px;font-weight:500}
+  .pattern-card .pat-dir.bull{color:var(--green-lt)}.pattern-card .pat-dir.bear{color:var(--red-lt)}.pattern-card .pat-dir.neutral,.pattern-card .pat-dir.neut{color:var(--tx-3)}
+  /* right panel: the match as a ring beside the verdict */
+  .chk-score-card{background:transparent;padding:4px 0}
+  .chk-score-top{align-items:center;gap:16px}
+  .chk-score-value{flex:none;display:grid;place-items:center;width:88px;height:88px;border-radius:50%;font-size:26px;font-weight:500;background:radial-gradient(closest-side,#0d121b 84%,transparent 85%),conic-gradient(#F2B544 calc(var(--pct,0)*1%),rgba(255,255,255,.08) 0)}
+  .chk-score-value small{font-size:13px;color:var(--tx-3)}
+  .chk-score-value{display:flex;align-items:baseline;justify-content:center;padding-top:30px;box-sizing:border-box}
+  .pattern-card,[data-theme] .pattern-card{flex-direction:column;align-items:stretch;min-width:240px}
+  .pattern-card>div:last-child{justify-content:space-between}
+  .pattern-card .pat-dir{order:-1;margin-right:auto}
+  .ws-bar .ws-lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .ws-bar button{min-height:48px}
+  .ws-bar .ws-ico{width:22px;height:22px}
+  .rpanel-tabs{gap:0;padding:0 8px;overflow:hidden}
+  .rpanel-tabs .rtab{padding:0 7px;font-size:14px}
 }
 </style>
 <link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/>
@@ -2513,7 +2572,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
       <div class="ch-yline" id="chYLine"></div>
       <div class="ch-price" id="chPrice"></div>
       <div class="ch-time" id="chTime"></div>
-      <div class="ohlc-bar">
+      <div class="ohlc-bar" id="ohlcBar">
         <div class="ohlc-item"><span class="ohlc-lbl">O</span><span id="oi-o">—</span></div>
         <div class="ohlc-item"><span class="ohlc-lbl">H</span><span id="oi-h">—</span></div>
         <div class="ohlc-item"><span class="ohlc-lbl">L</span><span id="oi-l">—</span></div>
@@ -3790,7 +3849,7 @@ function updateTopbar() {
   const refPrice = pairPrices[S.sym]?.price || last.close;
   const chgPct = normalizeChg(S.sym, pairPrices[S.sym]?.chg || 0);
   const el = document.getElementById('livePrice');
-  el.textContent = refPrice.toFixed(dp);
+  setLivePrice(el, refPrice, dp);
   const chgEl = document.getElementById('liveChg');
   chgEl.textContent = formatPct(S.sym, chgPct);
   chgEl.className = 'live-chg ' + chgDir(S.sym, chgPct);
@@ -4279,11 +4338,13 @@ const CH = {
 
     const spec = (typeof otSpec === 'function') ? otSpec(S.sym) : null;
     if (this.watermark) {
-      this.watermark.applyOptions({ lines: [{
+      this.watermark.applyOptions({ visible: false, lines: [{
         text: `${S.symLabel} · ${S.tf.toUpperCase()}`,
         color: 'rgba(148,163,184,.09)', fontSize: 34, fontStyle: 'bold',
       }] });
     }
+    const legend = document.getElementById('ohlcBar');
+    if (legend && legend.dataset) legend.dataset.title = `${S.symLabel} · ${S.tf}`;
     this.applyIndicatorVisibility(true);
   },
 
@@ -4734,7 +4795,7 @@ const CH = {
       priceLineColor: forest ? 'rgba(5,68,58,.75)' : 'rgba(59,130,246,.7)',
     });
     if (this.ema20) this.ema20.applyOptions({ color: forest ? '#7c9193' : '#3B82F6', lineWidth: 1 });
-    if (this.watermark) { try { this.watermark.applyOptions({ visible: !forest }); } catch (_) {} }
+    if (this.watermark) { try { this.watermark.applyOptions({ visible: false }); } catch (_) {} }
     if (forest && !this._forestZoom) { this._forestZoom = true; this.chart.timeScale().applyOptions({ barSpacing: 4, minBarSpacing: 1.5 }); }
     this.syncOverlay();
   },
@@ -6767,7 +6828,7 @@ function renderCheck(precomputed) {
     <div class="chk-head"><span class="lbl">${checkEscape(S.symLabel)} · ${checkEscape(String(S.tf).toUpperCase())}</span><span class="chk-score-status">${neutral?'Neutral':dir.toUpperCase()+' candidate'}</span></div>
     ${oraBanner}
     <section class="chk-reading"><span class="chk-score-label">Current reading</span><h2 id="chkReading" tabindex="-1">${title}</h2><p class="chk-reason">${checkEscape(reason)}</p>${blocked?'<p class="chk-alert">A high match does not override this strategy restriction.</p>':''}</section>
-    <section class="chk-score-card" data-available="${available}" aria-label="ARIA checklist match"><div class="chk-score-top"><span class="chk-score-value">${available?gates.percentage+'<small>%</small>':'—'}</span><div><b>ARIA checklist match</b><div class="chk-score-count">${pass} of ${gates.total} conditions met${unknown.length?' · '+unknown.length+' unavailable':''}</div></div></div><div class="chk-bar" aria-hidden="true">${gates.gates.map(g=>`<i class="${g.pass===null?'u':g.pass?'':'f'}"></i>`).join('')}</div><p class="chk-score-meta">Checklist completion, not the probability of a winning trade.</p></section>
+    <section class="chk-score-card" data-available="${available}" style="--pct:${available?gates.percentage:0}" aria-label="ARIA checklist match"><div class="chk-score-top"><span class="chk-score-value">${available?gates.percentage+'<small>%</small>':'—'}</span><div><b>ARIA checklist match</b><div class="chk-score-count">${pass} of ${gates.total} conditions met${unknown.length?' · '+unknown.length+' unavailable':''}</div></div></div><div class="chk-bar" aria-hidden="true">${gates.gates.map(g=>`<i class="${g.pass===null?'u':g.pass?'':'f'}"></i>`).join('')}</div><p class="chk-score-meta">Checklist completion, not the probability of a winning trade.</p></section>
     <p class="chk-score-meta">${checkEscape(data.source?data.source+' history · ':'')}${checkEscape(data.message)}<br>Chart candle opened ${stamp} · local time</p>
     <section class="chk-concerns" aria-label="Key concerns"><h3>Key concerns</h3>${concerns.length?concerns.slice(0,2).map(g=>`<p><strong>${checkEscape(term(g))}</strong><span>${checkEscape(g.detail.replace(/^[✓✗]\s*/,''))}</span></p>`).join(''):'<p>No checklist failures. These related price checks do not establish an independent trading edge.</p>'}</section>
     <section class="chk-list"><button class="chk-moretog" id="chkMoreToggle" aria-controls="chkMore" aria-expanded="${CHECK_UI.expanded}" onclick="toggleMoreChecks()">${CHECK_UI.expanded?'Hide all 10 checks ▴':'See all 10 checks ▾'}</button><div class="chk-more ${CHECK_UI.expanded?'open':''}" id="chkMore">${gates.gates.map(row).join('')}<p class="chk-score-meta">Each condition has equal weight. Several use related price inputs; agreement is not ten independent confirmations.</p><button id="chkAria" class="chk-score-explain" onclick="setRTab('aria',null)">ARIA method and context →</button></div></section>
@@ -7298,7 +7359,7 @@ function runPatternScanner() {
       <div style="display:flex;align-items:center;gap:4px;flex-shrink:0">
         ${aligned?`<span class="pat-aria" title="This occurrence qualifies for the current Pattern Gate">✓ ARIA</span>`:''}
         <span class="pat-conf ${r.conf>=80?'hi':r.conf>=65?'mi':'lo'}" title="Heuristic pattern fit, not win probability">Fit ${r.conf}/100</span>
-        <span class="pat-dir ${r.dir}">${r.dir==='bull'?'BULL':r.dir==='bear'?'BEAR':'NEUT'}</span>
+        <span class="pat-dir ${r.dir}">${r.dir==='bull'?'▲ Buy':r.dir==='bear'?'▼ Sell':'Neutral'}</span>
       </div>
     </div>`;
   }).join('');
@@ -16791,7 +16852,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v91-shell';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v92-mockup';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -17238,12 +17299,15 @@ function safeEl(id){return document.getElementById(id)}
 function putQuote(id,price,chg=null,src='Deriv',live=true){if(!Number.isFinite(price)||price<=0)return;const base=pairPrices[id]?.sessionOpen||SEEDS[id]||price;if(!Number.isFinite(chg))chg=((price-base)/base)*100;chg=normalizeChg(id,chg);pairPrices[id]={price,chg,live,src,ts:Date.now(),sessionOpen:base};SEEDS[id]=price;if(id===S.sym)updateLiveTickSafe(price,chg,src);scheduleQuoteUI()}
 function scheduleQuoteUI(){if(NEXUS.renderQueued)return;NEXUS.renderQueued=true;const wait=Math.max(0,300-(Date.now()-NEXUS.lastRender));const run=()=>{NEXUS.renderQueued=false;NEXUS.lastRender=Date.now();buildPairList(safeEl('pairSearch')?.value||'');buildTickerData();updateTimestamp();updateFeedBadge()};if(wait>0){clearTimeout(NEXUS._uiTimer);NEXUS._uiTimer=setTimeout(()=>requestAnimationFrame(run),wait);}else requestAnimationFrame(run)}
 function updateFeedBadge(){const q=pairPrices[S.sym],badge=safeEl('wsBadge'),dot=safeEl('mktDot');if(!badge||!dot)return;const age=q?.ts?Date.now()-q.ts:Infinity,ok=q?.live&&age<NEXUS.staleMs,stale=q?.live&&age>=NEXUS.staleMs;dot.className=ok?'mkt-dot':'mkt-dot offline';badge.className='ws-badge'+(ok?'':' disconnected');badge.textContent=ok?'LIVE':stale?'STALE':'CONNECTING';badge.title=q?`${q.src||'feed'} · ${age===Infinity?'no tick yet':Math.round(age/1000)+'s ago'}`:'Waiting for first quote'}
+// Forex prices read like a dealing screen: the two pip digits large, the
+// fraction small and raised. The text stays the plain price for readers.
+function setLivePrice(el,price,dp){const t=price.toFixed(dp);if((dp===5||dp===3)&&typeof el.insertAdjacentHTML==='function'){el.innerHTML=`${t.slice(0,-3)}<span class="lp-pip">${t.slice(-3,-1)}</span><span class="lp-frac">${t.slice(-1)}</span>`;}else el.textContent=t;}
 function updateLiveTickSafe(price,chg,src){
   if(!Number.isFinite(price)||price<=0)return;
   const dp=S.dp,el=safeEl('livePrice');if(!el)return;
   chg=normalizeChg(S.sym,chg||0);
   const prev=Number(el.dataset.price)||price,up=price>=prev;
-  el.dataset.price=String(price);el.textContent=price.toFixed(dp);el.className='live-price '+(up?'flash-up':'flash-dn');
+  el.dataset.price=String(price);setLivePrice(el,price,dp);el.className='live-price '+(up?'flash-up':'flash-dn');
   clearTimeout(el._flashTimer);el._flashTimer=setTimeout(()=>{el.className='live-price'},220);
   const c=safeEl('liveChg');if(c){c.textContent=formatPct(S.sym,chg);c.className='live-chg '+chgDir(S.sym,chg);}
   const tag=safeEl('priceTag');if(tag)tag.textContent=price.toFixed(dp);
