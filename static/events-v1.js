@@ -213,6 +213,119 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
 .learn p{font-size:15px;margin:4px 0}
 .gls{display:grid;grid-template-columns:repeat(auto-fit,minmax(15em,1fr));gap:8px}
 .gls div{background:var(--wash);border-radius:12px;padding:9px 11px;font-size:14px}.gls b{display:block}
+.back{display:none}
+.toprow .mrow{order:3;flex-basis:100%;margin-top:2px}
+.mrow .pico{margin-right:2px}
+.gtxt .cd .cdn{font-weight:800;color:#fff}
+.side{display:none}
+.sig{display:none}
+@media(min-width:1000px){
+:root{--card:transparent;--ink:#EEF2F8;--ink2:#A7B0C0;--line:rgba(255,255,255,.07);--wash:rgba(255,255,255,.04);--amberbg:rgba(242,181,68,.12);--amberink:#F2B544;--brand:#4F8CFF;--mint:#4F8CFF;--up:#2FBF9B;--down:#F0564F;--t2:#A7B0C0;--t3:#6E788A;color-scheme:dark}
+.wrap{max-width:none;padding-left:12px;padding-right:12px}
+.top{padding-top:10px;padding-bottom:8px}
+.toprow{flex-wrap:nowrap;justify-content:flex-start;gap:14px}
+.toprow .row{margin-left:auto;flex-wrap:nowrap}
+.back{display:inline-flex;align-items:center;gap:6px;border:0;background:rgba(255,255,255,.05);color:#A7B0C0;border-radius:10px;padding:8px 12px 8px 8px;font-size:14px;font-weight:500}
+.back svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2}
+.back:hover{color:#EEF2F8;background:rgba(255,255,255,.09)}
+h1{font-size:22px;font-weight:600;letter-spacing:-.4px;white-space:nowrap}
+.sub{margin:4px 0 0 2px;font-size:12px;color:#6E788A}
+.toprow .mrow{order:0;flex-basis:auto;margin:0}
+.mrow{margin:0;padding-left:14px;border-left:1px solid rgba(255,255,255,.08);gap:10px;flex-wrap:nowrap}
+.mrow .mlbl{display:none}
+.mrow select{background:rgba(255,255,255,.04);color:#EEF2F8;border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:7px 12px;font-size:15px;font-weight:600}
+.covl,.covl.main,.covl.partial,.covl.none{font-weight:500;font-size:13px;padding:4px 10px}
+.covl.main{background:rgba(47,191,155,.12);color:#2FBF9B}.covl.partial{background:rgba(242,181,68,.12);color:#F2B544}.covl.none{background:rgba(240,86,79,.12);color:#F0564F}
+.modes{background:rgba(255,255,255,.05)}
+.modes button{font-weight:500;color:#A7B0C0}
+.modes button[aria-pressed=true]{background:rgba(255,255,255,.1);color:#EEF2F8}
+.close{background:rgba(255,255,255,.05);color:#A7B0C0}
+.gl{background:rgba(255,255,255,.08);color:#A7B0C0}
+.lay{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:10px;align-items:start;padding-bottom:12px}
+.lcol{display:flex;flex-direction:column;gap:10px;min-width:0}
+.hero,.bd,.light,.sd{background:rgba(12,16,24,.82);border:1px solid rgba(255,255,255,.07);border-radius:16px;box-shadow:none;color:#EEF2F8}
+.hero{margin:0;padding:20px 22px;grid-template-columns:auto minmax(0,1fr);gap:28px}
+.light{margin:0}
+.light .dot svg{width:28px;height:28px}
+.ring,.ring svg{width:104px;height:104px}
+.ring b{font-size:32px;font-weight:500}.ring small{font-size:9px;bottom:24px;color:#6E788A}
+.gtxt .glv{font-size:12px;color:#6E788A;font-weight:500}
+.gtxt .nm{font-size:22px;font-weight:600;margin:2px 0 4px}
+.gtxt .cd{font-size:13px;color:#A7B0C0}
+.gtxt .cd .cdn{display:block;font-size:28px;font-weight:300;letter-spacing:-.5px;color:#EEF2F8;margin-top:2px}
+.why2 summary{color:#4F8CFF;font-weight:500}
+.tldays{font-size:12px;font-weight:500;color:#6E788A}
+.tl svg{height:64px}
+.tlnote{color:#6E788A}.tlnote b{color:#2FBF9B;font-weight:500}
+.bd{overflow:hidden}
+.tabs{margin:0;padding:0 14px;height:48px;border-bottom:1px solid rgba(255,255,255,.07);align-items:stretch}
+.tab{font-weight:500;color:#6E788A;padding:0 10px;display:flex;align-items:center}
+.tab[aria-selected=true]{color:#EEF2F8}
+.tab[aria-selected=true]::after{left:6px;right:6px;height:2px;background:#4F8CFF}
+main{padding:0}
+.card{background:transparent;border-radius:0;padding:16px 18px;box-shadow:none;color-scheme:dark}
+.card+.card{margin-top:0;border-top:1px solid rgba(255,255,255,.07)}
+h2{font-size:16px;font-weight:600}
+.chip{font-weight:500}
+.chip.hi{background:rgba(240,86,79,.12);color:#F0564F}.chip.md{background:rgba(242,181,68,.12);color:#F2B544}.chip.lo{background:rgba(255,255,255,.05);color:#A7B0C0}
+.chip.ok{background:transparent;color:#2FBF9B;padding:0;margin:0}.chip.inst{background:rgba(79,140,255,.12);color:#8FB3FF}.chip.perm{background:rgba(242,181,68,.12);color:#F2B544}.chip.cur{background:transparent;color:#A7B0C0}
+.btn{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.08);color:#EEF2F8;font-weight:500}
+.btn.pri{background:linear-gradient(180deg,#5B95FF,#3D74E6);border-color:transparent;box-shadow:0 8px 24px rgba(79,140,255,.25);color:#fff;font-weight:600}
+.btn.ghost{background:rgba(255,255,255,.05)}
+a{color:#4F8CFF;font-weight:500}
+.nban.red{background:rgba(240,86,79,.12);color:#FFB4B0}.nban.amber{background:rgba(242,181,68,.1);color:#F2C46B}.nban.grey{background:rgba(255,255,255,.04)}
+.light .rule,.light .part{background:rgba(255,255,255,.04);color:#A7B0C0}
+.light .say{font-weight:600}
+.filter{color:#A7B0C0}
+.xhead,.ev.xw{display:grid;grid-template-columns:92px 34px minmax(0,1fr) 96px 96px 120px;gap:10px;align-items:center}
+.ev.xw{align-items:start}.ev.xw .sig{margin-top:6px}.ev.xw .num{padding-top:2px}
+.xhead{font-size:12px;color:#6E788A;border-bottom:1px solid rgba(255,255,255,.07);padding:6px 0 8px;margin-top:6px}
+.xhead span:nth-child(n+4){text-align:right}
+.xday{font-size:12px;color:#6E788A;letter-spacing:.04em;text-transform:uppercase;padding:14px 0 6px}
+.ev.xw{border-top:0;border-bottom:1px solid rgba(255,255,255,.07);border-radius:0;padding:12px 0;min-height:58px}
+.ev.xw:hover{background:rgba(255,255,255,.025)}
+.ev.xw .bar{display:none}
+.ev.xw.next,.ev.xw.sel{background:linear-gradient(90deg,rgba(79,140,255,.12),transparent 70%);box-shadow:inset 2px 0 0 #4F8CFF;padding-left:12px;margin-left:-12px}
+.xt b{display:block;font-size:15px;font-weight:500}.xt small{font-size:12px;color:#6E788A}.xt small.soon{color:#F2B544}
+.sig{display:flex;gap:2px;align-items:flex-end;height:16px}.sig i{width:4px;border-radius:1px;background:rgba(255,255,255,.12)}.sig i:nth-child(1){height:6px}.sig i:nth-child(2){height:11px}.sig i:nth-child(3){height:16px}
+.sig.hi i{background:#F0564F}.sig.md i:nth-child(-n+2){background:#F2B544}.sig.lo i:nth-child(1){background:#8892A3}
+.xn .t{font-size:15px;font-weight:500}.xn .xm{font-size:12px;color:#6E788A;margin-top:3px}.xn .xm .chip.ok{font-size:12px}
+.num{text-align:right;font-size:15px}.num.mut{color:#6E788A}.num small{display:block;font-size:11px;color:#A7B0C0}
+.ev.xw .det{grid-column:3/-1}
+.det{background:rgba(255,255,255,.025);border:1px solid rgba(255,255,255,.06)}
+.cases{grid-template-columns:repeat(3,minmax(0,1fr))}
+.cases div,.mv div,.happened,.sum,.spk,.plan input[type=text]{background:rgba(255,255,255,.03);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07);color:#EEF2F8}
+.cases div.on,.mv div.sel{box-shadow:inset 0 0 0 1.5px #4F8CFF}
+.cases div:first-child b{color:#F0564F}.cases div:last-child b{color:#2FBF9B}
+.plan label.opt{background:transparent;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);color:#A7B0C0;font-weight:500;font-size:14px}
+.plan label.opt:has(input:checked){box-shadow:inset 0 0 0 1px rgba(79,140,255,.6);background:rgba(79,140,255,.08);color:#EEF2F8}
+.saved{color:#2FBF9B}
+.why{background:rgba(255,255,255,.03)}.why.dn{background:rgba(240,86,79,.08)}.why.up{background:rgba(47,191,155,.08)}.why.wait{background:rgba(79,140,255,.08)}
+.wi{background:rgba(255,255,255,.06)}
+.spk .sl{color:#A7B0C0}
+.fchip{background:rgba(255,255,255,.04);color:#A7B0C0;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);font-weight:500}
+.fchip[aria-pressed=true]{background:rgba(79,140,255,.14);color:#EEF2F8;box-shadow:inset 0 0 0 1px rgba(79,140,255,.35)}
+.filters,.rdr,.more li,.gls div,.kpis div,.verdict,.tags i{background:rgba(255,255,255,.03)}
+.filters .fchip{background:rgba(255,255,255,.04)}
+.nsearch input,.form select,.fcrow input{background:rgba(255,255,255,.04);color:#EEF2F8;border-color:rgba(255,255,255,.08)}
+.badge.off{background:rgba(47,191,155,.12);color:#2FBF9B}
+.rx.dn{background:rgba(240,86,79,.12);color:#F0564F}.rx.up{background:rgba(47,191,155,.12);color:#2FBF9B}
+.tags i.sx.hot{background:rgba(240,86,79,.12);color:#F0564F}.tags i.sx.cool,.tags i.cl{background:rgba(79,140,255,.12);color:#8FB3FF}.tags i.sx.inline{background:rgba(47,191,155,.12);color:#2FBF9B}
+.sev .pause{background:rgba(240,86,79,.12);color:#FFB4B0}
+.side{display:flex;flex-direction:column;gap:10px;position:sticky;top:10px}
+.sd{padding:18px}
+.sd h3{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:12px;font-weight:500;color:#6E788A;letter-spacing:.06em;text-transform:uppercase}
+.sd-ai{width:20px;height:20px;border-radius:6px;display:grid;place-items:center;background:linear-gradient(135deg,#4F8CFF,#8B5CF6);font-size:11px;color:#fff;font-weight:700;letter-spacing:0}
+.sd-for{margin:0 0 4px;font-size:12px;color:#A7B0C0}
+.sd-big{margin:0 0 10px;font-size:17px;font-weight:500;line-height:1.4}
+.sd .spk{height:96px;margin:6px 0}
+.sd-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.sd-stats div{padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.03)}.sd-stats small{display:block;color:#6E788A;font-size:11px;line-height:1.3}.sd-stats b{font-size:17px;font-weight:500}
+.sd.plan{display:flex;flex-direction:column;gap:6px}
+.sd-save{margin-top:6px;height:42px}
+.sd-cov{display:flex;flex-direction:column;gap:7px;font-size:13px;color:#A7B0C0}.sd-cov div{display:flex;justify-content:space-between;gap:8px}.sd-cov .ok{color:#2FBF9B}.sd-cov .no{color:#F2B544}
+.hint{color:#6E788A}.meta{color:#A7B0C0}
+}
 .toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:#0b2a24;color:#fff;border-radius:12px;padding:10px 14px;font-size:14px;z-index:6;max-width:92vw;box-shadow:0 8px 24px rgba(0,0,0,.3)}
 `;
   const XCSS = `
@@ -225,8 +338,9 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
 .evx-bstab i{width:8px;height:8px;border-radius:50%;background:#9aa6a2;flex:none}
 .evx-bstab.calm i{background:#2bb673}.evx-bstab.sched i{background:#4a7fd6}.evx-bstab.elev i,.evx-bstab.react i{background:#f5b63a}.evx-bstab.win i{background:#f23645}
 @media(max-width:700px){.evx-bstab{display:inline-flex;align-items:center;gap:6px;margin-left:auto}.evx-bstab[hidden]{display:none!important}}
-#evx{position:fixed;inset:0;z-index:9500;overflow:auto;background:#05443a;color:#fff;font:15px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+#evx{position:fixed;inset:0;z-index:9500;overflow:auto;background:#05443a;color:#fff;font:15px/1.5 Geist,Inter,system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
 #evx[hidden]{display:none}
+@media(min-width:1000px){#evx{background:radial-gradient(1200px 600px at 60% -10%,#121a2b 0%,#06080D 55%) fixed,#06080D;color:#EEF2F8;font-size:14px;font-feature-settings:'tnum' 1}}
 .ot-events .evx-tick{display:flex;gap:8px;align-items:flex-start;margin-top:6px;font-weight:600}
 .ot-events .evx-tick input{width:18px;height:18px;flex:none;margin-top:1px}
 .ot-events .evx-more{border:0;background:none;padding:0;color:inherit;text-decoration:underline;font-weight:700;cursor:pointer;font-size:inherit}
@@ -391,9 +505,9 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
     if (r) return r;
     r = document.createElement('div');
     r.id = 'evx'; r.hidden = true; r.setAttribute('role', 'dialog'); r.setAttribute('aria-label', 'News and events');
-    r.innerHTML = `<header class="top wrap"><div class="toprow"><h1>News and events</h1><div class="row"><div class="modes" data-k="modes" role="group" aria-label="View"></div><button class="close" type="button" data-evxclose="1" aria-label="Close news and events">✕</button></div></div>
-      <p class="sub" data-k="sub"></p><div class="mrow" data-k="mrow"></div><div data-k="hero"></div><div class="tabs" role="tablist" data-k="tabs"></div></header>
-      <main class="wrap" data-k="board"></main>`;
+    r.innerHTML = `<header class="top wrap"><div class="toprow"><button class="back" type="button" data-evxclose="1" aria-label="Back to the chart"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Chart</button><h1>News and events</h1><div class="mrow" data-k="mrow"></div><div class="row"><div class="modes" data-k="modes" role="group" aria-label="View"></div><button class="close" type="button" data-evxclose="1" aria-label="Close news and events">✕</button></div></div>
+      <p class="sub" data-k="sub"></p></header>
+      <div class="lay wrap"><div class="lcol"><div data-k="hero"></div><section class="bd"><div class="tabs" role="tablist" data-k="tabs"></div><main data-k="board"></main></section></div><aside class="side" data-k="side" aria-label="What it means, your plan and coverage"></aside></div>`;
     document.body.appendChild(r);
     r.addEventListener('click', onClick);
     r.addEventListener('change', onChange);
@@ -428,7 +542,8 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
     const age = D.at ? Math.round((Date.now() - D.at) / 60000) : null;
     q('sub').innerHTML = `${ST.mode === 'simple' ? 'Big news, what it means for your market, and what your rules say.' : 'Official calendar and news for the market on your chart.'} Times in ${esc(TZ)}.${age != null && age > 10 ? ` <b>Last updated ${age} min ago.</b>` : ''} Education, not advice to buy or sell.`;
     const opts = Object.values(D.cov).filter(x => x.status !== 'na').sort((a, b) => a.label.localeCompare(b.label));
-    q('mrow').innerHTML = `<label>Market <select data-k="msel" aria-label="Market">${(c && c.status === 'na' ? [c] : []).concat(opts).map(x => `<option value="${esc(x.market)}" ${x.market === m ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
+    const ico = typeof pairIcon === 'function' && typeof PAIR_MAP !== 'undefined' && PAIR_MAP[m] ? pairIcon(PAIR_MAP[m]) : '';
+    q('mrow').innerHTML = `${ico}<label><span class="mlbl">Market</span> <select data-k="msel" aria-label="Market">${(c && c.status === 'na' ? [c] : []).concat(opts).map(x => `<option value="${esc(x.market)}" ${x.market === m ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
       ${c ? `<span class="covl ${c.status}">${{main: 'Main news covered', partial: 'Partly covered', none: 'Not covered yet', na: 'Not affected'}[c.status]}</span>${gl('coverage')}` : ''}`;
     const T = ST.mode === 'simple' ? [['events', 'This week'], ['news', 'News'], ['rules', 'My rules'], ['learn', 'Learn']]
       : [['events', 'Events'], ['news', 'News'], ['forecasts', 'Forecasts'], ['rules', 'Your rule'], ['data', 'Coverage and sources']];
@@ -461,7 +576,7 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
     const col = {calm: '#5fd3a8', sched: '#8fb3ff', elev: '#f5b63a', react: '#ff8a93', win: '#f23645'}[r.cls] || 'rgba(255,255,255,.35)';
     const C = 2 * Math.PI * 36, dash = ((Sx.score || 0) / 100) * C;
     const ring = `<div class="ring"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="36" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="8"/><circle cx="42" cy="42" r="36" fill="none" stroke="${col}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${dash.toFixed(1)} ${C.toFixed(1)}"/></svg><b>${Sx.score == null ? '—' : Sx.score}</b><small>EVENT RISK</small></div>`;
-    const cd = r.ev ? (t < r.ev.t ? `${esc(r.ev.title)} in ${hm(r.ev.t - t)}` : `${esc(r.ev.title)} ${hm(t - r.ev.t)} ago`) : esc(r.text || (r.partial ? cov(m).text : 'No high-impact covered news in the next 24 hours.'));
+    const cd = r.ev ? (t < r.ev.t ? `${esc(r.ev.title)} in <span class="cdn">${hm(r.ev.t - t)}</span>` : `${esc(r.ev.title)} <span class="cdn">${hm(t - r.ev.t)}</span> ago`) : esc(r.text || (r.partial ? cov(m).text : 'No high-impact covered news in the next 24 hours.'));
     const parts = Sx.parts.length ? `<details class="why2"><summary>How this score is worked out</summary><ul>${Sx.parts.map(([x, v]) => `<li>${esc(x)}: +${v}</li>`).join('')}</ul>0 to 100. It describes event risk for ${esc(L)}, not where price will go.${r.partial ? ' ' + esc(cov(m).text) : ''}</details>` : '';
     // the next five days, each release's pause shaded, the clock marked
     const d0 = new Date(t * 1000); d0.setHours(0, 0, 0, 0); const s0 = d0.getTime() / 1000, span = 5 * 86400, W = 1000, H = 74, X = x => ((x - s0) / span) * W, P = pol();
@@ -470,7 +585,7 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
     rel(m).filter(e => e.t >= s0 && e.t < s0 + span).forEach(e => { const c = e.imp === 'hi' ? '#f23645' : e.imp === 'md' ? '#f5b63a' : 'rgba(255,255,255,.35)';
       if (highEnough(e)) tl += `<rect x="${X(e.t - P.before * 60)}" y="22" width="${Math.max(3, X(s0 + (P.before + P.after) * 60))}" height="30" fill="${c}" opacity=".28"/>`;
       tl += `<rect x="${X(e.t) - 2}" y="18" width="4" height="38" rx="2" fill="${c}"><title>${esc(e.title)}, ${fmt(e.t)}</title></rect>`; });
-    tl += `<line x1="${X(t)}" x2="${X(t)}" y1="6" y2="${H - 4}" stroke="#c9f2dc" stroke-width="2.5"/></svg>`;
+    tl += `<line x1="${X(t)}" x2="${X(t)}" y1="6" y2="${H - 4}" stroke="${wide() ? '#4F8CFF' : '#c9f2dc'}" stroke-width="2.5"/></svg>`;
     const qw = r.cls !== 'na' && r.cls !== 'none' ? quietWindow(m, t) : null;
     q('hero').innerHTML = `<div class="hero"><div class="gauge">${ring}<div class="gtxt"><div class="glv">${esc(L)}</div><div class="nm">${esc(r.name)}</div><div class="cd">${cd}</div>${parts}</div></div>
       <div class="tl"><div class="tldays">${[0, 1, 2, 3, 4].map(d => `<span>${esc(dayOf(s0 + d * 86400 + 3600))}</span>`).join('')}</div>${tl}<div class="tlnote">${r.cls === 'na' || r.cls === 'none' ? esc(r.text) : `Red: high impact · amber: medium · shaded: your pause (${P.before} min before, ${P.after} after).${qw ? ` Next quiet stretch: <b>${fmt(qw[0])}${qw[1] != null ? ' – ' + fmt(qw[1]) : ' onward'}</b>.` : ''}`}</div></div></div>`;
@@ -497,6 +612,17 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
       <div><div class="t">${esc(e.title)} <span class="chip ${e.imp}">${IMP[e.imp]}</span><span class="chip cur">${esc(e.cur)}</span>${srcChip(e)}${e.forecast_by ? `<span class="chip inst">forecast: ${esc(e.forecast_by)}</span>` : ''}</div>
         <div class="why">${esc(e.period || '')}${e.usual_time ? ' · usual release time' : ''}${e.note ? ' · ' + esc(e.note) : ''}</div></div>
       <div class="nums">${nums}</div>${ST.open === e.id ? detail(e, false) : ''}</div>`;
+  }
+  const wide = () => typeof matchMedia === 'function' && matchMedia('(min-width:1000px)').matches;
+  function eventRowWide(e) {
+    const t = now(), past = t >= e.t, r = riskLabel(curMkt(), t), b = band(e), soon = !past && e.t - t <= 86400;
+    const n = x => `<div class="num${x === '—' ? ' mut' : ''}">${x}</div>`;
+    return `<div class="ev xw ${r.ev === e ? 'next' : ''} ${ST.open === e.id ? 'sel' : ''}" data-ev="${e.id}" role="button" tabindex="0" aria-expanded="${ST.open === e.id}">
+      <div class="xt"><b>${hhmm(e.t)}</b><small class="${soon ? 'soon' : ''}">${past ? 'done' : 'in ' + hm(e.t - t)}</small></div>
+      <div class="sig ${e.imp}" title="${IMP[e.imp]} impact"><i></i><i></i><i></i></div>
+      <div class="xn"><div class="t">${esc(e.title)}</div><div class="xm">${esc(e.cur)}${e.period ? ' · ' + esc(e.period) : ''}${e.usual_time ? ' · usual release time' : ''} · ${srcChip(e)}${e.forecast_by ? ` · forecast: ${esc(e.forecast_by)}` : ''}</div></div>
+      ${n(val(e, e.forecast))}${n(val(e, e.prev))}${n(past ? val(e, e.actual) + (b ? ` <small>${diffTxt(e)}</small>` : '') : '—')}
+      ${ST.open === e.id ? detail(e, false) : ''}</div>`;
   }
   function openStopPct(m) {
     try { const p = (typeof TR !== 'undefined' && TR.positions || []).find(x => x.symbol === m && x.sl != null && x.entry);
@@ -538,7 +664,11 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
     if (c.status === 'partial') h += `<div class="nban amber">${esc(c.text)}</div>`;
     const list = rel(m).filter(e => e.t >= t - 2 * 86400 && e.t <= t + 14 * 86400).filter(e => !ST.hiOnly || e.imp === 'hi');
     h += `<label class="filter"><input type="checkbox" data-hionly="1" ${ST.hiOnly ? 'checked' : ''}> ${ST.mode === 'simple' ? 'Only big news' : 'High impact only'}</label>`;
-    h += list.map(ST.mode === 'simple' ? eventRowSimple : eventRow).join('') || '<p class="empty">No covered events in the next two weeks.</p>';
+    if (ST.mode !== 'simple' && wide()) {
+      let day = '';
+      h += list.length ? '<div class="xhead"><span>Time</span><span>Impact</span><span>Event</span><span>Forecast</span><span>Previous</span><span>Actual</span></div>' : '';
+      h += list.map(e => { const d = new Date(e.t * 1000).toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long', timeZone: TZ}); const hd = d !== day ? `<div class="xday">${esc(d)}</div>` : ''; day = d; return hd + eventRowWide(e); }).join('') || '<p class="empty">No covered events in the next two weeks.</p>';
+    } else h += list.map(ST.mode === 'simple' ? eventRowSimple : eventRow).join('') || '<p class="empty">No covered events in the next two weeks.</p>';
     return h + `<p class="hint">Dates come from each publisher's own schedule. Times in ${esc(TZ)}.</p></div>`;
   }
 
@@ -754,10 +884,49 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
     b.innerHTML = ST.tab === 'news' ? (ST.mode === 'simple' ? newsSimple() : newsPro()) : ST.tab === 'rules' ? renderRules() : ST.tab === 'learn' ? renderLearn()
       : ST.tab === 'forecasts' ? renderForecasts() : ST.tab === 'data' ? renderData() : renderEvents();
   }
+  function sideEvent(m, t) {
+    const r = riskLabel(m, t);
+    return r.ev || rel(m).filter(e => e.t > t && e.imp !== 'lo').sort((a, b) => a.t - b.t)[0] || rel(m).filter(e => e.t > t).sort((a, b) => a.t - b.t)[0] || null;
+  }
+  function renderSide() {
+    const el = q('side'); if (!el) return;
+    if (!wide()) { el.innerHTML = ''; return; }
+    const m = curMkt(), L = label(m), t = now(), c = cov(m), e = sideEvent(m, t);
+    if (!c || c.status === 'na' || c.status === 'none') {
+      el.innerHTML = `<div class="sd"><h3>${esc(L)}</h3><p class="sd-big">${esc(riskLabel(m, t).text || '')}</p></div>`; return;
+    }
+    let h = '';
+    // 1. what the next release usually means here, and how much it has moved it
+    if (e) {
+      const means = meansFor({cur: [e.cur], topics: [e.kind]}, m), u = usualOf(e, m), n = normalOf(m, e.t);
+      const last = D.events.filter(x => x.series === e.series && x.t < t && x.reactions && x.reactions[m]).sort((a, b) => b.t - a.t)[0];
+      const rx = last ? done(last.reactions[m], last, t) : null;
+      h += `<div class="sd"><h3><span class="sd-ai">A</span>What it means for ${esc(L)}</h3>
+        <p class="sd-for">${esc(cap(short(e)))} · ${esc(fmt(e.t))}</p>
+        <p class="sd-big">${esc(means || `${cap(short(e))} is ${IMP[e.imp].toLowerCase()}-impact news for the ${esc(e.cur)}. PROTrader has no plain rule for how it moves ${L}, so trade your chart plan.`)}</p>
+        ${rx && Object.keys(rx).length ? spark(rx) + `<p class="hint">Last time (${esc(last.period || fmt(last.t))}): measured from Deriv prices after the release.</p>` : ''}
+        <div class="sd-stats"><div><small>Usual move, first 15 min</small><b>${u.median != null ? u.median.toFixed(2) + '%' : '—'}</b></div><div><small>Versus a normal 15 min</small><b>${u.median != null && n ? (u.median / n).toFixed(1) + '×' : '—'}</b></div><div><small>Releases measured</small><b>${u.n || 0}</b></div></div>
+        ${u.median == null ? `<p class="hint">PROTrader measures every release and shows the usual move after 3.</p>` : ''}</div>`;
+      // 2. my plan for it
+      if (e.t > t) {
+        const pl = D.prefs.plans[e.id];
+        h += `<div class="sd plan"><h3>My plan for ${esc(short(e))}</h3>${ACTIONS.map(([v, x]) => `<label class="opt"><input type="radio" name="spl-${e.id}" data-plan="${e.id}" data-pk="act" value="${v}" ${(pl ? pl.act : 'out') === v ? 'checked' : ''}> ${x}</label>`).join('')}
+          <button class="btn pri sd-save" data-saveplan="${e.id}">${pl ? 'Update my plan' : 'Save my plan'}</button>${pl ? '<span class="saved">Saved.</span>' : ''}</div>`;
+      }
+    }
+    // 3. what is covered for this market
+    const src = (D.status && D.status.sources) || {};
+    h += `<div class="sd"><h3>Coverage for ${esc(L)}</h3><div class="sd-cov">${(c.covered || []).map(x => `<div><span>${esc(D.needNames[x] || x)}</span><span class="ok">✓ Covered</span></div>`).join('')}${(c.missing || []).map(x => `<div><span>${esc(D.needNames[x] || x)}</span><span class="no">Not yet</span></div>`).join('')}</div>
+      <p class="hint">Sources: ${Object.values(src).map(x => esc(String(x.name || '').replace(' (dates from the ECB statistical calendar)', ''))).filter(Boolean).join(', ') || 'official publishers'}.</p></div>`;
+    el.innerHTML = h;
+  }
+  let _wasWide = null;
   function render() {
     const r = root(); if (!r || r.hidden) return;
-    renderTop(); (ST.mode === 'simple' ? renderLight : renderHero)(); renderBoard();
+    _wasWide = wide();
+    renderTop(); (ST.mode === 'simple' ? renderLight : renderHero)(); renderBoard(); renderSide();
   }
+  if (typeof window !== 'undefined') window.addEventListener('resize', () => { if (_wasWide !== null && wide() !== _wasWide) render(); });
 
   /* ── saving ── */
   async function savePrefs(extra) {
