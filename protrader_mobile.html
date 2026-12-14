@@ -15,9 +15,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 <link rel="preconnect" href="https://api.derivws.com" crossorigin/>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300..700&display=swap" rel="stylesheet" media="print" onload="this.media='all'"/>
-<noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300..700&display=swap" rel="stylesheet"/></noscript>
-<!-- Inter is the app's one face, desktop and phone (forest) alike; numbers use its tabular figures -->
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..700&display=swap" rel="stylesheet" media="print" onload="this.media='all'"/>
+<noscript><link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..700&display=swap" rel="stylesheet"/></noscript>
+<!-- Geist is the app's one face, desktop and phone (forest) alike; numbers use its tabular figures -->
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -40,10 +40,10 @@
   --t1:140ms cubic-bezier(0.16,1,0.3,1);
   --t2:240ms cubic-bezier(0.16,1,0.3,1);
   --t3:380ms cubic-bezier(0.16,1,0.3,1);
-  --font-display:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
-  /* numbers: Inter's tabular figures (body sets tnum), so columns still line up
+  --font-display:'Geist',system-ui,-apple-system,'Segoe UI',sans-serif;
+  /* numbers: Geist's tabular figures (body sets tnum), so columns still line up
      without a typewriter look. The name is kept: every number rule uses it. */
-  --font-mono:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --font-mono:'Geist',system-ui,-apple-system,'Segoe UI',sans-serif;
   /* type scale: 12 / 14 / 16 / 20 / 28 */
   --fs-1:12px;--fs-2:14px;--fs-3:16px;--fs-4:20px;--fs-5:28px;
 }
@@ -2014,7 +2014,7 @@ button.qx-chip{cursor:pointer}.qx-short{display:none}
   --f-brand:#05443a;--f-deep:#03362e;--f-card:#ffffff;--f-ink:#15211e;--f-ink2:#5d6b67;
   --f-up:#089981;--f-down:#f23645;--f-ema:#5b5bd6;--f-paper:#fde7bb;--f-live:#5eead4;
   --hdr-h:52px;--mobile-nav-h:46px;
-  --font-display:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --font-display:'Geist',system-ui,-apple-system,'Segoe UI',sans-serif;
   --fs-2:13.5px;--fs-3:15px;--fs-4:19px;--fs-5:26px;
 }
 [data-theme="forest"] body{background:var(--f-brand);color:#fff}
@@ -3910,9 +3910,9 @@ const FLAG_SVG = {
   NZD: '<rect width="20" height="20" fill="#1F3A7A"/><path d="M0 0L10 10M10 0L0 10" stroke="#fff" stroke-width="2"/><path d="M5 0V10M0 5H10" stroke="#fff" stroke-width="2.6"/><path d="M5 0V10M0 5H10" stroke="#C8102E" stroke-width="1.3"/><circle cx="15" cy="5" r="1.1" fill="#C8102E" stroke="#fff" stroke-width=".5"/><circle cx="13" cy="10" r="1.1" fill="#C8102E" stroke="#fff" stroke-width=".5"/><circle cx="16.6" cy="9.5" r="1" fill="#C8102E" stroke="#fff" stroke-width=".5"/><circle cx="15" cy="15.5" r="1.2" fill="#C8102E" stroke="#fff" stroke-width=".5"/>',
   CAD: '<rect width="20" height="20" fill="#fff"/><rect width="5" height="20" fill="#D52B1E"/><rect x="15" width="5" height="20" fill="#D52B1E"/><path d="M10 5l1 2.2 1.6-.6-.5 2.8 1.6-.8-.4 1.6 1.2.6-2.6 2 .3 1.2H10.4V16h-.8v-2H7.4l.3-1.2-2.6-2 1.2-.6-.4-1.6 1.6.8-.5-2.8 1.6.6z" fill="#D52B1E"/>',
   CHF: '<rect width="20" height="20" fill="#D52B1E"/><path d="M8.4 4.5h3.2v3.9h3.9v3.2h-3.9v3.9H8.4v-3.9H4.5V8.4h3.9z" fill="#fff"/>',
-  XAU: '<defs><radialGradient id="gAu" cx=".35" cy=".3"><stop offset="0" stop-color="#FFE9A3"/><stop offset="1" stop-color="#C9962B"/></radialGradient></defs><rect width="20" height="20" fill="url(#gAu)"/><text x="10" y="13.4" text-anchor="middle" font-size="8" font-weight="700" fill="#6B4A0B" font-family="Inter,sans-serif">Au</text>',
-  XAG: '<defs><radialGradient id="gAg" cx=".35" cy=".3"><stop offset="0" stop-color="#F4F6FA"/><stop offset="1" stop-color="#9AA3B2"/></radialGradient></defs><rect width="20" height="20" fill="url(#gAg)"/><text x="10" y="13.4" text-anchor="middle" font-size="8" font-weight="700" fill="#465061" font-family="Inter,sans-serif">Ag</text>',
-  BTC: '<rect width="20" height="20" fill="#F7931A"/><text x="10" y="14.4" text-anchor="middle" font-size="12" font-weight="700" fill="#fff" font-family="Inter,sans-serif">₿</text>',
+  XAU: '<defs><radialGradient id="gAu" cx=".35" cy=".3"><stop offset="0" stop-color="#FFE9A3"/><stop offset="1" stop-color="#C9962B"/></radialGradient></defs><rect width="20" height="20" fill="url(#gAu)"/><text x="10" y="13.4" text-anchor="middle" font-size="8" font-weight="700" fill="#6B4A0B" font-family="Geist,sans-serif">Au</text>',
+  XAG: '<defs><radialGradient id="gAg" cx=".35" cy=".3"><stop offset="0" stop-color="#F4F6FA"/><stop offset="1" stop-color="#9AA3B2"/></radialGradient></defs><rect width="20" height="20" fill="url(#gAg)"/><text x="10" y="13.4" text-anchor="middle" font-size="8" font-weight="700" fill="#465061" font-family="Geist,sans-serif">Ag</text>',
+  BTC: '<rect width="20" height="20" fill="#F7931A"/><text x="10" y="14.4" text-anchor="middle" font-size="12" font-weight="700" fill="#fff" font-family="Geist,sans-serif">₿</text>',
   ETH: '<rect width="20" height="20" fill="#627EEA"/><path d="M10 3.5l-4 6.7 4 2.4 4-2.4zM6 11l4 5.5 4-5.5-4 2.4z" fill="#fff"/>',
 };
 function flagCircle(code) { return `<svg class="pico-f" viewBox="0 0 20 20">${FLAG_SVG[code]}</svg>`; }
@@ -4080,7 +4080,7 @@ const BADGES = {
         ctx.beginPath(); ctx.arc(x, cy, 10.5, 0, Math.PI * 2);
         ctx.fillStyle = it.fill; ctx.fill();
         if (it.ring) { ctx.lineWidth = 1.5; ctx.strokeStyle = it.ring; ctx.stroke(); }
-        ctx.fillStyle = it.color; ctx.font = `600 12px ${it.font || 'Inter, system-ui, sans-serif'}`;
+        ctx.fillStyle = it.color; ctx.font = `600 12px ${it.font || 'Geist, system-ui, sans-serif'}`;
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(it.label, x, cy + 0.5);
       }
     });
@@ -4124,7 +4124,7 @@ const CH = {
       layout: {
         background: { type: 'solid', color: p.bg },
         textColor: p.text,
-        fontFamily: "'Inter',system-ui,sans-serif",
+        fontFamily: "'Geist',system-ui,sans-serif",
         fontSize: 12,
         panes: { separatorColor: p.border, separatorHoverColor: 'rgba(59,130,246,.25)', enableResize: true },
       },
@@ -4879,7 +4879,7 @@ const CH = {
     const forestChart = document.documentElement.getAttribute('data-theme') === 'forest';
     this.chart.applyOptions({
       layout: { background: { type: 'solid', color: p.bg }, textColor: p.text,
-                fontFamily: forestChart ? "'Inter',system-ui,sans-serif" : "'Inter',system-ui,sans-serif", fontSize: 12,
+                fontFamily: forestChart ? "'Geist',system-ui,sans-serif" : "'Geist',system-ui,sans-serif", fontSize: 12,
                 panes: { separatorColor: p.border } },
       grid: { vertLines: { color: p.grid }, horzLines: { color: p.grid } },
       rightPriceScale: { borderColor: p.border },
@@ -5265,7 +5265,7 @@ const DT = (() => {
     load();
     st.dm = new st.lib.DrawingManager(CH.chart, CH.candle, {
       magnet: st.prefs.magnet, stayInDrawingMode: !!st.prefs.stay, interval: TV_INTERVAL[S.tf] || undefined,
-      fontFamily: "'Inter',system-ui,sans-serif", bars: barsForEngine,
+      fontFamily: "'Geist',system-ui,sans-serif", bars: barsForEngine,
       timeInfo: () => ({ timeZone: (typeof TZ !== 'undefined' && TZ.mode === 'utc') ? 'UTC' : (Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'), intraday: S.tf !== '1d' && S.tf !== '1w' }),
     });
     const dm = st.dm;
@@ -10402,7 +10402,7 @@ const REPLAY = (() => {
       const p = CH.palette();
       chart = LWC.createChart(el('rpChart'), {
         autoSize: true,
-        layout: { background: { type: 'solid', color: p.bg }, textColor: p.text, fontFamily: "'Inter',system-ui,sans-serif", fontSize: 12 },
+        layout: { background: { type: 'solid', color: p.bg }, textColor: p.text, fontFamily: "'Geist',system-ui,sans-serif", fontSize: 12 },
         grid: { vertLines: { color: p.grid }, horzLines: { color: p.grid } },
         rightPriceScale: { borderColor: p.border, scaleMargins: { top: 0.08, bottom: 0.08 } },
         timeScale: { borderColor: p.border, timeVisible: true, secondsVisible: false, rightOffset: 8, barSpacing: window.innerWidth < 700 ? 5 : 8,
@@ -16951,7 +16951,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v92-mockup';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v93-geist';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
