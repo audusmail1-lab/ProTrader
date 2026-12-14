@@ -500,7 +500,15 @@ a{color:#4F8CFF;font-weight:500}
 
   /* ── markup ── */
   function root() { return document.getElementById('evx'); }
+  function ensureModalCss() {
+    if (document.getElementById('evxModalCss')) return;
+    const st = document.createElement('style');
+    st.id = 'evxModalCss';
+    st.textContent = scope(CSS, '#evx');
+    document.head.appendChild(st);
+  }
   function ensureRoot() {
+    ensureModalCss();
     let r = root();
     if (r) return r;
     r = document.createElement('div');
@@ -1089,9 +1097,12 @@ a{color:#4F8CFF;font-weight:500}
   };
 
   function boot() {
-    const st = document.createElement('style');
-    st.textContent = scope(CSS, '#evx') + XCSS;
-    document.head.appendChild(st);
+    if (!document.getElementById('evxChipCss')) {
+      const st = document.createElement('style');
+      st.id = 'evxChipCss';
+      st.textContent = XCSS;
+      document.head.appendChild(st);
+    }
     const tabs = document.querySelector('.bstrip-tabs');
     if (tabs && !document.getElementById('evxDock')) {
       const b = document.createElement('button'); b.type = 'button'; b.id = 'evxDock'; b.className = 'bstab evx-bstab'; b.hidden = true;
@@ -1109,10 +1120,10 @@ a{color:#4F8CFF;font-weight:500}
     document.addEventListener('change', ev => { if (ev.target && ev.target.matches && ev.target.matches('[data-evx-tick]')) { EVX.setTick(ev.target.checked); if (typeof OT !== 'undefined' && OT.render) OT.render(); } });
     load(true);
     let lastSym = null;
-    setInterval(() => { const s = (typeof S !== 'undefined' && S && S.sym) || null; if (s !== lastSym) { lastSym = s; chip(); oracleNote(); } }, 2000);
-    setInterval(() => { if (D.on) { chip(); oracleNote(); const r = root(); if (r && !r.hidden) render(); } }, 30000);
-    setInterval(() => { if (D.on) load(false); }, 120000);
-    setInterval(() => { if (D.on) load(true); }, 900000);
+    setInterval(() => { if (document.hidden || !D.on) return; const s = (typeof S !== 'undefined' && S && S.sym) || null; if (s !== lastSym) { lastSym = s; chip(); oracleNote(); } }, 2000);
+    setInterval(() => { if (document.hidden || !D.on) return; chip(); oracleNote(); const r = root(); if (r && !r.hidden) render(); }, 30000);
+    setInterval(() => { if (!document.hidden && D.on) load(false); }, 120000);
+    setInterval(() => { if (!document.hidden && D.on) load(true); }, 900000);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();
