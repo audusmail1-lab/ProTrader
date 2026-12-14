@@ -1135,7 +1135,7 @@ def backtest(ticker: str,
 
 
 @app.get("/api/stream/{ticker}")
-async def stream_ticker(ticker: str, interval_s: int = 15):
+async def stream_ticker(request: Request, ticker: str, interval_s: int = 15):
     interval_s = max(5, min(int(interval_s or 15), 120))   # the app asks for 10; never let a client spin the pool
     """
     Server-Sent Events: pushes latest price + day stats every interval_s seconds.
@@ -1192,6 +1192,8 @@ async def stream_ticker(ticker: str, interval_s: int = 15):
     async def generate():
         tick = 0
         while True:
+            if await request.is_disconnected():
+                break   # client gone (dropped WiFi, backgrounded, closed) — stop polling Yahoo Finance for nobody
             try:
                 loop = asyncio.get_event_loop()
                 price, prev, day_h, day_l, volume = await loop.run_in_executor(
