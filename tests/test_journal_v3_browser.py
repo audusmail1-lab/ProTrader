@@ -68,6 +68,8 @@ def main():
             pg.click("#jvtabCal"); pg.wait_for_timeout(200)
             pg.click("#jv3 [data-day='2026-12-03']"); pg.wait_for_timeout(200); pg.click("#jv3 .trow"); pg.wait_for_timeout(500)
             check("Filled at" in pg.inner_text("#jv3 #jvtimeline"), f"{name}: the trade shows what happened")
+            pg.fill("#jv3 #jvtradeNote", "Waited for the retest"); pg.wait_for_timeout(200)
+            check(pg.inner_text("#jv3 #jvtradeSave").startswith("Saved on this device"), f"{name}: a trade note says it was saved", pg.inner_text("#jv3 #jvtradeSave"))
             pg.keyboard.press("Escape"); pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
             check(not pg.evaluate("!!document.getElementById('jv3')"), f"{name}: Escape closes the journal")
             check(not errs, f"{name}: no page errors", errs[:3])
