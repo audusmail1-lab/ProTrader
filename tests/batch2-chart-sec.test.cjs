@@ -19,8 +19,8 @@ function section(a, b) {
 test('P1a & sw.js: preconnect to Deriv, non-blocking Google Fonts, and matching SHELL_BUILD/CACHE_VERSION', () => {
   assert.match(html, /<link rel="preconnect" href="https:\/\/api\.derivws\.com" crossorigin\/?>/);
   assert.match(html, /fonts\.googleapis\.com[^>\n]+media="print" onload="this\.media='all'"/);
-  assert.match(html, /const SHELL_BUILD = 'v90-inter';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v90-inter';/);
+  assert.match(html, /const SHELL_BUILD = 'v91-shell';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v91-shell';/);
   assert.match(html, /\/static\/oracle-workspace\.js\?v=swing-v1-20261209/);
   assert.match(sw, /\/static\/oracle-workspace\.js\?v=swing-v1-20261209/);
   assert.match(html, /\/static\/ctrader-trade\.js\?v=v85-20261209/);

@@ -2275,6 +2275,77 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   [data-theme="forest"] #tradeDock{margin-top:6px;padding-top:2px}
 }
 
+
+/* ══ Desktop shell, premium pass (approved mock-up, Dec 2026) ══
+   Desktop only: the phone (forest) layout is untouched. One navigation layer
+   per region: a slim icon rail on the left replaces the Workspace row; tabs are
+   quiet text with an underline; the header carries one large price. */
+@media (min-width:821px) and (min-height:521px),(min-width:821px) and (not (pointer:coarse)){
+  .app{grid-template-columns:72px minmax(0,1fr);grid-template-rows:56px minmax(0,1fr)}
+  .app>.topbar{grid-column:1/-1;height:56px;gap:14px;padding-inline:0 14px}
+  .app>.ws-bar{grid-column:1;grid-row:2;flex-direction:column;align-items:stretch;gap:4px;padding:10px 8px;border-bottom:0;border-right:1px solid var(--bd-1);background:var(--bg-1);overflow:hidden auto;min-height:0}
+  .app>.workspace{grid-column:2;grid-row:2}
+  .ws-bar .ws-brand{display:none}
+  .ws-bar .ws-spacer{flex:1}
+  .ws-bar button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:56px;padding:8px 2px;border-radius:12px;font-size:12px;font-weight:500;line-height:1.1;color:var(--tx-3);border:0}
+  .ws-bar button:hover{color:var(--tx-1);background:var(--bg-3)}
+  .ws-bar button.is-on,.ws-bar button[aria-pressed=true]{color:var(--tx-1);background:transparent;border:0;box-shadow:none}
+  .ws-bar button.is-on .ws-ico,.ws-bar button[aria-pressed=true] .ws-ico{stroke:var(--blue-lt)}
+  .ws-bar button.is-on:hover,.ws-bar button[aria-pressed=true]:hover{background:var(--bg-3)}
+  .ws-ico{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+  /* header: the logo sits over the rail, one big price, quiet stats */
+  .topbar .logo{width:72px;justify-content:center;gap:8px;flex:none}
+  .topbar .logo .logo-pro,.topbar .logo .logo-trader{display:none}
+  .topbar .logo+.topbar-divider{display:none}
+  .topbar-divider{opacity:.6;height:28px}
+  .sym-chip{border-color:transparent;background:transparent;font-size:15px;font-weight:600;padding-inline:6px}
+  .sym-chip:hover{background:var(--bg-3)}
+  .live-price,[data-theme="dark"] .live-price{font-size:26px;font-weight:600;letter-spacing:-.5px;background:none;-webkit-background-clip:border-box;background-clip:border-box;color:var(--tx-1)}
+  .live-price.flash-up,[data-theme="dark"] .live-price.flash-up{color:var(--green-lt);text-shadow:none}
+  .live-price.flash-dn,[data-theme="dark"] .live-price.flash-dn{color:var(--red-lt);text-shadow:none}
+  .live-chg{font-size:13px;font-weight:500;padding:3px 9px;border-radius:999px;background:var(--bg-3)}
+  .live-chg.up{background:rgba(47,191,155,.12)}.live-chg.dn{background:rgba(240,86,79,.12)}
+  .topbar-stat{gap:2px}
+  .stat-lbl{text-transform:none;letter-spacing:0;font-weight:500;color:var(--tx-3)}
+  .stat-val{font-size:14px;font-weight:500;color:var(--tx-1)}
+  .ws-badge,.feed-status{box-shadow:none}
+  .price-update-ts{color:var(--tx-3)}
+  .acct-chip{border-radius:999px;border-color:transparent;padding:6px 14px;letter-spacing:.08em;gap:9px}
+  .acct-chip .acct-bal{font-size:15px;font-weight:500}
+  .icon-btn,.voice-btn{border-color:transparent;background:transparent;box-shadow:none}
+  .icon-btn:hover,.voice-btn:hover{background:var(--bg-3)}
+  /* tabs: quiet text with an underline, everywhere on desktop */
+  .rpanel-tabs,.bstrip-tabs{gap:4px;padding:0 10px;min-height:44px;align-items:stretch;border-bottom:1px solid var(--bd-1)}
+  .rtab,.bstab,[data-theme] .rtab,[data-theme] .bstab{background:transparent;border:0;border-bottom:2px solid transparent;border-radius:0;box-shadow:none;color:var(--tx-3);text-transform:none;letter-spacing:0;font-weight:500;font-size:13px;min-height:42px;padding:0 10px;margin:0}
+  .rtab:hover,.bstab:hover{color:var(--tx-1)}
+  .rpanel-tabs .rtab{padding:0 8px}
+  .rtab.active,.bstab.active,[data-theme] .rtab.active,[data-theme] .bstab.active{background:transparent;box-shadow:none;color:var(--tx-1);border-color:transparent;border-bottom-color:var(--blue)}
+  /* panel headings and the watchlist: hairlines instead of boxed cards */
+  .ws-heading{color:var(--tx-1);font-size:13px;letter-spacing:0;height:44px;padding:0 14px}
+  .pair-row,[data-theme] .pair-row{margin:0;border:0;border-bottom:1px solid var(--bd-1);border-radius:0;padding:9px 14px;box-shadow:none}
+  .pair-row:hover,[data-theme] .pair-row:hover{border-color:var(--bd-1);box-shadow:none;background:rgba(255,255,255,.03)}
+  .pair-row.active,[data-theme] .pair-row.active{border-color:var(--bd-1);border-right:0;background:linear-gradient(90deg,rgba(79,140,255,.14),transparent);box-shadow:inset 2px 0 0 var(--blue)}
+  .group-lbl{letter-spacing:.04em}
+  /* the ticker tape repeats the watchlist beside it */
+  .ticker-wrap{display:none}
+  /* header fits at 1280: the clock and its age go to the symbol's hover */
+  .topbar #feedHealth{display:none}
+  .feed-badge .ws-badge{background:transparent;border:0;padding:0;color:var(--tx-2);font-weight:500}
+  @media (max-width:1600px){.price-update-ts{display:none}}
+  /* right panel: one verdict, a calm card, a small table, a row of actions */
+  .right-panel .chk-head .lbl{color:var(--tx-3);letter-spacing:0;text-transform:none}
+  .chk-score-status{border:0;background:var(--bg-3);border-radius:999px;padding:4px 10px;color:var(--tx-2)}
+  .chk-score-label{text-transform:none;letter-spacing:0;color:var(--tx-3);font-weight:500}
+  .chk-reading h2{font-size:28px;font-weight:600;letter-spacing:-.6px;line-height:1.1}
+  .chk-score-card{border:0;border-radius:14px;background:var(--bg-3);padding:16px}
+  .chk-kv{border:1px solid var(--bd-1);border-radius:12px;padding:12px 14px;gap:10px 12px;grid-template-columns:minmax(0,1fr) auto}
+  .chk-kv>span:nth-child(odd){color:var(--tx-2);white-space:nowrap}.chk-kv>span:nth-child(even){text-align:right;white-space:nowrap}
+  .chk-kv .num{color:var(--tx-1);font-weight:500}
+  .chk-actions{gap:8px;flex-direction:column;align-items:stretch}
+  .chk-actions .chk-score-explain{flex:1 1 0;min-height:40px;padding:8px 12px;border-radius:10px;background:var(--bg-3);color:var(--tx-1);text-align:center;font-size:13px;font-weight:500}
+  .chk-actions .chk-score-explain:hover{background:var(--bg-4)}
+  .chk-moretog{font-size:13px}
+}
 </style>
 <link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/>
 <link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/>
@@ -2351,13 +2422,13 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 
 <nav class="ws-bar" id="wsBar" aria-label="Workspace panels">
   <span class="ws-brand">Workspace</span>
-  <button type="button" id="wsTogWatch" aria-controls="sidebar" onclick="WS.toggle('watch')">Markets</button>
-  <button type="button" id="wsTogAnalysis" aria-controls="rightPanel" onclick="WS.toggle('analysis')">Analysis / Trade</button>
-  <button type="button" id="wsTogDock" aria-controls="tradeDock" onclick="WS.toggle('dock')">Positions</button>
-  <button type="button" id="wsTogTools" aria-controls="chartTools" onclick="WS.toggle('tools')">Tools</button>
+  <button type="button" id="wsTogWatch" aria-controls="sidebar" onclick="WS.toggle('watch')" title="Show or hide the markets list"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span class="ws-lbl">Markets</span></button>
+  <button type="button" id="wsTogAnalysis" aria-controls="rightPanel" onclick="WS.toggle('analysis')" title="Show or hide Analysis / Trade"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg><span class="ws-lbl">Analysis</span></button>
+  <button type="button" id="wsTogDock" aria-controls="tradeDock" onclick="WS.toggle('dock')" title="Show or hide positions, orders and the scanner"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg><span class="ws-lbl">Positions</span></button>
+  <button type="button" id="wsTogTools" aria-controls="chartTools" onclick="WS.toggle('tools')" title="Show or hide the drawing tools"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21l6-6M14 4l6 6-9 9H5v-6z"/></svg><span class="ws-lbl">Tools</span></button>
   <span class="ws-spacer"></span>
-  <button type="button" id="wsFocus" onclick="WS.focus()">Focus chart</button>
-  <button type="button" onclick="WS.openSettings()">Settings</button>
+  <button type="button" id="wsFocus" onclick="WS.focus()" title="Focus chart"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span class="ws-lbl">Focus</span></button>
+  <button type="button" onclick="WS.openSettings()" title="Workspace settings"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg><span class="ws-lbl">Settings</span></button>
 </nav>
 
 <!-- ════════════════════════════════════════════ WORKSPACE ═══ -->
@@ -15864,7 +15935,7 @@ const WS = {
     root.style.setProperty('--ws-left', this.clampW('left', s.left) + 'px'); root.style.setProperty('--ws-right', this.clampW('right', s.right) + 'px');
     const set = (id, on) => { const el = document.getElementById(id); if (el) { el.classList.toggle('is-on', on); el.setAttribute('aria-pressed', String(on)); } };
     set('wsTogWatch', s.watch); set('wsTogAnalysis', s.analysis); set('wsTogDock', s.dock); set('wsTogTools', s.tools);
-    const f = document.getElementById('wsFocus'); if (f) { const focused = !s.watch && !s.analysis && !s.dock; f.classList.toggle('is-on', focused); f.setAttribute('aria-pressed', String(focused)); f.textContent = focused ? 'Exit focus' : 'Focus chart'; }
+    const f = document.getElementById('wsFocus'); if (f) { const focused = !s.watch && !s.analysis && !s.dock; f.classList.toggle('is-on', focused); f.setAttribute('aria-pressed', String(focused)); const fl = f.querySelector('.ws-lbl'); if (fl) fl.textContent = focused ? 'Exit' : 'Focus'; else f.textContent = focused ? 'Exit focus' : 'Focus chart'; f.title = focused ? 'Exit focus' : 'Focus chart'; }
     const db = document.getElementById('wsDockBtn'); if (db) db.textContent = s.dock ? 'Collapse' : 'Expand';
     syncRightPanelAccessibility();
     if (typeof CH !== 'undefined' && CH.ready) requestAnimationFrame(() => { CH.resize && CH.resize(); requestChartRedraw(); });
@@ -16720,7 +16791,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v90-inter';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v91-shell';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -17222,7 +17293,7 @@ const FAV = {
   },
 };
 FAV.load();
-buildPairList=function(filter=''){const el=safeEl('pairList');if(!el)return;if(typeof ensureAllQuotes==='function'&&S.wsConnected&&!_allQuotesWanted&&!(typeof OT!=='undefined'&&OT._quotesDeferred)&&marketListVisible())ensureAllQuotes();const f=String(filter).toLowerCase();let h='';FAV.groups().forEach(g=>{const items=g.items.filter(p=>!f||p.label.toLowerCase().includes(f)||p.sym.toLowerCase().includes(f)||p.id.toLowerCase().includes(f)||g.g.toLowerCase().includes(f));if(!items.length)return;h+=`<div class="group-lbl ${g.fav?'fav':''}">${g.fav?'★ ':''}${g.g}</div>`;items.forEach(p=>{const pp=pairPrices[p.id]||{},age=pp.ts?Date.now()-pp.ts:Infinity,stale=age>NEXUS.staleMs,px=(pp.ts&&Number.isFinite(pp.price))?pp.price.toFixed(p.dp):'—',chg=normalizeChg(p.id,Number.isFinite(pp.chg)?pp.chg:0),chgStr=pp.ts?formatPct(p.id,chg,2):'<span class="pq-none">No quote</span>',srcCls=stale?'sim':(pp.src==='Deriv'?'deriv':pp.live?'live':'sim');h+=`<div class="pair-row ${p.id===S.sym?'active':''}" data-id="${g.fav?'fav:':''}${p.id}" onclick="selectPair('${p.id}')" title="${pp.src||'Waiting'} ${pp.ts?('· '+Math.round(age/1000)+'s ago'):''}"><div><div class="pname">${p.flag} ${p.label}</div><div class="psym">${p.sym} ${stale&&pp.ts?'<span class="feed-status stale">STALE</span>':''}</div></div><div style="text-align:right"><div class="pprice">${px}</div><div class="pchg ${pp.ts?chgDir(p.id,chg):'flat'}">${chgStr} <span class="ws-indicator ${srcCls}" style="display:inline-block"></span></div></div>${FAV.star(p.id)}</div>`})});patchRows(el,h||'<div style="padding:16px;color:var(--tx-3);font-size:12px">No instruments found.</div>')};
+buildPairList=function(filter=''){const el=safeEl('pairList');if(!el)return;if(typeof ensureAllQuotes==='function'&&S.wsConnected&&!_allQuotesWanted&&!(typeof OT!=='undefined'&&OT._quotesDeferred)&&marketListVisible())ensureAllQuotes();const f=String(filter).toLowerCase();let h='';FAV.groups().forEach(g=>{const items=g.items.filter(p=>!f||p.label.toLowerCase().includes(f)||p.sym.toLowerCase().includes(f)||p.id.toLowerCase().includes(f)||g.g.toLowerCase().includes(f));if(!items.length)return;h+=`<div class="group-lbl ${g.fav?'fav':''}">${g.fav?'★ ':''}${g.g}</div>`;items.forEach(p=>{const pp=pairPrices[p.id]||{},age=pp.ts?Date.now()-pp.ts:Infinity,stale=age>NEXUS.staleMs,px=(pp.ts&&Number.isFinite(pp.price))?pp.price.toFixed(p.dp):'—',chg=normalizeChg(p.id,Number.isFinite(pp.chg)?pp.chg:0),chgStr=pp.ts?formatPct(p.id,chg,2):'<span class="pq-none">No quote</span>',srcCls=stale?'sim':(pp.src==='Deriv'?'deriv':pp.live?'live':'sim');h+=`<div class="pair-row ${p.id===S.sym?'active':''}" data-id="${g.fav?'fav:':''}${p.id}" onclick="selectPair('${p.id}')" title="${pp.src||'Waiting'} ${pp.ts?('· '+Math.round(age/1000)+'s ago'):''}"><div><div class="pname">${p.flag} ${p.label}</div><div class="psym">${p.sym!==p.label?p.sym:''} ${stale&&pp.ts?'<span class="feed-status stale">STALE</span>':''}</div></div><div style="text-align:right"><div class="pprice">${px}</div><div class="pchg ${pp.ts?chgDir(p.id,chg):'flat'}">${chgStr} <span class="ws-indicator ${srcCls}" style="display:inline-block"></span></div></div>${FAV.star(p.id)}</div>`})});patchRows(el,h||'<div style="padding:16px;color:var(--tx-3);font-size:12px">No instruments found.</div>')};
 buildTickerData=function(){tickerItems=[];TICKER_IDS.forEach(id=>{const p=PAIR_MAP[id],pp=pairPrices[id];if(!p||!pp||!pp.ts||!Number.isFinite(pp.price))return;tickerItems.push({id,name:p.label,price:pp.price.toFixed(p.dp),chg:normalizeChg(id,pp.chg||0)})});renderTicker()};
 
 const _initOriginal=init;init=function(){loadQuoteCache();_initOriginal();setInterval(()=>{if(!document.hidden){updateFeedBadge();updateTimestamp();}},1000);const chip=safeEl('symChip');if(chip)chip.title='Click to switch instruments. Vol 50 (1s) now uses 1HZ50V live Deriv ticks.';const wsBadge=safeEl('wsBadge');if(wsBadge)wsBadge.insertAdjacentHTML('afterend','<span class="feed-status" id="feedHealth">RT</span>');setInterval(()=>{if(document.hidden||isMobile())return;const fh=safeEl('feedHealth'),q=pairPrices[S.sym];if(!fh)return;const age=q?.ts?Date.now()-q.ts:Infinity;fh.className='feed-status '+(age>NEXUS.staleMs?'stale':'');fh.textContent=age>NEXUS.staleMs?'STALE GUARD':'RT'},1000)};
