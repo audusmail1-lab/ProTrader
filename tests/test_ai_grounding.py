@@ -163,3 +163,11 @@ def test_oracle_gemini_writes_pii_free_audit_log(ai_client, monkeypatch):
     assert any(r[0] == "/api/oracle/conversation/message" and r[1] == "gemini" and r[5] == 200 for r in rows)
     assert "secret@user.com" not in raw_dump
     assert "50000" not in raw_dump
+
+
+def test_system_prompt_answers_trading_questions_before_stop_rule():
+    prompt = aria_ai.SYSTEM_PROMPT
+    assert "Answer the trader's ACTUAL question first" in prompt
+    assert "catching a falling knife" in prompt
+    assert "Stop-loss rule placement" in prompt
+    assert "recentLocalReply" in prompt
