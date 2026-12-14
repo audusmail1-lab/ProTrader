@@ -15,10 +15,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 <link rel="preconnect" href="https://api.derivws.com" crossorigin/>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'"/>
-<noscript><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet"/></noscript>
-<!-- Inter is the phone shell's face (forest); a desktop never loads it, so its chart keeps the font it had -->
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='(max-width:820px),(max-height:520px) and (pointer:coarse)'"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300..700&display=swap" rel="stylesheet" media="print" onload="this.media='all'"/>
+<noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300..700&display=swap" rel="stylesheet"/></noscript>
+<!-- Inter is the app's one face, desktop and phone (forest) alike; numbers use its tabular figures -->
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -41,8 +40,10 @@
   --t1:140ms cubic-bezier(0.16,1,0.3,1);
   --t2:240ms cubic-bezier(0.16,1,0.3,1);
   --t3:380ms cubic-bezier(0.16,1,0.3,1);
-  --font-display:'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
-  --font-mono:'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace;
+  --font-display:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
+  /* numbers: Inter's tabular figures (body sets tnum), so columns still line up
+     without a typewriter look. The name is kept: every number rule uses it. */
+  --font-mono:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
   /* type scale: 12 / 14 / 16 / 20 / 28 */
   --fs-1:12px;--fs-2:14px;--fs-3:16px;--fs-4:20px;--fs-5:28px;
 }
@@ -132,8 +133,9 @@ html,body{height:100%;overflow:hidden;background:var(--bg-1);color:var(--tx-1);f
 .live-chg{font-family:var(--font-mono);font-size:12px;font-weight:600;white-space:nowrap}
 .live-chg.up{color:var(--green-lt)}.live-chg.dn{color:var(--red-lt)}.live-chg.flat{color:var(--tx-3)}
 /* form controls do not inherit the page font by default: make every button,
-   tab and field use IBM Plex like the rest of the app */
+   tab and field use the app's font like everything else */
 button,input,select,textarea{font-family:inherit}
+body{font-variant-numeric:tabular-nums;font-feature-settings:'tnum' 1}
 #wsBadge,.feed-status{white-space:nowrap}
 
 .topbar-stat{display:flex;flex-direction:column;gap:1px;padding:0 8px;border-left:1px solid var(--bd-1)}
@@ -3893,7 +3895,7 @@ const CH = {
       layout: {
         background: { type: 'solid', color: p.bg },
         textColor: p.text,
-        fontFamily: "'IBM Plex Mono','JetBrains Mono',ui-monospace,monospace",
+        fontFamily: "'Inter',system-ui,sans-serif",
         fontSize: 12,
         panes: { separatorColor: p.border, separatorHoverColor: 'rgba(59,130,246,.25)', enableResize: true },
       },
@@ -4646,7 +4648,7 @@ const CH = {
     const forestChart = document.documentElement.getAttribute('data-theme') === 'forest';
     this.chart.applyOptions({
       layout: { background: { type: 'solid', color: p.bg }, textColor: p.text,
-                fontFamily: forestChart ? "'Inter',system-ui,sans-serif" : "'IBM Plex Mono','JetBrains Mono',ui-monospace,monospace", fontSize: 12,
+                fontFamily: forestChart ? "'Inter',system-ui,sans-serif" : "'Inter',system-ui,sans-serif", fontSize: 12,
                 panes: { separatorColor: p.border } },
       grid: { vertLines: { color: p.grid }, horzLines: { color: p.grid } },
       rightPriceScale: { borderColor: p.border },
@@ -5032,7 +5034,7 @@ const DT = (() => {
     load();
     st.dm = new st.lib.DrawingManager(CH.chart, CH.candle, {
       magnet: st.prefs.magnet, stayInDrawingMode: !!st.prefs.stay, interval: TV_INTERVAL[S.tf] || undefined,
-      fontFamily: "'IBM Plex Mono','JetBrains Mono',ui-monospace,monospace", bars: barsForEngine,
+      fontFamily: "'Inter',system-ui,sans-serif", bars: barsForEngine,
       timeInfo: () => ({ timeZone: (typeof TZ !== 'undefined' && TZ.mode === 'utc') ? 'UTC' : (Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'), intraday: S.tf !== '1d' && S.tf !== '1w' }),
     });
     const dm = st.dm;
@@ -10169,7 +10171,7 @@ const REPLAY = (() => {
       const p = CH.palette();
       chart = LWC.createChart(el('rpChart'), {
         autoSize: true,
-        layout: { background: { type: 'solid', color: p.bg }, textColor: p.text, fontFamily: "'IBM Plex Mono','JetBrains Mono',ui-monospace,monospace", fontSize: 12 },
+        layout: { background: { type: 'solid', color: p.bg }, textColor: p.text, fontFamily: "'Inter',system-ui,sans-serif", fontSize: 12 },
         grid: { vertLines: { color: p.grid }, horzLines: { color: p.grid } },
         rightPriceScale: { borderColor: p.border, scaleMargins: { top: 0.08, bottom: 0.08 } },
         timeScale: { borderColor: p.border, timeVisible: true, secondsVisible: false, rightOffset: 8, barSpacing: window.innerWidth < 700 ? 5 : 8,
@@ -16718,7 +16720,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v89-type';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v90-inter';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
