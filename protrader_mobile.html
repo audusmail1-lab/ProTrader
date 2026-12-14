@@ -8958,12 +8958,21 @@ const VOICE = {
   },
 
   /* ── understanding ── */
+  isQuestion(raw, t) {
+    if (String(raw || '').includes('?')) return true;
+    return /\b(?:should|shouldnt|should not|would|wouldnt|would not|could|couldnt|could not|can i|cant i|cannot|may i|might i|do i|dont|do not|did i|didnt|am i|are we|is it|is this|is that|is there|whats|what|why|how|when|where|which|whether|if i|suppose|thinking (?:of|about)|consider(?:ing)?|worth|better to|safe to|too early|too late|makes? sense|good idea|bad idea|smart to|risky to|or wait|or sell|or buy|or short|or long|meaning|mean i|so i|telling me|saying i|suggest(?:ing)?|advis(?:e|ing)|recommend(?:ing)?)\b/.test(t);
+  },
+  isMarketIdiom(t) {
+    return /\b(?:buy(?:ing)? the dip|sell(?:ing)? the (?:rip|rally|bounce|top)|short(?:ing)? the (?:bounce|rally|top|rip)|long the (?:dip|bottom)|catch(?:ing)? a falling knife|fade the|fading|chasing|long term|short term|in the short run|in the long run|long bias|short bias|buy side|sell side|buy zone|sell zone)\b/.test(t);
+  },
   parse(raw) {
     const t = vxNorm(raw);
     const has = re => re.test(t);
     const words = t.trim().split(' ').filter(Boolean);
     const sym = vxSymbol(t);
     const side = /\b(?:sell|short|go short)\b/.test(t) ? 'sell' : /\b(?:buy|long|go long)\b/.test(t) ? 'buy' : null;
+    const question = this.isQuestion(raw, t);
+    const idiom = this.isMarketIdiom(t);
     const out = { t, sym };
 
     // answers to a question the assistant asked
@@ -8985,30 +8994,40 @@ const VOICE = {
     if (has(/\b(?:talk (?:to me|back)|unmute|voice on|speak to me|read (?:it )?out)\b/)) return { intent: 'unmute' };
 
     // the copilot: analysis, drawings, lessons, plan checks and replay ("buy" inside a replay is a replay trade)
-    const cp = typeof COPILOT !== 'undefined' ? COPILOT.parse(t, out, side) : null;
+    const cp = typeof COPILOT !== 'undefined' ? COPILOT.parse(t, out, side, raw) : null;
     if (cp) return cp;
 
     // managing open trades comes before new orders: "close the long" is a close, not a buy
+    // Never hijack questions, hypotheticals or market idioms as execution commands.
     const all = has(/\b(?:all|everything|every|both)\b/);
-    if (has(/\b(?:break ?even|risk free|protect (?:it|my))\b/)) return Object.assign(out, { intent: 'breakeven', all, side });
-    if (has(/\b(?:close|exit|get (?:me )?out|flatten|square off|bank (?:it|the profit))\b/) && !has(/\bclose to\b/) && !has(/\b(?:plan|entry|target|stop|scenario)\b/)) {
-      const half = has(/\b(?:half|50 percent|0\.5 of)\b/);
-      return Object.assign(out, { intent: 'close', all, half, side });
-    }
-    if (has(/\btrail(?:ing)?\b/)) return Object.assign(out, { intent: 'trail', side, all });
-    if (has(/\b(?:move|set|put|change|tighten|raise|lower|adjust|update|bring)\b.*\b(?:stop|sl|stop loss)\b|\bstop (?:loss )?to \d/) && !has(/\b(?:buy|sell) (?:limit|stop)\b/) && !(side && has(/\b(?:buy|sell|go long|go short)\b/))) {
-      const m = t.match(new RegExp(`\\bto ${VX_N}\\b`));
-      return Object.assign(out, { intent: 'move_stop', price: m ? +m[1] : null, side });
-    }
-    if (has(/\b(?:move|set|put|change|raise|lower|adjust|update)\b.*\b(?:target|take profit|tp)\b/) && !side) {
-      const m = t.match(new RegExp(`\\bto ${VX_N}\\b`));
-      return Object.assign(out, { intent: 'move_target', price: m ? +m[1] : null });
+    if (!question && !idiom) {
+      if (has(/\b(?:break ?even|risk free|protect (?:it|my))\b/)) return Object.assign(out, { intent: 'breakeven', all, side });
+      if (has(/\b(?:close|exit|get (?:me )?out|flatten|square off|bank (?:it|the profit))\b/) && !has(/\bclose to\b/) && !has(/\b(?:plan|entry|target|stop|scenario)\b/)) {
+        const half = has(/\b(?:half|50 percent|0\.5 of)\b/);
+        return Object.assign(out, { intent: 'close', all, half, side });
+      }
+      if (has(/\b(?:set|turn on|enable|start|add|put|use|activate|move)\b.*\btrail(?:ing)?\b|^ (?:trail(?:ing)?(?: stop)?|enable trail(?:ing)?|turn on trail(?:ing)?)(?: on| it| all| my| the)?/)) return Object.assign(out, { intent: 'trail', side, all });
+      if (has(/\b(?:move|set|put|change|tighten|raise|lower|adjust|update|bring)\b.*\b(?:stop|sl|stop loss)\b|\bstop (?:loss )?to \d/) && !has(/\b(?:buy|sell) (?:limit|stop)\b/) && !(side && has(/\b(?:buy|sell|go long|go short)\b/))) {
+        const m = t.match(new RegExp(`\\bto ${VX_N}\\b`));
+        return Object.assign(out, { intent: 'move_stop', price: m ? +m[1] : null, side });
+      }
+      if (has(/\b(?:move|set|put|change|raise|lower|adjust|update)\b.*\b(?:target|take profit|tp)\b/) && !side) {
+        const m = t.match(new RegExp(`\\bto ${VX_N}\\b`));
+        return Object.assign(out, { intent: 'move_target', price: m ? +m[1] : null });
+      }
     }
 
-    // "should I buy gold?" is a question for ARIA, not an order
-    if (side && has(/\b(?:should|would|could) i\b|\bis it (?:a )?(?:good|time)\b/)) return Object.assign(out, { intent: 'aria' });
-    // a new order
-    if (side && has(/\b(?:buy|sell|long|short)\b/) && !has(/\b(?:how|what|why|should|is it)\b/)) {
+    // Any question, negation, hypothetical or trading idiom ("So I shouldn't buy the dip?", "should I buy gold?") goes to ARIA conversation, not order execution.
+    if (side && (question || idiom)) return Object.assign(out, { intent: 'aria' });
+    // a new order: require an explicit imperative command or concrete order parameters (never narrative discussion)
+    if (side && has(/\b(?:buy|sell|long|short)\b/) && !question && !idiom) {
+      const explicitCmd = has(/^ (?:please |ok |okay |hey aria |aria )?(?:place|open|enter|take|execute|submit|put on|set up|buy|sell|go long|go short|long|short)\b/);
+      const hasOrderParams = !!(vxStop(t) || vxTarget(t)
+        || has(/\b(?:buy|sell) (?:limit|stop)\b/)
+        || has(new RegExp(`\\b${VX_N} ?(?:a )?(?:lots?|lot size|contracts?|units?|percent)\\b`))
+        || has(new RegExp(`\\brisk(?:ing)? ${VX_N}\\b`))
+        || has(new RegExp(`\\b(?:limit|entry|enter)(?: (?:at|@))? ${VX_N}\\b`)));
+      if (!explicitCmd && !hasOrderParams) return Object.assign(out, { intent: 'aria' });
       const o = Object.assign(out, { intent: 'order', side, type: 'market' });
       let rest = t, m;
       if ((m = t.match(new RegExp(`\\b(?:buy|sell) (limit|stop)(?: order)?(?: (?:at|@))? ${VX_N}\\b`)))) { o.type = m[1]; o.price = +m[2]; rest = t.replace(m[0], ' '); }
@@ -9028,9 +9047,11 @@ const VOICE = {
     if (has(/\b(?:sentinel|scanner|scanning)\b/)) return { intent: 'sentinel' };
     if (has(/\bdrift\b/)) return { intent: 'drift' };
     if (has(/\b(?:trend|bullish|bearish|timeframes|time frames|confluence|bias|mtf|direction)\b/)) return Object.assign(out, { intent: 'trend' });
-    if (has(/\b(?:risk|risking|exposure|room|limits?|rules)\b/)) return { intent: 'risk' };
-    if (has(/\b(?:positions?|trades?|holding|exposed)\b/) || (has(/\bhow (?:is|are|s) my\b/) && sym)) return Object.assign(out, { intent: 'positions' });
-    if (has(/\b(?:balance|equity|account|money|cash|funds|pnl|profit|losses|how am i doing|made today|lost today|today)\b/)) return { intent: 'balance' };
+    // Advice / decision questions ("should I close my position?", "should I risk more here?") go to ARIA AI, not local account readouts
+    const adviceQ = has(/\b(?:should|shouldnt|should not|would|wouldnt|could|better to|good idea|bad idea|worth|if i|too early|too late)\b/);
+    if (!adviceQ && has(/\b(?:risk|risking|exposure|room|limits?|rules)\b/)) return { intent: 'risk' };
+    if (!adviceQ && (has(/\b(?:positions?|trades?|holding|exposed)\b/) || (has(/\bhow (?:is|are|s) my\b/) && sym))) return Object.assign(out, { intent: 'positions' });
+    if (!adviceQ && has(/\b(?:balance|equity|account|money|cash|funds|pnl|profit|losses|how am i doing|made today|lost today|today)\b/)) return { intent: 'balance' };
     if (sym && has(/\b(?:price|quote|trading at|at now|where is|wheres|whats|what is|how much is|level)\b/)) return Object.assign(out, { intent: 'price' });
     if (has(/\bnews ?week\b/)) return { intent: 'news', on: has(/\b(?:off|disable|stop|end)\b/) ? false : has(/\b(?:on|enable|start)\b/) ? true : null };
     if (has(/\b(?:dark|night) (?:mode|theme)\b/)) return { intent: 'theme', mode: 'dark' };
@@ -10645,9 +10666,10 @@ const COPILOT = {
   },
 
   /* ── understanding what was said ── */
-  parse(t, out, side) {
+  parse(t, out, side, raw) {
     const has = re => re.test(t), words = t.trim().split(' ').filter(Boolean);
     const cp = (intent, x) => Object.assign({ cp: true, intent }, out, x || {});
+    const isQ = (typeof VOICE !== 'undefined' && VOICE.isQuestion) ? (VOICE.isQuestion(raw, t) || VOICE.isMarketIdiom(t)) : /\bshould i\b/.test(t);
     // a quiz answer
     if (this.quiz && !this.quiz.done && words.length <= 4) {
       const m = t.match(/^ (?:(?:option|answer|its|it is|i think|i say) )?(?:(a|b|c|d)|the (first|second|third|fourth)(?: one)?|(1|2|3|4)) $/);
@@ -10662,7 +10684,7 @@ const COPILOT = {
       if (has(/^ (?:pause|stop|hold|wait|freeze|hold on)(?: (?:it|the replay|replay|there))? $/)) return cp('rp_pause');
       if (has(/\b(?:close|exit|get out of) (?:the |my )?(?:trade|position)\b/)) return cp('rp_close');
       if (has(/\b(?:take (?:it|the trade)|enter(?: it| now| the trade)?|place it|go ahead)\b/) && REPLAY.planning()) return cp('rp_take');
-      if (side && !has(/\bshould i\b/)) return cp('rp_plan', { side, stop: vxStop(t), target: vxTarget(t) });
+      if (side && !isQ) return cp('rp_plan', { side, stop: vxStop(t), target: vxTarget(t) });
       if (has(/\b(?:check|challenge|review|grade|test)\b.*\b(?:plan|trade|idea)\b|\boracle\b/)) return cp('rp_check', { stop: vxStop(t), target: vxTarget(t) });
     }
     if (has(/\b(?:start|open|begin|launch|do|try)(?: a| the)? (?:bar )?replay\b|\breplay (?:mode|this|the chart|it)\b|^ replay $|\bbar replay\b/)) return cp('rp_start');
@@ -11983,6 +12005,18 @@ const AI = {
       if (!live()) return;
       this.setStatus(m, 'Reading the chart…');
       context = CTX.build({ track: true });
+      // Preserve continuity if the prior turn in the chat log was answered locally (e.g. quick ARIA/trend summary)
+      const prevLocal = (() => {
+        try {
+          const hist = (VOICE.log || []).slice(0, -1).reverse();
+          const lastVx = hist.find(x => x && x.who === 'vx' && !x.note && x.text);
+          if (!lastVx || lastVx.ai) return null;
+          const clean = String(lastVx.text).replace(/\$[\d,.]+/g, '[redacted]').trim();
+          if (/\b(?:balance|equity|open trades?|lots? of|floating|MT5|cTrader)\b/i.test(clean)) return null;
+          return clean.slice(0, 500);
+        } catch (_) { return null; }
+      })();
+      if (prevLocal) context.recentLocalReply = prevLocal;
       const kb = KB.search(raw); if (kb.terms.length || kb.lesson) context.knowledge = kb;
       if (c.intent === 'analyze' && m.tools.length) context.justDrawn = context.chart.ariaDrawings;
     } catch (e) { context = { chart: { available: false, unavailable: 'the chart snapshot could not be built' } }; }
@@ -17532,7 +17566,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v99-draw-tools';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v100-draw-tools';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },

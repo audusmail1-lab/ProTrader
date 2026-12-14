@@ -101,6 +101,16 @@ def check_parse(page):
         "move my gold stop to breakeven": {"intent": "breakeven", "sym": "frxXAUUSD"},
         "move my stop to 2650": {"intent": "move_stop", "price": 2650},
         "should I buy gold": {"intent": "aria", "sym": "frxXAUUSD"},
+        "So I shouldn't buy the dip?": {"intent": "aria"},
+        "so I shouldn't buy the dip": {"intent": "aria"},
+        "is it worth buying the dip here?": {"intent": "unknown"},
+        "thinking of buying this pullback": {"intent": "unknown"},
+        "it looks like a buy": {"intent": "aria"},
+        "don't sell the rally yet": {"intent": "aria"},
+        "should I close my position?": {"intent": "unknown"},
+        "should I move my stop to breakeven?": {"intent": "unknown"},
+        "what is a trailing stop?": {"intent": "unknown"},
+        "trail my stop": {"intent": "trail"},
         "show me vol 75 one second on the 4 hour": {"intent": "switch", "sym": "1HZ75V", "tf": "4h"},
         "what's the S&P at": {"intent": "price", "sym": "frxSPX500"},
         "how much am I risking": {"intent": "risk"},
@@ -161,7 +171,9 @@ def check_questions(page):
     out = talk(page, "balance")
     assert "Paper balance $10,000" in out, out
     out = talk(page, "what does ARIA say")
-    assert "ARIA on Vol 75" in out and "of 10 gates" in out and "not a trade" in out, out
+    assert "ARIA on Vol 75" in out and (("of 10 conditions met" in out and "not the probability of a winning trade" in out) or "checklist percentage is unavailable" in out), out
+    out = talk(page, "So I shouldn't buy the dip?")
+    assert "need a stop" not in out.lower() and "where is it" not in out.lower() and "ARIA on Vol 75" in out, out
     out = talk(page, "brief me", wait=1200)
     assert "Paper balance" in out and "Risk in use" in out and "Vol 75 is" in out, out
 
