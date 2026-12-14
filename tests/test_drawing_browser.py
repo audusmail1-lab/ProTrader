@@ -213,6 +213,13 @@ def main():
         # 12. favourites bar arms a starred tool; a line shows its live readout; the style panel saves a default
         fav = pg.evaluate("[...document.querySelectorAll('#dtFav .dt-favb')].map(b => b.dataset.kind)")
         assert fav[:2] == ['trend-line', 'horizontal-line'] and pg.evaluate("!document.getElementById('dtFav').hidden"), fav
+        # the x hides the bar (and it stays hidden after a reload of prefs); View > Favourites bar brings it back
+        pg.click('#dtFav [data-id="favhide"]'); pg.wait_for_timeout(50)
+        assert pg.evaluate("document.getElementById('dtFav').hidden"), 'x did not hide the favourites bar'
+        assert pg.evaluate("JSON.stringify(localStorage).includes('favOff')"), 'hidden state not saved'
+        assert pg.evaluate("document.getElementById('dtFavMenu').getAttribute('aria-pressed')") == 'false'
+        pg.evaluate("DT.favBar()"); pg.wait_for_timeout(50)
+        assert pg.evaluate("!document.getElementById('dtFav').hidden"), 'View menu did not bring the bar back'
         pg.click('#dtFav [data-kind="trend-line"]'); assert pg.evaluate("DT.manager().tool()") == 'trend-line'
         a1 = xy(pg, -35, bar(pg, -35)['low']); a2 = xy(pg, -22, bar(pg, -22)['high'])
         pg.mouse.click(*a1); pg.wait_for_timeout(60); pg.mouse.move(*a2, steps=4); pg.wait_for_timeout(120)

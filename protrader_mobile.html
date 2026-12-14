@@ -1798,7 +1798,7 @@ svg.ico{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.7;st
 .dt-pk-tip p{margin:4px 0 0;font:400 12.5px/1.45 var(--font-display);color:var(--tx-2)}
 #dtFav{position:absolute;z-index:29;display:flex;align-items:center;gap:2px;padding:4px 6px 4px 4px;border-radius:12px;background:rgba(14,19,29,.94);border:1px solid rgba(255,255,255,.08);box-shadow:0 12px 34px rgba(0,0,0,.45);backdrop-filter:blur(10px)}
 #dtFav[hidden]{display:none}#dtFav.is-drag{box-shadow:0 18px 50px rgba(0,0,0,.6);opacity:.95}
-#dtFav .dt-btn{width:32px;height:30px}
+#dtFav .dt-btn{width:32px;height:30px}#dtFav .dt-favx{width:24px;opacity:.6}#dtFav .dt-favx:hover{opacity:1}#dtFav .dt-favx svg{width:14px;height:14px}
 .dt-grip{width:12px;height:22px;cursor:grab;touch-action:none;background:radial-gradient(circle,rgba(148,163,184,.8) 1.1px,transparent 1.4px) 1px 1px/5px 5px;opacity:.7;border-radius:4px}
 .dt-grip:hover{opacity:1}#dtFav.is-drag .dt-grip{cursor:grabbing}
 #dtRead{position:absolute;z-index:28;pointer-events:none;padding:7px 10px;border-radius:10px;background:rgba(14,19,29,.92);border:1px solid rgba(79,140,255,.35);font:500 12.5px/1.55 var(--font-display);font-variant-numeric:tabular-nums;color:var(--tx-2);white-space:nowrap;box-shadow:0 8px 24px rgba(0,0,0,.4)}
@@ -2709,6 +2709,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
       <button class="ind-btn" onclick="chartZoomBy(0.8)" title="Zoom out (or pinch / Ctrl+scroll)" style="font-weight:600" aria-label="Zoom out">−</button>
       <button class="ind-btn" onclick="chartZoomReset()" title="Reset zoom & pan" style="font-weight:600" aria-label="Reset zoom">⊡</button>
       <button class="ind-btn" onclick="chartZoomBy(1.25)" title="Zoom in (or pinch / Ctrl+scroll)" style="font-weight:600" aria-label="Zoom in">+</button>
+      <button class="ind-btn dt-favmenu" id="dtFavMenu" type="button" onclick="DT.favBar()" aria-pressed="true" title="Show or hide the floating bar with your starred tools, undo and redo">Favourites bar</button>
       </div></details>
       <button class="ws-button" type="button" onclick="WS.openObjects()">Objects</button>
       <button class="ws-button" type="button" id="wsReplayBtn" onclick="typeof REPLAY!=='undefined'&&(REPLAY.active?REPLAY.stop():REPLAY.start())" title="Bar-by-bar chart replay (practice without look-ahead)">Replay</button>
@@ -5859,7 +5860,8 @@ const DT = (() => {
   function renderFav() {
     const w = wrap(); if (!w) return;
     let f = $('dtFav');
-    const show = !!st.dm && !isMobile() && !st.prefs.barOff;
+    const show = !!st.dm && !isMobile() && !st.prefs.barOff && !st.prefs.favOff;
+    syncFavMenu();
     if (!show) { if (f) f.hidden = true; return; }
     if (!f) {
       f = document.createElement('div'); f.id = 'dtFav'; f.setAttribute('role', 'toolbar'); f.setAttribute('aria-label', 'Favourite drawing tools');
@@ -5872,6 +5874,7 @@ const DT = (() => {
       if (st.prefs.fav.length) { const sp = document.createElement('i'); sp.className = 'dt-fsep'; sp.setAttribute('aria-hidden', 'true'); f.appendChild(sp); }
       const u = btn('dt-btn', I.undo, 'Undo (Ctrl+Z)', undo); u.dataset.id = 'undo'; f.appendChild(u);
       const r = btn('dt-btn', I.redo, 'Redo (Ctrl+Y)', redo); r.dataset.id = 'redo'; f.appendChild(r);
+      const x = btn('dt-btn dt-favx', I.close, 'Hide this bar (bring it back from View)', () => favBar(false)); x.dataset.id = 'favhide'; f.appendChild(x);
       wireFavDrag(f);
     }
     f.hidden = false;
@@ -5879,6 +5882,16 @@ const DT = (() => {
     f.querySelectorAll('.dt-favb').forEach(b => b.classList.toggle('is-on', armed === b.dataset.kind && !st.measuring));
     f.querySelector('[data-id="undo"]').disabled = !st.past.length; f.querySelector('[data-id="redo"]').disabled = !st.future.length;
     placeFav(f);
+  }
+  /* hide or show the favourites bar; the View menu brings it back */
+  function favBar(on) {
+    st.prefs.favOff = on === undefined ? !st.prefs.favOff : !on; savePrefs(); renderFav();
+    if (st.prefs.favOff) toast('Favourites bar hidden. Bring it back from View \u25be > Favourites bar. Undo is still Ctrl+Z.', 3600);
+  }
+  function syncFavMenu() {
+    const m = $('dtFavMenu'); if (!m) return;
+    const on = !st.prefs.favOff; m.classList.toggle('active', on); m.setAttribute('aria-pressed', on ? 'true' : 'false');
+    m.textContent = (on ? '\u2713 ' : '') + 'Favourites bar';
   }
   function placeFav(f) {
     const w = wrap(), ww = w.clientWidth, wh = w.clientHeight, fw = f.offsetWidth, fh = f.offsetHeight;
@@ -6322,7 +6335,7 @@ const DT = (() => {
     renderFloat(); positionPanel(); renderFav(); qRead();
   }
 
-  return { init, setSymbol, setInterval: setInterval_, arm, measure, undo, redo, magnetCycle, setMagnet, stayToggle, lockAllToggle, hideAllToggle, removeAll, toolbarButton,
+  return { init, setSymbol, setInterval: setInterval_, arm, measure, undo, redo, magnetCycle, setMagnet, stayToggle, lockAllToggle, hideAllToggle, removeAll, toolbarButton, favBar,
     openSettings, openStyle, closePanel, openFlyout, closeFlyout, openObjects, openSheet, closeSheet, usePlan, updatePositionRisk, positionStats, positionLevels, selected, selectedId: () => (st.dm && st.dm.selection()[0]) || null,
     deselect: () => { if (st.dm) st.dm.select([]); ui(); },
     drawings: () => st.dm ? st.dm.drawings() : (st.bySym[st.sym] || []), manager: () => st.dm, state: st, GROUPS, LABEL,
@@ -17567,7 +17580,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v101-sessions';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v102-fav-hide';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
