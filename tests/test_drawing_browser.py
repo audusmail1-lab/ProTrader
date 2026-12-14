@@ -75,8 +75,8 @@ def main():
         pg.click('#dtBar [data-group="lines"]'); pg.wait_for_selector('.dt-flyout'); pg.click('.dt-flyout [data-kind="trend-line"]')
         assert pg.evaluate("DT.manager().tool()") == 'trend-line'
         assert pg.evaluate("!document.getElementById('dtFloat').hidden && document.querySelector('#dtFloat .dt-armed').textContent.includes('Trend line')")
-        lo = bar(pg, -60)['low']; hi = bar(pg, -20)['high']
-        x1, y1 = xy(pg, -60, lo - lo * 0.0004); x2, y2 = xy(pg, -20, hi + hi * 0.0004)
+        lo = bar(pg, -50)['low']; hi = bar(pg, -20)['high']
+        x1, y1 = xy(pg, -50, lo - lo * 0.0004); x2, y2 = xy(pg, -20, hi + hi * 0.0004)
         pg.mouse.click(x1, y1); pg.wait_for_timeout(60); pg.mouse.move(x2, y2); pg.wait_for_timeout(60); pg.mouse.click(x2, y2); pg.wait_for_timeout(150)
         d = pg.evaluate("DT.drawings()")
         assert len(d) == 1 and d[0]['kind'] == 'trend-line' and abs(d[0]['points'][0]['price'] - lo) < 1e-9 and abs(d[0]['points'][1]['price'] - hi) < 1e-9, d
@@ -104,7 +104,7 @@ def main():
 
         # 3. drag a rectangle (press-move-release), then move it by its body; the chart does not pan
         pg.evaluate("DT.arm('rectangle')")
-        ax, ay = xy(pg, -55, bar(pg, -55)['high']); bx, by = xy(pg, -25, bar(pg, -25)['low'])
+        ax, ay = xy(pg, -45, bar(pg, -45)['high']); bx, by = xy(pg, -25, bar(pg, -25)['low'])
         pg.mouse.move(ax, ay); pg.mouse.down(); pg.mouse.move(bx, by, steps=8); pg.mouse.up(); pg.wait_for_timeout(150)
         r = [d for d in pg.evaluate("DT.drawings()") if d['kind'] == 'rectangle']
         assert len(r) == 1 and r[0]['points'][0]['time'] != r[0]['points'][1]['time'], r
@@ -149,11 +149,11 @@ def main():
 
         # 7. measure: Shift+click, click -> a range that is not saved and goes on the next click
         n = pg.evaluate("DT.drawings().length")
-        p1 = xy(pg, -30, bar(pg, -30)['low']); p2 = xy(pg, -10, bar(pg, -10)['high'])
+        p1 = xy(pg, -18, bar(pg, -18)['low']); p2 = xy(pg, -5, bar(pg, -5)['high'])
         pg.keyboard.down('Shift'); pg.mouse.click(*p1); pg.keyboard.up('Shift'); pg.wait_for_timeout(60); pg.mouse.move(*p2); pg.mouse.click(*p2); pg.wait_for_timeout(120)
         m = pg.evaluate("({n: DT.manager().drawings().length, kinds: DT.manager().drawings().map(d => d.kind), saved: (DT.state.bySym.R_75 || []).length})")
         assert m['n'] == n + 1 and 'date-and-price-range' in m['kinds'] and m['saved'] == n, m
-        e = xy(pg, -60, bar(pg, -60)['close']); pg.mouse.click(*e); pg.wait_for_timeout(120)
+        e = xy(pg, -50, bar(pg, -50)['close']); pg.mouse.click(*e); pg.wait_for_timeout(120)
         assert pg.evaluate("DT.manager().drawings().length") == n, 'measure should vanish on the next click'
         print('ok  measure (Shift+click): temporary, never saved')
 
