@@ -5,11 +5,25 @@
 (function () {
   'use strict';
   const CITIES = [
-    { id: 'syd', name: 'Sydney',   short: 'SYD', tz: 'Australia/Sydney', open: 7, close: 16, col: '#38BDF8', ccy: ['AUD', 'NZD'] },
-    { id: 'tyo', name: 'Tokyo',    short: 'TYO', tz: 'Asia/Tokyo',       open: 9, close: 18, col: '#F472B6', ccy: ['JPY'] },
-    { id: 'ldn', name: 'London',   short: 'LDN', tz: 'Europe/London',    open: 8, close: 17, col: '#34D399', ccy: ['GBP', 'EUR', 'CHF', 'XAU', 'XAG'] },
-    { id: 'nyc', name: 'New York', short: 'NY',  tz: 'America/New_York', open: 8, close: 17, col: '#F2B544', ccy: ['USD', 'CAD'] },
+    { id: 'syd', name: 'Sydney',   short: 'SYD', tz: 'Australia/Sydney', open: 7, close: 16, col: '#38BDF8', lightCol: '#0369A1', ccy: ['AUD', 'NZD'] },
+    { id: 'tyo', name: 'Tokyo',    short: 'TYO', tz: 'Asia/Tokyo',       open: 9, close: 18, col: '#F472B6', lightCol: '#BE185D', ccy: ['JPY'] },
+    { id: 'ldn', name: 'London',   short: 'LDN', tz: 'Europe/London',    open: 8, close: 17, col: '#34D399', lightCol: '#047857', ccy: ['GBP', 'EUR', 'CHF', 'XAU', 'XAG'] },
+    { id: 'nyc', name: 'New York', short: 'NY',  tz: 'America/New_York', open: 8, close: 17, col: '#F2B544', lightCol: '#B45309', ccy: ['USD', 'CAD'] },
   ];
+  function isLight() {
+    const t = typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme');
+    return t === 'light' || t === 'forest';
+  }
+  function sessPal() {
+    if (typeof window !== 'undefined' && window.CHART_THEME && window.CHART_THEME.get) {
+      const s = window.CHART_THEME.get().sessions;
+      if (s) return s;
+    }
+    return isLight()
+      ? { syd: '#0369A1', tyo: '#BE185D', ldn: '#047857', nyc: '#B45309', overlap: '#1D4ED8', overlapAlt: '#6D28D9', off: '#475569' }
+      : { syd: '#38BDF8', tyo: '#F472B6', ldn: '#34D399', nyc: '#F2B544', overlap: '#60A5FA', overlapAlt: '#A78BFA', off: '#94A3B8' };
+  }
+  function cityCol(c) { const sp = sessPal(); return sp[c.id] || (isLight() ? c.lightCol : c.col); }
   const MIN = 60000, STEP = 5 * MIN;
   const fmtCache = {};
   function parts(t, tz) {
@@ -107,7 +121,7 @@
 
   // ---------- header cell ----------
   function cellHTML(st) {
-    const tags = CITIES.map(c => `<span class="ssn-tag${st.open.includes(c.id) ? ' on' : ''}" style="--c:${c.col}"><i></i>${c.short}</span>`).join('');
+    const tags = CITIES.map(c => `<span class="ssn-tag${st.open.includes(c.id) ? ' on' : ''}" style="--c:${cityCol(c)}"><i></i>${c.short}</span>`).join('');
     return `<span class="stat-lbl ssn-lbl">Sessions</span><span class="ssn-tags">${tags}</span>`;
   }
 
@@ -133,7 +147,7 @@
       const hrs = rr.map(([a, b]) => `${S.clock(a)}–${S.clock(b)}`).join(', ') || 'Closed today';
       const bars = r.map(([a, b]) => `<span class="ssn-bar" style="left:${pct(a)}%;width:${(pct(b) - pct(a)).toFixed(3)}%"></span>`).join('');
       const mine = pc.ids.includes(c.id);
-      return `<div class="ssn-lane${cs.open ? ' on' : ''}${mine ? ' mine' : ''}" style="--c:${c.col}">
+      return `<div class="ssn-lane${cs.open ? ' on' : ''}${mine ? ' mine' : ''}" style="--c:${cityCol(c)}">
         <div class="ssn-city"><b><i></i>${c.name}</b><span>${hrs}</span></div>
         <div class="ssn-track">${bars}</div>
         <div class="ssn-st">${cs.open ? '<em>Open</em>' : ''}${cs.text}</div></div>`;
@@ -146,7 +160,8 @@
     const nowF = (t - d0) / (d1 - d0);
     const ticks = [0, 3, 6, 9, 12, 15, 18, 21, 24].filter(h => Math.abs(h / 24 - nowF) > 0.05).map(h => `<span style="left:${(h / 24 * 100).toFixed(3)}%">${String(h % 24).padStart(2, '0')}</span>`).join('');
     const prog = st.endsAt && st.startedAt ? Math.min(100, Math.max(0, (t - st.startedAt) / (st.endsAt - st.startedAt) * 100)) : 0;
-    const heroCol = st.open.length >= 2 ? (st.open.includes('ldn') && st.open.includes('nyc') ? '#60A5FA' : '#A78BFA') : st.open.length ? CITIES.find(c => c.id === st.open[0]).col : '#64748B';
+    const sp = sessPal();
+    const heroCol = st.open.length >= 2 ? (st.open.includes('ldn') && st.open.includes('nyc') ? sp.overlap : sp.overlapAlt) : st.open.length ? cityCol(CITIES.find(c => c.id === st.open[0])) : sp.off;
     let note;
     if (pc.kind === 'syn') note = 'Synthetic indices trade around the clock. Sessions do not apply to them.';
     else if (pc.kind === 'crypto') note = 'Crypto trades around the clock, but it is usually busiest while London and New York are open.';
@@ -226,7 +241,30 @@
   .ssn-now span{position:absolute;top:-24px;left:var(--now);transform:translateX(-50%);padding:1px 6px;border-radius:5px;background:#fff;color:#0a0e16;font-size:11px;font-weight:600}
   .ssn-note{margin-top:14px;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.035);font-size:13px;color:var(--tx-2,#AEB7C4)}
   .ssn-note b{color:var(--tx-1,#E7ECF3);font-weight:600}
-  .ssn-foot{margin-top:10px;font-size:11px;color:var(--tx-3,#7C8798)}`;
+  .ssn-foot{margin-top:10px;font-size:11px;color:var(--tx-3,#7C8798)}
+  [data-theme="light"] .ssn-cell:hover,[data-theme="light"] .ssn-cell[aria-expanded=true]{background:rgba(15,23,42,.05)}
+  [data-theme="light"] .ssn-tag{color:#475569;background:rgba(15,23,42,.05)}
+  [data-theme="light"] .ssn-tag i{background:#94A3B8}
+  [data-theme="light"] .ssn-tag.on{color:var(--c);background:color-mix(in srgb,var(--c) 12%,transparent)}
+  [data-theme="light"] .ssn-pop{background:#FFFFFF;border-color:rgba(15,23,42,.14);box-shadow:0 20px 52px rgba(15,23,42,.16);color:#0F172A}
+  [data-theme="light"] .ssn-seg{background:#F1F5F9}
+  [data-theme="light"] .ssn-seg button.on{background:#FFFFFF;color:#0F172A;box-shadow:0 1px 2px rgba(15,23,42,.12)}
+  [data-theme="light"] .ssn-hero{background:linear-gradient(90deg,color-mix(in srgb,var(--c) 12%,transparent),#F8FAFC 70%);border-color:color-mix(in srgb,var(--c) 28%,transparent)}
+  [data-theme="light"] .ssn-hero-r b{color:#0F172A}
+  [data-theme="light"] .ssn-prog{background:rgba(15,23,42,.08)}
+  [data-theme="light"] .ssn-lane{border-top-color:rgba(15,23,42,.08)}
+  [data-theme="light"] .ssn-track{background:repeating-linear-gradient(90deg,rgba(15,23,42,.06) 0 1px,transparent 1px calc(100%/8))}
+  [data-theme="light"] .ssn-bar{background:color-mix(in srgb,var(--c) 22%,transparent);border-color:color-mix(in srgb,var(--c) 55%,transparent)}
+  [data-theme="light"] .ssn-lane.on .ssn-bar{background:color-mix(in srgb,var(--c) 50%,transparent);border-color:var(--c)}
+  [data-theme="light"] .ssn-ov{background:repeating-linear-gradient(135deg,rgba(109,40,217,.28) 0 5px,rgba(109,40,217,.14) 5px 10px);border-color:#6D28D9}
+  [data-theme="light"] .ssn-ov.hot{background:repeating-linear-gradient(135deg,rgba(29,78,216,.34) 0 5px,rgba(29,78,216,.16) 5px 10px);border-color:#1D4ED8}
+  [data-theme="light"] .ssn-ov span{color:#0F172A}
+  [data-theme="light"] .ssn-wk{background:repeating-linear-gradient(135deg,rgba(15,23,42,.05) 0 6px,transparent 6px 12px)}
+  [data-theme="light"] .ssn-wk span{background:#FFFFFF;color:#475569;border:1px solid rgba(15,23,42,.12)}
+  [data-theme="light"] .ssn-now::before{background:#0F172A;box-shadow:0 0 8px rgba(15,23,42,.25)}
+  [data-theme="light"] .ssn-now span{background:#0F172A;color:#FFFFFF}
+  [data-theme="light"] .ssn-note{background:#F8FAFC;color:#334155}
+  [data-theme="light"] .ssn-note b{color:#0F172A}`;
 
   let cell, pop, timer;
   function curSym() { try { return Function('return typeof S !== "undefined" && S.sym || ""')(); } catch (_) { return ''; } }
@@ -264,6 +302,7 @@
     document.addEventListener('click', e => { if (!pop.hidden && !cell.contains(e.target)) toggle(false); });
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && !pop.hidden) toggle(false); });
     window.addEventListener('resize', () => { if (!pop.hidden) place(); });
+    window.addEventListener('protrader:theme', render);
     render(); timer = setInterval(render, 30000);
   }
   S.mount = mount; S.render = render; S.toggle = t => toggle(t); S.state = state; S.CITIES = CITIES;
