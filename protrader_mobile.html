@@ -3310,8 +3310,9 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/support-privacy.js?v=v84-20261209"></script>
 
 <script defer src="/vendor/lightweight-charts-drawing.umd.js?v=0.2.5"></script>
+<script defer src="/vendor/modern-screenshot.umd.js?v=4.6.6"></script>
 <script defer src="/static/multichart-v1.js?v=v111-20261215"></script>
-<script defer src="/static/community-v1.js?v=v111-20261215"></script>
+<script defer src="/static/community-v1.js?v=v113-20261215"></script>
 <script defer src="/static/patterns-v1.js?v=v110-20261215"></script>
 <script>
 /* ════════════════════════════════════════════════════════════════
@@ -18747,7 +18748,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v112-live-events';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v113-full-snapshot';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },

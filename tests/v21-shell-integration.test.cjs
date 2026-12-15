@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v112-live-events', () => {
-  assert.match(html, /const SHELL_BUILD = 'v112-live-events';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v112-live-events';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v113-full-snapshot', () => {
+  assert.match(html, /const SHELL_BUILD = 'v113-full-snapshot';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v113-full-snapshot';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/decision-dna.js?v=v84-20261209',
@@ -33,7 +33,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v112
     '/static/sessions-v1.js?v=v103-20261215',
     '/static/multichart-v1.js?v=v111-20261215',
     '/static/community-v1.css?v=v106-20261215',
-    '/static/community-v1.js?v=v111-20261215',
+    '/static/community-v1.js?v=v113-20261215',
     '/static/patterns-v1.css?v=v110-20261215',
     '/static/patterns-v1.js?v=v110-20261215',
   ]) {

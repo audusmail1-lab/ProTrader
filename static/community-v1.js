@@ -207,20 +207,37 @@
     };
   }
 
+  function encodeCanvasUnderLimit(canvas) {
+    const MAX_B64 = 2050000;
+    for (const q of [0.92, 0.84, 0.74]) {
+      try {
+        const u = canvas.toDataURL('image/webp', q);
+        if (u && u.startsWith('data:image/webp') && u.length <= MAX_B64) return u;
+      } catch (_) {}
+    }
+    try {
+      const p = canvas.toDataURL('image/png');
+      if (p && p.length <= MAX_B64) return p;
+    } catch (_) {}
+    return canvas.toDataURL('image/jpeg', 0.88);
+  }
+
   /**
    * Full-Workspace & Markup Snapshot Capture + Privacy Stripper:
-   * - Captures the ENTIRE workspace: top market bar (account balance redacted),
-   *   all visible multi-chart split panes (#mcGrid) at exact layout geometry with
-   *   all DT drawings, indicators, and PATTERNS_V1 markups, plus an optional
-   *   right-side Analysis & Markups summary panel.
+   * - Captures the ENTIRE real PROTrader workspace (<div class="app">): top market bar,
+   *   left rail, chart toolbar, OHLC legend, candlestick canvas + ALL S/R zones, Sweeps,
+   *   indicators, DT drawings, PATTERNS_V1 overlays, multi-chart split panes, right-hand
+   *   Analysis/Sentinel/Oracle/Journal/Trade panel (preserving scroll), and bottom strip.
+   * - Never wipes chart analysis/pattern markups (only strips order/position lines and
+   *   masks account balance/equity on the clone when stripOrders is enabled).
    * - Also serializes the complete restorable `workspace_state` JSON.
    */
   async function captureChartSnapshot(options) {
     const stripOrders = options && options.stripOrders !== undefined ? !!options.stripOrders : true;
     const fullWorkspace = options && options.fullWorkspace !== undefined ? !!options.fullWorkspace : true;
     const ctx = getActiveChartContext();
-    let primaryCanvas = null;
     let restored = false;
+    let savedMarkers = null;
 
     const restoreLevels = () => {
       if (restored) return;
@@ -229,17 +246,138 @@
         if (typeof CH !== 'undefined' && CH.ready) {
           CH._levelSig = '';
           if (typeof CH.refreshLevels === 'function') CH.refreshLevels();
+          else if (savedMarkers && CH.markers && typeof CH.markers.setMarkers === 'function') {
+            CH.markers.setMarkers(savedMarkers);
+          }
         }
       } catch (_) {}
     };
 
-    try {
-      if (typeof CH !== 'undefined' && CH.chart && typeof CH.chart.takeScreenshot === 'function') {
-        if (stripOrders) {
-          try { if (typeof CH.clearLines === 'function') CH.clearLines(); } catch (_) {}
-          try { if (CH.markers && typeof CH.markers.setMarkers === 'function') CH.markers.setMarkers([]); } catch (_) {}
+    const mcData = (fullWorkspace && typeof MULTICHART !== 'undefined' && typeof MULTICHART.screenshotPanes === 'function')
+      ? MULTICHART.screenshotPanes()
+      : { layout: '1', sync: {}, gridRect: null, panes: [] };
+    const wsState = collectWorkspaceState(ctx, mcData);
+
+    // Strip ONLY order/position trade lines & BUY/SELL order arrows — preserve ALL pattern/S&R/Sweep/drawing markups!
+    if (stripOrders) {
+      try {
+        if (typeof CH !== 'undefined' && CH.ready) {
+          if (typeof CH.clearLines === 'function') CH.clearLines();
+          if (CH.markers && typeof CH.markers.markers === 'function' && typeof CH.markers.setMarkers === 'function') {
+            savedMarkers = CH.markers.markers() || [];
+            const analysisOnly = savedMarkers.filter(m => !/^(BUY|SELL)\s+\d/i.test(String(m && m.text || '')));
+            if (analysisOnly.length !== savedMarkers.length) CH.markers.setMarkers(analysisOnly);
+          }
           await nextFrame();
         }
+      } catch (_) {}
+    }
+
+    // 1. Primary path: Pixel-exact full-workspace DOM + Canvas capture via modernScreenshot
+    const appEl = document.querySelector('.app');
+    const msLib = (typeof window !== 'undefined') ? window.modernScreenshot : null;
+    if (fullWorkspace && appEl && msLib && typeof msLib.domToCanvas === 'function') {
+      const taggedScrolls = [];
+      try {
+        const appRect = appEl.getBoundingClientRect();
+        if (appRect.width > 120 && appRect.height > 120) {
+          // Record exact scroll offsets so scrolled side/bottom panels capture exactly what is visible
+          appEl.querySelectorAll('*').forEach(el => {
+            if (el.scrollTop > 0 || el.scrollLeft > 0) {
+              el.setAttribute('data-cm-sy', String(Math.round(el.scrollTop)));
+              el.setAttribute('data-cm-sx', String(Math.round(el.scrollLeft)));
+              taggedScrolls.push(el);
+            }
+          });
+          const dpr = Math.min(2, window.devicePixelRatio || 1.5);
+          const scale = Math.min(dpr, 1920 / Math.max(1, appRect.width));
+          const isLight = ctx.theme === 'light' || ctx.theme === 'forest';
+          const bgCol = getComputedStyle(document.body).backgroundColor || (isLight ? '#F8FAFC' : '#070B14');
+
+          const captured = await msLib.domToCanvas(appEl, {
+            scale,
+            backgroundColor: bgCol,
+            features: { removeControlCharacter: true },
+            filter: node => {
+              if (!node || node.nodeType !== 1) return true;
+              const id = node.id || '';
+              if (id === 'cmOverlay' || id === 'evx' || id === 'pwaInstallBtn' || id === 'installAppBtn' || id === 'installBtn') return false;
+              const cls = node.classList;
+              if (cls && (cls.contains('cm-modal') || cls.contains('cm-toast') || cls.contains('cm-pub-menu') || cls.contains('toast') || cls.contains('pwa-install-pill') || cls.contains('install-app-btn'))) return false;
+              if (stripOrders && cls && (cls.contains('ot-level-pill') || cls.contains('lvl-pill'))) return false;
+              return true;
+            },
+            onCloneNode: cloned => {
+              if (!cloned || cloned.nodeType !== 1) return;
+              try {
+                // Preserve exact visible scroll offset on scrolled panels
+                cloned.querySelectorAll('[data-cm-sy],[data-cm-sx]').forEach(el => {
+                  const sy = Number(el.getAttribute('data-cm-sy') || 0);
+                  const sx = Number(el.getAttribute('data-cm-sx') || 0);
+                  el.removeAttribute('data-cm-sy');
+                  el.removeAttribute('data-cm-sx');
+                  if (sy > 0 || sx > 0) {
+                    el.style.overflow = 'hidden';
+                    const wrap = document.createElement('div');
+                    wrap.style.transform = `translate(${-sx}px, ${-sy}px)`;
+                    wrap.style.willChange = 'transform';
+                    while (el.firstChild) wrap.appendChild(el.firstChild);
+                    el.appendChild(wrap);
+                  }
+                });
+                // Hide any floating install app button if rendered inside appEl
+                cloned.querySelectorAll('button,a').forEach(btn => {
+                  if (/install\s+app/i.test((btn.textContent || '').trim()) && btn.offsetParent !== null) {
+                    btn.style.display = 'none';
+                  }
+                });
+                // Privacy redaction on the clone only (zero flicker on live UI)
+                if (stripOrders) {
+                  const mask = (sel, txt) => {
+                    const n = cloned.querySelector(sel);
+                    if (n) n.textContent = txt;
+                  };
+                  mask('#balDisplay', '••••');
+                  mask('#wsEquity', '••••');
+                  mask('#wsPnl', '—');
+                  mask('#wsCount', '0');
+                }
+              } catch (_) {}
+            },
+          });
+
+          if (captured && captured.width > 120 && captured.height > 120) {
+            const dataUrl = encodeCanvasUnderLimit(captured);
+            if (stripOrders) restoreLevels();
+            return Object.assign({}, ctx, {
+              dataUrl,
+              width: captured.width,
+              height: captured.height,
+              drawings_count: wsState.markups_count,
+              stripped_account_info: stripOrders,
+              stripped_order_labels: stripOrders,
+              full_workspace: true,
+              capture_mode: 'full_dom_workspace',
+              panes_count: wsState.panes.length,
+              markups_count: wsState.markups_count,
+              workspace_state: wsState,
+            });
+          }
+        }
+      } catch (err) {
+        try { console.warn('[COMMUNITY] Full DOM snapshot fallback:', err && err.message ? err.message : err); } catch (_) {}
+      } finally {
+        taggedScrolls.forEach(el => {
+          el.removeAttribute('data-cm-sy');
+          el.removeAttribute('data-cm-sx');
+        });
+      }
+    }
+
+    // 2. Fallback / chart-only capture path
+    let primaryCanvas = null;
+    try {
+      if (typeof CH !== 'undefined' && CH.chart && typeof CH.chart.takeScreenshot === 'function') {
         primaryCanvas = CH.chart.takeScreenshot();
       }
     } finally {
@@ -254,10 +392,6 @@
       throw new Error('Chart is still loading — wait a moment for candles to render before capturing.');
     }
 
-    const mcData = (fullWorkspace && typeof MULTICHART !== 'undefined' && typeof MULTICHART.screenshotPanes === 'function')
-      ? MULTICHART.screenshotPanes()
-      : { layout: '1', sync: {}, gridRect: null, panes: [] };
-    const wsState = collectWorkspaceState(ctx, mcData);
     const isLight = ctx.theme === 'light' || ctx.theme === 'forest';
     const bgMain = isLight ? '#F8FAFC' : '#070B14';
     const bgBar = isLight ? '#FFFFFF' : '#0D1320';
@@ -398,20 +532,17 @@
       }
     }
 
-    let dataUrl = '';
-    try { dataUrl = out.toDataURL('image/webp', 0.88); } catch (_) {}
-    if (!dataUrl || !dataUrl.startsWith('data:image/webp')) {
-      dataUrl = out.toDataURL('image/png');
-    }
+    const dataUrl = encodeCanvasUnderLimit(out);
 
     return Object.assign({}, ctx, {
       dataUrl,
       width: out.width,
       height: out.height,
       drawings_count: wsState.markups_count,
-      stripped_account_info: true,
+      stripped_account_info: stripOrders,
       stripped_order_labels: stripOrders,
       full_workspace: fullWorkspace,
+      capture_mode: 'canvas_composite',
       panes_count: wsState.panes.length,
       markups_count: wsState.markups_count,
       workspace_state: wsState,
@@ -668,7 +799,10 @@
             </div>
           </div>
           <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:14px">
-            <a class="cm-btn" href="${esc(saved.url)}" target="_blank" rel="noopener">Open Share Page ↗</a>
+            <div style="display:flex;gap:8px">
+              <a class="cm-btn" href="${esc(saved.image_url)}" download="protrader-${esc(String(saved.symbol || 'workspace').replace(/[^a-z0-9]+/gi, '-').toLowerCase())}-${esc(saved.id || 'snapshot')}.webp">⬇ Download</a>
+              <a class="cm-btn" href="${esc(saved.url)}" target="_blank" rel="noopener">Open Share Page ↗</a>
+            </div>
             <div style="display:flex;gap:8px">
               <button type="button" class="cm-btn" id="cmSqFeature">💡 Suggest a Feature</button>
               <button type="button" class="cm-btn cm-btn-primary" id="cmSqIdea">📈 Publish as Idea</button>

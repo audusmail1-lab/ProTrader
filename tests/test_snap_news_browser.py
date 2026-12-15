@@ -136,12 +136,37 @@ def main() -> None:
                     S.candleProvenance = { symbol: S.sym, timeframe: S.tf, source: 'Deriv', observedAt: Date.now()/1000, baseTime: cdles.at(-1).time, needsRefresh: false };
                     putQuote('frxXAUUSD', cdles.at(-1).close, 0.35, 'Deriv', true);
                     CH.sig = ''; drawChart(); runPatternScanner(); updateTopbar();
-                    if (typeof MULTICHART !== 'undefined') MULTICHART.setLayout('2h');
                   })()
                 """)
-                page.wait_for_timeout(400)
+                page.wait_for_timeout(450)
 
-                # 1. Capture Full-Workspace Snapshot (2 panes!) & verify workspace_state round-trip restore
+                # 1a. Capture Single-Pane Full-Workspace Snapshot (exact DOM + Chart + Right Panel!)
+                single_snap = page.evaluate("""
+                  (async () => {
+                    const localSnap = await COMMUNITY.captureWorkspaceSnapshot({ stripOrders: true, fullWorkspace: true });
+                    return { mode: localSnap.capture_mode, w: localSnap.width, h: localSnap.height, url: localSnap.dataUrl };
+                  })()
+                """)
+                assert single_snap["mode"] == "full_dom_workspace", f"Expected full_dom_workspace capture mode, got: {single_snap['mode']}"
+                assert single_snap["w"] >= 1000 and single_snap["h"] >= 600, f"Unexpected snapshot dimensions: {single_snap['w']}x{single_snap['h']}"
+                if shot_dir:
+                    import base64 as _b64
+                    # Also render the captured dataUrl into a PNG file so we can inspect it directly
+                    png_b64 = page.evaluate("""
+                      async (u) => {
+                        const img = new Image();
+                        await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = u; });
+                        const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+                        c.getContext('2d').drawImage(img, 0, 0);
+                        return c.toDataURL('image/png').split(',')[1];
+                      }
+                    """, single_snap["url"])
+                    with open(os.path.join(shot_dir, "actual_captured_workspace_snapshot.png"), "wb") as _f:
+                        _f.write(_b64.b64decode(png_b64))
+
+                # 1b. Switch to 2h split layout, Capture Full-Workspace Snapshot (2 panes!) & verify workspace_state round-trip restore
+                page.evaluate("if (typeof MULTICHART !== 'undefined') MULTICHART.setLayout('2h');")
+                page.wait_for_timeout(400)
                 snap_res = page.evaluate("""
                   (async () => {
                     const localSnap = await COMMUNITY.captureWorkspaceSnapshot({ stripOrders: true, fullWorkspace: true });
@@ -155,9 +180,10 @@ def main() -> None:
                       })
                     });
                     const saved = await r.json();
-                    return { localPanes: localSnap.panes_count, savedId: saved.id, savedPanes: saved.panes_count, hasWs: saved.has_workspace_state, wsLayout: localSnap.workspace_state.layout };
+                    return { mode: localSnap.capture_mode, localPanes: localSnap.panes_count, savedId: saved.id, savedPanes: saved.panes_count, hasWs: saved.has_workspace_state, wsLayout: localSnap.workspace_state.layout, b64Len: localSnap.dataUrl.length };
                   })()
                 """)
+                assert snap_res["mode"] == "full_dom_workspace", f"Expected full_dom_workspace: {snap_res}"
                 assert snap_res["localPanes"] == 2 and snap_res["savedPanes"] == 2, f"Expected 2 panes captured: {snap_res}"
                 assert snap_res["hasWs"] is True and snap_res["wsLayout"] == "2h"
 
