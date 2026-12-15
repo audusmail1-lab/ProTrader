@@ -512,16 +512,26 @@
     counts() { const st = this.state || {}; return [(st.positions || []).length, (st.orders || []).length]; },
     lines(sym) {
       if (!this.routing() || !this.state) return [];
+      const p = (typeof window !== 'undefined' && window.CHART_THEME && window.CHART_THEME.get) ? window.CHART_THEME.get() : null;
+      const buyCol = p ? p.buy : 'rgba(47,191,155,.95)';
+      const sellCol = p ? p.sell : 'rgba(240,86,79,.95)';
+      const slCol = p ? p.sellSoft : 'rgba(240,86,79,.85)';
+      const tpCol = p ? p.buySoft : 'rgba(47,191,155,.85)';
+      const ordCol = p ? p.pending : 'rgba(245,158,11,.9)';
       const out = [];
-      this.state.positions.filter(p => p.app === sym).forEach(p => {
-        out.push({ price: p.entry, color: p.side === 'buy' ? 'rgba(47,191,155,.95)' : 'rgba(240,86,79,.95)', title: `cTrader ${p.side} ${this.lots(p)}`, style: 'Solid' });
-        if (p.sl != null) out.push({ price: p.sl, color: 'rgba(240,86,79,.85)', title: 'cTrader SL', style: 'Solid' });
-        if (p.tp != null) out.push({ price: p.tp, color: 'rgba(47,191,155,.85)', title: 'cTrader TP', style: 'Solid' });
+      this.state.positions.filter(pos => pos.app === sym).forEach(pos => {
+        out.push({ price: pos.entry, color: pos.side === 'buy' ? buyCol : sellCol, title: `cTrader ${pos.side} ${this.lots(pos)}`, style: 'Solid' });
+        if (pos.sl != null) out.push({ price: pos.sl, color: slCol, title: 'cTrader SL', style: 'Solid' });
+        if (pos.tp != null) out.push({ price: pos.tp, color: tpCol, title: 'cTrader TP', style: 'Solid' });
       });
-      this.state.orders.filter(o => o.app === sym && o.price != null).forEach(o => out.push({ price: o.price, color: 'rgba(245,158,11,.9)', title: `cTrader ${o.side} ${o.kind}`, style: 'Dotted' }));
+      this.state.orders.filter(o => o.app === sym && o.price != null).forEach(o => out.push({ price: o.price, color: ordCol, title: `cTrader ${o.side} ${o.kind}`, style: 'Dotted' }));
       return out.filter(l => Number.isFinite(+l.price));
     },
-    sig(sym) { return this.routing() ? JSON.stringify(this.lines(sym)) : ''; },
+    sig(sym) {
+      if (!this.routing()) return '';
+      const mode = (typeof window !== 'undefined' && window.CHART_THEME && window.CHART_THEME.name) ? window.CHART_THEME.name() : '';
+      return JSON.stringify([mode, this.lines(sym)]);
+    },
     historyHtml() {
       const deals = (this.deals || []).filter(d => d.kind === 'close');
       if (!this.deals) return '<div class="pos-empty">Loading your cTrader history…</div>';
