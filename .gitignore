@@ -33,3 +33,6 @@ journal.db
 journal.db-*
 econ.db
 econ.db-*
+community.db
+community.db-*
+community_snapshots/

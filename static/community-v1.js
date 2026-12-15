@@ -1,0 +1,1628 @@
+/* PROTrader Chart-Native Community & Integrated Feature Feedback — v1
+   Strictly decoupled from trading execution: read-only chart inspection & sanitized
+   Lightweight Charts takeScreenshot() capture, graceful degradation if unavailable. */
+(function () {
+  'use strict';
+
+  const API = '/api/community';
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  const state = {
+    booted: false,
+    unavailable: false,
+    me: null,           // { signed_in, profile, unread_notifications, mod_counts, disclaimer }
+    rules: null,
+    hubOpen: false,
+    activeTab: 'popular',
+    featureStatus: '',
+    featureSort: 'top',
+    searchQ: '',
+    feedItems: [],
+    feedLoading: false,
+    detailPost: null,
+    profileView: null,
+    staffSubtab: 'reports',
+    modQueue: null,
+    buildersDash: null,
+    buildersSort: 'weighted',
+    metrics: null,
+    composerOpen: false,
+    composerMode: 'idea', // idea | mind | feature
+    composerSnap: null,   // { dataUrl, width, height, symbol, timeframe, theme, drawings_count, indicators, chart_timestamp, chart_price, stripped_order_labels, stripped_account_info }
+    composerSimilar: [],
+    composerPrecheck: null,
+    pendingAfterRules: null,
+    _simTimer: 0,
+    _preTimer: 0,
+  };
+
+  function toast(msg, ms) {
+    if (typeof window.showToast === 'function') {
+      try { window.showToast(msg, ms || 4200); return; } catch (_) {}
+    }
+    console.info('[Community]', msg);
+  }
+
+  function relTime(ts) {
+    const diff = Math.max(0, Math.floor(Date.now() / 1000) - Number(ts || 0));
+    if (diff < 60) return 'just now';
+    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+    if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
+    return new Date(Number(ts || 0) * 1000).toLocaleDateString();
+  }
+
+  function statusLabel(s) {
+    return String(s || 'new').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+  }
+
+  async function apiFetch(path, opts) {
+    const init = Object.assign({ credentials: 'same-origin', headers: {} }, opts || {});
+    if (init.body && typeof init.body === 'object' && !(init.body instanceof FormData)) {
+      init.headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(init.body);
+    }
+    const res = await fetch(API + path, init);
+    let data = null;
+    try { data = await res.json(); } catch (_) { data = null; }
+    if (!res.ok) {
+      const err = new Error((data && (data.detail?.message || (typeof data.detail === 'string' ? data.detail : null))) || `Request failed (${res.status})`);
+      err.status = res.status;
+      err.detail = data && data.detail;
+      throw err;
+    }
+    return data;
+  }
+
+  // ── Chart Context & Privacy-Stripped Snapshot Capture ──────────────────────
+
+  function getActiveChartContext() {
+    const sym = (typeof S !== 'undefined' && S.symLabel) ? S.symLabel : ((typeof S !== 'undefined' && S.sym) ? S.sym : 'EUR/USD');
+    const symCode = (typeof S !== 'undefined' && S.sym) ? S.sym : sym;
+    const tf = (typeof S !== 'undefined' && S.tf) ? S.tf : '15m';
+    const theme = document.documentElement.getAttribute('data-theme') || 'dark';
+    const drawings = (typeof DT !== 'undefined' && typeof DT.drawings === 'function') ? (DT.drawings() || []) : [];
+    const armedTool = (typeof DT !== 'undefined' && DT.state && DT.state.armed) ? DT.state.armed : 'none';
+    const inds = [];
+    ['ema', 'bb', 'vol', 'rsi', 'pat'].forEach(k => {
+      const el = document.getElementById('ind-' + k);
+      if (el && el.classList.contains('active')) inds.push(k.toUpperCase());
+    });
+    let chartTs = Math.floor(Date.now() / 1000);
+    let chartPrice = null;
+    if (typeof S !== 'undefined' && Array.isArray(S.candles) && S.candles.length) {
+      const last = S.candles[S.candles.length - 1];
+      if (last && Number.isFinite(Number(last.time))) chartTs = Number(last.time);
+      if (last && Number.isFinite(Number(last.close))) chartPrice = Number(last.close);
+    }
+    const layout = (document.getElementById('mcGrid') && document.getElementById('mcGrid').getAttribute('data-layout')) || '1';
+    const activePanel = (typeof WS !== 'undefined' && WS.st && WS.st.rTab) ? WS.st.rTab : 'chart';
+    return {
+      symbol: sym,
+      symbol_code: symCode,
+      timeframe: tf,
+      theme,
+      drawings_count: drawings.length,
+      indicators: inds,
+      chart_timestamp: chartTs,
+      chart_price: chartPrice,
+      context_snapshot: {
+        page: 'chart_workspace',
+        panel: activePanel,
+        tool: armedTool,
+        symbol: sym,
+        timeframe: tf,
+        layout,
+        theme,
+        viewport: `${window.innerWidth}x${window.innerHeight}`,
+      },
+    };
+  }
+
+  function nextFrame() {
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }
+
+  /**
+   * Privacy Stripper:
+   * - Lightweight Charts `takeScreenshot()` inherently omits DOM bars (#acctChip, #wsSummary, #lvlLayer, #qxBar).
+   * - When `stripOrders` is true (default), temporarily detaches order/position/ticket price lines (`CH.clearLines()`)
+   *   and trade-entry markers for 1 animation frame, captures the clean canvas, and immediately restores live levels!
+   */
+  async function captureChartSnapshot(options) {
+    const stripOrders = options && options.stripOrders !== undefined ? !!options.stripOrders : true;
+    const ctx = getActiveChartContext();
+    let canvas = null;
+    let restored = false;
+
+    const restoreLevels = () => {
+      if (restored) return;
+      restored = true;
+      try {
+        if (typeof CH !== 'undefined' && CH.ready) {
+          CH._levelSig = '';
+          if (typeof CH.refreshLevels === 'function') CH.refreshLevels();
+        }
+      } catch (_) {}
+    };
+
+    try {
+      if (typeof CH !== 'undefined' && CH.chart && typeof CH.chart.takeScreenshot === 'function') {
+        if (stripOrders) {
+          try { if (typeof CH.clearLines === 'function') CH.clearLines(); } catch (_) {}
+          try {
+            if (CH.markers && typeof CH.markers.setMarkers === 'function') {
+              // Preserve pattern markers only (strip BUY/SELL position arrows)
+              CH.markers.setMarkers([]);
+            }
+          } catch (_) {}
+          await nextFrame();
+        }
+        canvas = CH.chart.takeScreenshot();
+      }
+    } finally {
+      if (stripOrders) restoreLevels();
+    }
+
+    if (!canvas) {
+      // Fallback: grab primary chart canvas if takeScreenshot is unavailable
+      const fallback = document.querySelector('#lwChart canvas');
+      if (fallback) canvas = fallback;
+    }
+    if (!canvas) {
+      throw new Error('Chart is still loading — wait a moment for candles to render before capturing.');
+    }
+
+    // Export cleanly to WebP (fallback PNG) with subtle bottom-left symbol/TF watermark
+    const out = document.createElement('canvas');
+    const maxW = 1440;
+    const scale = canvas.width > maxW ? (maxW / canvas.width) : 1;
+    out.width = Math.max(320, Math.round(canvas.width * scale));
+    out.height = Math.max(180, Math.round(canvas.height * scale));
+    const g = out.getContext('2d');
+    g.drawImage(canvas, 0, 0, out.width, out.height);
+
+    // Subtle non-intrusive educational watermark strip (top-left so bottom time axis stays unobstructed)
+    const wmText = `PROTrader · ${ctx.symbol} · ${ctx.timeframe.toUpperCase()} · Educational analysis only`;
+    g.save();
+    g.font = '600 12px system-ui, -apple-system, sans-serif';
+    const tw = g.measureText(wmText).width;
+    const padX = 10, bx = 12, by = 10;
+    g.fillStyle = ctx.theme === 'light' ? 'rgba(255,255,255,0.88)' : 'rgba(7,11,20,0.80)';
+    g.fillRect(bx, by, tw + padX * 2, 22);
+    g.fillStyle = ctx.theme === 'light' ? '#0F172A' : '#E2E8F0';
+    g.fillText(wmText, bx + padX, by + 15);
+    g.restore();
+
+    let dataUrl = '';
+    try { dataUrl = out.toDataURL('image/webp', 0.88); } catch (_) {}
+    if (!dataUrl || !dataUrl.startsWith('data:image/webp')) {
+      dataUrl = out.toDataURL('image/png');
+    }
+
+    return Object.assign({}, ctx, {
+      dataUrl,
+      width: out.width,
+      height: out.height,
+      stripped_account_info: true,
+      stripped_order_labels: stripOrders,
+    });
+  }
+
+  async function uploadSnapshot(snap, visibility) {
+    return apiFetch('/snapshots', {
+      method: 'POST',
+      body: {
+        image_base64: snap.dataUrl,
+        symbol: snap.symbol,
+        timeframe: snap.timeframe,
+        theme: snap.theme,
+        width: snap.width,
+        height: snap.height,
+        stripped_account_info: snap.stripped_account_info,
+        stripped_order_labels: snap.stripped_order_labels,
+        drawings_count: snap.drawings_count,
+        indicators: snap.indicators,
+        chart_timestamp: snap.chart_timestamp,
+        chart_price: snap.chart_price,
+        visibility: visibility || 'public',
+      },
+    });
+  }
+
+  async function quickSnapshot() {
+    await refreshMe();
+    if (!requireSignedIn('take a shareable chart snapshot')) return;
+    try {
+      toast('Capturing clean chart snapshot…', 2000);
+      const localSnap = await captureChartSnapshot({ stripOrders: true });
+      const saved = await uploadSnapshot(localSnap, 'public');
+      const fullUrl = saved.absolute_url || (window.location.origin + saved.url);
+      try { await navigator.clipboard.writeText(fullUrl); } catch (_) {}
+      toast(`Clean snapshot link copied: ${saved.url}`, 5000);
+      openSnapshotQuickDialog(saved, fullUrl, localSnap);
+    } catch (e) {
+      toast(e.message || 'Could not create chart snapshot.', 5000);
+    }
+  }
+
+  // ── Auth & House Rules Gates ───────────────────────────────────────────────
+
+  async function refreshMe() {
+    try {
+      state.me = await apiFetch('/me');
+      state.unavailable = false;
+      updateUnreadBadge();
+    } catch (e) {
+      if (e.status === 503 || !e.status) state.unavailable = true;
+    }
+    return state.me;
+  }
+
+  function updateUnreadBadge() {
+    const badge = document.getElementById('cmRailBadge');
+    if (!badge) return;
+    const n = (state.me && state.me.unread_notifications) || 0;
+    badge.textContent = n > 99 ? '99+' : String(n);
+    badge.hidden = n <= 0;
+  }
+
+  function requireSignedIn(actionLabel) {
+    if (state.me && state.me.signed_in && state.me.profile) return true;
+    toast(`Sign in with your verified Pro Trader Academy account to ${actionLabel}.`, 5000);
+    if (typeof ACCOUNT !== 'undefined' && typeof ACCOUNT.open === 'function') {
+      try { ACCOUNT.open(); } catch (_) {}
+    }
+    return false;
+  }
+
+  async function ensureHouseRulesAccepted(onAccepted) {
+    if (state.me && state.me.profile && state.me.profile.house_rules_accepted) {
+      if (onAccepted) onAccepted();
+      return true;
+    }
+    state.pendingAfterRules = onAccepted || null;
+    if (!state.rules) {
+      try { state.rules = await apiFetch('/rules'); } catch (e) { toast(e.message); return false; }
+    }
+    renderRulesModal();
+    return false;
+  }
+
+  // ── DOM Containers & Overlay Injection ─────────────────────────────────────
+
+  function ensureOverlays() {
+    if (document.getElementById('cmRoot')) return;
+    const root = document.createElement('div');
+    root.id = 'cmRoot';
+    root.innerHTML = `
+      <div class="cm-overlay" id="cmHubOverlay" hidden role="dialog" aria-modal="true" aria-label="PROTrader Community"></div>
+      <div class="cm-overlay" id="cmComposerOverlay" hidden role="dialog" aria-modal="true" aria-label="Publish to Community"></div>
+      <div class="cm-overlay" id="cmAuxOverlay" hidden role="dialog" aria-modal="true" aria-label="Community dialog"></div>
+    `;
+    document.body.appendChild(root);
+
+    root.addEventListener('click', e => {
+      if (e.target.id === 'cmHubOverlay') closeHub();
+      if (e.target.id === 'cmComposerOverlay') closeComposer();
+      if (e.target.id === 'cmAuxOverlay') closeAux();
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      if (!document.getElementById('cmAuxOverlay').hidden) return closeAux();
+      if (!document.getElementById('cmComposerOverlay').hidden) return closeComposer();
+      if (!document.getElementById('cmHubOverlay').hidden) return closeHub();
+    });
+  }
+
+  function closeAux() {
+    const el = document.getElementById('cmAuxOverlay');
+    if (el) { el.hidden = true; el.innerHTML = ''; }
+  }
+
+  function closeComposer() {
+    state.composerOpen = false;
+    const el = document.getElementById('cmComposerOverlay');
+    if (el) { el.hidden = true; el.innerHTML = ''; }
+  }
+
+  function closeHub() {
+    state.hubOpen = false;
+    state.detailPost = null;
+    state.profileView = null;
+    const el = document.getElementById('cmHubOverlay');
+    if (el) { el.hidden = true; el.innerHTML = ''; }
+  }
+
+  // ── House Rules Modal ──────────────────────────────────────────────────────
+
+  function renderRulesModal() {
+    ensureOverlays();
+    const box = document.getElementById('cmAuxOverlay');
+    const r = state.rules || { version: '2026-12-v1', sections: [], disclaimer: '' };
+    box.innerHTML = `
+      <div class="cm-shell cm-modal-sm">
+        <div class="cm-hdr">
+          <div class="cm-hdr-title"><h2>PROTrader Community House Rules</h2><span class="cm-badge cm-b-pt">${esc(r.version)}</span></div>
+          <button type="button" class="cm-btn cm-btn-sm" id="cmRulesClose">Close</button>
+        </div>
+        <div class="cm-body">
+          <p class="cm-notice">Before your first post or comment, please review and accept our House Rules. These protect every Academy trader from spam, manipulation, and unauthorized financial solicitations.</p>
+          ${r.sections.map(s => `<div style="margin-bottom:12px"><strong style="font-size:13.5px">${esc(s.title)}</strong><p style="font-size:12.5px;color:var(--tx-2);margin-top:3px;line-height:1.5">${esc(s.body)}</p></div>`).join('')}
+          <div class="cm-status-bar cm-status-warn"><strong>Educational Framing (Nigerian SEC):</strong> ${esc(r.disclaimer)}</div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
+            <button type="button" class="cm-btn" id="cmRulesCancel">Cancel</button>
+            <button type="button" class="cm-btn cm-btn-primary" id="cmRulesAccept">I Agree &amp; Continue</button>
+          </div>
+        </div>
+      </div>
+    `;
+    box.hidden = false;
+    document.getElementById('cmRulesClose').onclick = closeAux;
+    document.getElementById('cmRulesCancel').onclick = closeAux;
+    document.getElementById('cmRulesAccept').onclick = async () => {
+      try {
+        const res = await apiFetch('/rules/accept', { method: 'POST' });
+        if (state.me && res.profile) state.me.profile = res.profile;
+        closeAux();
+        toast('House Rules accepted — welcome to PROTrader Community!', 3500);
+        const next = state.pendingAfterRules;
+        state.pendingAfterRules = null;
+        if (typeof next === 'function') next();
+      } catch (e) {
+        toast(e.message || 'Could not save House Rules acceptance.');
+      }
+    };
+  }
+
+  function openSnapshotQuickDialog(saved, fullUrl, localSnap) {
+    ensureOverlays();
+    const box = document.getElementById('cmAuxOverlay');
+    box.innerHTML = `
+      <div class="cm-shell cm-modal-sm">
+        <div class="cm-hdr">
+          <div class="cm-hdr-title"><h2>Clean Snapshot Ready</h2><span class="cm-badge cm-b-verified">✓ Order labels stripped</span></div>
+          <button type="button" class="cm-btn cm-btn-sm" id="cmSqClose">Close</button>
+        </div>
+        <div class="cm-body">
+          <div class="cm-preview-box" style="margin-bottom:12px"><img src="${esc(saved.image_url)}" alt="Chart snapshot"/></div>
+          <div class="cm-field">
+            <label>Permanent shareable link (OG preview ready for Telegram, WhatsApp &amp; X)</label>
+            <div style="display:flex;gap:8px">
+              <input class="cm-input" readonly value="${esc(fullUrl)}" id="cmSqUrl"/>
+              <button type="button" class="cm-btn cm-btn-primary" id="cmSqCopy">Copy</button>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:14px">
+            <a class="cm-btn" href="${esc(saved.url)}" target="_blank" rel="noopener">Open Share Page ↗</a>
+            <div style="display:flex;gap:8px">
+              <button type="button" class="cm-btn" id="cmSqFeature">💡 Suggest a Feature</button>
+              <button type="button" class="cm-btn cm-btn-primary" id="cmSqIdea">📈 Publish as Idea</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    box.hidden = false;
+    document.getElementById('cmSqClose').onclick = closeAux;
+    document.getElementById('cmSqCopy').onclick = async () => {
+      try { await navigator.clipboard.writeText(fullUrl); toast('Snapshot link copied!', 2500); } catch (_) {}
+    };
+    document.getElementById('cmSqIdea').onclick = () => { closeAux(); openComposer('idea', localSnap); };
+    document.getElementById('cmSqFeature').onclick = () => { closeAux(); openComposer('feature', localSnap); };
+  }
+
+  // ── Unified Publish Composer (Publish Idea / Speak your mind / Suggest a feature) ──
+
+  async function openComposer(mode, preCapturedSnap) {
+    ensureOverlays();
+    await refreshMe();
+    if (state.unavailable) {
+      toast('Community is temporarily paused. Your charts and trading tools continue working normally.', 5000);
+      return;
+    }
+    if (!requireSignedIn('publish to Community')) return;
+    if (!state.me.profile.house_rules_accepted) {
+      await ensureHouseRulesAccepted(() => openComposer(mode, preCapturedSnap));
+      return;
+    }
+
+    state.composerMode = mode || 'idea';
+    state.composerOpen = true;
+    state.composerSimilar = [];
+    state.composerPrecheck = null;
+    try {
+      state.composerSnap = preCapturedSnap || await captureChartSnapshot({ stripOrders: true });
+    } catch (e) {
+      state.composerSnap = null;
+      toast(e.message, 4000);
+    }
+    renderComposer();
+  }
+
+  function renderComposer() {
+    const box = document.getElementById('cmComposerOverlay');
+    if (!box) return;
+    const mode = state.composerMode;
+    const snap = state.composerSnap;
+    const ctx = getActiveChartContext();
+    const attachDefault = mode !== 'mind';
+
+    box.innerHTML = `
+      <div class="cm-shell cm-modal-md">
+        <div class="cm-hdr">
+          <div class="cm-hdr-title">
+            <div class="cm-chips" role="tablist">
+              <button type="button" class="cm-chip ${mode === 'idea' ? 'is-on' : ''}" data-cm-mode="idea">📈 Publish Idea</button>
+              <button type="button" class="cm-chip ${mode === 'mind' ? 'is-on' : ''}" data-cm-mode="mind">💬 Speak your mind</button>
+              <button type="button" class="cm-chip ${mode === 'feature' ? 'is-on' : ''}" data-cm-mode="feature">💡 Suggest a feature</button>
+            </div>
+          </div>
+          <button type="button" class="cm-btn cm-btn-sm" id="cmCompClose">Close</button>
+        </div>
+        <div class="cm-body">
+          <div class="cm-comp-grid">
+            <div>
+              <div class="cm-field">
+                <label>Chart Snapshot Preview (${esc(ctx.symbol)} · ${esc(ctx.timeframe.toUpperCase())})</label>
+                <div class="cm-preview-box" id="cmSnapPreview">
+                  ${snap ? `<img src="${snap.dataUrl}" alt="Chart preview"/>` : '<span style="color:var(--tx-3);font-size:12.5px">No chart snapshot captured yet</span>'}
+                </div>
+              </div>
+              <div style="padding:10px 12px;border:1px solid var(--bd-1);border-radius:10px;background:var(--bg-3)">
+                <strong style="font-size:12px;display:block;margin-bottom:4px">Privacy Stripper &amp; Snapshot</strong>
+                ${mode === 'mind' ? `<label class="cm-check-row"><input type="checkbox" id="cmAttachSnap" ${attachDefault ? 'checked' : ''}/><span>Attach chart snapshot to this note</span></label>` : ''}
+                <label class="cm-check-row">
+                  <input type="checkbox" id="cmStripOrders" ${(!snap || snap.stripped_order_labels) ? 'checked' : ''}/>
+                  <span>Strip open positions, SL/TP &amp; broker P&amp;L labels (recommended)</span>
+                </label>
+                <label class="cm-check-row">
+                  <input type="checkbox" checked disabled/>
+                  <span>Account balance &amp; broker header automatically excluded</span>
+                </label>
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px;gap:8px">
+                  <span style="font-size:11.5px;color:var(--tx-3)">Detected: ${snap ? snap.drawings_count : ctx.drawings_count} drawings · ${(snap ? snap.indicators : ctx.indicators).join(', ') || 'none'}</span>
+                  <button type="button" class="cm-btn cm-btn-sm" id="cmRecaptureBtn">↻ Re-capture</button>
+                </div>
+              </div>
+              ${mode === 'feature' ? `
+                <div class="cm-notice" style="margin-top:10px;font-size:12px">
+                  <strong>Auto-captured context (sent with request):</strong><br/>
+                  Tool: <code>${esc(ctx.context_snapshot.tool)}</code> · Panel: <code>${esc(ctx.context_snapshot.panel)}</code> · Layout: <code>${esc(ctx.context_snapshot.layout)}</code> · ${esc(ctx.symbol)} ${esc(ctx.timeframe.toUpperCase())} (${esc(ctx.theme)})
+                </div>` : ''}
+            </div>
+
+            <div>
+              ${mode !== 'mind' ? `
+                <div class="cm-field">
+                  <label for="cmTitle">${mode === 'feature' ? 'Feature request title *' : 'Idea title *'}</label>
+                  <input class="cm-input" id="cmTitle" maxlength="140" placeholder="${mode === 'feature' ? 'e.g., Add keyboard shortcut to toggle all chart drawings hidden' : 'e.g., XAU/USD 15M liquidity sweep & structural reclaim'}"/>
+                </div>` : `
+                <div class="cm-field">
+                  <label>Market Symbol</label>
+                  <div style="display:flex;align-items:center;gap:8px"><span class="cm-badge cm-b-pt">${esc(ctx.symbol)}</span><span style="font-size:12px;color:var(--tx-3)">${esc(ctx.timeframe.toUpperCase())} · Short note (max 500 chars)</span></div>
+                </div>`}
+
+              ${mode === 'feature' ? `<div id="cmSimilarWrap" hidden></div>` : ''}
+
+              ${mode === 'idea' ? `
+                <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:11px">
+                  <div class="cm-field" style="margin:0">
+                    <label for="cmDir">Bias</label>
+                    <select class="cm-select" id="cmDir">
+                      <option value="long">Long (Bullish)</option>
+                      <option value="short">Short (Bearish)</option>
+                      <option value="neutral">Neutral / Watch</option>
+                    </select>
+                  </div>
+                  <div class="cm-field" style="margin:0">
+                    <label for="cmCat">Category</label>
+                    <select class="cm-select" id="cmCat">
+                      <option value="price_action">Price Action</option>
+                      <option value="smc_liquidity">SMC &amp; Liquidity</option>
+                      <option value="trend_structure">Trend Structure</option>
+                      <option value="multi_timeframe">Multi-Timeframe</option>
+                      <option value="indicators">Indicators</option>
+                      <option value="risk_management">Risk Management</option>
+                      <option value="macro_news">Macro &amp; News</option>
+                    </select>
+                  </div>
+                  <div class="cm-field" style="margin:0">
+                    <label for="cmVis">Visibility</label>
+                    <select class="cm-select" id="cmVis">
+                      <option value="public">Public</option>
+                      <option value="private">Private (only me / link)</option>
+                    </select>
+                  </div>
+                </div>` : ''}
+
+              <div class="cm-field">
+                <label for="cmBody">${mode === 'feature' ? 'What problem are you solving & how should it work? *' : (mode === 'mind' ? 'Speak your mind *' : 'Analysis, key levels & invalidation *')}</label>
+                <textarea class="cm-textarea" id="cmBody" rows="${mode === 'mind' ? 4 : 6}" maxlength="${mode === 'mind' ? 500 : 8000}" placeholder="${mode === 'feature' ? 'Explain where you run into friction and what ideal behavior looks like...' : (mode === 'mind' ? 'Quick market observation on ' + ctx.symbol + '...' : 'Explain higher-timeframe bias, structure, and where your idea is invalidated...')}"></textarea>
+              </div>
+
+              ${mode !== 'feature' ? `
+                <label class="cm-check-row" style="margin-bottom:8px">
+                  <input type="checkbox" id="cmDisclaimer" ${mode === 'mind' ? 'checked' : ''}/>
+                  <span>I confirm this post is <strong>educational analysis only</strong> (not financial advice or guaranteed returns) and contains no off-platform links or signal solicitations.</span>
+                </label>` : ''}
+
+              <div id="cmPrecheckBox" class="cm-status-bar">Ready to check quality &amp; compliance before publishing.</div>
+
+              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+                <button type="button" class="cm-btn" id="cmCompCancel">Cancel</button>
+                <button type="button" class="cm-btn cm-btn-primary" id="cmSubmitBtn">
+                  ${mode === 'feature' ? 'Submit Feature Request' : (mode === 'mind' ? 'Post Note' : 'Publish Idea')}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    box.hidden = false;
+
+    box.querySelectorAll('[data-cm-mode]').forEach(btn => {
+      btn.onclick = () => {
+        state.composerMode = btn.getAttribute('data-cm-mode');
+        renderComposer();
+      };
+    });
+    document.getElementById('cmCompClose').onclick = closeComposer;
+    document.getElementById('cmCompCancel').onclick = closeComposer;
+
+    const recapture = async () => {
+      const strip = document.getElementById('cmStripOrders').checked;
+      try {
+        state.composerSnap = await captureChartSnapshot({ stripOrders: strip });
+        const prev = document.getElementById('cmSnapPreview');
+        if (prev && state.composerSnap) prev.innerHTML = `<img src="${state.composerSnap.dataUrl}" alt="Chart preview"/>`;
+        schedulePrecheck();
+      } catch (e) { toast(e.message); }
+    };
+    document.getElementById('cmRecaptureBtn').onclick = recapture;
+    document.getElementById('cmStripOrders').onchange = recapture;
+
+    const titleEl = document.getElementById('cmTitle');
+    const bodyEl = document.getElementById('cmBody');
+    const discEl = document.getElementById('cmDisclaimer');
+
+    const scheduleSimilar = () => {
+      if (state.composerMode !== 'feature') return;
+      clearTimeout(state._simTimer);
+      state._simTimer = setTimeout(async () => {
+        const q = `${titleEl ? titleEl.value : ''} ${bodyEl ? bodyEl.value : ''}`.trim();
+        const wrap = document.getElementById('cmSimilarWrap');
+        if (!wrap) return;
+        if (q.length < 4) { wrap.hidden = true; wrap.innerHTML = ''; return; }
+        try {
+          const res = await apiFetch('/features/similar?q=' + encodeURIComponent(q) + '&limit=3');
+          const items = res.items || [];
+          if (!items.length) { wrap.hidden = true; wrap.innerHTML = ''; return; }
+          wrap.hidden = false;
+          wrap.innerHTML = `
+            <div class="cm-similar-box">
+              <strong style="font-size:12px;display:block;margin-bottom:4px">Similar requests already open — upvote instead to combine votes:</strong>
+              ${items.map(it => `
+                <div class="cm-similar-row">
+                  <div style="min-width:0">
+                    <span class="cm-badge cm-b-status-${esc(it.status)}">${esc(statusLabel(it.status))}</span>
+                    <strong style="margin-left:5px">${esc(it.title)}</strong>
+                  </div>
+                  <button type="button" class="cm-btn cm-btn-sm cm-btn-primary" data-cm-upvote-instead="${esc(it.id)}">▲ ${it.votes_count} Upvote instead</button>
+                </div>`).join('')}
+            </div>`;
+          wrap.querySelectorAll('[data-cm-upvote-instead]').forEach(b => {
+            b.onclick = async () => {
+              const id = b.getAttribute('data-cm-upvote-instead');
+              try {
+                await apiFetch(`/posts/${encodeURIComponent(id)}/vote`, { method: 'POST' });
+                toast('Upvoted existing request! Duplicate avoided.', 3500);
+                closeComposer();
+                openHub('features');
+              } catch (e) { toast(e.message); }
+            };
+          });
+        } catch (_) {}
+      }, 280);
+    };
+
+    const schedulePrecheck = () => {
+      clearTimeout(state._preTimer);
+      state._preTimer = setTimeout(async () => {
+        const pbox = document.getElementById('cmPrecheckBox');
+        if (!pbox) return;
+        const attach = mode !== 'mind' || (document.getElementById('cmAttachSnap') && document.getElementById('cmAttachSnap').checked);
+        try {
+          const res = await apiFetch('/posts/precheck', {
+            method: 'POST',
+            body: {
+              post_type: state.composerMode,
+              title: titleEl ? titleEl.value : '',
+              body: bodyEl ? bodyEl.value : '',
+              symbol: ctx.symbol,
+              timeframe: ctx.timeframe,
+              direction: document.getElementById('cmDir') ? document.getElementById('cmDir').value : 'neutral',
+              has_snapshot: !!(attach && state.composerSnap),
+              drawings_count: state.composerSnap ? state.composerSnap.drawings_count : ctx.drawings_count,
+              indicators: state.composerSnap ? state.composerSnap.indicators : ctx.indicators,
+              disclaimer_accepted: discEl ? discEl.checked : true,
+            },
+          });
+          state.composerPrecheck = res;
+          if (!res.ok) {
+            pbox.className = 'cm-status-bar cm-status-err';
+            pbox.innerHTML = res.blocking_errors.map(e => `• ${esc(e.message)}`).join('<br/>');
+          } else if (res.warnings && res.warnings.length) {
+            pbox.className = 'cm-status-bar cm-status-warn';
+            pbox.innerHTML = res.warnings.map(w => `⚠ ${esc(w.message)}`).join('<br/>');
+          } else {
+            pbox.className = 'cm-status-bar cm-status-ok';
+            pbox.textContent = '✓ Ready to publish — passes quality, link, and Nigerian SEC educational checks.';
+          }
+        } catch (_) {}
+      }, 260);
+    };
+
+    if (titleEl) titleEl.addEventListener('input', () => { scheduleSimilar(); schedulePrecheck(); });
+    if (bodyEl) bodyEl.addEventListener('input', () => { scheduleSimilar(); schedulePrecheck(); });
+    if (discEl) discEl.addEventListener('change', schedulePrecheck);
+    const attEl = document.getElementById('cmAttachSnap');
+    if (attEl) attEl.addEventListener('change', schedulePrecheck);
+
+    document.getElementById('cmSubmitBtn').onclick = async () => {
+      const btn = document.getElementById('cmSubmitBtn');
+      btn.disabled = true;
+      btn.textContent = 'Publishing…';
+      try {
+        const attach = mode !== 'mind' || (document.getElementById('cmAttachSnap') && document.getElementById('cmAttachSnap').checked);
+        const vis = document.getElementById('cmVis') ? document.getElementById('cmVis').value : 'public';
+        let snapshotId = null;
+        if (attach && state.composerSnap) {
+          const uploaded = await uploadSnapshot(state.composerSnap, vis === 'private' ? 'private' : 'public');
+          snapshotId = uploaded.id;
+        }
+        const payload = {
+          post_type: state.composerMode,
+          title: titleEl ? titleEl.value.trim() : '',
+          body: bodyEl ? bodyEl.value.trim() : '',
+          symbol: ctx.symbol,
+          timeframe: ctx.timeframe,
+          direction: document.getElementById('cmDir') ? document.getElementById('cmDir').value : 'neutral',
+          category: document.getElementById('cmCat') ? document.getElementById('cmCat').value : 'general',
+          snapshot_id: snapshotId,
+          visibility: vis,
+          disclaimer_accepted: discEl ? discEl.checked : true,
+          chart_anchor_time: ctx.chart_timestamp,
+          chart_anchor_price: ctx.chart_price,
+          drawings_count: state.composerSnap ? state.composerSnap.drawings_count : ctx.drawings_count,
+          indicators: state.composerSnap ? state.composerSnap.indicators : ctx.indicators,
+          context_snapshot: state.composerMode === 'feature' ? ctx.context_snapshot : null,
+        };
+        const out = await apiFetch('/posts', { method: 'POST', body: payload });
+        closeComposer();
+        if (out.post.moderation_state === 'sec_hold') {
+          toast('Saved and held for Nigerian SEC educational compliance review. You can edit wording anytime from My Posts.', 6500);
+          openHub('mine');
+        } else if (out.post.moderation_state === 'unsuggested') {
+          toast('Published as Unsuggested (add chart drawings + deeper notes to qualify for Popular).', 5500);
+          openHub(state.composerMode === 'feature' ? 'features' : 'symbol');
+        } else {
+          toast(state.composerMode === 'feature' ? 'Feature request published! Builders review within 7 days.' : 'Published to PROTrader Community!', 4000);
+          openHub(state.composerMode === 'feature' ? 'features' : (state.composerMode === 'mind' ? 'symbol' : 'popular'));
+        }
+      } catch (e) {
+        if (e.status === 428) {
+          ensureHouseRulesAccepted(() => { btn.disabled = false; });
+        } else if (e.status === 422 && e.detail && e.detail.blocking_errors) {
+          const pbox = document.getElementById('cmPrecheckBox');
+          if (pbox) {
+            pbox.className = 'cm-status-bar cm-status-err';
+            pbox.innerHTML = e.detail.blocking_errors.map(x => `• ${esc(x.message)}`).join('<br/>');
+          }
+        } else {
+          toast(e.message || 'Could not publish.', 5000);
+        }
+        btn.disabled = false;
+        btn.textContent = mode === 'feature' ? 'Submit Feature Request' : (mode === 'mind' ? 'Post Note' : 'Publish Idea');
+      }
+    };
+  }
+
+  // ── Community Hub Overlay (Feeds, Feature Ideas, Builders' Corner, Staff) ──
+
+  async function openHub(tab, opts) {
+    ensureOverlays();
+    state.hubOpen = true;
+    state.detailPost = null;
+    state.profileView = null;
+    if (tab) state.activeTab = tab;
+    await refreshMe();
+    renderHubShell();
+    if (opts && opts.postId) {
+      await openPostDetail(opts.postId);
+      return;
+    }
+    if (opts && opts.profileHandle) {
+      await openProfile(opts.profileHandle);
+      return;
+    }
+    await loadCurrentTab();
+  }
+
+  function renderHubShell() {
+    const box = document.getElementById('cmHubOverlay');
+    if (!box) return;
+    const ctx = getActiveChartContext();
+    const prof = state.me && state.me.profile;
+    const isMod = !!(prof && prof.is_moderator);
+    const unread = (state.me && state.me.unread_notifications) || 0;
+    const modTotal = state.me && state.me.mod_counts
+      ? (state.me.mod_counts.reports + state.me.mod_counts.sec_holds + state.me.mod_counts.appeals)
+      : 0;
+
+    const tabs = [
+      { id: 'popular', label: 'Popular' },
+      { id: 'following', label: 'Following' },
+      { id: 'editors', label: "Editors' Picks" },
+      { id: 'symbol', label: `${ctx.symbol}` },
+      { id: 'features', label: '💡 Feature Ideas' },
+      { id: 'builders', label: "🛠 Builders' Corner" },
+      { id: 'mine', label: unread > 0 ? `My Posts & Inbox (${unread})` : 'My Posts & Inbox' },
+    ];
+    if (isMod) {
+      tabs.push({ id: 'staff', label: modTotal > 0 ? `🛡 Staff & Mod (${modTotal})` : '🛡 Staff & Mod' });
+    }
+
+    box.innerHTML = `
+      <div class="cm-shell">
+        <div class="cm-hdr">
+          <div class="cm-hdr-title">
+            <h2>PROTrader Community</h2>
+            ${prof ? `<span class="cm-badge cm-b-verified">@${esc(prof.handle)} · ${prof.reputation_score} rep</span>` : '<span class="cm-badge cm-b-neutral">Guest (read-only)</span>'}
+          </div>
+          <div class="cm-hdr-actions">
+            <button type="button" class="cm-btn cm-btn-sm" id="cmHubSuggest">💡 Suggest Feature</button>
+            <button type="button" class="cm-btn cm-btn-sm cm-btn-primary" id="cmHubPublish">+ Publish Idea</button>
+            <button type="button" class="cm-btn cm-btn-sm" id="cmHubClose">Close</button>
+          </div>
+        </div>
+        <div class="cm-tabs" role="tablist">
+          ${tabs.map(t => `<button type="button" class="cm-tab ${state.activeTab === t.id && !state.detailPost && !state.profileView ? 'is-active' : ''}" data-cm-tab="${t.id}">${esc(t.label)}</button>`).join('')}
+        </div>
+        <div class="cm-body" id="cmHubBody">
+          ${state.unavailable ? '<div class="cm-notice">PROTrader Community is temporarily paused. Your live charts, ARIA, Oracle, and trading execution remain completely unaffected.</div>' : '<div class="cm-empty">Loading…</div>'}
+        </div>
+      </div>
+    `;
+    box.hidden = false;
+
+    document.getElementById('cmHubClose').onclick = closeHub;
+    document.getElementById('cmHubPublish').onclick = () => openComposer('idea');
+    document.getElementById('cmHubSuggest').onclick = () => openComposer('feature');
+    box.querySelectorAll('[data-cm-tab]').forEach(btn => {
+      btn.onclick = () => {
+        state.activeTab = btn.getAttribute('data-cm-tab');
+        state.detailPost = null;
+        state.profileView = null;
+        renderHubShell();
+        loadCurrentTab();
+      };
+    });
+  }
+
+  async function loadCurrentTab() {
+    if (state.unavailable) return;
+    const body = document.getElementById('cmHubBody');
+    if (!body) return;
+    body.innerHTML = '<div class="cm-empty">Loading…</div>';
+    try {
+      if (state.activeTab === 'staff') {
+        await loadStaffWorkspace();
+        return;
+      }
+      const ctx = getActiveChartContext();
+      const params = new URLSearchParams({ tab: state.activeTab, limit: '25' });
+      if (state.activeTab === 'symbol') params.set('symbol', ctx.symbol);
+      if (state.activeTab === 'features') {
+        if (state.featureStatus) params.set('status', state.featureStatus);
+        params.set('sort', state.featureSort);
+      }
+      if (state.searchQ.trim()) params.set('q', state.searchQ.trim());
+
+      const res = await apiFetch('/feed?' + params.toString());
+      state.feedItems = res.items || [];
+      let notifs = null;
+      if (state.activeTab === 'mine' && state.me && state.me.signed_in) {
+        notifs = await apiFetch('/notifications');
+      }
+      renderFeedBody(notifs);
+    } catch (e) {
+      body.innerHTML = `<div class="cm-notice">${esc(e.message || 'Unable to load community feed right now.')}</div>`;
+    }
+  }
+
+  function renderAuthorBadges(a) {
+    const out = [];
+    if (a.is_verified) out.push('<span class="cm-badge cm-b-verified" title="Verified Academy member">✓</span>');
+    if (a.is_product_team) out.push('<span class="cm-badge cm-b-pt">Product Team</span>');
+    else if (a.is_moderator) out.push('<span class="cm-badge cm-b-mod">Mod</span>');
+    if (a.shaped_product) out.push('<span class="cm-badge cm-b-shaped">🏆 Shaped the product</span>');
+    return out.join('');
+  }
+
+  function renderPostCard(p) {
+    if (p.post_type === 'feature') {
+      const fm = p.feature || {};
+      const st = fm.status || 'new';
+      return `
+        <article class="cm-card" data-post-id="${esc(p.id)}">
+          <div class="cm-feature-row">
+            <button type="button" class="cm-vote-col ${p.viewer_voted ? 'is-voted' : ''}" data-cm-vote="${esc(p.id)}" title="One upvote per trader">
+              <span>▲</span><span>${p.votes_count}</span>
+            </button>
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:7px">
+              <div class="cm-card-hdr">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <span class="cm-badge cm-b-status-${esc(st)}">${esc(statusLabel(st))}</span>
+                  <button type="button" class="cm-author-btn" data-cm-profile="${esc(p.author.handle)}">@${esc(p.author.handle)} ${renderAuthorBadges(p.author)}</button>
+                  <span>· ${relTime(p.created_at)}</span>
+                  ${p.symbol ? `<span>· ${esc(p.symbol)}</span>` : ''}
+                </div>
+                <button type="button" class="cm-btn cm-btn-sm" data-cm-report="${esc(p.id)}" title="Report">⚑</button>
+              </div>
+              <div class="cm-card-title" data-cm-open="${esc(p.id)}">${esc(p.title)}</div>
+              <div class="cm-card-body">${esc(p.body.length > 260 ? p.body.slice(0, 260) + '…' : p.body)}</div>
+              ${fm.official_response ? `
+                <div class="cm-official-box">
+                  <strong>📌 Official Response · @${esc(fm.official_response.author_handle)}</strong> <span class="cm-badge cm-b-pt">Product Team</span>
+                  <div style="margin-top:4px">${esc(fm.official_response.body)}</div>
+                </div>` : ''}
+              <div class="cm-card-foot">
+                <div class="cm-card-actions">
+                  <button type="button" class="cm-btn cm-btn-sm" data-cm-open="${esc(p.id)}">💬 ${p.comments_count} Comments</button>
+                  ${p.snapshot ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-open="${esc(p.id)}">🖼 Snapshot attached</button>` : ''}
+                  <button type="button" class="cm-btn cm-btn-sm" data-cm-share="${esc(p.url)}">🔗 Share</button>
+                </div>
+                <button type="button" class="cm-btn cm-btn-sm" data-cm-open="${esc(p.id)}">Details →</button>
+              </div>
+            </div>
+          </div>
+        </article>`;
+    }
+
+    const isShipped = p.post_type === 'builder_update';
+    const dirCls = p.direction === 'long' ? 'cm-b-long' : (p.direction === 'short' ? 'cm-b-short' : 'cm-b-neutral');
+    const secBadge = p.moderation_state === 'sec_hold'
+      ? '<span class="cm-badge cm-b-sec">⏳ Held: NG SEC Compliance Review</span>'
+      : (p.moderation_state === 'unsuggested' ? '<span class="cm-badge cm-b-neutral">Unsuggested</span>' : '');
+
+    return `
+      <article class="cm-card ${isShipped ? 'cm-card-shipped' : ''}" data-post-id="${esc(p.id)}">
+        <div class="cm-card-hdr">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <button type="button" class="cm-author-btn" data-cm-profile="${esc(p.author.handle)}">${esc(p.author.display_name)} <span style="color:var(--tx-3);font-weight:500">@${esc(p.author.handle)}</span> ${renderAuthorBadges(p.author)}</button>
+            <span>· ${relTime(p.created_at)}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:5px">
+            ${p.post_type === 'idea' ? `<span class="cm-badge ${dirCls}">${esc(p.direction.toUpperCase())}</span>` : ''}
+            ${p.post_type === 'mind' ? '<span class="cm-badge cm-b-neutral">MIND</span>' : ''}
+            ${isShipped ? '<span class="cm-badge cm-b-status-shipped">🎉 YOU ASKED, WE BUILT</span>' : ''}
+            ${p.is_editors_pick ? '<span class="cm-badge cm-b-shaped">★ Pick</span>' : ''}
+            ${secBadge}
+          </div>
+        </div>
+        ${p.symbol ? `<div style="font-size:12px;color:var(--tx-3);display:flex;align-items:center;justify-content:space-between"><span><strong>${esc(p.symbol)}</strong> ${p.timeframe ? '· ' + esc(p.timeframe.toUpperCase()) : ''}</span>${p.updates_count ? `<span>${p.updates_count} update(s)</span>` : ''}</div>` : ''}
+        ${p.snapshot ? `<img class="cm-snap-thumb" src="${esc(p.snapshot.image_url)}" alt="${esc(p.title || p.symbol)}" data-cm-open="${esc(p.id)}" loading="lazy"/>` : ''}
+        ${p.title ? `<div class="cm-card-title" data-cm-open="${esc(p.id)}">${esc(p.title)}</div>` : ''}
+        <div class="cm-card-body">${esc(p.body.length > 260 ? p.body.slice(0, 260) + '…' : p.body)}</div>
+        ${p.post_type === 'idea' ? '<div class="cm-disclaimer">⚠ Educational market analysis only — not financial advice.</div>' : ''}
+        <div class="cm-card-foot">
+          <div class="cm-card-actions">
+            <button type="button" class="cm-btn cm-btn-sm ${p.viewer_voted ? 'cm-btn-voted' : ''}" data-cm-vote="${esc(p.id)}">👍 ${p.votes_count}</button>
+            <button type="button" class="cm-btn cm-btn-sm" data-cm-open="${esc(p.id)}">💬 ${p.comments_count}</button>
+            <button type="button" class="cm-btn cm-btn-sm" data-cm-share="${esc(p.unlisted_url || p.url)}">🔗 Share</button>
+            <button type="button" class="cm-btn cm-btn-sm" data-cm-report="${esc(p.id)}" title="Report">⚑</button>
+          </div>
+          <button type="button" class="cm-btn cm-btn-sm" data-cm-open="${esc(p.id)}">Open →</button>
+        </div>
+      </article>`;
+  }
+
+  function renderFeedBody(notifs) {
+    const body = document.getElementById('cmHubBody');
+    if (!body) return;
+    const ctx = getActiveChartContext();
+    let headerHtml = '';
+
+    if (state.activeTab === 'features') {
+      const statuses = ['', 'new', 'under_review', 'planned', 'in_progress', 'shipped', 'not_planned'];
+      headerHtml = `
+        <div class="cm-toolbar">
+          <div class="cm-chips">
+            ${statuses.map(s => `<button type="button" class="cm-chip ${state.featureStatus === s ? 'is-on' : ''}" data-cm-fstatus="${s}">${s ? statusLabel(s) : 'All Statuses'}</button>`).join('')}
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <select class="cm-select" id="cmFeatSort" style="width:auto;padding:5px 9px;font-size:12.5px">
+              <option value="top" ${state.featureSort === 'top' ? 'selected' : ''}>Top Voted</option>
+              <option value="trending" ${state.featureSort === 'trending' ? 'selected' : ''}>Trending</option>
+              <option value="new" ${state.featureSort === 'new' ? 'selected' : ''}>Newest</option>
+            </select>
+            <button type="button" class="cm-btn cm-btn-sm cm-btn-primary" id="cmFeatNew">+ Suggest Feature</button>
+          </div>
+        </div>
+        <div class="cm-notice" style="font-size:12.5px"><strong>Talk to the builders:</strong> Every feature request gets a Product Team response within <strong>7 days</strong>. Authors of shipped requests earn the <strong>🏆 Shaped the product</strong> badge.</div>`;
+    } else if (state.activeTab === 'symbol') {
+      headerHtml = `
+        <div class="cm-toolbar">
+          <div style="display:flex;align-items:center;gap:8px">
+            <strong>${esc(ctx.symbol)} Community Stream</strong>
+            <button type="button" class="cm-btn cm-btn-sm" id="cmFollowSymBtn">+ Follow ${esc(ctx.symbol)}</button>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button type="button" class="cm-btn cm-btn-sm" id="cmSymMind">💬 Speak your mind</button>
+            <button type="button" class="cm-btn cm-btn-sm cm-btn-primary" id="cmSymIdea">📈 Publish ${esc(ctx.symbol)} Idea</button>
+          </div>
+        </div>`;
+    } else if (state.activeTab === 'builders') {
+      headerHtml = `
+        <div class="cm-notice">
+          <strong>🛠 Builders' Corner</strong> — Release notes, roadmap milestones, and <strong>"You asked, we built"</strong> cards straight from the PROTrader Product Team.
+        </div>`;
+    } else if (state.activeTab === 'mine' && notifs) {
+      headerHtml = `
+        <div class="cm-card" style="margin-bottom:14px">
+          <div class="cm-card-hdr">
+            <strong>Notifications (${notifs.unread} unread)</strong>
+            ${notifs.unread > 0 ? '<button type="button" class="cm-btn cm-btn-sm" id="cmMarkRead">Mark all read</button>' : ''}
+          </div>
+          ${notifs.items.length ? notifs.items.slice(0, 8).map(n => `
+            <div style="padding:7px 0;border-top:1px solid var(--bd-1);font-size:12.5px;display:flex;justify-content:space-between;gap:8px">
+              <div><strong style="${n.is_read ? 'font-weight:500;color:var(--tx-2)' : ''}">${esc(n.title)}</strong><div style="color:var(--tx-3);font-size:12px">${esc(n.body)}</div></div>
+              <span style="color:var(--tx-3);white-space:nowrap;font-size:11.5px">${relTime(n.created_at)}</span>
+            </div>`).join('') : '<div style="color:var(--tx-3);font-size:12.5px">No notifications yet.</div>'}
+        </div>`;
+    } else {
+      headerHtml = `
+        <div class="cm-toolbar">
+          <input class="cm-input" id="cmSearchInput" placeholder="Search ideas, symbols, or feature requests…" value="${esc(state.searchQ)}" style="max-width:340px"/>
+          <span style="font-size:12px;color:var(--tx-3)">Educational analysis only · Academy-verified authors</span>
+        </div>`;
+    }
+
+    const useList = state.activeTab === 'features' || state.activeTab === 'builders' || state.activeTab === 'mine';
+    const itemsHtml = state.feedItems.length
+      ? `<div class="${useList ? 'cm-list' : 'cm-grid'}">${state.feedItems.map(renderPostCard).join('')}</div>`
+      : `<div class="cm-empty">${state.activeTab === 'following' ? 'Follow traders or symbols to build your custom Following feed.' : 'No posts here yet — be the first to publish from your chart!'}</div>`;
+
+    body.innerHTML = headerHtml + itemsHtml;
+    wireFeedInteractions(body);
+  }
+
+  function wireFeedInteractions(root) {
+    const search = document.getElementById('cmSearchInput');
+    if (search) {
+      let t = 0;
+      search.addEventListener('input', () => {
+        state.searchQ = search.value;
+        clearTimeout(t);
+        t = setTimeout(loadCurrentTab, 320);
+      });
+    }
+    root.querySelectorAll('[data-cm-fstatus]').forEach(b => {
+      b.onclick = () => { state.featureStatus = b.getAttribute('data-cm-fstatus'); loadCurrentTab(); };
+    });
+    const fsort = document.getElementById('cmFeatSort');
+    if (fsort) fsort.onchange = () => { state.featureSort = fsort.value; loadCurrentTab(); };
+    const fnew = document.getElementById('cmFeatNew');
+    if (fnew) fnew.onclick = () => openComposer('feature');
+    const symMind = document.getElementById('cmSymMind');
+    if (symMind) symMind.onclick = () => openComposer('mind');
+    const symIdea = document.getElementById('cmSymIdea');
+    if (symIdea) symIdea.onclick = () => openComposer('idea');
+    const followSym = document.getElementById('cmFollowSymBtn');
+    if (followSym) {
+      followSym.onclick = async () => {
+        if (!requireSignedIn('follow symbols')) return;
+        try {
+          const r = await apiFetch('/follow', { method: 'POST', body: { target_type: 'symbol', target_key: getActiveChartContext().symbol } });
+          followSym.textContent = r.following ? `✓ Following ${r.target_key}` : `+ Follow ${r.target_key}`;
+          toast(r.following ? `Following ${r.target_key} ideas` : `Unfollowed ${r.target_key}`);
+        } catch (e) { toast(e.message); }
+      };
+    }
+    const markRead = document.getElementById('cmMarkRead');
+    if (markRead) {
+      markRead.onclick = async () => {
+        await apiFetch('/notifications/read', { method: 'POST' });
+        await refreshMe();
+        loadCurrentTab();
+      };
+    }
+
+    root.querySelectorAll('[data-cm-vote]').forEach(btn => {
+      btn.onclick = async () => {
+        if (!requireSignedIn('vote or like')) return;
+        const id = btn.getAttribute('data-cm-vote');
+        try {
+          const r = await apiFetch(`/posts/${encodeURIComponent(id)}/vote`, { method: 'POST' });
+          if (state.detailPost && state.detailPost.id === id) {
+            openPostDetail(id);
+          } else {
+            loadCurrentTab();
+          }
+        } catch (e) { toast(e.message); }
+      };
+    });
+
+    root.querySelectorAll('[data-cm-open]').forEach(el => {
+      el.onclick = () => openPostDetail(el.getAttribute('data-cm-open'));
+    });
+    root.querySelectorAll('[data-cm-profile]').forEach(el => {
+      el.onclick = () => openProfile(el.getAttribute('data-cm-profile'));
+    });
+    root.querySelectorAll('[data-cm-share]').forEach(el => {
+      el.onclick = async () => {
+        const u = window.location.origin + el.getAttribute('data-cm-share');
+        try { await navigator.clipboard.writeText(u); toast('Shareable link copied: ' + el.getAttribute('data-cm-share'), 3000); }
+        catch (_) { toast(u, 4500); }
+      };
+    });
+    root.querySelectorAll('[data-cm-report]').forEach(el => {
+      el.onclick = () => openReportDialog('post', el.getAttribute('data-cm-report'));
+    });
+  }
+
+  // ── Post Detail View (Comments, Timeline Updates, Staff Controls) ──────────
+
+  async function openPostDetail(postId) {
+    const body = document.getElementById('cmHubBody');
+    if (!body) return;
+    body.innerHTML = '<div class="cm-empty">Loading post…</div>';
+    try {
+      const p = await apiFetch(`/posts/${encodeURIComponent(postId)}`);
+      state.detailPost = p;
+      const prof = state.me && state.me.profile;
+      const isAuthor = !!(prof && prof.user_id === p.author.user_id);
+      const isMod = !!(prof && prof.is_moderator);
+      const isAdmin = !!(prof && prof.is_admin);
+      const isPT = !!(prof && prof.is_product_team);
+      const fm = p.feature || null;
+
+      body.innerHTML = `
+        <div style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <button type="button" class="cm-btn cm-btn-sm" id="cmBackFeed">← Back to Feed</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="cm-btn cm-btn-sm" data-cm-share="${esc(p.unlisted_url || p.url)}">🔗 Copy Share Link</button>
+            <a class="cm-btn cm-btn-sm" href="${esc(p.unlisted_url || p.url)}" target="_blank" rel="noopener">Open Public Page ↗</a>
+            ${isMod && p.post_type === 'idea' ? `<button type="button" class="cm-btn cm-btn-sm" id="cmTogglePick">${p.is_editors_pick ? 'Remove Pick' : "★ Editors' Pick"}</button>` : ''}
+            ${isMod && p.post_type !== 'feature' ? `<button type="button" class="cm-btn cm-btn-sm" id="cmPromoteBtn">💡 Promote to Feature Request</button>` : ''}
+            ${(isAuthor || isMod) ? `<button type="button" class="cm-btn cm-btn-sm cm-btn-danger" id="cmDeletePost">Delete</button>` : ''}
+          </div>
+        </div>
+
+        ${p.moderation_state === 'sec_hold' ? `
+          <div class="cm-status-bar cm-status-warn" style="margin-bottom:12px">
+            <strong>⏳ Held for Nigerian SEC Educational Compliance Review:</strong>
+            This post is visible only to you and Admins. Edit wording to remove return promises or off-platform solicitations to re-submit cleanly.
+          </div>` : ''}
+
+        <div class="cm-card">
+          <div class="cm-card-hdr">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <button type="button" class="cm-author-btn" data-cm-profile="${esc(p.author.handle)}">${esc(p.author.display_name)} (@${esc(p.author.handle)}) ${renderAuthorBadges(p.author)}</button>
+              <span>· ${relTime(p.created_at)}</span>
+              ${p.symbol ? `<span>· <strong>${esc(p.symbol)}</strong> ${esc(p.timeframe.toUpperCase())}</span>` : ''}
+            </div>
+            <div style="display:flex;gap:6px">
+              ${p.post_type === 'idea' ? `<span class="cm-badge ${p.direction === 'long' ? 'cm-b-long' : (p.direction === 'short' ? 'cm-b-short' : 'cm-b-neutral')}">${esc(p.direction.toUpperCase())}</span>` : ''}
+              ${fm ? `<span class="cm-badge cm-b-status-${esc(fm.status)}">${esc(statusLabel(fm.status))}</span>` : ''}
+            </div>
+          </div>
+          ${p.title ? `<h3 style="font-size:18px;line-height:1.35">${esc(p.title)}</h3>` : ''}
+          ${p.snapshot ? `<img src="${esc(p.snapshot.image_url)}" alt="${esc(p.title || p.symbol)}" style="width:100%;border-radius:10px;border:1px solid var(--bd-1)"/>` : ''}
+          <div class="cm-card-body" style="font-size:14px;color:var(--tx-1)">${esc(p.body)}</div>
+          ${p.post_type === 'idea' ? '<div class="cm-disclaimer">⚠ Educational market analysis only — not financial advice or an investment solicitation.</div>' : ''}
+          <div class="cm-card-foot">
+            <div class="cm-card-actions">
+              <button type="button" class="cm-btn cm-btn-sm ${p.viewer_voted ? 'cm-btn-voted' : ''}" data-cm-vote="${esc(p.id)}">${p.post_type === 'feature' ? '▲ Upvote' : '👍 Like'} (${p.votes_count})</button>
+              ${!isAuthor ? `<button type="button" class="cm-btn cm-btn-sm" id="cmFollowAuthor">${p.viewer_following_author ? '✓ Following Author' : '+ Follow Author'}</button>` : ''}
+              <button type="button" class="cm-btn cm-btn-sm" data-cm-report="${esc(p.id)}">⚑ Report</button>
+            </div>
+          </div>
+        </div>
+
+        ${fm && isAdmin ? `
+          <div class="cm-card" style="margin-top:12px">
+            <strong style="font-size:13px">🛠 Product Team Feature Controls</strong>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <select class="cm-select" id="cmFeatStSel" style="width:auto">
+                ${['new', 'under_review', 'planned', 'in_progress', 'not_planned'].map(s => `<option value="${s}" ${fm.status === s ? 'selected' : ''}>${statusLabel(s)}</option>`).join('')}
+              </select>
+              <input class="cm-input" id="cmFeatStNote" placeholder="Status note (required for Not Planned)" style="flex:1;min-width:200px"/>
+              <button type="button" class="cm-btn cm-btn-sm cm-btn-primary" id="cmFeatStSave">Update Status</button>
+              ${fm.status !== 'shipped' ? '<button type="button" class="cm-btn cm-btn-sm" id="cmFeatShipBtn">🚀 Ship &amp; Publish Changelog</button>' : ''}
+            </div>
+          </div>` : ''}
+
+        ${p.post_type === 'idea' && (isAuthor || (p.updates && p.updates.length)) ? `
+          <div class="cm-card" style="margin-top:12px">
+            <strong style="font-size:13.5px">Timeline Updates (${(p.updates || []).length})</strong>
+            ${(p.updates || []).map(u => `
+              <div style="padding:10px;border-left:3px solid var(--blue);background:var(--bg-2);border-radius:0 8px 8px 0">
+                <div style="font-size:12px;color:var(--tx-3);margin-bottom:4px"><strong>${esc(statusLabel(u.update_type))}</strong> · ${relTime(u.created_at)}</div>
+                <div style="font-size:13px">${esc(u.body)}</div>
+                ${u.snapshot ? `<img src="${esc(u.snapshot.image_url)}" alt="Update snapshot" style="width:100%;max-height:260px;object-fit:contain;margin-top:8px;border-radius:6px"/>` : ''}
+              </div>`).join('')}
+            ${isAuthor ? `
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+                <select class="cm-select" id="cmUpdType" style="width:auto">
+                  <option value="active">Active</option>
+                  <option value="target_hit">Target hit</option>
+                  <option value="stopped_out">Stopped out</option>
+                  <option value="news_impact">News impact</option>
+                </select>
+                <input class="cm-input" id="cmUpdBody" placeholder="Post an immutable update with a fresh chart snapshot…" style="flex:1;min-width:200px"/>
+                <button type="button" class="cm-btn cm-btn-sm cm-btn-primary" id="cmUpdSend">Add Update</button>
+              </div>` : ''}
+          </div>` : ''}
+
+        <div class="cm-card" style="margin-top:12px">
+          <strong style="font-size:13.5px">Discussion (${(p.comments || []).length})</strong>
+          <div style="margin-bottom:8px">
+            <textarea class="cm-textarea" id="cmCommentBody" rows="2" placeholder="Add a constructive comment or question…"></textarea>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;gap:8px;flex-wrap:wrap">
+              ${isPT ? '<label class="cm-check-row" style="margin:0"><input type="checkbox" id="cmOfficialChk"/><span>Pin as official Product Team response</span></label>' : '<span></span>'}
+              <button type="button" class="cm-btn cm-btn-sm cm-btn-primary" id="cmCommentSend">Post Comment</button>
+            </div>
+          </div>
+          ${(p.comments || []).length ? p.comments.map(c => `
+            <div class="cm-comment ${c.parent_comment_id ? 'is-reply' : ''} ${c.is_official_reply ? 'is-official' : ''}">
+              <div class="cm-card-hdr" style="margin-bottom:4px">
+                <button type="button" class="cm-author-btn" data-cm-profile="${esc(c.author.handle)}">@${esc(c.author.handle)} ${renderAuthorBadges(c.author)}</button>
+                <span>${c.is_official_reply ? '📌 Official Response · ' : ''}${relTime(c.created_at)}</span>
+              </div>
+              <div style="font-size:13px;line-height:1.5;white-space:pre-wrap">${esc(c.body)}</div>
+              ${isMod ? `<div style="margin-top:6px"><button type="button" class="cm-btn cm-btn-sm" data-cm-promote-cmt="${esc(c.id)}">💡 Promote comment to Feature Request</button></div>` : ''}
+            </div>`).join('') : '<div style="color:var(--tx-3);font-size:12.5px">No comments yet.</div>'}
+        </div>
+      `;
+
+      wireFeedInteractions(body);
+      document.getElementById('cmBackFeed').onclick = () => { state.detailPost = null; renderHubShell(); loadCurrentTab(); };
+
+      const followA = document.getElementById('cmFollowAuthor');
+      if (followA) {
+        followA.onclick = async () => {
+          if (!requireSignedIn('follow traders')) return;
+          const r = await apiFetch('/follow', { method: 'POST', body: { target_type: 'user', target_key: String(p.author.user_id) } });
+          followA.textContent = r.following ? '✓ Following Author' : '+ Follow Author';
+        };
+      }
+      const delBtn = document.getElementById('cmDeletePost');
+      if (delBtn) {
+        delBtn.onclick = async () => {
+          if (!confirm('Delete this post?')) return;
+          await apiFetch(`/posts/${encodeURIComponent(p.id)}`, { method: 'DELETE' });
+          toast('Post deleted.');
+          state.detailPost = null;
+          renderHubShell();
+          loadCurrentTab();
+        };
+      }
+      const pickBtn = document.getElementById('cmTogglePick');
+      if (pickBtn) {
+        pickBtn.onclick = async () => {
+          await apiFetch('/mod/actions', {
+            method: 'POST',
+            body: { target_type: 'post', target_id: p.id, action: p.is_editors_pick ? 'unpick_editors' : 'editors_pick', reason: "Curated Editors' Pick toggle" },
+          });
+          toast("Updated Editors' Pick status.");
+          openPostDetail(p.id);
+        };
+      }
+      const promBtn = document.getElementById('cmPromoteBtn');
+      if (promBtn) {
+        promBtn.onclick = async () => {
+          const title = prompt('Title for the new Feature Request (original author will be credited):', p.title || '');
+          if (!title || title.trim().length < 6) return;
+          const created = await apiFetch('/promote-to-feature', { method: 'POST', body: { source_type: 'post', source_id: p.id, title: title.trim() } });
+          toast('Promoted to Feature Request!', 3500);
+          openPostDetail(created.id);
+        };
+      }
+      body.querySelectorAll('[data-cm-promote-cmt]').forEach(b => {
+        b.onclick = async () => {
+          const cid = b.getAttribute('data-cm-promote-cmt');
+          const title = prompt('Feature Request title (commenter will be credited):');
+          if (!title || title.trim().length < 6) return;
+          const created = await apiFetch('/promote-to-feature', { method: 'POST', body: { source_type: 'comment', source_id: cid, title: title.trim() } });
+          toast('Comment promoted to Feature Request!', 3500);
+          openPostDetail(created.id);
+        };
+      });
+      const stSave = document.getElementById('cmFeatStSave');
+      if (stSave) {
+        stSave.onclick = async () => {
+          try {
+            await apiFetch(`/features/${encodeURIComponent(p.id)}/status`, {
+              method: 'POST',
+              body: { status: document.getElementById('cmFeatStSel').value, note: document.getElementById('cmFeatStNote').value.trim() },
+            });
+            toast('Feature status updated & voters notified.');
+            openPostDetail(p.id);
+          } catch (e) { toast(e.message, 5000); }
+        };
+      }
+      const shipBtn = document.getElementById('cmFeatShipBtn');
+      if (shipBtn) {
+        shipBtn.onclick = async () => {
+          const ver = prompt('Release version tag (e.g. v106):', 'v106');
+          if (!ver) return;
+          const sum = prompt('Release summary for "You asked, we built" card & voter notification:');
+          if (!sum || sum.trim().length < 10) return;
+          try {
+            const r = await apiFetch(`/features/${encodeURIComponent(p.id)}/ship`, {
+              method: 'POST',
+              body: { version_tag: ver.trim(), summary_md: sum.trim() },
+            });
+            toast(`Shipped! Notified ${r.notified_count} voter(s)/commenter(s) & published changelog.`, 5000);
+            openPostDetail(p.id);
+          } catch (e) { toast(e.message, 5000); }
+        };
+      }
+      const updSend = document.getElementById('cmUpdSend');
+      if (updSend) {
+        updSend.onclick = async () => {
+          const txt = document.getElementById('cmUpdBody').value.trim();
+          if (txt.length < 5) { toast('Write a brief update first.'); return; }
+          try {
+            let sid = null;
+            try {
+              const ls = await captureChartSnapshot({ stripOrders: true });
+              const up = await uploadSnapshot(ls, 'public');
+              sid = up.id;
+            } catch (_) {}
+            await apiFetch(`/posts/${encodeURIComponent(p.id)}/updates`, {
+              method: 'POST',
+              body: { update_type: document.getElementById('cmUpdType').value, body: txt, snapshot_id: sid },
+            });
+            toast('Idea timeline update posted & followers notified.');
+            openPostDetail(p.id);
+          } catch (e) { toast(e.message, 5000); }
+        };
+      }
+      document.getElementById('cmCommentSend').onclick = async () => {
+        if (!requireSignedIn('comment')) return;
+        const txt = document.getElementById('cmCommentBody').value.trim();
+        if (txt.length < 2) return;
+        try {
+          await apiFetch(`/posts/${encodeURIComponent(p.id)}/comments`, {
+            method: 'POST',
+            body: {
+              body: txt,
+              is_official_reply: !!(document.getElementById('cmOfficialChk') && document.getElementById('cmOfficialChk').checked),
+            },
+          });
+          openPostDetail(p.id);
+        } catch (e) {
+          if (e.status === 428) ensureHouseRulesAccepted(() => {});
+          else toast(e.message, 5000);
+        }
+      };
+    } catch (e) {
+      body.innerHTML = `<div class="cm-notice">${esc(e.message || 'Post not found.')}</div>`;
+    }
+  }
+
+  // ── Trader Profile View ────────────────────────────────────────────────────
+
+  async function openProfile(handle) {
+    const body = document.getElementById('cmHubBody');
+    if (!body) return;
+    body.innerHTML = '<div class="cm-empty">Loading profile…</div>';
+    try {
+      const p = await apiFetch(`/profiles/${encodeURIComponent(handle)}`);
+      state.profileView = p;
+      const isMe = !!(state.me && state.me.profile && state.me.profile.user_id === p.user_id);
+      body.innerHTML = `
+        <div style="margin-bottom:12px"><button type="button" class="cm-btn cm-btn-sm" id="cmProfBack">← Back</button></div>
+        <div class="cm-card">
+          <div class="cm-card-hdr">
+            <div>
+              <h3 style="font-size:18px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">${esc(p.display_name)} <span style="color:var(--tx-3);font-size:14px;font-weight:500">@${esc(p.handle)}</span> ${renderAuthorBadges(p)}</h3>
+              <p style="margin-top:6px;color:var(--tx-2);font-size:13.5px">${esc(p.bio || 'PROTrader Academy member.')}</p>
+            </div>
+            ${!isMe ? `
+              <div style="display:flex;gap:6px">
+                <button type="button" class="cm-btn cm-btn-sm cm-btn-primary" id="cmProfFollow">${p.is_following ? '✓ Following' : '+ Follow'}</button>
+                <button type="button" class="cm-btn cm-btn-sm cm-btn-danger" id="cmProfBlock">${p.is_blocked ? 'Unblock' : 'Block'}</button>
+              </div>` : ''}
+          </div>
+          <div style="display:flex;gap:18px;flex-wrap:wrap;font-size:13px;padding-top:8px;border-top:1px solid var(--bd-1)">
+            <span><strong>${p.reputation_score}</strong> Reputation</span>
+            <span><strong>${p.followers_count || 0}</strong> Followers</span>
+            <span><strong>${p.following_count || 0}</strong> Following</span>
+            <span><strong>${p.ideas_count || 0}</strong> Ideas</span>
+            <span><strong>${p.shaped_product_count || 0}</strong> Shipped Features</span>
+          </div>
+        </div>
+      `;
+      document.getElementById('cmProfBack').onclick = () => { state.profileView = null; renderHubShell(); loadCurrentTab(); };
+      const fb = document.getElementById('cmProfFollow');
+      if (fb) fb.onclick = async () => {
+        if (!requireSignedIn('follow traders')) return;
+        const r = await apiFetch('/follow', { method: 'POST', body: { target_type: 'user', target_key: String(p.user_id) } });
+        fb.textContent = r.following ? '✓ Following' : '+ Follow';
+      };
+      const bb = document.getElementById('cmProfBlock');
+      if (bb) bb.onclick = async () => {
+        if (!requireSignedIn('block users')) return;
+        const r = await apiFetch(`/block/${p.user_id}`, { method: 'POST' });
+        toast(r.blocked ? `Blocked @${p.handle}` : `Unblocked @${p.handle}`);
+        openProfile(handle);
+      };
+    } catch (e) {
+      body.innerHTML = `<div class="cm-notice">${esc(e.message)}</div>`;
+    }
+  }
+
+  // ── Report Dialog ──────────────────────────────────────────────────────────
+
+  function openReportDialog(targetType, targetId) {
+    if (!requireSignedIn('report content')) return;
+    ensureOverlays();
+    const box = document.getElementById('cmAuxOverlay');
+    box.innerHTML = `
+      <div class="cm-shell cm-modal-sm">
+        <div class="cm-hdr">
+          <div class="cm-hdr-title"><h2>Report Content</h2></div>
+          <button type="button" class="cm-btn cm-btn-sm" id="cmRepClose">Close</button>
+        </div>
+        <div class="cm-body">
+          <div class="cm-field">
+            <label for="cmRepReason">Reason</label>
+            <select class="cm-select" id="cmRepReason">
+              <option value="promised_returns_sec">Promises guaranteed returns (Nigerian SEC risk)</option>
+              <option value="scam_or_signal_selling">Scam, paid signals, or account management solicitation</option>
+              <option value="self_promo_link">Self-promotion or external Telegram/WhatsApp link</option>
+              <option value="spam_or_low_effort">Spam or low-effort post</option>
+              <option value="harassment">Harassment or disrespectful behavior</option>
+              <option value="plagiarism">Plagiarism</option>
+              <option value="manipulation">Vote/reputation manipulation</option>
+              <option value="other">Other House Rules violation</option>
+            </select>
+          </div>
+          <div class="cm-field">
+            <label for="cmRepNotes">Additional details (optional)</label>
+            <textarea class="cm-textarea" id="cmRepNotes" rows="3" maxlength="500"></textarea>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px">
+            <button type="button" class="cm-btn" id="cmRepCancel">Cancel</button>
+            <button type="button" class="cm-btn cm-btn-primary" id="cmRepSubmit">Submit Report</button>
+          </div>
+        </div>
+      </div>
+    `;
+    box.hidden = false;
+    document.getElementById('cmRepClose').onclick = closeAux;
+    document.getElementById('cmRepCancel').onclick = closeAux;
+    document.getElementById('cmRepSubmit').onclick = async () => {
+      try {
+        await apiFetch('/reports', {
+          method: 'POST',
+          body: { target_type: targetType, target_id: targetId, reason_code: document.getElementById('cmRepReason').value, notes: document.getElementById('cmRepNotes').value.trim() },
+        });
+        closeAux();
+        toast('Report submitted to the PROTrader Moderation Queue. Thank you.', 4000);
+      } catch (e) { toast(e.message, 4500); }
+    };
+  }
+
+  // ── Staff Moderation, Nigerian SEC Compliance & Builders Prioritization ────
+
+  async function loadStaffWorkspace() {
+    const body = document.getElementById('cmHubBody');
+    const [q, dash, met] = await Promise.all([
+      apiFetch('/mod/queue'),
+      apiFetch('/builders/dashboard?sort=' + encodeURIComponent(state.buildersSort)),
+      apiFetch('/builders/metrics?days=30'),
+    ]);
+    state.modQueue = q;
+    state.buildersDash = dash;
+    state.metrics = met;
+    renderStaffWorkspace();
+  }
+
+  function renderStaffWorkspace() {
+    const body = document.getElementById('cmHubBody');
+    if (!body) return;
+    const q = state.modQueue || { reports: [], sec_holds: [], unsuggested: [], appeals: [], anti_gaming: [] };
+    const dash = state.buildersDash || { items: [], summary: {} };
+    const met = state.metrics || {};
+    const isAdmin = !!(state.me && state.me.profile && state.me.profile.is_admin);
+    const sub = state.staffSubtab;
+
+    body.innerHTML = `
+      <div class="cm-toolbar">
+        <div class="cm-chips">
+          <button type="button" class="cm-chip ${sub === 'reports' ? 'is-on' : ''}" data-cm-ssub="reports">Reports (${q.reports.length})</button>
+          <button type="button" class="cm-chip ${sub === 'sec' ? 'is-on' : ''}" data-cm-ssub="sec">🇳🇬 SEC Holds (${q.sec_holds.length})</button>
+          <button type="button" class="cm-chip ${sub === 'builders' ? 'is-on' : ''}" data-cm-ssub="builders">🛠 Feature Prioritization (${dash.items.length})</button>
+          <button type="button" class="cm-chip ${sub === 'metrics' ? 'is-on' : ''}" data-cm-ssub="metrics">📊 Metrics &amp; Anti-Gaming</button>
+        </div>
+        ${isAdmin && sub === 'builders' ? `
+          <div style="display:flex;gap:6px">
+            <a class="cm-btn cm-btn-sm" href="${API}/builders/export?fmt=csv" target="_blank">Export CSV</a>
+            <a class="cm-btn cm-btn-sm" href="${API}/builders/export?fmt=github" target="_blank">Export GitHub JSON</a>
+          </div>` : ''}
+      </div>
+      <div id="cmStaffContent"></div>
+    `;
+    body.querySelectorAll('[data-cm-ssub]').forEach(b => {
+      b.onclick = () => { state.staffSubtab = b.getAttribute('data-cm-ssub'); renderStaffWorkspace(); };
+    });
+
+    const out = document.getElementById('cmStaffContent');
+    if (sub === 'reports') {
+      out.innerHTML = q.reports.length ? `<div class="cm-list">${q.reports.map(r => `
+        <div class="cm-card">
+          <div class="cm-card-hdr">
+            <span><strong>${esc(r.reason_code)}</strong> · ${esc(r.target_type)} <code>${esc(r.target_id)}</code> · by @${esc(r.reporter_handle)}</span>
+            <span>${relTime(r.created_at)}</span>
+          </div>
+          ${r.notes ? `<div class="cm-card-body">${esc(r.notes)}</div>` : ''}
+          <div class="cm-card-actions">
+            ${r.target_type === 'post' ? `<button type="button" class="cm-btn cm-btn-sm" data-cm-open="${esc(r.target_id)}">Inspect</button>` : ''}
+            <button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-mact="hide" data-tt="${esc(r.target_type)}" data-tid="${esc(r.target_id)}" data-rid="${r.id}">Hide</button>
+            <button type="button" class="cm-btn cm-btn-sm" data-cm-mact="unsuggest" data-tt="${esc(r.target_type)}" data-tid="${esc(r.target_id)}" data-rid="${r.id}">Unsuggest</button>
+            <button type="button" class="cm-btn cm-btn-sm" data-cm-dismiss="${r.id}">Dismiss</button>
+          </div>
+        </div>`).join('')}</div>` : '<div class="cm-empty">Moderation report queue is clean.</div>';
+    } else if (sub === 'sec') {
+      out.innerHTML = q.sec_holds.length ? `<div class="cm-list">${q.sec_holds.map(s => `
+        <div class="cm-card">
+          <div class="cm-card-hdr">
+            <span><strong>${esc(s.title || s.post_type)}</strong> by @${esc(s.author_handle)} · ${esc(s.symbol)}</span>
+            <span class="cm-badge cm-b-sec">NG SEC Hold</span>
+          </div>
+          <div class="cm-card-body">${esc(s.body)}</div>
+          <div style="font-size:12px;color:var(--amber)">Matched rules: ${esc((s.matched_rules || []).map(x => `${x.rule} ("${x.excerpt || ''}")`).join(', '))}</div>
+          ${isAdmin ? `
+            <div class="cm-card-actions">
+              <button type="button" class="cm-btn cm-btn-sm cm-btn-primary" data-cm-sec="approved_educational" data-pid="${esc(s.post_id)}">✓ Approve Educational</button>
+              <button type="button" class="cm-btn cm-btn-sm" data-cm-sec="edit_required" data-pid="${esc(s.post_id)}">Request Edit</button>
+              <button type="button" class="cm-btn cm-btn-sm cm-btn-danger" data-cm-sec="rejected_noncompliant" data-pid="${esc(s.post_id)}">Reject Non-Compliant</button>
+            </div>` : '<div style="font-size:12px;color:var(--tx-3)">Admin approval required for Nigerian SEC holds.</div>'}
+        </div>`).join('')}</div>` : '<div class="cm-empty">No posts currently held in the Nigerian SEC compliance queue.</div>';
+    } else if (sub === 'builders') {
+      out.innerHTML = `
+        <div class="cm-notice" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <span>Open Requests: <strong>${dash.summary.total || 0}</strong> · SLA Breaches (&gt;7d): <strong style="color:var(--red)">${dash.summary.sla_breaches || 0}</strong> · Due &lt;48h: <strong style="color:var(--amber)">${dash.summary.sla_warning_48h || 0}</strong></span>
+          <select class="cm-select" id="cmBldSort" style="width:auto;padding:4px 8px;font-size:12px">
+            <option value="weighted" ${state.buildersSort === 'weighted' ? 'selected' : ''}>Sort: Weighted Score</option>
+            <option value="votes" ${state.buildersSort === 'votes' ? 'selected' : ''}>Sort: Raw Votes</option>
+            <option value="sla" ${state.buildersSort === 'sla' ? 'selected' : ''}>Sort: SLA Urgency</option>
+            <option value="recency" ${state.buildersSort === 'recency' ? 'selected' : ''}>Sort: Newest</option>
+          </select>
+        </div>
+        <div class="cm-table-wrap">
+          <table class="cm-table">
+            <thead><tr><th>Request</th><th>Status</th><th>Votes</th><th>Weighted</th><th>7d SLA</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${dash.items.map(it => `
+                <tr>
+                  <td><strong style="cursor:pointer" data-cm-open="${esc(it.id)}">${esc(it.title)}</strong><div style="font-size:11.5px;color:var(--tx-3)">#${esc(it.id)} · @${esc(it.author_handle)}</div></td>
+                  <td><span class="cm-badge cm-b-status-${esc(it.status)}">${esc(statusLabel(it.status))}</span></td>
+                  <td>${it.votes_count}</td>
+                  <td>${it.weighted_vote_score}</td>
+                  <td>${it.first_builder_reply_at ? '<span style="color:var(--green)">✓ Replied</span>' : (it.sla_breached ? '<span style="color:var(--red);font-weight:700">Breached</span>' : `${it.sla_hours_left}h left`)}</td>
+                  <td style="white-space:nowrap">
+                    <button type="button" class="cm-btn cm-btn-sm" data-cm-open="${esc(it.id)}">Manage</button>
+                    <button type="button" class="cm-btn cm-btn-sm" data-cm-merge="${esc(it.id)}">Merge</button>
+                  </td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>`;
+    } else {
+      out.innerHTML = `
+        <div class="cm-grid" style="margin-bottom:14px">
+          <div class="cm-card"><span style="font-size:12px;color:var(--tx-3)">Weekly Active Publishers</span><strong style="font-size:22px">${met.weekly_active_publishers ?? 0}</strong></div>
+          <div class="cm-card"><span style="font-size:12px;color:var(--tx-3)">7-Day Builder SLA Compliance</span><strong style="font-size:22px">${met.sla_7d_compliance_pct != null ? met.sla_7d_compliance_pct + '%' : '—'}</strong></div>
+          <div class="cm-card"><span style="font-size:12px;color:var(--tx-3)">Median Builder Response</span><strong style="font-size:22px">${met.median_builder_response_hours != null ? met.median_builder_response_hours + 'h' : '—'}</strong></div>
+          <div class="cm-card"><span style="font-size:12px;color:var(--tx-3)">Report Rate (30d)</span><strong style="font-size:22px">${met.report_rate_pct ?? 0}%</strong></div>
+          <div class="cm-card"><span style="font-size:12px;color:var(--tx-3)">Voted Requests Shipped</span><strong style="font-size:22px">${met.voted_requests_shipped_pct ?? 0}%</strong></div>
+          <div class="cm-card"><span style="font-size:12px;color:var(--tx-3)">Snapshots / Views</span><strong style="font-size:22px">${met.snapshots_created ?? 0} / ${met.snapshot_views ?? 0}</strong></div>
+        </div>
+        <div class="cm-card">
+          <strong style="font-size:13px">Anti-Gaming Signals (${q.anti_gaming.length})</strong>
+          ${q.anti_gaming.length ? q.anti_gaming.map(a => `<div style="font-size:12px;padding:6px 0;border-top:1px solid var(--bd-1)"><strong>${esc(a.signal_type)}</strong> · @${esc(a.user_handle)} · ${esc(a.details_json)}</div>`).join('') : '<div style="font-size:12.5px;color:var(--tx-3)">No anti-gaming anomalies detected.</div>'}
+        </div>`;
+    }
+
+    wireFeedInteractions(out);
+    const bsort = document.getElementById('cmBldSort');
+    if (bsort) bsort.onchange = () => { state.buildersSort = bsort.value; loadStaffWorkspace(); };
+    out.querySelectorAll('[data-cm-mact]').forEach(b => {
+      b.onclick = async () => {
+        const reason = prompt('Audit log reason for moderation action:', 'Violates House Rules');
+        if (!reason) return;
+        await apiFetch('/mod/actions', {
+          method: 'POST',
+          body: { target_type: b.getAttribute('data-tt'), target_id: b.getAttribute('data-tid'), action: b.getAttribute('data-cm-mact'), reason, report_id: Number(b.getAttribute('data-rid')) || null },
+        });
+        toast('Moderation action applied.');
+        loadStaffWorkspace();
+      };
+    });
+    out.querySelectorAll('[data-cm-dismiss]').forEach(b => {
+      b.onclick = async () => {
+        await apiFetch(`/mod/reports/${b.getAttribute('data-cm-dismiss')}/dismiss`, { method: 'POST' });
+        loadStaffWorkspace();
+      };
+    });
+    out.querySelectorAll('[data-cm-sec]').forEach(b => {
+      b.onclick = async () => {
+        const notes = prompt('Compliance audit notes:', 'Reviewed under NG SEC educational framing.');
+        if (notes == null) return;
+        await apiFetch(`/mod/sec/${encodeURIComponent(b.getAttribute('data-pid'))}/decide`, {
+          method: 'POST',
+          body: { decision: b.getAttribute('data-cm-sec'), notes },
+        });
+        toast('Nigerian SEC review recorded.');
+        loadStaffWorkspace();
+      };
+    });
+    out.querySelectorAll('[data-cm-merge]').forEach(b => {
+      b.onclick = async () => {
+        const srcId = b.getAttribute('data-cm-merge');
+        const tgtId = prompt(`Enter the canonical target Feature Request ID to merge #${srcId} into (all unique votes will combine):`);
+        if (!tgtId || !tgtId.trim()) return;
+        try {
+          const r = await apiFetch(`/features/${encodeURIComponent(srcId)}/merge`, { method: 'POST', body: { target_id: tgtId.trim() } });
+          toast(`Merged! +${r.votes_moved} unique votes moved (${r.votes_deduped} overlapping deduped). Total: ${r.target_votes_count}.`, 5000);
+          loadStaffWorkspace();
+        } catch (e) { toast(e.message, 5000); }
+      };
+    });
+  }
+
+  // ── Boot & Deep-Link Wiring ────────────────────────────────────────────────
+
+  function init() {
+    if (state.booted) return;
+    state.booted = true;
+    ensureOverlays();
+
+    // Non-blocking background identity/unread badge check (never delays chart first paint)
+    setTimeout(() => {
+      refreshMe().then(() => {
+        const sp = new URLSearchParams(window.location.search);
+        const postId = sp.get('community_post');
+        const tab = sp.get('community_tab');
+        const prof = sp.get('community_profile');
+        if (postId) openHub('popular', { postId });
+        else if (prof) openHub('popular', { profileHandle: prof });
+        else if (tab) openHub(tab);
+      });
+    }, 600);
+  }
+
+  window.COMMUNITY = {
+    init,
+    openHub,
+    openComposer,
+    quickSnapshot,
+    captureChartSnapshot,
+    closeHub,
+    closeComposer,
+    refreshMe,
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init, { once: true });
+  } else {
+    init();
+  }
+})();

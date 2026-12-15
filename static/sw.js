@@ -2,18 +2,18 @@
    Caches the app shell (page + chart library + icons) so the terminal opens
    instantly and even offline; market data always goes to the network.
    Bump CACHE_VERSION whenever the shell changes to evict the old copy. */
-const CACHE_VERSION = 'protrader-shell-v108-stop-tools';
+const CACHE_VERSION = 'protrader-shell-v109-community';
 const VENDOR = '/vendor/lightweight-charts.standalone.production.js?v=5.0.9';
 const DRAWING = '/vendor/lightweight-charts-drawing.umd.js?v=0.2.5';
 const REVIEW_ASSETS = [
-  '/static/lesson-practice.css?v=readiness-20261022-stylefix', '/static/oracle-workspace.css?v=readiness-20261022-stylefix', '/static/oracle-analyst.css?v=oracle-md-20261207',
+  '/static/lesson-practice.css?v=readiness-20261022-stylefix', '/static/oracle-workspace.css?v=readiness-20261022-stylefix', '/static/oracle-analyst.css?v=oracle-md-20261207', '/static/community-v1.css?v=v106-20261215',
   '/static/candle-store.js?v=v100-20261214', '/static/decision-dna.js?v=v84-20261209', '/static/support-privacy.js?v=v84-20261209',
   '/static/academy-catalog.json',
   '/static/lesson-practice.js?v=no-blank-save-20261207', '/static/mtf-analysis.js?v=readiness-20261022-final',
   '/static/oracle-market.js?v=candle-cache-20261207', '/static/oracle-review.js?v=1',
   '/static/oracle-workspace.js?v=swing-v1-20261209', '/static/oracle-evidence.js?v=v84-20261209',
   '/static/oracle-conversation.js?v=candle-cache-20261207', '/static/oracle-analyst.js?v=v84-20261209',
-  '/static/ctrader-trade.js?v=v103-20261215', '/static/journal-v3.js?v=v100-20261214', '/static/events-v1.js?v=v100-20261214', '/static/sessions-v1.js?v=v103-20261215', '/static/multichart-v1.js?v=v105-20261215',
+  '/static/ctrader-trade.js?v=v103-20261215', '/static/journal-v3.js?v=v100-20261214', '/static/events-v1.js?v=v100-20261214', '/static/sessions-v1.js?v=v103-20261215', '/static/multichart-v1.js?v=v105-20261215', '/static/community-v1.js?v=v106-20261215',
 ];
 const SHELL = ['/', '/mobile', '/app', VENDOR, DRAWING, '/static/manifest.webmanifest', '/static/icon-192.png', '/static/icon-512.png', ...REVIEW_ASSETS];
 
@@ -39,6 +39,7 @@ self.addEventListener('fetch', e => {
   if (url.pathname.startsWith('/api/')) return;            // live data: network only
   if (url.pathname === '/broker-connections' || url.pathname.startsWith('/broker-connections/')) return; // private broker pages: network only
   if (url.pathname.startsWith('/auth/')) return;           // sign-in redirects: never cached
+  if (url.pathname.startsWith('/s/') || url.pathname.startsWith('/i/')) return; // public community share pages: network only
   if (!isShell(url)) return;
 
   // Shell: answer from cache immediately (instant launch, even when the

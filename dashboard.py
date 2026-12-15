@@ -143,6 +143,18 @@ app.include_router(_aria_ai.router)
 import aria_voice as _aria_voice
 app.include_router(_aria_voice.router)
 
+# Chart-Native Community & Integrated Feature Feedback (community_api.py):
+# Isolated SQLite DB (/var/data/community.db) and snapshot disk; mounted inside
+# a guarded block so trading, feeds, and execution keep working even if Community
+# is disabled or unavailable.
+try:
+    import community_api as _community_api
+    _community_store = _community_api.mount(app, accounts_mod=_accounts, notify_mod=_notify)
+except Exception as _comm_err:
+    _log.warning("Community module failed to mount (trading unaffected): %s", _comm_err)
+    _community_api = None
+    _community_store = None
+
 # In-memory store
 history: deque = deque(maxlen=50)
 _quote_cache: dict[str, dict] = {}   # ticker → last quote (see /api/quotes)
