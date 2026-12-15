@@ -305,7 +305,7 @@ class HostedPreviewTests(TestCase):
                         self.assertIsNone(lookup_hint)
                         if not reads:
                             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
-                                                         base_url=ORIGIN,cookies=c.cookies) as viewer:
+                                                         base_url=ORIGIN,cookies=dict(c.cookies.items())) as viewer:
                                 auto=await viewer.get(url)
                                 self.assertEqual(auto.headers.get("Refresh"),"2")
                                 self.assertIn("Checking cTrader automatically",auto.text)

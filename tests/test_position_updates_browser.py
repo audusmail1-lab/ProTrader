@@ -15,6 +15,8 @@ import threading
 
 from playwright.sync_api import sync_playwright
 
+from no_live_feed import no_live_feed
+
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 PROXY = os.environ.get("HTTPS_PROXY", "")
 
@@ -227,7 +229,7 @@ def main():
         args += [f"--proxy-server={PROXY}", "--proxy-bypass-list=127.0.0.1;localhost;<local>"]
     with sync_playwright() as p:
         b = p.chromium.launch(args=args)
-        page = b.new_context(locale="en-US", timezone_id="UTC", ignore_https_errors=True).new_page()
+        page = no_live_feed(b.new_context(locale="en-US", timezone_id="UTC", ignore_https_errors=True)).new_page()
         errs = []
         page.on("pageerror", lambda e: errs.append(str(e)))
         page.goto(f"http://127.0.0.1:{port}/protrader_mobile.html", wait_until="domcontentloaded")

@@ -86,6 +86,9 @@ def main():
         page.reload(wait_until="domcontentloaded")
         page.wait_for_function("typeof SENT !== 'undefined'")
         page.evaluate("setRTab('sentinel')")
+        # Since 9 Dec Sentinel opens in Student view; Drift lives in Research view.
+        page.wait_for_selector("#sentinelPane [data-sn-act='toggleView']", state="attached", timeout=20000)
+        page.evaluate("document.querySelector(\"#sentinelPane [data-sn-act='toggleView']\").click()")   # the panel re-renders while it loads
         page.wait_for_selector("text=Drift · own the rise", timeout=20000)
         card = page.locator(".sn-h", has_text="Drift · own the rise").locator("xpath=following-sibling::div[1]")
         text = card.inner_text()
