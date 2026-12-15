@@ -10854,6 +10854,30 @@ const ORACLE = {
    placed. The learning record is protrader.learning.v1 (synced with the
    Academy account like the paper account).
 ════════════════════════════════════════════════════════════ */
+/* The server refuses a chart snapshot over 12,000 characters (aria_ai.MAX_CONTEXT) with
+   "The chart snapshot is too large." Keep the question answerable instead: drop the
+   optional extras first, then shorten the longest lists, and tell the model what was cut. */
+const CTX_BUDGET = 11000;   // under the server's 12,000; it re-serialises with \u escapes
+function ctxFit(context, budget = CTX_BUDGET) {
+  const size = () => JSON.stringify(context).length;
+  if (!context || size() <= budget) return context;
+  const ch = context.chart || {}, cut = [];
+  const steps = [
+    ['knowledge', () => delete context.knowledge],
+    ['recentLocalReply', () => delete context.recentLocalReply],
+    ['chart.recentCandleReadings', () => delete ch.recentCandleReadings],
+    ['chart.priceAlerts', () => delete ch.priceAlerts],
+    ['chart.lastOracleCheck', () => delete ch.lastOracleCheck],
+    ['chart.ariaDrawings (latest 6 kept)', () => { if (Array.isArray(ch.ariaDrawings)) ch.ariaDrawings = ch.ariaDrawings.slice(-6); if (Array.isArray(context.justDrawn)) context.justDrawn = context.justDrawn.slice(-6); }],
+    ['chart.candles (latest 10 kept)', () => { if (ch.candles && Array.isArray(ch.candles.closed)) ch.candles.closed = ch.candles.closed.slice(-10); }],
+  ];
+  for (const [name, drop] of steps) {
+    if (size() <= budget) break;
+    drop(); cut.push(name);
+  }
+  if (cut.length) context.trimmedForSize = cut;
+  return context;
+}
 const CP_HTF = { '1m': '15m', '5m': '1h', '15m': '4h', '1h': '4h' };
 const CP_COL = new Proxy({}, {
   get(_, k) { return CHART_THEME.get().analysis[k]; },
@@ -12940,7 +12964,9 @@ const AI = {
       })();
       if (prevLocal) context.recentLocalReply = prevLocal;
       const kb = KB.search(raw); if (kb.terms.length || kb.lesson) context.knowledge = kb;
-      if (c.intent === 'analyze' && m.tools.length) context.justDrawn = context.chart.ariaDrawings;
+      // ids only: the drawings themselves already ride in chart.ariaDrawings (sending them twice pushed busy charts past the server's size cap)
+      if (c.intent === 'analyze' && m.tools.length) context.justDrawn = (context.chart.ariaDrawings || []).map(d => d.id);
+      ctxFit(context);
     } catch (e) { context = { chart: { available: false, unavailable: 'the chart snapshot could not be built' } }; }
     let round = 0, model = '', final = '', failed = null;
     try {
@@ -18683,7 +18709,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v107-stop-tools';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v108-stop-tools';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },

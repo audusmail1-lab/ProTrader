@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v107-stop-tools', () => {
-  assert.match(html, /const SHELL_BUILD = 'v107-stop-tools';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v107-stop-tools';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v108-stop-tools', () => {
+  assert.match(html, /const SHELL_BUILD = 'v108-stop-tools';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v108-stop-tools';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/decision-dna.js?v=v84-20261209',
