@@ -562,6 +562,9 @@ _SKIP_LIVE_WORDS = (
 def _set_prev_revision(event_id: str, new_prev: float, orig_prev: float, by: str) -> None:
     if new_prev == orig_prev:
         return
+    # Reject implausible cross-unit revisions (e.g. continuing claims 1712k vs initial claims 181k)
+    if abs(orig_prev) >= 2.0 and abs(new_prev - orig_prev) > max(5.0, abs(orig_prev) * 1.5):
+        return
     with _db() as db:
         db.execute(
             "UPDATE events SET prev=?, prev_orig=COALESCE(prev_orig, ?), prev_by=?, updated=? WHERE id=?",
@@ -681,10 +684,11 @@ _DISCRIMINATOR_WORDS = (
     "deposit", "lending", "refinancing", "control", "excl",
     "ex food", "ex gas", "ex transport", "weekly", "expectations", "sentiment",
     "building", "housing", "permits", "starts", "claimant", "payroll", "unemployment",
+    "continuing", "4-week", "goods", "non-eu", "non eu",
 )
 
 
-def _match_existing_event(evs: list[dict], cur: str, t: int, title: str) -> Optional[dict]:
+def _match_existing_event(evs: list[dict], cur: str, t: int, title: str, unit: str = "") -> Optional[dict]:
     lo = _canon_title(title)
     near = [e for e in evs if e.get("cur") == cur and abs(int(e["t"]) - t) <= 1800]
     if not near:
@@ -693,7 +697,7 @@ def _match_existing_event(evs: list[dict], cur: str, t: int, title: str) -> Opti
         fn = _OFFICIAL_MATCHERS.get(e["series"])
         if fn and fn(_norm_freq((title or "").lower())):
             return e
-    # Match live-added events tightly: within 5 minutes, same qualifiers, and strong Jaccard token overlap
+    # Match live-added events tightly: within 5 minutes, same qualifiers/units/periodicity, and strong Jaccard overlap
     want = _norm_title_tokens(title)
     best, best_score = None, 0.0
     official_series = set(calendar_doc().get("series", {}).keys())
@@ -702,10 +706,13 @@ def _match_existing_event(evs: list[dict], cur: str, t: int, title: str) -> Opti
             continue
         if abs(int(e["t"]) - t) > 300:
             continue
+        eu = e.get("unit") or ""
+        if unit and eu and unit != eu:
+            continue
         elo = _canon_title(e.get("title") or "")
         if any((w in lo) != (w in elo) for w in _DISCRIMINATOR_WORDS):
             continue
-        if ("m/m" in lo and "y/y" in elo) or ("y/y" in lo and "m/m" in elo):
+        if ("m/m" in lo) != ("m/m" in elo) or ("y/y" in lo) != ("y/y" in elo) or ("q/q" in lo) != ("q/q" in elo):
             continue
         etok = _norm_title_tokens(e.get("title") or "")
         if not want or not etok:
@@ -762,7 +769,8 @@ def apply_faireconomy(items: list[dict], now: float) -> int:
         if any(w in lo for w in _SKIP_BEFORE_MATCH):
             continue
 
-        matched = _match_existing_event(evs, cur, t, title)
+        _, it_u = _parse_cal_val(it.get("forecast") or it.get("previous"))
+        matched = _match_existing_event(evs, cur, t, title, it_u)
         if matched:
             target_unit = matched.get("unit") or None
             fc, _ = _parse_cal_val(it.get("forecast"), target_unit)
@@ -852,7 +860,8 @@ def apply_biquote_actuals(items: list[dict], now: float) -> int:
         t = _parse_iso_epoch(it.get("time"))
         if not title or t is None:
             continue
-        matched = _match_existing_event(evs, cur, t, title)
+        bq_u = "%" if str(it.get("unit") or "").lower() == "percent" else ""
+        matched = _match_existing_event(evs, cur, t, title, bq_u)
         if not matched:
             continue
         act_raw = it.get("actual")
@@ -933,7 +942,7 @@ def apply_tradingview(items: list[dict], now: float) -> int:
                 return round(n * 1000.0, 1)
             return n
 
-        matched = _match_existing_event(evs, cur, t, title)
+        matched = _match_existing_event(evs, cur, t, title, unit)
         if matched:
             tu = matched.get("unit") or unit
             fc = _tv_val(it.get("forecast"), tu)
@@ -1032,14 +1041,16 @@ def apply_tradingview(items: list[dict], now: float) -> int:
 
 
 def _dedupe_live_events() -> int:
-    """Merge synonym duplicate live-* rows (e.g. Core Retail Sales vs Retail Sales Ex Autos) cleanly."""
+    """Merge synonym duplicate live-* rows and repair any prior cross-unit mismatch rows."""
     removed = 0
     with _db() as db:
+        # Self-heal any earlier cross-unit prev_orig anomalies (e.g. Continuing vs Initial Claims or m/m vs level)
+        db.execute("DELETE FROM events WHERE id LIKE 'live-%' AND prev_orig IS NOT NULL AND ABS(prev_orig) >= 2.0 AND ABS(prev - prev_orig) > MAX(5.0, ABS(prev_orig) * 1.5)")
         rows = db.execute("SELECT * FROM events WHERE id LIKE 'live-%' ORDER BY t, id").fetchall()
         kept: list[dict] = []
         for r in rows:
             d = dict(r)
-            dup = _match_existing_event(kept, d.get("cur") or "", int(d["t"]), d.get("title") or "")
+            dup = _match_existing_event(kept, d.get("cur") or "", int(d["t"]), d.get("title") or "", d.get("unit") or "")
             if dup and dup["id"] != d["id"]:
                 # Merge any missing values into the kept row before removing the synonym duplicate
                 updates, vals = [], []
