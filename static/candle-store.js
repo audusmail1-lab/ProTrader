@@ -154,8 +154,8 @@
             rec.accessedAt = Date.now();
             try { store.put(rec); } catch (_) {}
             resolve({
-              bars: cloneSafe(rec.bars) || [],
-              meta: cloneSafe(rec.meta) || {},
+              bars: Array.isArray(rec.bars) ? rec.bars : [],
+              meta: (rec.meta && typeof rec.meta === 'object') ? rec.meta : {},
               updatedAt: rec.updatedAt,
               accessedAt: rec.accessedAt,
             });

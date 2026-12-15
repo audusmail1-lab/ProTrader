@@ -63,8 +63,11 @@
   async function load() {
     const tz = (Intl.DateTimeFormat().resolvedOptions().timeZone) || 'UTC';
     const local = (typeof S !== 'undefined' && Array.isArray(S.trades)) ? S.trades.filter(f => f && f.closeTime) : [];
+    const guestKnown = typeof ACCOUNT !== 'undefined' && typeof ACCOUNT.booted === 'function' && ACCOUNT.booted() && !(typeof ACCOUNT.user === 'function' && ACCOUNT.user());
     let server = null;
-    try { const r = await fetch('/api/journal/data', {credentials: 'same-origin', cache: 'no-store'}); if (r.ok) server = await r.json(); } catch (_) {}
+    if (!guestKnown) {
+      try { const r = await fetch('/api/journal/data', {credentials: 'same-origin', cache: 'no-store'}); if (r.ok) server = await r.json(); } catch (_) {}
+    }
     signedIn = !!server;
     notes = server ? Object.assign({}, server.notes || {}) : localNotes();
     const merged = new Map();
@@ -82,7 +85,7 @@
     }
     let decisions = {};
     const DNA = window.ProTraderDNA;
-    if (DNA && typeof DNA.listDecisions === 'function') {
+    if (!guestKnown && DNA && typeof DNA.listDecisions === 'function') {
       const modes = ['paper'].concat(acctId ? [acctId === 'ctrader-live' ? 'live' : 'demo'] : []);
       const got = await Promise.all(modes.map(m => DNA.listDecisions({mode: m, limit: 200, days: 365}).catch(() => null)));
       got.forEach(g => Object.assign(decisions, decMap(g && g.decisions)));
@@ -133,7 +136,10 @@
     };
   }
 
-  function run(D, ROOT, HOOKS) {
+  function run(D, ROOT, HOOKS, opts) {
+    const headless = !!(opts && opts.headless);
+    let curveRO = null;
+    const stopCurveRO = () => { if (curveRO) { try { curveRO.disconnect(); } catch (_) {} curveRO = null; } };
 
     const TZ = D.timeZone;
     const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -459,9 +465,12 @@
       drawCurve(S);
     }
     function drawCurve(S) {
+      stopCurveRO();
       const box = $('jvcurve'); if (!box) return;
       const draw = () => {
+        if (!box.isConnected) { stopCurveRO(); return; }
         const W = box.clientWidth, H = box.clientHeight, L = 52, R = 10, T = 12, B = 22;
+        if (!W || !H) return;
         const r0 = ST.range ? Date.parse(ST.range.a + 'T12:00:00Z') : null, tOf = k => ST.range ? Math.round((Date.parse(k + 'T12:00:00Z') - r0) / 864e5) + 1 : +k.slice(8);
         const pts = [{t: 0, c: 0}]; let run = 0; S.days.slice().sort((a, b) => a.key < b.key ? -1 : 1).forEach(d => { run += d.c; pts.push({t: tOf(d.key), c: run}); });
         const daysIn = ST.range ? tOf(ST.range.b) : new Date(Date.UTC(ST.y, ST.m + 1, 0)).getUTCDate();
@@ -476,7 +485,7 @@
         const last = pts[pts.length - 1]; s += `<circle cx="${x(last.t)}" cy="${y(last.c)}" r="4" fill="${run >= 0 ? '#089981' : '#f23645'}"/>`;
         box.innerHTML = s + '</svg>';
       };
-      draw(); const ro = new ResizeObserver(draw); ro.observe(box);
+      draw(); curveRO = new ResizeObserver(draw); curveRO.observe(box);
     }
     function renderReview() {
       const list = scoped().filter(p => p.dec), todo = list.filter(p => !p.reviewed).sort((a, b) => a.closeTime - b.closeTime), done = list.length - todo.length;
@@ -495,6 +504,7 @@
       } else side.innerHTML = `<div class="card panel">${html}</div>` + (wide() && ST.tab === 'cal' && !p ? habitsCard() : '');
     }
     function render() {
+      stopCurveRO();
       placeTabs();
       renderAccts();
       ROOT.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected', t.dataset.tab === ST.tab));
@@ -905,20 +915,37 @@
       if (e.target.dataset.note) { const k = e.target.dataset.note; if (e.target.value.trim()) NOTES[k] = e.target.value; else delete NOTES[k]; HOOKS.saveDay(k, e.target.value.trim(), cue('jvdaySave')); }
       if (e.target.dataset.tnote) { const p = POS.find(x => x.key === e.target.dataset.tnote); if (p) { p.noteTxt = e.target.value; HOOKS.saveTrade(p, cue('jvtradeSave')); } }
     });
-    const onKey = e => { if (!ROOT.isConnected) return document.removeEventListener('keydown', onKey); if (e.key !== 'Escape' || !document.getElementById('jv3')) return; if ((ST.day || ST.trade) && isPhone()) { ST.day = null; ST.trade = null; render(); } else HOOKS.close(); }; if (ROOT.id === 'jv3') document.addEventListener('keydown', onKey);
-    let wasPhone = isPhone(), wasWide = wide(); const onResize = () => { if (!ROOT.isConnected) return removeEventListener('resize', onResize); if (isPhone() !== wasPhone) { wasPhone = isPhone(); renderSide(); } if (wide() !== wasWide) { wasWide = wide(); render(); } }; addEventListener('resize', onResize);
+    const onKey = e => { if (!ROOT.isConnected) return document.removeEventListener('keydown', onKey); if (e.key !== 'Escape' || !document.getElementById('jv3')) return; if ((ST.day || ST.trade) && isPhone()) { ST.day = null; ST.trade = null; render(); } else HOOKS.close(); };
+    let wasPhone = isPhone(), wasWide = wide();
+    const onResize = () => { if (!ROOT.isConnected) return removeEventListener('resize', onResize); if (isPhone() !== wasPhone) { wasPhone = isPhone(); renderSide(); } if (wide() !== wasWide) { wasWide = wide(); render(); } };
+    if (!headless) {
+      if (ROOT.id === 'jv3') document.addEventListener('keydown', onKey);
+      addEventListener('resize', onResize);
+    }
+    ROOT.__journalCleanup = () => {
+      stopCurveRO();
+      clearInterval(window.__rpT);
+      document.removeEventListener('keydown', onKey);
+      removeEventListener('resize', onResize);
+    };
     const lastM = months.length ? months[months.length - 1] : dayKey(D.asOf).slice(0, 7);
     ST.y = +lastM.slice(0, 4); ST.m = +lastM.slice(5, 7) - 1;
     ST.acct = D.defaultAcct || 'paper';
-    if (!isPhone()) { const bk = buckets(scoped()), t = dayKey(D.asOf); ST.day = bk.has(t) ? t : ([...bk.keys()].filter(k => k.startsWith(lastM)).sort().pop() || null); }
+    if (!headless && !isPhone()) { const bk = buckets(scoped()), t = dayKey(D.asOf); ST.day = bk.has(t) ? t : ([...bk.keys()].filter(k => k.startsWith(lastM)).sort().pop() || null); }
     ROOT.__journal = {POS, buckets, summarize, scoped, ST, money, moneyCell, dayKey, habitsFor, render, acctList, BUSY, CK, ticketWarnings};
-    render();
+    if (!headless) render();
 
   }
 
+  let preKey = null;
   function close() {
     clearInterval(window.__rpT);
-    const r = document.getElementById('jv3'); if (r) r.remove();
+    if (preKey) { document.removeEventListener('keydown', preKey); preKey = null; }
+    const r = document.getElementById('jv3');
+    if (r) {
+      if (typeof r.__journalCleanup === 'function') try { r.__journalCleanup(); } catch (_) {}
+      r.remove();
+    }
     document.documentElement.style.overflow = '';
     if (lastRoot && lastRoot._back) try { lastRoot._back.focus(); } catch (_) {}
   }
@@ -927,13 +954,16 @@
     if (!document.getElementById('jv3css')) { const st = document.createElement('style'); st.id = 'jv3css'; st.textContent = CSS; document.head.appendChild(st); }
     const root = document.createElement('div'); root.id = 'jv3'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', 'Trade journal'); root.tabIndex = -1;
     root._back = document.activeElement; lastRoot = root;
-    root.innerHTML = '<div class="jvload">Loading your journal…</div>';
+    root.innerHTML = '<button class="jvclose" type="button" data-jvclose="1" aria-label="Close the journal">\u2715</button><div class="jvload">Loading your journal\u2026</div>';
     document.body.appendChild(root); document.documentElement.style.overflow = 'hidden'; root.focus();
     root.addEventListener('click', e => { if (e.target.closest('[data-jvclose]')) close(); });
+    preKey = e => { if (e.key === 'Escape' && document.getElementById('jv3')) close(); };
+    document.addEventListener('keydown', preKey);
     try { if (typeof loadAcademyCatalog === 'function') await loadAcademyCatalog(); } catch (_) {}
     let D;
-    try { D = await load(); } catch (e) { root.innerHTML = '<div class="jvload">The journal could not load. Check your connection and try again.</div>'; return; }
+    try { D = await load(); } catch (e) { root.innerHTML = '<button class="jvclose" type="button" data-jvclose="1" aria-label="Close the journal">\u2715</button><div class="jvload">The journal could not load. Check your connection and try again.<div style="margin-top:12px"><button class="btn" type="button" data-jvclose="1">Close</button></div></div>'; return; }
     if (!root.isConnected) return;
+    if (preKey) { document.removeEventListener('keydown', preKey); preKey = null; }
     root.innerHTML = MARKUP + '<main class="wrap"><div class="grid"><div class="mcol"><div class="tabdock"></div><section class="card" id="jvmainCard" aria-live="polite"></section></div><aside class="side" id="jvside"></aside></div></main>';
     const src = root.querySelector('#jvsrc');
     if (src) src.textContent = D.signedIn ? 'Every closed trade is kept on the server, so nothing drops off after 500 fills.' : 'Signed out: this shows the trades saved on this device. Sign in to keep every closed trade.';
@@ -951,8 +981,7 @@
       accounts: [{id: 'paper', label: 'Paper', balanceNow: typeof S !== 'undefined' && Number.isFinite(+S.balance) ? +S.balance : null}],
       paperFills: fills.map(f => Object.assign({pair: f.pair || f.sym}, f)), ctraderDeals: [], decisions: {}, notes: {}, defaultAcct: 'paper'};
     const root = document.createElement('div');
-    root.innerHTML = MARKUP + '<main class="wrap"><div class="grid"><section class="card" id="jvmainCard"></section><aside class="side" id="jvside"></aside></div></main>';
-    run(D, root, hooks(() => {}));
+    run(D, root, hooks(() => {}), {headless: true});
     eng = root.__journal; eng.acct = ctrId || 'paper'; engSig = sig; engH = null;
     return eng;
   }

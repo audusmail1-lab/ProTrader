@@ -18,17 +18,19 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v102-fav-hide', () => {
-  assert.match(html, /const SHELL_BUILD = 'v102-fav-hide';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v102-fav-hide';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v103-fav-hide', () => {
+  assert.match(html, /const SHELL_BUILD = 'v103-fav-hide';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v103-fav-hide';/);
   for (const asset of [
-    '/static/candle-store.js?v=v84-20261209',
+    '/static/candle-store.js?v=v100-20261214',
     '/static/decision-dna.js?v=v84-20261209',
     '/static/support-privacy.js?v=v84-20261209',
     '/static/oracle-evidence.js?v=v84-20261209',
     '/static/oracle-analyst.js?v=v84-20261209',
     '/static/ctrader-trade.js?v=v85-20261209',
-    '/static/events-v1.js?v=v95-20261214',
+    '/static/journal-v3.js?v=v100-20261214',
+    '/static/events-v1.js?v=v100-20261214',
+    '/static/sessions-v1.js?v=v100-20261214',
   ]) {
     assert.ok(html.includes(asset), `protrader_mobile.html missing ${asset}`);
     assert.ok(sw.includes(asset), `static/sw.js missing ${asset}`);
