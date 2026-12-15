@@ -7663,11 +7663,12 @@ function closeTerm() {
   if(target?.isConnected)target.focus({preventScroll:true});
 }
 window.addEventListener('keydown',event=>{
-  const modal=['termModal','lvModal'].map(id=>document.getElementById(id)).find(m=>m?.classList.contains('open'));
+  const termModal=document.getElementById('termModal'),lvModal=document.getElementById('lvModal');
+  const modal=[termModal,lvModal].find(m=>m?.classList.contains('open'));
   if(!modal)return;
   if(event.key==='Escape'){
     event.preventDefault();event.stopImmediatePropagation();
-    if(modal.id==='termModal')closeTerm();else LIVE._answer(false);
+    if(modal===termModal)closeTerm();else LIVE._answer(false);
   }
   else if(event.key==='Tab'){
     const items=Array.from(modal.querySelectorAll('button:not([disabled]),a[href],[tabindex="0"]'));
