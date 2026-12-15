@@ -2666,7 +2666,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/community-v1.css?v=v106-20261215" media="print" onload="this.media='all'"/>
-<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v106-20261215"/></noscript>
+<link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215" media="print" onload="this.media='all'"/>
+<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v106-20261215"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/></noscript>
 <script defer src="/static/lesson-practice.js?v=no-blank-save-20261207"></script>
 </head>
 <body>
@@ -3311,6 +3312,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/vendor/lightweight-charts-drawing.umd.js?v=0.2.5"></script>
 <script defer src="/static/multichart-v1.js?v=v105-20261215"></script>
 <script defer src="/static/community-v1.js?v=v106-20261215"></script>
+<script defer src="/static/patterns-v1.js?v=v110-20261215"></script>
 <script>
 /* ════════════════════════════════════════════════════════════════
    PROTrader v4 — Full State
@@ -3789,6 +3791,7 @@ function mergeLiveCandle(newCandle, source='Deriv') {
     if(newCandle.time===last.time)Object.assign(last,newCandle);else S.candles.push(newCandle);
   }
   if(S.candles.length>MAX_HISTORY_BARS)S.candles.shift();
+  if(typeof PATTERNS_V1!=='undefined'&&S.candles.length)PATTERNS_V1.onLiveTick(S.candles[S.candles.length-1]);
   p.observedAt=now;requestChartRedraw();return true;
 }
 
@@ -4896,6 +4899,7 @@ const CH = {
 
     this.markers = LWC.createSeriesMarkers(this.candle, []);
     BADGES.attach(this.chart, this.candle);
+    if (typeof PATTERNS_V1 !== 'undefined') PATTERNS_V1.attach(this.chart, this.candle);
 
     if (LWC.createTextWatermark) {
       this.watermark = LWC.createTextWatermark(this.chart.panes()[0], {
@@ -5546,9 +5550,10 @@ const CH = {
       if (TK.tpOn && Number.isFinite(TK.tp)) this.addLine(TK.tp, p.buyPreview, '');
     }
 
-    // detected patterns, as markers rather than drawn geometry
+    // detected patterns: interactive 4K geometry via PATTERNS_V1 on desktop, compact numbered badges on phone forest
     if (S.showPatterns && Array.isArray(S.activePatterns)) {
       const forest = typeof MOB !== 'undefined' && MOB.forest(), badges = [];
+      const hasInteractivePatterns = !forest && typeof PATTERNS_V1 !== 'undefined';
       S.activePatterns.slice(0, 3).forEach((pt, i) => {
         const t = this.nearestBarTime(pt.tEnd || pt.tStart);
         if (!t) return;
@@ -5562,6 +5567,7 @@ const CH = {
             ring: lead ? p.badgeLeadRing : p.badgeRing });
           return;
         }
+        if (hasInteractivePatterns) return;                 // PATTERNS_V1 renders full geometry, candle boxes, targets, stops & R:R
         marks.push({
           time: t, position: bear ? 'aboveBar' : 'belowBar',
           color: bull ? p.patternBull : bear ? p.patternBear : p.patternNeut,
@@ -6983,7 +6989,9 @@ const DT = (() => {
       wrapEl.appendChild(row);
     });
     if (list.length) { const f = document.createElement('footer'); f.innerHTML = `<button type="button" class="ws-button" data-lockall>${list.every(x => x.locked) ? 'Unlock all' : 'Lock all'}</button><button type="button" class="ws-button" data-hideall>${st.hideAll ? 'Show all' : 'Hide all'}</button><span class="ws-spacer"></span><button type="button" class="ws-button" data-clear>Remove all</button>`; f.querySelector('[data-lockall]').onclick = () => { if (st.hideAll) hideAllToggle(false); lockAllToggle(); d.close(); }; f.querySelector('[data-hideall]').onclick = () => { hideAllToggle(); d.close(); }; f.querySelector('[data-clear]').onclick = () => { d.close(); removeAll(); }; wrapEl.appendChild(f); }
-    const d = dlg('Objects · ' + (S.symLabel || S.sym), wrapEl);
+    let d;
+    if (typeof PATTERNS_V1 !== 'undefined') PATTERNS_V1.appendToObjectsDialog(wrapEl, () => d && d.close());
+    d = dlg('Objects · ' + (S.symLabel || S.sym), wrapEl);
   }
 
   /* ── reflect state in the bar ───────────────────────────────── */
@@ -8766,9 +8774,17 @@ const PATTERNS = [
 ];
 
 function runPatternScanSilent() {
-  const cdles = S.candles; if (cdles.length < 20 || !ariaHistoryStatus().available) { S.activePatterns = []; return []; }
+  const cdles = S.candles; if (cdles.length < 20 || !ariaHistoryStatus().available) { S.activePatterns = []; if (typeof PATTERNS_V1 !== 'undefined') PATTERNS_V1.clear(); return []; }
+  if (typeof PATTERNS_V1 !== 'undefined') {
+    const rich = PATTERNS_V1.syncFromCandles(cdles);
+    // Keep S.activePatterns compatible with ARIA Pattern Gate, Oracle, and Insights
+    S.activePatterns = rich
+      .filter(r => !r.dismissed && r.status !== 'invalidated')
+      .map(r => Object.assign({}, r, { start: r.startIdx, i: r.endIdx, tf: S.tf }));
+    return rich;
+  }
   const n = cdles.length, results = [];
-  // Scan recent history (last 30 bars) for each pattern, keep the best one per name
+  // Fallback legacy scan when patterns-v1.js has not loaded yet
   const lookback = Math.min(30, n);
   PATTERNS.forEach(p => {
     let best = null;
@@ -8777,7 +8793,6 @@ function runPatternScanSilent() {
       try {
         const r = p.detect(cdles, i);
         if (r && (!best || r.conf > best.conf)) {
-          // Translate indices to times so patterns survive S.candles.shift() on long sessions
           best = {
             ...r,
             name:p.name, dir:p.dir, tf:S.tf,
@@ -8796,13 +8811,15 @@ function runPatternScanSilent() {
 
 function runPatternScanner() {
   const pane = document.getElementById('scannerPane'); if (!pane) return;
-  const prevSig = JSON.stringify((S.activePatterns || []).map(x => [x.name, x.conf, x.tEnd]));
+  const prevSig = JSON.stringify((S.activePatterns || []).map(x => [x.name, x.conf, x.tEnd, x.status]));
   const results = runPatternScanSilent();
-  const nextSig = JSON.stringify((S.activePatterns || []).map(x => [x.name, x.conf, x.tEnd]));
-  // Refresh pattern markers only when patterns changed (avoid redundant updateBar redraw)
+  const nextSig = JSON.stringify((S.activePatterns || []).map(x => [x.name, x.conf, x.tEnd, x.status]));
   if (nextSig !== prevSig && typeof CH !== 'undefined' && CH.ready) CH.refreshLevels();
-  // the phone's Insights list reads the same scan: refresh it now, not on its 5 s timer
   if (typeof MOB !== 'undefined' && MOB.on()) MOB.insights.render();
+  if (typeof PATTERNS_V1 !== 'undefined' && ariaHistoryStatus().available) {
+    PATTERNS_V1.renderScanner(pane);
+    return;
+  }
   if (!results.length) {
     pane.innerHTML = '<div class="pos-empty">'+(ariaHistoryStatus().available?'No patterns detected. Refreshes every 30s.':checkEscape(ariaHistoryStatus().message))+'</div>';
     return;
@@ -18419,6 +18436,11 @@ function togInd(ind, btn) {
 function togPatterns(btn) {
   S.showPatterns = !S.showPatterns;
   btn.classList.toggle('active', S.showPatterns);
+  if (typeof PATTERNS_V1 !== 'undefined') {
+    PATTERNS_V1.applyTheme();
+    const sp = document.getElementById('scannerPane');
+    if (sp) PATTERNS_V1.renderScanner(sp);
+  }
   requestChartRedraw();
 }
 
@@ -18450,6 +18472,7 @@ function applyAllThemeSurfaces() {
   if (typeof CH !== 'undefined' && CH.ready) CH.applyTheme();
   if (typeof COPILOT !== 'undefined' && COPILOT.rethemeDrawings) COPILOT.rethemeDrawings();
   if (typeof DT !== 'undefined' && DT.applyTheme) DT.applyTheme();
+  if (typeof PATTERNS_V1 !== 'undefined' && PATTERNS_V1.applyTheme) PATTERNS_V1.applyTheme();
   if (typeof REPLAY !== 'undefined' && REPLAY.applyTheme) REPLAY.applyTheme();
   if (typeof rethemeTradeSnapshot === 'function') rethemeTradeSnapshot();
   if (typeof updateTopbar === 'function') updateTopbar();
@@ -18724,7 +18747,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v109-community';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v110-patterns';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
