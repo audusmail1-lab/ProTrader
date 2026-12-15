@@ -33,3 +33,5 @@ journal.db
 journal.db-*
 econ.db
 econ.db-*
+decision_dna.db
+decision_dna.db-*
