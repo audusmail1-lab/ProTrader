@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v104-theme-4k', () => {
-  assert.match(html, /const SHELL_BUILD = 'v104-theme-4k';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v104-theme-4k';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v105-multichart', () => {
+  assert.match(html, /const SHELL_BUILD = 'v105-multichart';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v105-multichart';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/decision-dna.js?v=v84-20261209',
@@ -31,6 +31,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v104
     '/static/journal-v3.js?v=v100-20261214',
     '/static/events-v1.js?v=v100-20261214',
     '/static/sessions-v1.js?v=v103-20261215',
+    '/static/multichart-v1.js?v=v105-20261215',
   ]) {
     assert.ok(html.includes(asset), `protrader_mobile.html missing ${asset}`);
     assert.ok(sw.includes(asset), `static/sw.js missing ${asset}`);

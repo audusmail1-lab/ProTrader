@@ -1725,6 +1725,7 @@ svg.ico{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.7;st
 .ws-tools-off .ws-draw-menu,.ws-tools-off #dtBar{display:none!important}.ws-tools-off #positionMeasure{display:none!important}
 /* ── drawing tools (DT): the bar, flyouts, floating toolbar, sheet ── */
 .chart-row{flex:1;display:flex;min-height:0;position:relative}
+.mc-grid{flex:1;min-width:0;min-height:0;position:relative;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 #dtBar{flex:0 0 42px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;overflow-y:auto;overflow-x:hidden;border-right:1px solid var(--bd-1);background:var(--bg-2);scrollbar-width:none}
 #dtBar::-webkit-scrollbar{display:none}#dtBar[hidden]{display:none}
 .dt-svg,#dtBar svg,.dt-flyout svg,#dtFloat svg,.dt-sheet svg,.dt-ib svg,#dtFav svg,#dtPanel svg,.dt-pk-tip svg,.dt-pop svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
@@ -2788,6 +2789,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
       <button class="ind-btn" onclick="chartZoomBy(1.25)" title="Zoom in (or pinch / Ctrl+scroll)" style="font-weight:600" aria-label="Zoom in">+</button>
       <button class="ind-btn dt-favmenu" id="dtFavMenu" type="button" onclick="DT.favBar()" aria-pressed="true" title="Show or hide the floating bar with your starred tools, undo and redo">Favourites bar</button>
       </div></details>
+      <button type="button" class="ws-button" id="mcLayoutBtn" aria-haspopup="dialog" aria-expanded="false" title="Multi-chart split layout"><svg viewBox="0 0 20 16" aria-hidden="true"><rect x="2" y="2" width="16" height="12" rx="1.5"/></svg><span>Layout</span></button>
       <button class="ws-button" type="button" onclick="WS.openObjects()">Objects</button>
       <button class="ws-button" type="button" id="wsReplayBtn" onclick="typeof REPLAY!=='undefined'&&(REPLAY.active?REPLAY.stop():REPLAY.start())" title="Bar-by-bar chart replay (practice without look-ahead)">Replay</button>
       <button type="button" class="ws-button qx-tb" id="qxToggle" onclick="QX.toolbar()" aria-pressed="false" title="Quick Execution: one-tap Buy, Sell and Close on the chart. Off by default."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span>Quick</span></button>
@@ -2811,7 +2813,9 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
     <!-- Chart area: the drawing tools bar (DT) sits to the left of the chart -->
     <div class="chart-row" id="chartRow">
     <aside id="dtBar" aria-label="Drawing tools"></aside>
-    <div class="chart-wrap" id="chartWrap">
+    <div class="mc-grid" id="mcGrid" data-layout="1">
+    <div class="chart-wrap" id="chartWrap" data-mc-pane="0">
+      <div class="mc-pane-hdr" id="mcHdr0" hidden></div>
       <div id="lwChart"></div>
       <div class="chart-status-banner" id="chartStatusBanner" role="status" aria-live="polite" hidden></div>
       <div class="chart-loading" id="chartLoading">Connecting to the market feed…</div>
@@ -2836,6 +2840,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
         <div class="ohlc-item"><span class="ohlc-lbl">C</span><span id="oi-c">—</span></div>
         <div class="ohlc-item"><span class="ohlc-lbl">ATR</span><span id="oi-atr">—</span></div>
       </div>
+    </div>
     </div>
     </div>
 
@@ -3279,6 +3284,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/support-privacy.js?v=v84-20261209"></script>
 
 <script defer src="/vendor/lightweight-charts-drawing.umd.js?v=0.2.5"></script>
+<script defer src="/static/multichart-v1.js?v=v105-20261215"></script>
 <script>
 /* ════════════════════════════════════════════════════════════════
    PROTrader v4 — Full State
@@ -3497,6 +3503,7 @@ const TZ = {
     try { localStorage.setItem(this.KEY, this.mode); } catch (_) {}
     updateTimestamp();
     if (typeof CH !== 'undefined' && CH.ready && S.candles.length) CH.paintSeries(CH.clean(S.candles));
+    if (typeof MULTICHART !== 'undefined') MULTICHART.refreshTimeFormat();
     showToast(this.mode === 'utc' ? 'Chart times now in UTC.' : 'Chart times now in your local time.', 2200);
   },
   zone() { return this.mode === 'utc' ? 'UTC' : undefined; },
@@ -4873,6 +4880,7 @@ const CH = {
 
     this.chart.subscribeCrosshairMove(param => {
       this.onCrosshair(param);
+      if (typeof MULTICHART !== 'undefined') MULTICHART.onPrimaryCrosshair(param);
       // a held button means the price scale may be moving under the drawings
       if (param && param.point && param.sourceEvent && param.sourceEvent.buttons) this.syncOverlay();
     });
@@ -5065,6 +5073,7 @@ const CH = {
   // in to the left and the view does not move.
   paintSeries(cdles) {
     const p = this.palette();
+    if (this.chart && this.chart.clearCrosshairPosition) { try { this.chart.clearCrosshairPosition(); } catch (_) {} }
     this.candle.applyOptions({ priceFormat: this.priceFormat() });
     this.candle.setData(cdles.map(c => ({
       time: c.time, open: c.open, high: c.high, low: c.low, close: c.close,
@@ -5718,7 +5727,7 @@ const CH = {
 };
 
 /* ── public API kept stable for the rest of the app ────────── */
-function drawChart() { CH.render(); }
+function drawChart() { CH.render(); if (typeof MULTICHART !== 'undefined') MULTICHART.onPrimaryCandles(); }
 
 let _redrawPending = false;
 function requestChartRedraw() {
@@ -5972,10 +5981,12 @@ const DT = (() => {
     if (cur === st.last) return;
     st.past.push(st.last); if (st.past.length > 60) st.past.shift();
     st.future = []; st.last = cur; ui();
+    if (typeof MULTICHART !== 'undefined') MULTICHART.onPrimaryDrawingsChanged(st.sym);
   }
   function restore(json) {
     st.bySym[st.sym] = JSON.parse(json); if (!st.bySym[st.sym].length) delete st.bySym[st.sym];
     st.last = json; pushToEngine(); save(true); ui();
+    if (typeof MULTICHART !== 'undefined') MULTICHART.onPrimaryDrawingsChanged(st.sym);
   }
   function undo() { if (!st.past.length) return; const cur = st.last; st.future.push(cur); restore(st.past.pop()); }
   function redo() { if (!st.future.length) return; st.past.push(st.last); restore(st.future.pop()); }
@@ -6056,6 +6067,16 @@ const DT = (() => {
     if (st.hideAll && kind) hideAllToggle(false);
     st.measuring = false;
     if (kind && !st.specs[kind]) return;
+    const glyphVal = kind === 'font-icon' ? GLYPHS[Number.isInteger(o.glyph) && GLYPHS[o.glyph] ? o.glyph : (GLYPHS[st.prefs.glyph] ? st.prefs.glyph : 0)][1] : null;
+    if (typeof MULTICHART !== 'undefined' && MULTICHART.armTool(kind, glyphVal ? { glyph: glyphVal } : o)) {
+      if (kind) {
+        const g = GROUPS.find(g => g.tools.some(([k]) => k === kind)); if (g) st.prefs.group[g.id] = kind;
+        st.prefs.recent = [kind].concat((st.prefs.recent || []).filter(k => k !== kind)).slice(0, 8);
+        savePrefs(); if (g) railIcon(g.id);
+      }
+      closeFlyout(); closeSheet(); ui();
+      return;
+    }
     if (kind === 'font-icon') { const gi = Number.isInteger(o.glyph) && GLYPHS[o.glyph] ? o.glyph : (GLYPHS[st.prefs.glyph] ? st.prefs.glyph : 0); st.prefs.glyph = gi; st.dm.setTool(kind, { glyph: GLYPHS[gi][1] }); }
     else st.dm.setTool(kind || null);
     if (kind) {
@@ -18066,6 +18087,7 @@ function _tryPaintCachedChart(id) {
   return true;
 }
 function setTF(tf, btn) {
+  if (typeof MULTICHART !== 'undefined' && MULTICHART.interceptSetTF(tf)) return;
   S.tf = tf; VIEW.save();
   if (typeof DT !== 'undefined') DT.setInterval(tf);
   document.querySelectorAll('.tf-btn').forEach(b => b.classList.remove('active'));
@@ -18087,6 +18109,7 @@ function setTF(tf, btn) {
     if (S.wsConnected) _scheduleChartSub(() => { if (S.wsConnected) subscribeWS(S.sym); });
   }
   if (typeof VOICE !== 'undefined' && VOICE.syncChartPrompt) VOICE.syncChartPrompt();
+  if (typeof MULTICHART !== 'undefined') MULTICHART.onPrimaryTF(tf);
 }
 
 function togInd(ind, btn) {
@@ -18095,6 +18118,7 @@ function togInd(ind, btn) {
   S.ind[ind] = !S.ind[ind];
   btn.classList.toggle('active', S.ind[ind]);
   if (typeof CH !== 'undefined' && CH.ready) CH.applyIndicatorVisibility();
+  if (typeof MULTICHART !== 'undefined') MULTICHART.syncIndicators();
   requestChartRedraw();
 }
 function togPatterns(btn) {
@@ -18405,7 +18429,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v104-theme-4k';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v105-multichart';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -18904,7 +18928,7 @@ function clearDerivSubs(){if(!ws||ws.readyState!==WebSocket.OPEN)return;for(cons
 function sendWS(payload,priority=2,opts){const r=FEEDQ.send(payload,priority,opts);return r===true||r==='twin'}
 function subscribeTick(id){if(!isDerivStreamSymbol(id))return;sendWS({ticks:id,subscribe:1})}
 function subscribeHistory(id){if(!isDerivStreamSymbol(id))return;const tfSec=TF_SEC[S.tf]||900;sendWS({ticks_history:id,adjust_start_time:1,count:300,end:'latest',granularity:tfSec,style:'candles',subscribe:1})}
-connectWS=function(){try{if(ws&&(ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING))return;ws=new WebSocket(DERIV_WS_URL);ws.onopen=()=>{S.wsConnected=true;wsRetry=0;setWsBadge(true);updateFeedBadge();subscribeHistory(S.sym);/* quotes: the order ticket's open listener subscribes them (core first, the rest capped under Deriv's 50-sub limit) */clearInterval(NEXUS.wsHeartbeat);NEXUS.wsHeartbeat=setInterval(()=>sendWS({ping:1}),25000)};ws.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch(_){return}if(FEEDX.route(d))return;if(d.msg_type==='forget'||d.msg_type==='forget_all'){if(d.echo_req?.forget)_forgettingSubs.delete(d.echo_req.forget);if(d.req_id!=null)FEEDQ.ack(d.req_id);return}if(d.subscription?.id&&d.echo_req&&!_forgettingSubs.has(d.subscription.id)){const key=d.echo_req.ticks||d.echo_req.ticks_history;if(key)NEXUS.activeSubs.set(`${key}:${d.msg_type}:${d.echo_req.granularity||'tick'}`,d.subscription.id);if(d.echo_req.ticks&&typeof _recordTickSub==='function')_recordTickSub(d.echo_req.ticks,d.subscription.id)}if(d.error){if(d.echo_req?.forget)_forgettingSubs.delete(d.echo_req.forget);const key=d.echo_req?.ticks||d.echo_req?.ticks_history||'feed';const limited=d.error.code==='RateLimit'&&FEEDQ.refused(d);const subLimit=d.error.code==='SubscriptionLimitExceeded';const chartReq=d.echo_req?.ticks_history&&appSym(d.echo_req.ticks_history)===S.sym&&(!d.echo_req.granularity||d.echo_req.granularity===_histGran);if(subLimit&&d.echo_req?.ticks){if(typeof _onTickSubLimit==='function')_onTickSubLimit(d.echo_req.ticks);if(d.req_id!=null)FEEDQ.ack(d.req_id);updateFeedBadge();return}if(chartReq&&subLimit){if(typeof _onTickSubLimit==='function')_onTickSubLimit(null);if(!S.candles.length&&_chartAgain<2){_chartAgain++;if(typeof _evictTickSub==='function')_evictTickSub(5,0);_forgetAllCandleSubs();sendWS({forget_all:'candles'},0,{key:'forget:all-candles',group:'chart:forget',serial:true});if(d.req_id!=null)FEEDQ.ack(d.req_id);const el=safeEl('chartLoading');if(el){el.textContent='Freeing feed slots…';el.hidden=false}setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80);updateFeedBadge();return}if(!S.candles.length&&!_histOneShot){_histOneShot=true;if(d.req_id!=null)FEEDQ.ack(d.req_id);_loadChartOneShot(d.echo_req.ticks_history,_histGran,_histGeneration);updateFeedBadge();return}}if(!limited&&d.req_id!=null)FEEDQ.ack(d.req_id);NEXUS.errors.set(key,d.error.message||'Feed error');if(chartReq&&typeof OT!=='undefined'&&OT.flushDeferredQuotes)OT.flushDeferredQuotes();if(chartReq&&d.error.code==='AlreadySubscribed'){/* the stream we want is already running (a quick flip back); if its bars never came, clear every candle stream and ask once more */if(!S.candles.length&&_chartAgain<2){_chartAgain++;_forgetAllCandleSubs();sendWS({forget_all:'candles'},0,{key:'forget:all-candles',group:'chart:forget',serial:true});setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80)}}else if(chartReq&&d.error.code==='MarketIsClosed'&&!_histOneShot){_histOneShot=true;_loadChartOneShot(d.echo_req.ticks_history,_histGran,_histGeneration,{marketClosed:true});}else if(chartReq&&!S.candles.length){const msg=limited?feedLimitText():String(d.error.message||'No candles for this market').replace(/\s*Market will open at \.$/,'');if(typeof showChartLoadError==='function')showChartLoadError(msg,!limited);else{const el=safeEl('chartLoading');if(el){el.textContent=msg;el.hidden=false}}}else if(chartReq&&S.candles.length&&S.candleProvenance?.needsRefresh){if(typeof renderChartStatusBanner==='function')renderChartStatusBanner();}updateFeedBadge();return}if(d.msg_type==='tick'&&d.tick){putQuote(d.tick.symbol,+d.tick.quote,null,'Deriv',true)}const _wantGran=TF_SEC[tfBase(S.tf)]||900,_hs=d.echo_req&&d.echo_req.ticks_history,_hOk=_hs&&appSym(_hs)===S.sym&&(!d.echo_req.granularity||(d.echo_req.granularity===_histGran&&d.echo_req.granularity===_wantGran))&&(d.req_id===_histRequestId || (d.req_id==null && d.subscription?.id===_histSubId));if(_hs && d.subscription?.id){if(_hOk){_histSubId=d.subscription.id;_candleSubs.add(d.subscription.id);}else{_forgetCandleSub(d.subscription.id);}}if(d.req_id!=null)FEEDQ.ack(d.req_id);/* ack AFTER queueing any stale-sub forget so FEEDQ sends the forget BEFORE the next queued chart request *//* the chart's own request carries a budget id; a one-shot reply (daily bar, older page, another timeframe) never repaints the chart */if(d.msg_type==='ohlc'&&d.ohlc&&_hOk){const o=d.ohlc,bar={time:+o.open_time,open:+o.open,high:+o.high,low:+o.low,close:+o.close,vol:0};if(Array.isArray(_histRawCandles)&&_histRawCandles.length){const lastRaw=_histRawCandles[_histRawCandles.length-1];if(bar.time===lastRaw.time)_histRawCandles[_histRawCandles.length-1]=bar;else if(bar.time>lastRaw.time)_histRawCandles.push(bar);if(typeof _cacheTouchBar==='function')_cacheTouchBar(_histSym,_histGran,bar);}mergeLiveCandle(bar);const _xq=XQ.q[S.sym];if(!_xq||Date.now()-_xq.ts>3000){XQ.put(S.sym,+o.close,+o.close,'Deriv');subscribeTick(S.sym)}}if(d.msg_type==='candles'&&d.candles&&_hOk){_chartAgain=0;_histOneShot=false;_histTf=S.tf;const _cs=d.candles.map(c=>({time:+c.epoch,open:+c.open,high:+c.high,low:+c.low,close:+c.close,vol:0}));/* adjust_start_time can open the page with a fragment of a bar (an off-grid open time): drop it, it is not a candle of this timeframe */const _g=+d.echo_req.granularity||0;if(_g&&_cs.length>1&&_cs[0].time%_g!==0)_cs.shift();_histRawCandles=_cs.slice();if(typeof _cachePutCandles==='function')_cachePutCandles(_hs,_g||_histGran,_histRawCandles);S.candles=aggregateCandles(_cs,S.tf);S.candleProvenance={symbol:S.sym,timeframe:S.tf,source:'Deriv',observedAt:Date.now()/1000,baseTime:_cs.at(-1)?.time,needsRefresh:false};NEXUS.errors.delete(S.sym);NEXUS.errors.delete(_hs);drawChart();if(typeof OT!=='undefined'&&OT.flushDeferredQuotes)OT.flushDeferredQuotes();const last=S.candles[S.candles.length-1];if(last)putQuote(S.sym,last.close,null,'Deriv',true);renderARIA();renderMTF();runPatternScanner();updateTopbar()}};ws.onclose=()=>{S.wsConnected=false;_histSubId=null;_histRequestId=null;_histSym='';_histTf='';_histRawCandles=null;_candleSubs.clear();_forgettingSubs.clear();if(typeof _tickSubIds!=='undefined')_tickSubIds.clear();if(typeof OT!=='undefined'){if(typeof clearTimeout==='function')clearTimeout(OT._quoteDeferTimer);OT._quoteDeferTimer=null;OT._quotesDeferred=false;}if(S.candleProvenance)S.candleProvenance.needsRefresh=true;S.activePatterns=[];NEXUS.activeSubs.clear();FEEDQ.reset();FEEDX.reset();setWsBadge(false);updateFeedBadge();clearInterval(NEXUS.wsHeartbeat);wsRetry++;setTimeout(connectWS,Math.min(30000,1200*Math.pow(1.7,wsRetry)))};ws.onerror=()=>{try{ws.close()}catch(e){}}}catch(e){S.wsConnected=false;setWsBadge(false);setTimeout(connectWS,5000)}};
+connectWS=function(){try{if(ws&&(ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING))return;ws=new WebSocket(DERIV_WS_URL);ws.onopen=()=>{S.wsConnected=true;wsRetry=0;setWsBadge(true);updateFeedBadge();subscribeHistory(S.sym);if(typeof MULTICHART!=='undefined')MULTICHART.onWsOpen();/* quotes: the order ticket's open listener subscribes them (core first, the rest capped under Deriv's 50-sub limit) */clearInterval(NEXUS.wsHeartbeat);NEXUS.wsHeartbeat=setInterval(()=>sendWS({ping:1}),25000)};ws.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch(_){return}if(FEEDX.route(d))return;if(d.msg_type==='forget'||d.msg_type==='forget_all'){if(d.echo_req?.forget)_forgettingSubs.delete(d.echo_req.forget);if(d.req_id!=null)FEEDQ.ack(d.req_id);return}if(d.subscription?.id&&d.echo_req&&!_forgettingSubs.has(d.subscription.id)){const key=d.echo_req.ticks||d.echo_req.ticks_history;if(key)NEXUS.activeSubs.set(`${key}:${d.msg_type}:${d.echo_req.granularity||'tick'}`,d.subscription.id);if(d.echo_req.ticks&&typeof _recordTickSub==='function')_recordTickSub(d.echo_req.ticks,d.subscription.id)}if(d.error){if(d.echo_req?.forget)_forgettingSubs.delete(d.echo_req.forget);const key=d.echo_req?.ticks||d.echo_req?.ticks_history||'feed';const limited=d.error.code==='RateLimit'&&FEEDQ.refused(d);const subLimit=d.error.code==='SubscriptionLimitExceeded';const chartReq=d.echo_req?.ticks_history&&appSym(d.echo_req.ticks_history)===S.sym&&(!d.echo_req.granularity||d.echo_req.granularity===_histGran);if(subLimit&&d.echo_req?.ticks){if(typeof _onTickSubLimit==='function')_onTickSubLimit(d.echo_req.ticks);if(d.req_id!=null)FEEDQ.ack(d.req_id);updateFeedBadge();return}if(chartReq&&subLimit){if(typeof _onTickSubLimit==='function')_onTickSubLimit(null);if(!S.candles.length&&_chartAgain<2){_chartAgain++;if(typeof _evictTickSub==='function')_evictTickSub(5,0);_forgetAllCandleSubs();sendWS({forget_all:'candles'},0,{key:'forget:all-candles',group:'chart:forget',serial:true});if(d.req_id!=null)FEEDQ.ack(d.req_id);const el=safeEl('chartLoading');if(el){el.textContent='Freeing feed slots…';el.hidden=false}setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80);updateFeedBadge();return}if(!S.candles.length&&!_histOneShot){_histOneShot=true;if(d.req_id!=null)FEEDQ.ack(d.req_id);_loadChartOneShot(d.echo_req.ticks_history,_histGran,_histGeneration);updateFeedBadge();return}}if(!limited&&d.req_id!=null)FEEDQ.ack(d.req_id);NEXUS.errors.set(key,d.error.message||'Feed error');if(chartReq&&typeof OT!=='undefined'&&OT.flushDeferredQuotes)OT.flushDeferredQuotes();if(chartReq&&d.error.code==='AlreadySubscribed'){/* the stream we want is already running (a quick flip back); if its bars never came, clear every candle stream and ask once more */if(!S.candles.length&&_chartAgain<2){_chartAgain++;_forgetAllCandleSubs();sendWS({forget_all:'candles'},0,{key:'forget:all-candles',group:'chart:forget',serial:true});setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80)}}else if(chartReq&&d.error.code==='MarketIsClosed'&&!_histOneShot){_histOneShot=true;_loadChartOneShot(d.echo_req.ticks_history,_histGran,_histGeneration,{marketClosed:true});}else if(chartReq&&!S.candles.length){const msg=limited?feedLimitText():String(d.error.message||'No candles for this market').replace(/\s*Market will open at \.$/,'');if(typeof showChartLoadError==='function')showChartLoadError(msg,!limited);else{const el=safeEl('chartLoading');if(el){el.textContent=msg;el.hidden=false}}}else if(chartReq&&S.candles.length&&S.candleProvenance?.needsRefresh){if(typeof renderChartStatusBanner==='function')renderChartStatusBanner();}updateFeedBadge();return}if(d.msg_type==='tick'&&d.tick){putQuote(d.tick.symbol,+d.tick.quote,null,'Deriv',true)}const _wantGran=TF_SEC[tfBase(S.tf)]||900,_hs=d.echo_req&&d.echo_req.ticks_history,_hOk=_hs&&appSym(_hs)===S.sym&&(!d.echo_req.granularity||(d.echo_req.granularity===_histGran&&d.echo_req.granularity===_wantGran))&&(d.req_id===_histRequestId || (d.req_id==null && d.subscription?.id===_histSubId));if(_hs && d.subscription?.id){if(_hOk){_histSubId=d.subscription.id;_candleSubs.add(d.subscription.id);}else{_forgetCandleSub(d.subscription.id);}}if(d.req_id!=null)FEEDQ.ack(d.req_id);/* ack AFTER queueing any stale-sub forget so FEEDQ sends the forget BEFORE the next queued chart request *//* the chart's own request carries a budget id; a one-shot reply (daily bar, older page, another timeframe) never repaints the chart */if(d.msg_type==='ohlc'&&d.ohlc&&_hOk){const o=d.ohlc,bar={time:+o.open_time,open:+o.open,high:+o.high,low:+o.low,close:+o.close,vol:0};if(Array.isArray(_histRawCandles)&&_histRawCandles.length){const lastRaw=_histRawCandles[_histRawCandles.length-1];if(bar.time===lastRaw.time)_histRawCandles[_histRawCandles.length-1]=bar;else if(bar.time>lastRaw.time)_histRawCandles.push(bar);if(typeof _cacheTouchBar==='function')_cacheTouchBar(_histSym,_histGran,bar);}mergeLiveCandle(bar);const _xq=XQ.q[S.sym];if(!_xq||Date.now()-_xq.ts>3000){XQ.put(S.sym,+o.close,+o.close,'Deriv');subscribeTick(S.sym)}}if(d.msg_type==='candles'&&d.candles&&_hOk){_chartAgain=0;_histOneShot=false;_histTf=S.tf;const _cs=d.candles.map(c=>({time:+c.epoch,open:+c.open,high:+c.high,low:+c.low,close:+c.close,vol:0}));/* adjust_start_time can open the page with a fragment of a bar (an off-grid open time): drop it, it is not a candle of this timeframe */const _g=+d.echo_req.granularity||0;if(_g&&_cs.length>1&&_cs[0].time%_g!==0)_cs.shift();_histRawCandles=_cs.slice();if(typeof _cachePutCandles==='function')_cachePutCandles(_hs,_g||_histGran,_histRawCandles);S.candles=aggregateCandles(_cs,S.tf);S.candleProvenance={symbol:S.sym,timeframe:S.tf,source:'Deriv',observedAt:Date.now()/1000,baseTime:_cs.at(-1)?.time,needsRefresh:false};NEXUS.errors.delete(S.sym);NEXUS.errors.delete(_hs);drawChart();if(typeof OT!=='undefined'&&OT.flushDeferredQuotes)OT.flushDeferredQuotes();const last=S.candles[S.candles.length-1];if(last)putQuote(S.sym,last.close,null,'Deriv',true);renderARIA();renderMTF();runPatternScanner();updateTopbar()}};ws.onclose=()=>{S.wsConnected=false;_histSubId=null;_histRequestId=null;_histSym='';_histTf='';_histRawCandles=null;_candleSubs.clear();_forgettingSubs.clear();if(typeof _tickSubIds!=='undefined')_tickSubIds.clear();if(typeof OT!=='undefined'){if(typeof clearTimeout==='function')clearTimeout(OT._quoteDeferTimer);OT._quoteDeferTimer=null;OT._quotesDeferred=false;}if(S.candleProvenance)S.candleProvenance.needsRefresh=true;S.activePatterns=[];NEXUS.activeSubs.clear();FEEDQ.reset();FEEDX.reset();setWsBadge(false);updateFeedBadge();clearInterval(NEXUS.wsHeartbeat);wsRetry++;setTimeout(connectWS,Math.min(30000,1200*Math.pow(1.7,wsRetry)))};ws.onerror=()=>{try{ws.close()}catch(e){}}}catch(e){S.wsConnected=false;setWsBadge(false);setTimeout(connectWS,5000)}};
 subscribeWS=function(sym){if(!isDerivStreamSymbol(sym))return;clearDerivSubs();subscribeTick(sym);subscribeHistory(sym)};
 selectPair=function(id){const p=PAIR_MAP[id];if(!p)return;S.sym=id;S.symLabel=p.label;S.dp=p.dp;VIEW.save();if(typeof DT!=='undefined')DT.setSymbol(id);chartOffset=0;S.activePatterns=[];const chip=safeEl('symChip');if(chip){chip.innerHTML=symChipHTML(p);chip.style.borderColor='var(--blue)';setTimeout(()=>chip.style.borderColor='',700)}if(pairPrices[id]?.price)SEEDS[id]=pairPrices[id].price;const painted=_tryPaintCachedChart(id);if(!painted){S.candles=[];seedCandles(200);renderARIA();}buildPairList(safeEl('pairSearch')?.value||'');updateFeedBadge();if(isDerivStreamSymbol(id))_scheduleChartSub(()=>{if(isDerivStreamSymbol(S.sym))subscribeWS(S.sym);});if(typeof VOICE!=='undefined'&&VOICE.syncChartPrompt)VOICE.syncChartPrompt()};
 
@@ -19226,7 +19250,7 @@ putQuote = function (id, price, chg = null, src = 'Deriv', live = true) {
     if (p) { delete p.sessionOpen; if (!p.live) { p.price = price; p.chg = 0; } }
     SEEDS[id] = price;
   }
-  if (live) { fetchDayStats(id); noteDayTick(id, price); if (typeof PALERT !== 'undefined') PALERT.check(id, price); }
+  if (live) { fetchDayStats(id); noteDayTick(id, price); if (typeof PALERT !== 'undefined') PALERT.check(id, price); if (typeof MULTICHART !== 'undefined') MULTICHART.onTick(id, price); }
   return _putQuoteOriginal(id, price, chg, src, live);
 };
 
@@ -19234,10 +19258,12 @@ putQuote = function (id, price, chg = null, src = 'Deriv', live = true) {
 // listener whenever the Deriv socket is rebuilt.
 const _selectPairForOT = selectPair;
 selectPair = function (id) {
+  if (typeof MULTICHART !== 'undefined' && MULTICHART.interceptSelectPair(id)) return;
   if (typeof clearTradeSnapshotOnChart === 'function') clearTradeSnapshotOnChart();
   const r = _selectPairForOT.apply(this, arguments);
   if (typeof OT !== 'undefined') OT.onSymbolChange();
   if (typeof renderChartStatusBanner === 'function') renderChartStatusBanner();
+  if (typeof MULTICHART !== 'undefined') MULTICHART.onPrimarySymbol(id);
   return r;
 };
 const _connectWSForOT = connectWS;
