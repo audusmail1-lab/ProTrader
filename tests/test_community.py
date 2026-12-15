@@ -150,6 +150,46 @@ def test_snapshot_validation_og_share_and_privacy(ctx):
     assert client.delete(f"/api/community/snapshots/{snap['id']}", headers=_h("alice")).status_code == 200
     assert client.get(snap["image_url"]).status_code == 404
 
+    # Full-workspace snapshot stores complete workspace_state (panes + markups) and exposes restore CTA
+    ws_payload = {
+        "version": 1,
+        "layout": "4",
+        "symbol": "frxXAUUSD",
+        "sym_label": "XAU/USD",
+        "timeframe": "15m",
+        "panes": [
+            {"idx": 0, "sym": "frxXAUUSD", "tf": "15m", "primary": True},
+            {"idx": 1, "sym": "frxXAUUSD", "tf": "1h", "primary": False},
+            {"idx": 2, "sym": "frxXAUUSD", "tf": "4h", "primary": False},
+            {"idx": 3, "sym": "frxXAUUSD", "tf": "1d", "primary": False},
+        ],
+        "drawings_by_sym": {"frxXAUUSD": [{"id": "d1", "kind": "trendline"}, {"id": "d2", "kind": "rectangle"}]},
+        "patterns": [{"id": "dbot:1:2", "name": "Double Bottom", "target": 3740.0, "stop": 3692.0, "rr": 2.1}],
+        "markups_count": 3,
+    }
+    r_ws = client.post(
+        "/api/community/snapshots",
+        headers=_h("alice"),
+        json={
+            "image_base64": PNG_B64,
+            "symbol": "XAU/USD",
+            "timeframe": "15m",
+            "drawings_count": 3,
+            "workspace_state": ws_payload,
+        },
+    )
+    assert r_ws.status_code == 201, r_ws.text
+    ws_snap = r_ws.json()
+    assert ws_snap["has_workspace_state"] is True
+    assert ws_snap["panes_count"] == 4
+    assert ws_snap["markups_count"] == 3
+    detail = client.get(f"/api/community/snapshots/{ws_snap['id']}").json()
+    assert detail["workspace_state"]["layout"] == "4"
+    assert len(detail["workspace_state"]["drawings_by_sym"]["frxXAUUSD"]) == 2
+    share_ws = client.get(ws_snap["url"]).text
+    assert "Full Workspace · 4 charts · 3 markups" in share_ws
+    assert f"/app?snapshot={ws_snap['id']}" in share_ws
+
 
 def test_idea_auto_checks_markers_updates_private_link_and_edit_lock(ctx):
     client, store = ctx

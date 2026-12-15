@@ -163,6 +163,18 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
 .badge.off{background:#dff5ee;color:#06705e}
 .nc h3{font-size:17px;line-height:1.3;margin:4px 0 2px}
 .nc-res,.nc-means{margin:4px 0;font-size:14px}
+.sc-box{margin:8px 0 6px;display:grid;gap:6px}
+.sc-row{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--wash);font-size:13px;line-height:1.45}
+.sc-row.is-hit{border-color:var(--brand);box-shadow:inset 0 0 0 1px var(--brand)}
+.sc-hd{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:3px;flex-wrap:wrap}
+.sc-cond{font-weight:700;color:var(--ink)}
+.sc-dir{font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px;white-space:nowrap}
+.sc-dir.up{background:rgba(47,191,155,.15);color:var(--up)}
+.sc-dir.dn{background:rgba(240,86,79,.15);color:var(--down)}
+.sc-note{font-size:11px;color:var(--ink2);margin:2px 0 0;line-height:1.4}
+.live-pill{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;color:var(--up);padding:3px 9px;border-radius:999px;background:rgba(47,191,155,.12)}
+.live-dot{width:6px;height:6px;border-radius:999px;background:var(--up);display:inline-block}
+.badge-new{background:var(--brand);color:#fff;font-size:10px;font-weight:800;padding:2px 6px;border-radius:999px;letter-spacing:.03em}
 .nc-means.muted{color:var(--ink2)}
 .rx{display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px;font-size:13px;font-weight:700;border-radius:12px;padding:3px 10px;margin:4px 0}
 .rx.dn{background:#fde5e7;color:#a5161f}.rx.up{background:#dff5ee;color:#06705e}
@@ -426,11 +438,44 @@ a{color:#4F8CFF;font-weight:500}
       }
       if (!D.on) return;
       const t = Math.floor(now());
+      const prevIds = new Set((D.items || []).map(x => x.id));
+      const hadItems = D.at > 0;
       const [cal, feed] = await Promise.all([getJSON(`/api/events/calendar?start=${t - 21 * 86400}&end=${t + 35 * 86400}`), getJSON(`/api/news/feed?since=${t - 21 * 86400}`)]);
       D.events = (cal.events || []).filter(e => e && e.cur && e.t); D.usual = cal.usual || {}; D.normal = cal.normal || {};
       D.items = feed.items || []; D.health = feed.health || {}; D.at = Date.now();
+      if (feed.rev) D.rev = feed.rev;
+      if (hadItems) {
+        const fresh = D.items.filter(x => !prevIds.has(x.id));
+        if (fresh.length) {
+          D.freshIds = D.freshIds || {};
+          fresh.forEach(x => { D.freshIds[x.id] = Date.now(); });
+          const r = root();
+          if (r && !r.hidden) toast(`${fresh.length} new news release${fresh.length > 1 ? 's' : ''} loaded automatically`);
+        }
+      }
     } catch (_) { /* keep what we had; the page says when data is old */ }
     refreshAll();
+  }
+  async function checkPulse() {
+    if (!D.on || document.hidden) return;
+    try {
+      const p = await getJSON('/api/events/pulse');
+      D.nearRelease = !!(p && p.near_release);
+      if (p && p.rev && p.rev !== D.rev) {
+        D.rev = p.rev;
+        await load(false);
+      } else {
+        const lp = document.querySelector('#evx [data-k="liveAge"]');
+        if (lp && D.at) lp.textContent = liveStatusText();
+      }
+    } catch (_) {}
+  }
+  function liveStatusText() {
+    if (!D.at) return 'Connecting…';
+    const sec = Math.max(0, Math.floor((Date.now() - D.at) / 1000));
+    if (sec < 15) return 'Auto-updating · Just updated';
+    if (sec < 60) return `Auto-updating · Updated ${sec}s ago`;
+    return `Auto-updating · Updated ${Math.floor(sec / 60)}m ago`;
   }
 
   /* ── the event-risk label for a market ── */
@@ -488,6 +533,146 @@ a{color:#4F8CFF;font-weight:500}
     if (!d) return null;
     const metal = /^frxX(AU|AG|PT|PD)/.test(m);
     return `${lead}${metal ? `, which tends to weigh on ${L}` : `, so ${L} often ${d > 0 ? 'rises' : 'falls'}`}. Softer numbers tend to do the opposite.`;
+  }
+
+  /* ── Two-sided scenario trade projections ("What it means for XAU/USD" & all covered markets) ── */
+  function scenarioProjections(item, m) {
+    const c = cov(m);
+    const cur = (item && item.cur && item.cur[0]) || (item && item.ev && item.ev.cur) || '';
+    if (!cur || !AREA[cur]) return null;
+    if (c && c.need && c.need.length && !c.need.includes(cur)) return null;
+    const A = AREA[cur], L = label(m);
+    const tp = (item && item.topics && item.topics[0]) || (item && item.ev && item.ev.kind) || '';
+    const rawName = (item && item.ev && short(item.ev)) || (item && item.title) || `${A.area} ${tp || 'news'}`;
+    const evName = rawName.length > 52 ? rawName.slice(0, 50) + '…' : rawName;
+    const lowTitle = rawName.toLowerCase();
+    const invertedLabor = /unemploy|jobless|claims/i.test(lowTitle);
+
+    const metal = /^frxX(AU|AG|PT|PD)|^WLDXAU/.test(m);
+    const idx = isIndex(m);
+    const eff = idx ? -1 : effect(m, cur);
+    if (!eff) return null;
+
+    const moveStrongCcy = eff < 0
+      ? { dir: 'dn', badge: '▼ Downward pressure', text: `${L} is likely to face downward pressure` }
+      : { dir: 'up', badge: '▲ Likely to gain', text: `${L} is likely to gain` };
+    const moveWeakCcy = eff < 0
+      ? { dir: 'up', badge: '▲ Likely to gain', text: `${L} is likely to gain` }
+      : { dir: 'dn', badge: '▼ Downward pressure', text: `${L} is likely to face downward pressure` };
+
+    const ccyLabel = cur === 'USD' ? 'USD' : (cur === 'EUR' ? 'EUR' : (cur || A.ccy));
+    let s1, s2;
+    if (tp === 'infl' || /cpi|pce|ppi|inflation|hicp/i.test(lowTitle)) {
+      s1 = {
+        key: 'hot',
+        condition: `If ${evName} comes in hotter than expected`,
+        mechanism: `${ccyLabel} and yields likely rise`,
+        impact: moveStrongCcy.text,
+        dir: moveStrongCcy.dir,
+        badge: moveStrongCcy.badge,
+      };
+      s2 = {
+        key: 'cool',
+        condition: `If ${evName} comes in cooler than expected`,
+        mechanism: `${ccyLabel} and yields likely fall`,
+        impact: moveWeakCcy.text,
+        dir: moveWeakCcy.dir,
+        badge: moveWeakCcy.badge,
+      };
+    } else if (tp === 'jobs' || /payroll|nfp|employment|unemploy|jobless|claims/i.test(lowTitle)) {
+      if (invertedLabor) {
+        s1 = {
+          key: 'hot',
+          condition: `If ${evName} comes in higher than expected`,
+          mechanism: `Labor slack rises and ${ccyLabel} / yields likely fall`,
+          impact: moveWeakCcy.text,
+          dir: moveWeakCcy.dir,
+          badge: moveWeakCcy.badge,
+        };
+        s2 = {
+          key: 'cool',
+          condition: `If ${evName} comes in lower than expected`,
+          mechanism: `A tighter jobs market pushes ${ccyLabel} and yields higher`,
+          impact: moveStrongCcy.text,
+          dir: moveStrongCcy.dir,
+          badge: moveStrongCcy.badge,
+        };
+      } else {
+        s1 = {
+          key: 'hot',
+          condition: `If ${evName} comes in stronger than expected`,
+          mechanism: `${ccyLabel} and yields likely rise on firmer rate expectations`,
+          impact: moveStrongCcy.text,
+          dir: moveStrongCcy.dir,
+          badge: moveStrongCcy.badge,
+        };
+        s2 = {
+          key: 'cool',
+          condition: `If ${evName} comes in weaker than expected`,
+          mechanism: `${ccyLabel} and yields likely fall on rate-cut expectations`,
+          impact: moveWeakCcy.text,
+          dir: moveWeakCcy.dir,
+          badge: moveWeakCcy.badge,
+        };
+      }
+    } else if (tp === 'cb' || tp === 'rates' || /fomc|fed|ecb|rate|powell|lagarde|minutes|monetary/i.test(lowTitle)) {
+      s1 = {
+        key: 'hot',
+        condition: `If ${A.bank} is more hawkish (or holds rates higher)`,
+        mechanism: `${ccyLabel} and real yields likely rise`,
+        impact: moveStrongCcy.text,
+        dir: moveStrongCcy.dir,
+        badge: moveStrongCcy.badge,
+      };
+      s2 = {
+        key: 'cool',
+        condition: `If ${A.bank} is more dovish (or signals rate cuts)`,
+        mechanism: `${ccyLabel} and real yields likely fall`,
+        impact: moveWeakCcy.text,
+        dir: moveWeakCcy.dir,
+        badge: moveWeakCcy.badge,
+      };
+    } else if (tp === 'growth' || /gdp|retail|pmi|ism|sales|production|durable/i.test(lowTitle)) {
+      s1 = {
+        key: 'hot',
+        condition: `If ${evName} beats expectations`,
+        mechanism: `${ccyLabel} and yields likely rise on stronger growth`,
+        impact: moveStrongCcy.text,
+        dir: moveStrongCcy.dir,
+        badge: moveStrongCcy.badge,
+      };
+      s2 = {
+        key: 'cool',
+        condition: `If ${evName} misses expectations`,
+        mechanism: `${ccyLabel} and yields likely fall${metal ? ' (supporting safe-haven demand)' : ''}`,
+        impact: moveWeakCcy.text,
+        dir: moveWeakCcy.dir,
+        badge: moveWeakCcy.badge,
+      };
+    } else {
+      return null;
+    }
+
+    const activeBand = item && item.ev ? band(item.ev) : null;
+    return {
+      market: L,
+      eventName: evName,
+      triggered: activeBand === 'hot' || activeBand === 'cool' ? activeBand : null,
+      scenarios: [s1, s2],
+      disclaimer: 'Projections are probabilistic tendencies based on macro relationships, not guarantees or financial advice.',
+    };
+  }
+
+  function renderScenarios(item, m) {
+    const proj = scenarioProjections(item, m);
+    if (!proj) return '';
+    return `<div class="sc-box" data-scenarios="1">${proj.scenarios.map(s => {
+      const hit = proj.triggered === s.key;
+      return `<div class="sc-row ${hit ? 'is-hit' : ''}">
+        <div class="sc-hd"><span class="sc-cond">${esc(s.condition)}:</span><span class="sc-dir ${s.dir}">${esc(s.badge)}${hit ? ' · Occurred' : ''}</span></div>
+        <div>${esc(s.mechanism)}, so <b>${esc(s.impact)}</b>.</div>
+      </div>`;
+    }).join('')}<p class="sc-note">${esc(proj.disclaimer)}</p></div>`;
   }
   function plainOf(it) {
     const e = it.ev;
@@ -762,10 +947,12 @@ a{color:#4F8CFF;font-weight:500}
   function cardSimple(s) {
     const n = s.lead, m = curMkt(), L = label(m), e = n.ev, open = ST.nOpen === n.id, b = band(e), means = n.imp === 'lo' ? null : meansFor(n, m);
     const rx = e && now() >= e.t + 900 && (e.reactions || {})[m] && e.reactions[m][15] != null ? e.reactions[m][15] : null, nm = e ? normalOf(m, e.t) : null, pl = plainOf(n);
-    let h = `<article class="nc"><span class="ibar ${n.imp}"></span><div class="nc-top"><span>${BIG[n.imp] || ''}</span><span class="badge off">✓ Official</span><span>${esc(srcName(n))}</span><span>${n.t > now() - 86400 ? hm(now() - n.t) + ' ago' : esc(fmt(n.t))}</span></div><h3>${esc(n.title)}</h3>`;
+    const isFresh = !!(D.freshIds && D.freshIds[n.id] && (Date.now() - D.freshIds[n.id]) < 180000);
+    let h = `<article class="nc"><span class="ibar ${n.imp}"></span><div class="nc-top">${isFresh ? '<span class="badge-new">NEW</span>' : ''}<span>${BIG[n.imp] || ''}</span><span class="badge off">✓ Official</span><span>${esc(srcName(n))}</span><span>${n.t > now() - 86400 ? hm(now() - n.t) + ' ago' : esc(fmt(n.t))}</span></div><h3>${esc(n.title)}</h3>`;
     if (b) h += `<p class="nc-res">Came in <b>${bandWord(b)}</b>: ${val(e, e.actual)} vs ${val(e, e.forecast)} forecast ${gl('surprise')}</p>`;
     else if (n.type === 'release' && e.unit) h += `<p class="nc-res muted">${e.actual != null ? `Came in at <b>${val(e, e.actual)}</b>.` : 'Result not entered yet.'}</p>`;
-    h += means ? `<p class="nc-means"><b>What it means for ${esc(L)}:</b> ${esc(means)}</p>` : n.imp === 'lo' ? `<p class="nc-means muted">Usually little effect on prices.</p>` : `<p class="nc-means muted">Not directly about ${esc(L)}.</p>`;
+    const scHtml = n.imp === 'lo' ? '' : renderScenarios(n, m);
+    h += (means || scHtml) ? `${means ? `<p class="nc-means"><b>What it means for ${esc(L)}:</b> ${esc(means)}</p>` : `<p class="nc-means"><b>What it means for ${esc(L)}:</b></p>`}${scHtml}` : n.imp === 'lo' ? `<p class="nc-means muted">Usually little effect on prices.</p>` : `<p class="nc-means muted">Not directly about ${esc(L)}.</p>`;
     if (rx != null) h += `<span class="rx ${rx < 0 ? 'dn' : 'up'}">${esc(L)} ${sgn(rx, 2, '%')} in the 15 minutes after${nm ? ` · ${Math.max(1, Math.round(Math.abs(rx) / nm))}× normal` : ''}</span>${nm ? gl('normal') : ''}`;
     h += `<div class="nc-act">${pl || n.descr ? `<button class="btn sm pri" data-nopen="${esc(n.id)}" aria-expanded="${open}">${open ? 'Close' : 'Read it here'}</button>` : ''}<a class="btn sm" href="${esc(n.link)}" target="_blank" rel="noopener">On ${esc(srcName(n).split(' (')[0])}'s site ↗</a>
       ${pl ? `<button class="btn sm" data-listen="${esc(n.id)}">▶ Listen</button>` : ''}${s.more.length ? `<button class="btn sm ghost" data-nmore="${esc(n.id)}" aria-expanded="${ST.nMore === n.id}">+${s.more.length} more from ${esc(srcName(s.more[0]).split(' (')[0])}</button>` : ''}</div>`;
@@ -775,7 +962,7 @@ a{color:#4F8CFF;font-weight:500}
   }
   function newsSimple() {
     const m = curMkt(), L = label(m), f = ST.nf;
-    let h = `<div class="card"><h2>News</h2><p class="meta">Official releases and statements, what they mean for ${esc(L)}, and what your rules say. Newest first.</p>${whyCard()}${ruleBanner()}${upNext()}
+    let h = `<div class="card"><div class="row" style="justify-content:space-between"><h2>News</h2><span class="live-pill"><span class="live-dot"></span><span data-k="liveAge">${esc(liveStatusText())}</span></span></div><p class="meta">Official releases and statements, what they mean for ${esc(L)}, and what your rules say. Updates automatically as releases arrive.</p>${whyCard()}${ruleBanner()}${upNext()}
       <div class="nchips" role="group" aria-label="Show"><button class="fchip" data-nf="mine" aria-pressed="${f.mine}">Only ${esc(L)}</button><button class="fchip" data-nf="big" aria-pressed="${f.big}">Only big news</button><button class="fchip" data-nf="small" aria-pressed="${f.small}">Show small news too</button></div>`;
     const c = cov(m);
     if (f.mine && (!c || c.status === 'na' || c.status === 'none')) return h + `<p class="empty">${esc(c ? c.text : '')} Turn off "Only ${esc(L)}" to read US and euro-area news.</p></div>`;
@@ -787,7 +974,7 @@ a{color:#4F8CFF;font-weight:500}
   function newsPro() {
     const f = ST.pf, m = curMkt();
     const chip = (k, v, l) => `<button class="fchip" data-pf="${k}" data-v="${v}" aria-pressed="${k === 'scope' ? f.scope === v : f[k].includes(v)}">${l}</button>`;
-    let h = `<div class="card"><div class="row" style="justify-content:space-between"><h2>News and releases</h2><label class="meta">Sort <select data-k="nsort"><option value="new" ${f.sort === 'new' ? 'selected' : ''}>Newest</option><option value="rel" ${f.sort === 'rel' ? 'selected' : ''}>Most relevant</option></select></label></div>
+    let h = `<div class="card"><div class="row" style="justify-content:space-between"><div class="row"><h2>News and releases</h2><span class="live-pill"><span class="live-dot"></span><span data-k="liveAge">${esc(liveStatusText())}</span></span></div><label class="meta">Sort <select data-k="nsort"><option value="new" ${f.sort === 'new' ? 'selected' : ''}>Newest</option><option value="rel" ${f.sort === 'rel' ? 'selected' : ''}>Most relevant</option></select></label></div>
       <p class="meta">Official sources only in stage 1. Each item shows its source.</p>${whyCard()}${ruleBanner()}${upNext()}
       <div class="filters"><div><span>Markets</span>${chip('scope', 'mkt', esc(label(m)))}${chip('scope', 'mine', 'All covered')}</div>
       <div><span>Topic</span>${Object.entries(TOPIC).map(([k, v]) => chip('topics', k, v)).join('')}</div>
@@ -803,10 +990,11 @@ a{color:#4F8CFF;font-weight:500}
   }
   function rowPro(s) {
     const n = s.lead, e = n.ev, open = ST.nOpen === n.id, b = band(e), m = curMkt();
+    const isFresh = !!(D.freshIds && D.freshIds[n.id] && (Date.now() - D.freshIds[n.id]) < 180000);
     const sm = e && e.reactions && now() >= e.t + 900 ? ((e.reactions[m] || {})[15] != null ? m : Object.keys(e.reactions).find(k => e.reactions[k][15] != null)) : null;
     const mini = sm ? `<span class="mini ${e.reactions[sm][15] < 0 ? 'dn' : 'up'}"><small>${esc(label(sm))}</small>${sgn(e.reactions[sm][15], 2, '%')}<small>15 min</small></span>` : '';
     return `<article class="nr ${open ? 'open' : ''}"><button class="nr-hd" data-nopen="${esc(n.id)}" aria-expanded="${open}"><time>${hhmm(n.t)}<small>${esc(dayOf(n.t))}</small></time><span class="ibar ${n.imp}"></span>
-      <span><span class="nr-src">${esc(srcName(n))}<span class="chip ok">${n.type === 'release' ? 'Data release' : n.src === 'ecb' ? 'ECB named as source' : 'Official'}</span></span><span class="nr-t">${esc(n.title)}</span>
+      <span><span class="nr-src">${isFresh ? '<span class="badge-new">NEW</span>' : ''}${esc(srcName(n))}<span class="chip ok">${n.type === 'release' ? 'Data release' : n.src === 'ecb' ? 'ECB named as source' : 'Official'}</span></span><span class="nr-t">${esc(n.title)}</span>
       <span class="tags">${n.cur.map(c => `<i>${esc(c)}</i>`).join('')}${n.topics.map(x => `<i>${esc(TOPIC[x] || x)}</i>`).join('')}${b ? `<i class="sx ${b}">${bandWord(b)} · ${diffTxt(e)}</i>` : ''}${s.more.length ? `<i class="cl">+${s.more.length} more</i>` : ''}</span></span>${mini}</button>
       ${open ? readerPro(s) : ''}</article>`;
   }
@@ -827,6 +1015,8 @@ a{color:#4F8CFF;font-weight:500}
       h += '</div>';
     }
     if (n.descr) h += `<div><h4>${n.src === 'ecb' ? 'From the ECB' : 'From the release'}</h4><p class="meta" style="margin:0">${esc(n.descr)}</p></div>`;
+    const m = curMkt(), scHtml = renderScenarios(n, m);
+    if (scHtml) h += `<div><h4>What it means for ${esc(label(m))} — Scenario projections</h4>${scHtml}</div>`;
     if (pl) h += `<div class="sum"><b>In plain words</b>${esc(pl)}</div>`;
     if (s.more.length) h += `<div><h4>Story timeline</h4><ol class="stl">${[n].concat(s.more).sort((a, b2) => a.t - b2.t).map(x => `<li><time>${esc(fmt(x.t))}</time>${esc(srcName(x))}: <a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.title)}</a></li>`).join('')}</ol></div>`;
     h += `<div class="row"><a class="btn sm" href="${esc(n.link)}" target="_blank" rel="noopener">Open on ${esc(srcName(n).split(' (')[0])}'s site ↗</a>${e ? `<button class="btn sm" data-openev="${e.id}">Open the event</button>` : ''}${pl ? `<button class="btn sm" data-listen="${esc(n.id)}">▶ Listen</button>` : ''}</div>`;
@@ -906,12 +1096,14 @@ a{color:#4F8CFF;font-weight:500}
     let h = '';
     // 1. what the next release usually means here, and how much it has moved it
     if (e) {
-      const means = meansFor({cur: [e.cur], topics: [e.kind]}, m), u = usualOf(e, m), n = normalOf(m, e.t);
+      const sideItem = {cur: [e.cur], topics: [e.kind], title: short(e), ev: e};
+      const means = meansFor(sideItem, m), u = usualOf(e, m), n = normalOf(m, e.t);
       const last = D.events.filter(x => x.series === e.series && x.t < t && x.reactions && x.reactions[m]).sort((a, b) => b.t - a.t)[0];
       const rx = last ? done(last.reactions[m], last, t) : null;
       h += `<div class="sd"><h3><span class="sd-ai">A</span>What it means for ${esc(L)}</h3>
         <p class="sd-for">${esc(cap(short(e)))} · ${esc(fmt(e.t))}</p>
         <p class="sd-big">${esc(means || `${cap(short(e))} is ${IMP[e.imp].toLowerCase()}-impact news for the ${esc(e.cur)}. PROTrader has no plain rule for how it moves ${L}, so trade your chart plan.`)}</p>
+        ${renderScenarios(sideItem, m)}
         ${rx && Object.keys(rx).length ? spark(rx) + `<p class="hint">Last time (${esc(last.period || fmt(last.t))}): measured from Deriv prices after the release.</p>` : ''}
         <div class="sd-stats"><div><small>Usual move, first 15 min</small><b>${u.median != null ? u.median.toFixed(2) + '%' : '—'}</b></div><div><small>Versus a normal 15 min</small><b>${u.median != null && n ? (u.median / n).toFixed(1) + '×' : '—'}</b></div><div><small>Releases measured</small><b>${u.n || 0}</b></div></div>
         ${u.median == null ? `<p class="hint">PROTrader measures every release and shows the usual move after 3.</p>` : ''}</div>`;
@@ -1092,8 +1284,8 @@ a{color:#4F8CFF;font-weight:500}
         ST.ticked = false;
       } catch (_) {}
     },
-    refresh: refreshAll, reload: () => load(true),
-    _state: () => ({D, ST}), _riskLabel: riskLabel, _whyMoving: whyMoving, _meansFor: meansFor,
+    refresh: refreshAll, reload: () => load(true), checkPulse,
+    _state: () => ({D, ST}), _riskLabel: riskLabel, _whyMoving: whyMoving, _meansFor: meansFor, _scenarios: scenarioProjections,
   };
 
   function boot() {
@@ -1122,7 +1314,17 @@ a{color:#4F8CFF;font-weight:500}
     let lastSym = null;
     setInterval(() => { if (document.hidden || !D.on) return; const s = (typeof S !== 'undefined' && S && S.sym) || null; if (s !== lastSym) { lastSym = s; chip(); oracleNote(); } }, 2000);
     setInterval(() => { if (document.hidden || !D.on) return; chip(); oracleNote(); const r = root(); if (r && !r.hidden) render(); }, 30000);
-    setInterval(() => { if (!document.hidden && D.on) load(false); }, 120000);
+    // Adaptive live auto-refresh: check lightweight /api/events/pulse every 10s near releases / 20s when News is open / 60s in background
+    let _pulseTick = 0;
+    setInterval(() => {
+      if (document.hidden || !D.on) return;
+      _pulseTick++;
+      const r = root(), isOpen = !!(r && !r.hidden);
+      if (D.nearRelease) { checkPulse(); return; }
+      if (isOpen && _pulseTick % 2 === 0) { checkPulse(); return; }
+      if (_pulseTick % 6 === 0) checkPulse();
+    }, 10000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && D.on) checkPulse(); });
     setInterval(() => { if (!document.hidden && D.on) load(true); }, 900000);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();

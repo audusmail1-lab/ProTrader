@@ -558,20 +558,46 @@ _last: dict[str, float] = {}
 def _near_release(now: float, fams: tuple[str, ...]) -> bool:
     with _db() as db:
         q = "SELECT series FROM events WHERE t>=? AND t<=?"
-        return any(r["series"].split("-")[0] in fams for r in db.execute(q, (int(now - 600), int(now + 120))))
+        return any(r["series"].split("-")[0] in fams for r in db.execute(q, (int(now - 600), int(now + 180))))
+
+
+def pulse_state(now: Optional[float] = None) -> dict:
+    """Lightweight revision pulse so open News tabs auto-update as soon as a release drops."""
+    t = now or time.time()
+    with _db() as db:
+        n_row = db.execute("SELECT COUNT(*) AS n, COALESCE(MAX(t),0) AS mx, COALESCE(MAX(fetched),0) AS mf FROM articles").fetchone()
+        e_row = db.execute("SELECT COUNT(actual) AS na, COUNT(forecast) AS nf FROM events").fetchone()
+        r_row = db.execute("SELECT COUNT(*) AS nr FROM reactions").fetchone()
+    n_cnt = int(n_row["n"] or 0)
+    n_max = int(n_row["mx"] or 0)
+    n_fet = int(n_row["mf"] or 0)
+    e_act = int(e_row["na"] or 0)
+    e_fc = int(e_row["nf"] or 0)
+    r_cnt = int(r_row["nr"] or 0)
+    rev = f"{n_cnt}:{n_max}:{n_fet}:{e_act}:{e_fc}:{r_cnt}"
+    near = _near_release(t, ("fomc", "ecb", "us", "eu", "boe", "uk"))
+    return {
+        "rev": rev,
+        "items_count": n_cnt,
+        "latest_item_t": n_max,
+        "events_actuals": e_act,
+        "reactions_count": r_cnt,
+        "near_release": near,
+        "server_t": t,
+    }
 
 
 def tick(now: Optional[float] = None) -> None:
     now = now or time.time()
-    feed_every = 30 if _near_release(now, ("fomc", "ecb")) else 300
+    feed_every = 20 if _near_release(now, ("fomc", "ecb", "us", "eu", "boe", "uk")) else 90
     if now - _last.get("feeds", 0) >= feed_every:
         _last["feeds"] = now
         fetch_feeds()
-    bls_every = 60 if _near_release(now, ("us",)) else 3600
+    bls_every = 45 if _near_release(now, ("us",)) else 1800
     if now - _last.get("bls", 0) >= bls_every:
         _last["bls"] = now
         fetch_bls(now)
-    if now - _last.get("react", 0) >= 30:
+    if now - _last.get("react", 0) >= 25:
         _last["react"] = now
         measure_reactions(now)
 
@@ -750,8 +776,14 @@ def mount(app: FastAPI, accounts_mod) -> APIRouter:
         if not enabled():
             return off()
         now = int(time.time())
-        return JSONResponse({"items": news_items(since or now - 21 * 86400, until or now), "health": health(), "now": time.time()},
+        return JSONResponse({"items": news_items(since or now - 21 * 86400, until or now), "health": health(), "rev": pulse_state()["rev"], "now": time.time()},
                             headers={"Cache-Control": "no-store"})
+
+    @r.get("/api/events/pulse", include_in_schema=False)
+    def pulse(request: Request):
+        if not enabled():
+            return off()
+        return JSONResponse(pulse_state(), headers={"Cache-Control": "no-store"})
 
     async def body_of(request: Request):
         try:

@@ -1103,6 +1103,35 @@
       );
     },
     pane(idx) { return idx > 0 ? state.panes[idx - 1] || null : null; },
+    screenshotPanes() {
+      const gridRect = gridEl ? gridEl.getBoundingClientRect() : null;
+      const out = [];
+      for (const p of state.panes) {
+        if (!p || !p.el || p.el.hidden) continue;
+        const r = p.el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        let canvas = null;
+        try { if (p.chart && typeof p.chart.takeScreenshot === 'function') canvas = p.chart.takeScreenshot(); } catch (_) {}
+        const dCount = (p.dm && typeof p.dm.drawings === 'function') ? (p.dm.drawings() || []).length : 0;
+        const lastBar = p.candles && p.candles.length ? p.candles[p.candles.length - 1] : null;
+        out.push({
+          idx: p.idx,
+          sym: p.sym,
+          symLabel: (typeof PAIR_MAP !== 'undefined' && PAIR_MAP[p.sym]?.label) || p.sym,
+          tf: p.tf,
+          rect: gridRect ? { x: r.left - gridRect.left, y: r.top - gridRect.top, w: r.width, h: r.height } : { x: 0, y: 0, w: r.width, h: r.height },
+          canvas,
+          drawingsCount: dCount,
+          lastBar,
+        });
+      }
+      return {
+        layout: state.layout,
+        sync: Object.assign({}, state.sync),
+        gridRect: gridRect ? { w: gridRect.width, h: gridRect.height } : null,
+        panes: out,
+      };
+    },
 
     clearAllCrosshairs() {
       if (typeof CH !== 'undefined' && CH.chart && CH.chart.clearCrosshairPosition) {

@@ -117,6 +117,7 @@ class SnapshotCreateReq(BaseModel):
     indicators: list[str] = Field(default_factory=list)
     chart_timestamp: int = Field(default=0, ge=0)
     chart_price: Optional[float] = None
+    workspace_state: Optional[dict[str, Any]] = None
     visibility: str = Field(default="public", max_length=16)
 
 
@@ -253,7 +254,13 @@ def _render_snapshot_html(snap: dict[str, Any], origin: str) -> str:
     title = f"{sym} ({tf}) Chart Snapshot — PROTrader Community"
     desc = f"Shared by @{handle} on PROTrader. {RISK_DISCLAIMER}"
     privacy_badge = "Clean snapshot · Account & order labels stripped" if snap["stripped_order_labels"] else "Account details excluded"
-    open_href = f"/app?sym={quote(snap['symbol'])}"
+    ws_badge = ""
+    if snap.get("has_workspace_state"):
+        pc = int(snap.get("panes_count") or 1)
+        mc = int(snap.get("markups_count") or 0)
+        ws_badge = f'<span class="pill" style="background:rgba(59,130,246,.14);color:var(--acc)">Full Workspace · {pc} chart{"s" if pc != 1 else ""} · {mc} markup{"s" if mc != 1 else ""}</span>'
+    open_href = f"/app?snapshot={quote(snap['id'])}" if snap.get("has_workspace_state") else f"/app?sym={quote(snap['symbol'])}"
+    open_cta = "Open &amp; Restore Workspace in PROTrader →" if snap.get("has_workspace_state") else f"Open {sym} in PROTrader →"
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -288,13 +295,13 @@ def _render_snapshot_html(snap: dict[str, Any], origin: str) -> str:
 <div class="wrap">
   <div class="hdr">
     <a class="brand" href="/app"><b>PRO</b>Trader · Community Snapshot</a>
-    <a class="btn" href="{html.escape(open_href)}">Open {sym} in PROTrader →</a>
+    <a class="btn" href="{html.escape(open_href)}">{open_cta}</a>
   </div>
   <div class="card">
     <div class="img-box"><img src="{html.escape(snap['image_url'])}" alt="{sym} {tf} chart snapshot"/></div>
     <div class="meta">
       <div><strong>{sym} · {tf}</strong> &nbsp;·&nbsp; Shared by <strong>{author}</strong> (@{handle}) &nbsp;·&nbsp; <span style="color:var(--mut)">{ts}</span></div>
-      <span class="pill">✓ {html.escape(privacy_badge)}</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">{ws_badge}<span class="pill">✓ {html.escape(privacy_badge)}</span></div>
     </div>
   </div>
   <div class="disc"><strong>Disclaimer:</strong> {html.escape(RISK_DISCLAIMER)}</div>
@@ -560,6 +567,7 @@ def create_routers(
                 indicators=req.indicators,
                 chart_timestamp=req.chart_timestamp,
                 chart_price=req.chart_price,
+                workspace_state=req.workspace_state,
                 visibility=req.visibility,
             )
             snap["absolute_url"] = f"{_public_origin(request)}{snap['url']}"
@@ -568,6 +576,18 @@ def create_routers(
             raise HTTPException(400, str(e))
         except OSError as e:
             raise HTTPException(503, str(e))
+
+    @api.get("/snapshots/{snapshot_id}")
+    def get_snapshot_detail(snapshot_id: str, request: Request) -> dict[str, Any]:
+        _guard_enabled()
+        if not _ID_RE.fullmatch(snapshot_id):
+            raise HTTPException(404, "Snapshot not found.")
+        prof = _opt_profile(request)
+        snap = store.get_snapshot(snapshot_id, viewer_id=prof["user_id"] if prof else None, include_workspace_state=True)
+        if not snap:
+            raise HTTPException(404, "Snapshot not found.")
+        snap.pop("storage_key", None)
+        return snap
 
     @api.delete("/snapshots/{snapshot_id}")
     def delete_snapshot(snapshot_id: str, request: Request) -> dict[str, Any]:

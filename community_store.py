@@ -220,6 +220,7 @@ CREATE TABLE IF NOT EXISTS snapshots (
     indicators_json         TEXT NOT NULL DEFAULT '[]',
     chart_timestamp         INTEGER NOT NULL DEFAULT 0,
     chart_price             REAL,
+    workspace_state_json    TEXT NOT NULL DEFAULT '{}',
     visibility              TEXT NOT NULL DEFAULT 'public'
                             CHECK (visibility IN ('public', 'unlisted', 'private', 'deleted')),
     views_count             INTEGER NOT NULL DEFAULT 0,
@@ -510,6 +511,9 @@ class CommunityStore:
     def _init_db(self) -> None:
         with self._lock, self._db() as db:
             db.executescript(SCHEMA_SQL)
+            cols = {r[1] for r in db.execute("PRAGMA table_info(snapshots)")}
+            if "workspace_state_json" not in cols:
+                db.execute("ALTER TABLE snapshots ADD COLUMN workspace_state_json TEXT NOT NULL DEFAULT '{}'")
 
     def health_check(self) -> dict[str, Any]:
         try:
@@ -847,6 +851,7 @@ class CommunityStore:
         indicators: Optional[list[str]] = None,
         chart_timestamp: int = 0,
         chart_price: Optional[float] = None,
+        workspace_state: Optional[dict[str, Any]] = None,
         visibility: str = "public",
     ) -> dict[str, Any]:
         if len(image_bytes) > MAX_SNAPSHOT_BYTES:
@@ -857,6 +862,9 @@ class CommunityStore:
         mime_type, ext = fmt
         if visibility not in VISIBILITIES:
             visibility = "public"
+        ws_json = json.dumps(workspace_state or {}, separators=(",", ":"))
+        if len(ws_json.encode("utf-8")) > 250_000:
+            raise ValueError("Workspace state payload exceeds 250 KB limit.")
         now = int(time.time())
         snap_id = _new_id(10)
         ym = time.strftime("%Y/%m", time.gmtime(now))
@@ -871,23 +879,32 @@ class CommunityStore:
                     id, author_id, symbol, timeframe, theme, storage_key, mime_type,
                     width, height, byte_size, sha256, stripped_account_info,
                     stripped_order_labels, drawings_count, indicators_json,
-                    chart_timestamp, chart_price, visibility, created_at
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    chart_timestamp, chart_price, workspace_state_json, visibility, created_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     snap_id, author_id, symbol.strip()[:32], timeframe.strip()[:12],
                     theme if theme in ("dark", "light", "forest") else "dark",
                     storage_key, mime_type, int(width), int(height), len(image_bytes),
                     sha, 1 if stripped_account_info else 0, 1 if stripped_order_labels else 0,
                     max(0, int(drawings_count)), json.dumps(ind_list),
-                    int(chart_timestamp or now), chart_price, visibility, now,
+                    int(chart_timestamp or now), chart_price, ws_json, visibility, now,
                 ),
             )
             row = db.execute("SELECT * FROM snapshots WHERE id=?", (snap_id,)).fetchone()
             return self._snapshot_dict(row)
 
-    def _snapshot_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+    def _snapshot_dict(self, row: sqlite3.Row, *, include_workspace_state: bool = False) -> dict[str, Any]:
         ext = ".webp" if row["mime_type"] == "image/webp" else (".jpg" if row["mime_type"] == "image/jpeg" else ".png")
-        return {
+        ws_raw = row["workspace_state_json"] if "workspace_state_json" in row.keys() else "{}"
+        try:
+            ws = json.loads(ws_raw or "{}")
+            if not isinstance(ws, dict):
+                ws = {}
+        except Exception:
+            ws = {}
+        panes_count = len(ws.get("panes") or []) or 1
+        markups_count = int(ws.get("markups_count", row["drawings_count"]))
+        d = {
             "id": row["id"],
             "author_id": row["author_id"],
             "symbol": row["symbol"],
@@ -903,14 +920,20 @@ class CommunityStore:
             "indicators": json.loads(row["indicators_json"] or "[]"),
             "chart_timestamp": row["chart_timestamp"],
             "chart_price": row["chart_price"],
+            "has_workspace_state": bool(ws),
+            "panes_count": panes_count,
+            "markups_count": markups_count,
             "visibility": row["visibility"],
             "views_count": row["views_count"],
             "created_at": row["created_at"],
             "url": f"/s/{row['id']}",
             "image_url": f"/s/{row['id']}/image{ext}",
         }
+        if include_workspace_state:
+            d["workspace_state"] = ws
+        return d
 
-    def get_snapshot(self, snapshot_id: str, viewer_id: Optional[int] = None, *, count_view: bool = False) -> Optional[dict[str, Any]]:
+    def get_snapshot(self, snapshot_id: str, viewer_id: Optional[int] = None, *, count_view: bool = False, include_workspace_state: bool = False) -> Optional[dict[str, Any]]:
         with self._db() as db:
             row = db.execute(
                 """SELECT s.*, p.handle AS author_handle, p.display_name AS author_name,
@@ -926,7 +949,7 @@ class CommunityStore:
                 return None
             if count_view:
                 db.execute("UPDATE snapshots SET views_count = views_count + 1 WHERE id=?", (snapshot_id,))
-            d = self._snapshot_dict(row)
+            d = self._snapshot_dict(row, include_workspace_state=include_workspace_state)
             d["storage_key"] = row["storage_key"]
             d["author"] = {
                 "user_id": row["author_id"],

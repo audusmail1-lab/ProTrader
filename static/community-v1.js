@@ -123,16 +123,103 @@
     return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   }
 
+  function collectWorkspaceState(ctx, mcData) {
+    const drawingsBySym = {};
+    let totalDrawings = 0;
+    try {
+      if (typeof DT !== 'undefined') {
+        const primaryList = typeof DT.drawings === 'function' ? (DT.drawings() || []) : [];
+        if (primaryList.length) {
+          drawingsBySym[ctx.symbol_code] = JSON.parse(JSON.stringify(primaryList));
+          totalDrawings += primaryList.length;
+        }
+        if (DT.state && DT.state.bySym && mcData && Array.isArray(mcData.panes)) {
+          for (const p of mcData.panes) {
+            if (!p.sym || drawingsBySym[p.sym]) continue;
+            const list = DT.state.bySym[p.sym] || [];
+            if (list.length) {
+              drawingsBySym[p.sym] = JSON.parse(JSON.stringify(list));
+              totalDrawings += list.length;
+            }
+          }
+        }
+      }
+    } catch (_) {}
+
+    let patterns = [];
+    try {
+      if (typeof PATTERNS_V1 !== 'undefined' && typeof PATTERNS_V1.getPatterns === 'function') {
+        patterns = PATTERNS_V1.getPatterns()
+          .filter(p => !p.dismissed)
+          .map(p => ({
+            id: p.id, type: p.type, name: p.name, dir: p.dir, status: p.status,
+            entry: p.entry, target: p.target, stop: p.stop, rr: p.rr,
+            hidden: !!p.hidden, locked: !!p.locked, userEdited: !!p.userEdited,
+            customColor: p.customColor || null, showZones: p.showZones !== false,
+            points: (p.points || []).map(pt => ({ role: pt.role, time: pt.time, price: pt.price })),
+          }));
+      }
+    } catch (_) {}
+
+    let visibleRange = null;
+    try {
+      if (typeof CH !== 'undefined' && CH.chart && CH.chart.timeScale) {
+        visibleRange = CH.chart.timeScale().getVisibleLogicalRange();
+      }
+    } catch (_) {}
+
+    const panes = [{ idx: 0, sym: ctx.symbol_code, symLabel: ctx.symbol, tf: ctx.timeframe, primary: true }].concat(
+      (mcData && Array.isArray(mcData.panes) ? mcData.panes : []).map(p => ({
+        idx: p.idx, sym: p.sym, symLabel: p.symLabel, tf: p.tf, primary: false,
+      }))
+    );
+
+    const livePriceText = (document.getElementById('livePrice')?.textContent || '').trim();
+    const liveChgText = (document.getElementById('liveChg')?.textContent || '').trim();
+    const sessionText = (document.getElementById('topSession')?.textContent || '').trim();
+    const ariaHeadline = (document.querySelector('#aria-panel .chk-verdict, #aria-panel h3, #aria-panel .chk-title')?.textContent || '').trim().slice(0, 64);
+    const ariaScore = (document.querySelector('#aria-panel .chk-score-value')?.textContent || '').trim().slice(0, 16);
+
+    const markupsCount = totalDrawings + patterns.filter(p => !p.hidden).length;
+    return {
+      version: 1,
+      captured_at: Math.floor(Date.now() / 1000),
+      theme: ctx.theme,
+      symbol: ctx.symbol_code,
+      sym_label: ctx.symbol,
+      timeframe: ctx.timeframe,
+      layout: (mcData && mcData.layout) || ctx.context_snapshot.layout || '1',
+      sync: (mcData && mcData.sync) || {},
+      panes,
+      indicators: (typeof S !== 'undefined' && S.ind) ? Object.assign({}, S.ind, { patterns: !!S.showPatterns }) : {},
+      drawings_by_sym: drawingsBySym,
+      drawings_count: totalDrawings,
+      patterns,
+      markups_count: markupsCount,
+      visible_range: visibleRange,
+      analysis_summary: {
+        price: livePriceText,
+        change: liveChgText,
+        session: sessionText,
+        aria_headline: ariaHeadline,
+        aria_score: ariaScore,
+      },
+    };
+  }
+
   /**
-   * Privacy Stripper:
-   * - Lightweight Charts `takeScreenshot()` inherently omits DOM bars (#acctChip, #wsSummary, #lvlLayer, #qxBar).
-   * - When `stripOrders` is true (default), temporarily detaches order/position/ticket price lines (`CH.clearLines()`)
-   *   and trade-entry markers for 1 animation frame, captures the clean canvas, and immediately restores live levels!
+   * Full-Workspace & Markup Snapshot Capture + Privacy Stripper:
+   * - Captures the ENTIRE workspace: top market bar (account balance redacted),
+   *   all visible multi-chart split panes (#mcGrid) at exact layout geometry with
+   *   all DT drawings, indicators, and PATTERNS_V1 markups, plus an optional
+   *   right-side Analysis & Markups summary panel.
+   * - Also serializes the complete restorable `workspace_state` JSON.
    */
   async function captureChartSnapshot(options) {
     const stripOrders = options && options.stripOrders !== undefined ? !!options.stripOrders : true;
+    const fullWorkspace = options && options.fullWorkspace !== undefined ? !!options.fullWorkspace : true;
     const ctx = getActiveChartContext();
-    let canvas = null;
+    let primaryCanvas = null;
     let restored = false;
 
     const restoreLevels = () => {
@@ -150,49 +237,166 @@
       if (typeof CH !== 'undefined' && CH.chart && typeof CH.chart.takeScreenshot === 'function') {
         if (stripOrders) {
           try { if (typeof CH.clearLines === 'function') CH.clearLines(); } catch (_) {}
-          try {
-            if (CH.markers && typeof CH.markers.setMarkers === 'function') {
-              // Preserve pattern markers only (strip BUY/SELL position arrows)
-              CH.markers.setMarkers([]);
-            }
-          } catch (_) {}
+          try { if (CH.markers && typeof CH.markers.setMarkers === 'function') CH.markers.setMarkers([]); } catch (_) {}
           await nextFrame();
         }
-        canvas = CH.chart.takeScreenshot();
+        primaryCanvas = CH.chart.takeScreenshot();
       }
     } finally {
       if (stripOrders) restoreLevels();
     }
 
-    if (!canvas) {
-      // Fallback: grab primary chart canvas if takeScreenshot is unavailable
+    if (!primaryCanvas) {
       const fallback = document.querySelector('#lwChart canvas');
-      if (fallback) canvas = fallback;
+      if (fallback) primaryCanvas = fallback;
     }
-    if (!canvas) {
+    if (!primaryCanvas) {
       throw new Error('Chart is still loading — wait a moment for candles to render before capturing.');
     }
 
-    // Export cleanly to WebP (fallback PNG) with subtle bottom-left symbol/TF watermark
-    const out = document.createElement('canvas');
-    const maxW = 1440;
-    const scale = canvas.width > maxW ? (maxW / canvas.width) : 1;
-    out.width = Math.max(320, Math.round(canvas.width * scale));
-    out.height = Math.max(180, Math.round(canvas.height * scale));
-    const g = out.getContext('2d');
-    g.drawImage(canvas, 0, 0, out.width, out.height);
+    const mcData = (fullWorkspace && typeof MULTICHART !== 'undefined' && typeof MULTICHART.screenshotPanes === 'function')
+      ? MULTICHART.screenshotPanes()
+      : { layout: '1', sync: {}, gridRect: null, panes: [] };
+    const wsState = collectWorkspaceState(ctx, mcData);
+    const isLight = ctx.theme === 'light' || ctx.theme === 'forest';
+    const bgMain = isLight ? '#F8FAFC' : '#070B14';
+    const bgBar = isLight ? '#FFFFFF' : '#0D1320';
+    const bdCol = isLight ? '#CBD5E1' : '#1E293B';
+    const tx1 = isLight ? '#0F172A' : '#EEF2F7';
+    const tx2 = isLight ? '#475569' : '#94A3B8';
+    const accent = isLight ? '#1D4ED8' : '#4F8CFF';
 
-    // Subtle non-intrusive educational watermark strip (top-left so bottom time axis stays unobstructed)
-    const wmText = `PROTrader · ${ctx.symbol} · ${ctx.timeframe.toUpperCase()} · Educational analysis only`;
-    g.save();
-    g.font = '600 12px system-ui, -apple-system, sans-serif';
-    const tw = g.measureText(wmText).width;
-    const padX = 10, bx = 12, by = 10;
-    g.fillStyle = ctx.theme === 'light' ? 'rgba(255,255,255,0.88)' : 'rgba(7,11,20,0.80)';
-    g.fillRect(bx, by, tw + padX * 2, 22);
-    g.fillStyle = ctx.theme === 'light' ? '#0F172A' : '#E2E8F0';
-    g.fillText(wmText, bx + padX, by + 15);
-    g.restore();
+    // Determine composite canvas geometry
+    const gridEl = document.getElementById('mcGrid');
+    const primaryWrap = document.getElementById('chartWrap');
+    const gridRect = gridEl ? gridEl.getBoundingClientRect() : null;
+    const hasSplit = fullWorkspace && mcData.panes.length > 0 && gridRect && gridRect.width > 0 && gridRect.height > 0;
+    const hdrH = fullWorkspace ? 44 : 0;
+    const showSideCard = fullWorkspace && (wsState.patterns.length > 0 || wsState.drawings_count > 0 || !!wsState.analysis_summary.aria_headline);
+    const sideW = showSideCard ? 250 : 0;
+
+    const maxChartW = 1440 - sideW;
+    let chartW, chartH;
+    if (hasSplit) {
+      const scale = Math.min(2, maxChartW / gridRect.width);
+      chartW = Math.max(480, Math.round(gridRect.width * scale));
+      chartH = Math.max(280, Math.round(gridRect.height * scale));
+    } else {
+      const scale = primaryCanvas.width > maxChartW ? (maxChartW / primaryCanvas.width) : 1;
+      chartW = Math.max(360, Math.round(primaryCanvas.width * scale));
+      chartH = Math.max(220, Math.round(primaryCanvas.height * scale));
+    }
+
+    const out = document.createElement('canvas');
+    out.width = chartW + sideW;
+    out.height = hdrH + chartH;
+    const g = out.getContext('2d');
+    g.fillStyle = bgMain;
+    g.fillRect(0, 0, out.width, out.height);
+
+    // 1. Full Workspace Top Bar (Account balance & broker equity redacted cleanly)
+    if (fullWorkspace) {
+      g.fillStyle = bgBar;
+      g.fillRect(0, 0, out.width, hdrH);
+      g.fillStyle = bdCol;
+      g.fillRect(0, hdrH - 1, out.width, 1);
+
+      g.font = '700 14px system-ui, -apple-system, sans-serif';
+      g.fillStyle = accent;
+      g.fillText('PROTrader', 14, 27);
+      g.fillStyle = tx1;
+      const metaHead = `${ctx.symbol} · ${ctx.timeframe.toUpperCase()}${wsState.analysis_summary.price ? ' · ' + wsState.analysis_summary.price : ''}${wsState.analysis_summary.change ? ' (' + wsState.analysis_summary.change + ')' : ''}`;
+      g.font = '600 13px system-ui, -apple-system, sans-serif';
+      g.fillText(metaHead, 96, 27);
+
+      const rightInfo = `${wsState.panes.length} chart${wsState.panes.length > 1 ? 's' : ''} · ${wsState.markups_count} markup${wsState.markups_count === 1 ? '' : 's'} · Educational analysis only`;
+      g.font = '600 11.5px system-ui, -apple-system, sans-serif';
+      g.fillStyle = tx2;
+      const rw = g.measureText(rightInfo).width;
+      g.fillText(rightInfo, Math.max(340, out.width - rw - 14), 27);
+    }
+
+    // 2. Render all visible chart panes at exact multi-chart layout coordinates
+    if (hasSplit) {
+      const sx = chartW / gridRect.width;
+      const sy = chartH / gridRect.height;
+      if (primaryWrap) {
+        const pr = primaryWrap.getBoundingClientRect();
+        const px = Math.round((pr.left - gridRect.left) * sx);
+        const py = hdrH + Math.round((pr.top - gridRect.top) * sy);
+        const pw = Math.round(pr.width * sx);
+        const ph = Math.round(pr.height * sy);
+        g.drawImage(primaryCanvas, px, py, pw, ph);
+        g.strokeStyle = bdCol; g.lineWidth = 1; g.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
+        g.fillStyle = isLight ? 'rgba(255,255,255,0.88)' : 'rgba(7,11,20,0.82)';
+        g.fillRect(px + 8, py + 8, 128, 20);
+        g.fillStyle = tx1; g.font = '700 11px system-ui, sans-serif';
+        g.fillText(`${ctx.symbol} · ${ctx.timeframe.toUpperCase()}`, px + 14, py + 22);
+      }
+      for (const p of mcData.panes) {
+        const px = Math.round(p.rect.x * sx);
+        const py = hdrH + Math.round(p.rect.y * sy);
+        const pw = Math.round(p.rect.w * sx);
+        const ph = Math.round(p.rect.h * sy);
+        if (p.canvas) g.drawImage(p.canvas, px, py, pw, ph);
+        g.strokeStyle = bdCol; g.lineWidth = 1; g.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
+        g.fillStyle = isLight ? 'rgba(255,255,255,0.88)' : 'rgba(7,11,20,0.82)';
+        g.fillRect(px + 8, py + 8, 128, 20);
+        g.fillStyle = tx1; g.font = '700 11px system-ui, sans-serif';
+        g.fillText(`${p.symLabel} · ${String(p.tf || '').toUpperCase()}`, px + 14, py + 22);
+      }
+    } else {
+      g.drawImage(primaryCanvas, 0, hdrH, chartW, chartH);
+      if (!fullWorkspace) {
+        const wmText = `PROTrader · ${ctx.symbol} · ${ctx.timeframe.toUpperCase()} · Educational analysis only`;
+        g.save();
+        g.font = '600 12px system-ui, -apple-system, sans-serif';
+        const tw = g.measureText(wmText).width;
+        g.fillStyle = isLight ? 'rgba(255,255,255,0.88)' : 'rgba(7,11,20,0.80)';
+        g.fillRect(12, 10, tw + 20, 22);
+        g.fillStyle = tx1;
+        g.fillText(wmText, 22, 25);
+        g.restore();
+      }
+    }
+
+    // 3. Right-side Workspace Analysis & Markups Summary Card
+    if (showSideCard) {
+      const sx = chartW;
+      g.fillStyle = bgBar;
+      g.fillRect(sx, hdrH, sideW, chartH);
+      g.fillStyle = bdCol;
+      g.fillRect(sx, hdrH, 1, chartH);
+      let y = hdrH + 24;
+      g.fillStyle = tx1; g.font = '700 12.5px system-ui, sans-serif';
+      g.fillText('WORKSPACE MARKUPS', sx + 14, y);
+      y += 20;
+      g.fillStyle = tx2; g.font = '500 11.5px system-ui, sans-serif';
+      g.fillText(`Layout: ${wsState.layout.toUpperCase()} (${wsState.panes.length} pane${wsState.panes.length > 1 ? 's' : ''})`, sx + 14, y); y += 17;
+      g.fillText(`Drawings: ${wsState.drawings_count} · Patterns: ${wsState.patterns.length}`, sx + 14, y); y += 17;
+      g.fillText(`Indicators: ${ctx.indicators.join(', ') || 'None'}`, sx + 14, y); y += 22;
+
+      if (wsState.analysis_summary.aria_headline) {
+        g.fillStyle = tx1; g.font = '700 12px system-ui, sans-serif';
+        g.fillText('ARIA READOUT', sx + 14, y); y += 17;
+        g.fillStyle = accent; g.font = '600 12px system-ui, sans-serif';
+        g.fillText(`${wsState.analysis_summary.aria_headline.slice(0, 28)} ${wsState.analysis_summary.aria_score}`, sx + 14, y); y += 22;
+      }
+
+      if (wsState.patterns.length) {
+        g.fillStyle = tx1; g.font = '700 12px system-ui, sans-serif';
+        g.fillText('ACTIVE PATTERNS', sx + 14, y); y += 18;
+        for (const p of wsState.patterns.slice(0, 5)) {
+          if (y > out.height - 20) break;
+          g.fillStyle = p.dir === 'bull' ? (isLight ? '#047857' : '#2FBF9B') : (p.dir === 'bear' ? (isLight ? '#B91C1C' : '#F0564F') : tx2);
+          g.font = '700 11.5px system-ui, sans-serif';
+          g.fillText(`${p.dir === 'bull' ? '▲' : (p.dir === 'bear' ? '▼' : '◆')} ${p.name}`, sx + 14, y); y += 15;
+          g.fillStyle = tx2; g.font = '500 10.5px system-ui, sans-serif';
+          g.fillText(`Tgt ${Number.isFinite(p.target) ? p.target.toFixed(2) : '—'} · Stop ${Number.isFinite(p.stop) ? p.stop.toFixed(2) : '—'}${p.rr ? ' · ' + p.rr + 'R' : ''}`, sx + 14, y);
+          y += 18;
+        }
+      }
+    }
 
     let dataUrl = '';
     try { dataUrl = out.toDataURL('image/webp', 0.88); } catch (_) {}
@@ -204,9 +408,78 @@
       dataUrl,
       width: out.width,
       height: out.height,
+      drawings_count: wsState.markups_count,
       stripped_account_info: true,
       stripped_order_labels: stripOrders,
+      full_workspace: fullWorkspace,
+      panes_count: wsState.panes.length,
+      markups_count: wsState.markups_count,
+      workspace_state: wsState,
     });
+  }
+
+  async function restoreWorkspaceState(ws) {
+    if (!ws || typeof ws !== 'object') return false;
+    try {
+      // 1. Restore multi-chart layout & panes
+      if (ws.layout && typeof MULTICHART !== 'undefined' && typeof MULTICHART.setLayout === 'function') {
+        const slots = Array.isArray(ws.panes) ? ws.panes.filter(p => !p.primary).map(p => ({ sym: p.sym, tf: p.tf })) : null;
+        MULTICHART.setLayout(ws.layout, slots && slots.length ? slots : undefined);
+      }
+      // 2. Restore primary symbol & timeframe
+      if (ws.symbol && typeof selectPair === 'function' && typeof PAIR_MAP !== 'undefined' && PAIR_MAP[ws.symbol]) {
+        selectPair(ws.symbol);
+      }
+      if (ws.timeframe && typeof setTF === 'function') {
+        setTF(ws.timeframe);
+      }
+      // 3. Restore drawings/markups into DT storage
+      if (ws.drawings_by_sym && typeof DT !== 'undefined' && DT.state && DT.state.bySym) {
+        for (const [sym, list] of Object.entries(ws.drawings_by_sym)) {
+          if (Array.isArray(list)) DT.state.bySym[sym] = JSON.parse(JSON.stringify(list));
+        }
+        try {
+          if (typeof DT.setSymbol === 'function' && typeof S !== 'undefined') DT.setSymbol(S.sym);
+          if (DT.manager && DT.manager()) DT.manager().redraw();
+        } catch (_) {}
+      }
+      // 4. Restore indicator visibility
+      if (ws.indicators && typeof S !== 'undefined' && S.ind) {
+        ['ema', 'bb', 'vol', 'rsi'].forEach(k => {
+          if (typeof ws.indicators[k] === 'boolean') {
+            S.ind[k] = ws.indicators[k];
+            const el = document.getElementById('ind-' + k);
+            if (el) el.classList.toggle('active', S.ind[k]);
+          }
+        });
+        if (typeof ws.indicators.patterns === 'boolean') {
+          S.showPatterns = ws.indicators.patterns;
+          const pel = document.getElementById('ind-pat');
+          if (pel) pel.classList.toggle('active', S.showPatterns);
+        }
+        if (typeof CH !== 'undefined' && CH.ready && CH.applyIndicatorVisibility) CH.applyIndicatorVisibility();
+      }
+      if (typeof PATTERNS_V1 !== 'undefined') PATTERNS_V1.applyTheme();
+      toast(`Workspace snapshot restored (${ws.panes ? ws.panes.length : 1} chart${(ws.panes && ws.panes.length > 1) ? 's' : ''}, ${ws.markups_count || 0} markup${ws.markups_count === 1 ? '' : 's'})!`, 4500);
+      return true;
+    } catch (e) {
+      toast('Could not restore full workspace state: ' + (e.message || e), 4500);
+      return false;
+    }
+  }
+
+  async function restoreSnapshotById(snapshotId) {
+    try {
+      const snap = await apiFetch(`/snapshots/${encodeURIComponent(snapshotId)}`);
+      if (!snap || !snap.workspace_state || !Object.keys(snap.workspace_state).length) {
+        toast('This snapshot does not contain saved workspace state.', 3500);
+        return false;
+      }
+      return await restoreWorkspaceState(snap.workspace_state);
+    } catch (e) {
+      toast(e.message || 'Could not load snapshot state.', 4000);
+      return false;
+    }
   }
 
   async function uploadSnapshot(snap, visibility) {
@@ -225,6 +498,7 @@
         indicators: snap.indicators,
         chart_timestamp: snap.chart_timestamp,
         chart_price: snap.chart_price,
+        workspace_state: snap.workspace_state || null,
         visibility: visibility || 'public',
       },
     });
@@ -381,7 +655,7 @@
     box.innerHTML = `
       <div class="cm-shell cm-modal-sm">
         <div class="cm-hdr">
-          <div class="cm-hdr-title"><h2>Clean Snapshot Ready</h2><span class="cm-badge cm-b-verified">✓ Order labels stripped</span></div>
+          <div class="cm-hdr-title"><h2>Workspace Snapshot Ready</h2><span class="cm-badge cm-b-pt">${saved.panes_count || 1} chart${(saved.panes_count || 1) > 1 ? 's' : ''} · ${saved.markups_count || 0} markup${saved.markups_count === 1 ? '' : 's'}</span><span class="cm-badge cm-b-verified">✓ Order labels stripped</span></div>
           <button type="button" class="cm-btn cm-btn-sm" id="cmSqClose">Close</button>
         </div>
         <div class="cm-body">
@@ -472,6 +746,10 @@
               <div style="padding:10px 12px;border:1px solid var(--bd-1);border-radius:10px;background:var(--bg-3)">
                 <strong style="font-size:12px;display:block;margin-bottom:4px">Privacy Stripper &amp; Snapshot</strong>
                 ${mode === 'mind' ? `<label class="cm-check-row"><input type="checkbox" id="cmAttachSnap" ${attachDefault ? 'checked' : ''}/><span>Attach chart snapshot to this note</span></label>` : ''}
+                <label class="cm-check-row">
+                  <input type="checkbox" id="cmFullWorkspace" ${(!snap || snap.full_workspace !== false) ? 'checked' : ''}/>
+                  <span>Capture full workspace (all split charts, markups &amp; analysis readout)</span>
+                </label>
                 <label class="cm-check-row">
                   <input type="checkbox" id="cmStripOrders" ${(!snap || snap.stripped_order_labels) ? 'checked' : ''}/>
                   <span>Strip open positions, SL/TP &amp; broker P&amp;L labels (recommended)</span>
@@ -573,8 +851,9 @@
 
     const recapture = async () => {
       const strip = document.getElementById('cmStripOrders').checked;
+      const fullWs = document.getElementById('cmFullWorkspace') ? document.getElementById('cmFullWorkspace').checked : true;
       try {
-        state.composerSnap = await captureChartSnapshot({ stripOrders: strip });
+        state.composerSnap = await captureChartSnapshot({ stripOrders: strip, fullWorkspace: fullWs });
         const prev = document.getElementById('cmSnapPreview');
         if (prev && state.composerSnap) prev.innerHTML = `<img src="${state.composerSnap.dataUrl}" alt="Chart preview"/>`;
         schedulePrecheck();
@@ -582,6 +861,8 @@
     };
     document.getElementById('cmRecaptureBtn').onclick = recapture;
     document.getElementById('cmStripOrders').onchange = recapture;
+    const fwChk = document.getElementById('cmFullWorkspace');
+    if (fwChk) fwChk.onchange = recapture;
 
     const titleEl = document.getElementById('cmTitle');
     const bodyEl = document.getElementById('cmBody');
@@ -1599,10 +1880,12 @@
     setTimeout(() => {
       refreshMe().then(() => {
         const sp = new URLSearchParams(window.location.search);
+        const snapId = sp.get('snapshot');
         const postId = sp.get('community_post');
         const tab = sp.get('community_tab');
         const prof = sp.get('community_profile');
-        if (postId) openHub('popular', { postId });
+        if (snapId) restoreSnapshotById(snapId);
+        else if (postId) openHub('popular', { postId });
         else if (prof) openHub('popular', { profileHandle: prof });
         else if (tab) openHub(tab);
       });
@@ -1615,6 +1898,9 @@
     openComposer,
     quickSnapshot,
     captureChartSnapshot,
+    captureWorkspaceSnapshot: captureChartSnapshot,
+    restoreWorkspaceState,
+    restoreSnapshotById,
     closeHub,
     closeComposer,
     refreshMe,

@@ -62,7 +62,7 @@ test('multichart-v1.js uses CHART_THEME tokens and integrates all shell & sw.js 
     'id="mcLayoutBtn"',
     'id="mcGrid"',
     'id="mcHdr0"',
-    '/static/multichart-v1.js?v=v105-20261215',
+    '/static/multichart-v1.js?v=v111-20261215',
     'MULTICHART.onPrimaryCrosshair',
     'MULTICHART.onPrimaryDrawingsChanged',
     'MULTICHART.armTool',
@@ -77,5 +77,6 @@ test('multichart-v1.js uses CHART_THEME tokens and integrates all shell & sw.js 
   ]) {
     assert.ok(html.includes(token), `protrader_mobile.html missing multi-chart hook: ${token}`);
   }
-  assert.ok(sw.includes('/static/multichart-v1.js?v=v105-20261215'), 'static/sw.js must cache multichart-v1.js');
+  assert.ok(sw.includes('/static/multichart-v1.js?v=v111-20261215'), 'static/sw.js must cache multichart-v1.js');
+  assert.match(mcSrc, /screenshotPanes\s*\(/, 'multichart-v1.js must expose screenshotPanes() for full-workspace snapshots');
 });
