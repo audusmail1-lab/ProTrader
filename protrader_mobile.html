@@ -3149,12 +3149,12 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 
 <!-- ── MT5 LIVE CONFIRM MODAL ── -->
 <div class="modal-backdrop" id="lvModal">
-  <div class="modal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="lvmTitle" aria-describedby="lvmAcct lvmBody">
     <div class="modal-title" id="lvmTitle">Confirm</div>
     <div class="lvm-acct" id="lvmAcct"></div>
     <div id="lvmBody"></div>
     <div class="lvm-btns">
-      <button class="lvm-cancel" onclick="LIVE._answer(false)">Cancel</button>
+      <button class="lvm-cancel" id="lvmCancel" onclick="LIVE._answer(false)">Cancel</button>
       <button class="lvm-ok" id="lvmOk" onclick="LIVE._answer(true)">Confirm</button>
     </div>
   </div>
@@ -7663,8 +7663,12 @@ function closeTerm() {
   if(target?.isConnected)target.focus({preventScroll:true});
 }
 window.addEventListener('keydown',event=>{
-  const modal=document.getElementById('termModal');if(!modal?.classList.contains('open'))return;
-  if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();closeTerm();}
+  const modal=['termModal','lvModal'].map(id=>document.getElementById(id)).find(m=>m?.classList.contains('open'));
+  if(!modal)return;
+  if(event.key==='Escape'){
+    event.preventDefault();event.stopImmediatePropagation();
+    if(modal.id==='termModal')closeTerm();else LIVE._answer(false);
+  }
   else if(event.key==='Tab'){
     const items=Array.from(modal.querySelectorAll('button:not([disabled]),a[href],[tabindex="0"]'));
     const first=items[0],last=items.at(-1);
@@ -13136,12 +13140,19 @@ var LIVE = {
     el('lvmBody').innerHTML = rowsHtml;
     el('lvmOk').textContent = okText;
     el('lvmOk').className = 'lvm-ok ' + (okClass || '');
+    this._returnFocus = document.activeElement;
     el('lvModal').classList.add('open');
+    // Cancel gets the initial focus, not Confirm — the safe default when a
+    // screen-reader or keyboard user lands here without reading first,
+    // especially for a REAL MONEY confirmation.
+    el('lvmCancel')?.focus();
     return new Promise(res => { this._resolve = res; });
   },
   _answer(v) {
     document.getElementById('lvModal').classList.remove('open');
     const r = this._resolve; this._resolve = null;
+    const target = this._returnFocus; this._returnFocus = null;
+    if (target?.isConnected) target.focus({ preventScroll: true });
     if (r) r(v);
   },
   line(k, v) { return `<div class="lvm-line"><span>${this.esc(k)}</span><b>${v}</b></div>`; },
