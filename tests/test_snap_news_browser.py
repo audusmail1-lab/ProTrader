@@ -220,6 +220,40 @@ def main() -> None:
                 if shot_dir:
                     page.screenshot(path=os.path.join(shot_dir, "news_auto_update_xau_scenarios.png"))
 
+                # 4. Switch to Pro -> Events tab: verify auto-updating badge, live forecast/actual update, and side panel sync!
+                page.click("#evx [data-mode='pro']")
+                page.click("#evx [data-tab='events']")
+                page.locator("#evx [data-k='liveAge']").wait_for(state="visible", timeout=5000)
+                assert "Auto-updating" in page.locator("#evx [data-k='liveAge']").inner_text()
+
+                # Simulate FairEconomy + Biquote updating PPI forecast/actual and adding Retail Sales in econ.db
+                con = sqlite3.connect(econ_db)
+                with con:
+                    con.execute(
+                        "UPDATE events SET forecast=-0.1, forecast_by='FairEconomy consensus', prev=0.3, prev_by='BLS data API', actual=-0.1, actual_by='BLS data API', updated=? WHERE id='us-ppi-20261215'",
+                        (float(now_i + 10),),
+                    )
+                    con.execute(
+                        "UPDATE events SET forecast=-0.4, forecast_by='FairEconomy consensus', prev=1.1, prev_by='FairEconomy calendar', updated=? WHERE id='us-impx-20261217'",
+                        (float(now_i + 10),),
+                    )
+                con.close()
+                page.evaluate("EVX.checkPulse()")
+                page.wait_for_timeout(400)
+                ev_board = page.locator("#evx [data-k='board']").inner_text()
+                assert "-0.1%" in ev_board and "-0.4%" in ev_board and "1.1%" in ev_board, f"Expected live synced forecast/prev in Events board: {ev_board[:300]}"
+                assert "UPDATED" in ev_board, "Expected UPDATED badge on refreshed event row"
+
+                # Click US Producer Price Index -> right panel MUST immediately update from US import prices to US PPI!
+                ppi_row = page.locator("#evx [data-ev='us-ppi-20261215']")
+                if ppi_row.count() > 0:
+                    ppi_row.first.click()
+                    page.wait_for_timeout(200)
+                    side_after = page.locator("#evx [data-k='side']").inner_text()
+                    assert "US PPI" in side_after, f"Expected side panel to sync to clicked US PPI event: {side_after[:250]}"
+                if shot_dir:
+                    page.screenshot(path=os.path.join(shot_dir, "events_live_auto_sync.png"))
+
                 browser.close()
 
             assert not errors, f"Page errors: {errors}"

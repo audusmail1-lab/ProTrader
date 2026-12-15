@@ -404,8 +404,12 @@ a{color:#4F8CFF;font-weight:500}
   function val(e, x) {
     if (x == null) return '—';
     if (e.unit === '%') return (+x).toFixed(1) + '%';
-    if (e.unit === 'k') return (x > 0 ? '+' : x < 0 ? MINUS : '') + Math.abs(Math.round(x)) + 'k';
+    if (e.unit === 'k') {
+      const signed = e.series === 'us-jobs' || /change|payroll/i.test(e.title || '');
+      return (x > 0 && signed ? '+' : x < 0 ? MINUS : '') + Math.abs(Math.round(x)) + 'k';
+    }
     if (e.unit === 'm') return (+x).toFixed(2) + 'm';
+    if (e.unit === 'B') return (+x).toFixed(1) + 'B';
     return String(x);
   }
   function diffTxt(e) { const d = e.actual - e.forecast; return e.unit === '%' ? sgn(d, 1, ' pts') : e.unit === 'k' ? sgn(d, 0, 'k') : sgn(d, 2, ''); }
@@ -415,7 +419,7 @@ a{color:#4F8CFF;font-weight:500}
     return d > tol ? 'hot' : d < -tol ? 'cool' : 'inline';
   }
   const bandWord = b => ({hot: 'higher than expected', cool: 'lower than expected', inline: 'as expected'}[b]);
-  function toast(t) { const r = root(); const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; (r && !r.hidden ? r : document.body).appendChild(el); setTimeout(() => el.remove(), 3800); }
+  function toast(t) { const r = root(); const host = (r && !r.hidden ? r : document.body); host.querySelectorAll(':scope > .toast').forEach(x => x.remove()); const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; host.appendChild(el); setTimeout(() => el.remove(), 3800); }
 
   /* ── data ── */
   async function getJSON(url, opts) {
@@ -439,6 +443,8 @@ a{color:#4F8CFF;font-weight:500}
       if (!D.on) return;
       const t = Math.floor(now());
       const prevIds = new Set((D.items || []).map(x => x.id));
+      const prevEvMap = {};
+      (D.events || []).forEach(e => { prevEvMap[e.id] = {actual: e.actual, forecast: e.forecast, prev: e.prev}; });
       const hadItems = D.at > 0;
       const [cal, feed] = await Promise.all([getJSON(`/api/events/calendar?start=${t - 21 * 86400}&end=${t + 35 * 86400}`), getJSON(`/api/news/feed?since=${t - 21 * 86400}`)]);
       D.events = (cal.events || []).filter(e => e && e.cur && e.t); D.usual = cal.usual || {}; D.normal = cal.normal || {};
@@ -446,11 +452,26 @@ a{color:#4F8CFF;font-weight:500}
       if (feed.rev) D.rev = feed.rev;
       if (hadItems) {
         const fresh = D.items.filter(x => !prevIds.has(x.id));
+        const changedEvs = [];
+        let releasedActualEv = null;
+        D.events.forEach(e => {
+          const old = prevEvMap[e.id];
+          if (!old || old.actual !== e.actual || old.forecast !== e.forecast || old.prev !== e.prev) {
+            D.freshEvs = D.freshEvs || {};
+            D.freshEvs[e.id] = Date.now();
+            changedEvs.push(e);
+            if ((!old || old.actual == null) && e.actual != null) releasedActualEv = e;
+          }
+        });
+        const r = root();
         if (fresh.length) {
           D.freshIds = D.freshIds || {};
           fresh.forEach(x => { D.freshIds[x.id] = Date.now(); });
-          const r = root();
           if (r && !r.hidden) toast(`${fresh.length} new news release${fresh.length > 1 ? 's' : ''} loaded automatically`);
+        } else if (releasedActualEv && r && !r.hidden) {
+          toast(`${short(releasedActualEv)} actual released: ${val(releasedActualEv, releasedActualEv.actual)}`);
+        } else if (changedEvs.length && r && !r.hidden) {
+          toast(`Calendar updated automatically (${changedEvs.length} event${changedEvs.length > 1 ? 's' : ''})`);
         }
       }
     } catch (_) { /* keep what we had; the page says when data is old */ }
@@ -465,8 +486,9 @@ a{color:#4F8CFF;font-weight:500}
         D.rev = p.rev;
         await load(false);
       } else {
-        const lp = document.querySelector('#evx [data-k="liveAge"]');
-        if (lp && D.at) lp.textContent = liveStatusText();
+        document.querySelectorAll('#evx [data-k="liveAge"]').forEach(lp => {
+          if (D.at) lp.textContent = liveStatusText();
+        });
       }
     } catch (_) {}
   }
@@ -709,7 +731,7 @@ a{color:#4F8CFF;font-weight:500}
   }
   const q = k => root().querySelector(`[data-k="${k}"]`);
   const GLOSS = {
-    forecast: ['Forecast', 'What experts expect the number to be. Prices usually already reflect it. In PROTrader your instructor enters it before the release.'],
+    forecast: ['Forecast', 'What economists expect the number to be. Prices usually already reflect it. PROTrader syncs market consensus forecasts automatically, and instructors can also override them.'],
     actual: ['Actual', 'The real number when it comes out.'],
     surprise: ['Surprise', 'How far the real number is from the forecast. Surprises move prices; numbers that match the forecast often don\'t.'],
     pause: ['News pause', 'The minutes before and after big news when your rule says: don\'t open new trades. Prices can jump suddenly then.'],
@@ -788,8 +810,9 @@ a{color:#4F8CFF;font-weight:500}
   function srcChip(e) { const s = (D.status && D.status.sources || {})[e.src]; return `<span class="chip ok">✓ ${esc(s ? s.name.replace(' (dates from the ECB statistical calendar)', '') : e.src)}</span>`; }
   function eventRowSimple(e) {
     const t = now(), past = t >= e.t, soon = !past && e.t - t <= 86400, b = band(e);
+    const isFreshEv = !!(D.freshEvs && D.freshEvs[e.id] && (Date.now() - D.freshEvs[e.id]) < 180000);
     let h = `<div class="sev" data-ev="${e.id}" role="button" tabindex="0" aria-expanded="${ST.open === e.id}"><span class="bar ${e.imp}"></span>
-      <div class="when ${soon ? 'soon' : ''}">${fmt(e.t)}${soon ? ' · in ' + hm(e.t - t) : past ? ' · done' : ''} · ${IMP[e.imp]} impact${gl('impact')}</div>
+      <div class="when ${soon ? 'soon' : ''}">${isFreshEv ? '<span class="badge-new">UPDATED</span> ' : ''}${fmt(e.t)}${soon ? ' · in ' + hm(e.t - t) : past ? ' · done' : ''} · ${IMP[e.imp]} impact${gl('impact')}</div>
       <div class="nm">${esc(e.title)}${e.period ? ` <span class="meta">(${esc(e.period)})</span>` : ''}</div><div class="what">${esc(e.what)}</div>
       ${!past && highEnough(e) ? `<span class="pause">${pauseTxt(e)}</span>` : ''}`;
     if (past && b) h += `<div class="res">Came out <b>${val(e, e.actual)}</b>, ${bandWord(b)} (forecast ${val(e, e.forecast)}).</div>`;
@@ -799,21 +822,23 @@ a{color:#4F8CFF;font-weight:500}
   }
   function eventRow(e) {
     const t = now(), past = t >= e.t, r = riskLabel(curMkt(), t), b = band(e);
+    const isFreshEv = !!(D.freshEvs && D.freshEvs[e.id] && (Date.now() - D.freshEvs[e.id]) < 180000);
     const nums = e.forecast == null && e.prev == null && e.actual == null ? (e.unit ? '<span>No forecast yet</span>' : '') :
       `<span>Forecast <b>${val(e, e.forecast)}</b> · Prev <b>${val(e, e.prev)}</b></span><br><span>Actual <b>${past ? val(e, e.actual) : '—'}</b>${b ? ` · <b>${diffTxt(e)}</b>` : ''}</span>`;
     return `<div class="ev ${r.ev === e ? 'next' : ''}" data-ev="${e.id}" role="button" tabindex="0" aria-expanded="${ST.open === e.id}"><span class="bar ${e.imp}"></span><time>${esc(dayOf(e.t))}<br>${hhmm(e.t)}${!past && e.t - t <= 86400 ? `<span class="cdn">in ${hm(e.t - t)}</span>` : ''}</time>
-      <div><div class="t">${esc(e.title)} <span class="chip ${e.imp}">${IMP[e.imp]}</span><span class="chip cur">${esc(e.cur)}</span>${srcChip(e)}${e.forecast_by ? `<span class="chip inst">forecast: ${esc(e.forecast_by)}</span>` : ''}</div>
+      <div><div class="t">${isFreshEv ? '<span class="badge-new">UPDATED</span> ' : ''}${esc(e.title)} <span class="chip ${e.imp}">${IMP[e.imp]}</span><span class="chip cur">${esc(e.cur)}</span>${srcChip(e)}${e.forecast_by ? `<span class="chip inst">forecast: ${esc(e.forecast_by)}</span>` : ''}</div>
         <div class="why">${esc(e.period || '')}${e.usual_time ? ' · usual release time' : ''}${e.note ? ' · ' + esc(e.note) : ''}</div></div>
       <div class="nums">${nums}</div>${ST.open === e.id ? detail(e, false) : ''}</div>`;
   }
   const wide = () => typeof matchMedia === 'function' && matchMedia('(min-width:1000px)').matches;
   function eventRowWide(e) {
     const t = now(), past = t >= e.t, r = riskLabel(curMkt(), t), b = band(e), soon = !past && e.t - t <= 86400;
+    const isFreshEv = !!(D.freshEvs && D.freshEvs[e.id] && (Date.now() - D.freshEvs[e.id]) < 180000);
     const n = x => `<div class="num${x === '—' ? ' mut' : ''}">${x}</div>`;
     return `<div class="ev xw ${r.ev === e ? 'next' : ''} ${ST.open === e.id ? 'sel' : ''}" data-ev="${e.id}" role="button" tabindex="0" aria-expanded="${ST.open === e.id}">
       <div class="xt"><b>${hhmm(e.t)}</b><small class="${soon ? 'soon' : ''}">${past ? 'done' : 'in ' + hm(e.t - t)}</small></div>
       <div class="sig ${e.imp}" title="${IMP[e.imp]} impact"><i></i><i></i><i></i></div>
-      <div class="xn"><div class="t">${esc(e.title)}</div><div class="xm">${esc(e.cur)}${e.period ? ' · ' + esc(e.period) : ''}${e.usual_time ? ' · usual release time' : ''} · ${srcChip(e)}${e.forecast_by ? ` · forecast: ${esc(e.forecast_by)}` : ''}</div></div>
+      <div class="xn"><div class="t">${isFreshEv ? '<span class="badge-new">UPDATED</span> ' : ''}${esc(e.title)}</div><div class="xm">${esc(e.cur)}${e.period ? ' · ' + esc(e.period) : ''}${e.usual_time ? ' · usual release time' : ''} · ${srcChip(e)}${e.forecast_by ? ` · forecast: ${esc(e.forecast_by)}` : ''}</div></div>
       ${n(val(e, e.forecast))}${n(val(e, e.prev))}${n(past ? val(e, e.actual) + (b ? ` <small>${diffTxt(e)}</small>` : '') : '—')}
       ${ST.open === e.id ? detail(e, false) : ''}</div>`;
   }
@@ -824,7 +849,7 @@ a{color:#4F8CFF;font-weight:500}
   function detail(e, simple) {
     const t = now(), past = t >= e.t, m = curMkt(), L = label(m), b = band(e), pl = D.prefs.plans[e.id];
     let h = '<div class="det" data-stop="1">';
-    if (e.unit) {
+    if (e.unit || e.forecast != null || e.actual != null) {
       if (e.forecast != null) {
         const hw = meansFor({cur: [e.cur], topics: [e.kind]}, m);
         h += `<div><h4>What to watch for</h4><p class="meta" style="margin:0 0 6px">Expected: <b>${val(e, e.forecast)}</b>${e.forecast_by ? ` (${esc(e.forecast_by)}${e.forecast_note ? ': ' + esc(e.forecast_note) : ''})` : ''} ${gl('forecast')} · prices move most on a surprise ${gl('surprise')}</p><div class="cases">
@@ -832,7 +857,7 @@ a{color:#4F8CFF;font-weight:500}
           <div class="${b === 'inline' ? 'on' : ''}"><b>At ${val(e, e.forecast)}: as expected</b>Usually little reaction. Your chart plan matters most.</div>
           <div class="${b === 'cool' ? 'on' : ''}"><b>Below ${val(e, e.forecast)}: lower than expected</b>${hw ? 'Usually the opposite.' : 'A smaller number than expected.'}</div></div>
           <p class="hint">"Usually" is not "always": these are tendencies, not predictions.</p></div>`;
-      } else h += `<p class="meta">No forecast yet: your instructor adds it before the release. Without one there is no surprise to read.</p>`;
+      } else h += `<p class="meta">No consensus forecast published yet — updates automatically when available (instructors can also enter one).</p>`;
     }
     const u = usualOf(e, m), n = normalOf(m, e.t), op = openStopPct(m);
     h += `<div><h4>How much it usually moves ${esc(L)}${gl('move')}</h4>${u.median != null ? `<p style="margin:0;font-size:15px">About <b>${u.median.toFixed(2)}%</b> in the first 15 minutes${n ? `: <b>${(u.median / n).toFixed(1)}×</b> a normal 15 minutes at that hour` : ''} (last ${u.n} releases).</p>` +
@@ -851,7 +876,7 @@ a{color:#4F8CFF;font-weight:500}
   }
   function renderEvents() {
     const m = curMkt(), L = label(m), c = cov(m), t = now();
-    let h = `<div class="card"><h2>${ST.mode === 'simple' ? 'This week' : 'Events'} for ${esc(L)}</h2><p class="meta">${ST.mode === 'simple' ? 'Tap any news to see what to watch for and make a plan.' : 'Official calendar. Tap an event for its detail and your plan.'}</p>`;
+    let h = `<div class="card"><div class="row" style="justify-content:space-between"><h2>${ST.mode === 'simple' ? 'This week' : 'Events'} for ${esc(L)}</h2><span class="live-pill"><span class="live-dot"></span><span data-k="liveAge">${esc(liveStatusText())}</span></span></div><p class="meta">${ST.mode === 'simple' ? 'Tap any news to see what to watch for and make a plan. Forecasts and actuals update automatically.' : 'Official and live consensus calendar. Tap any event to update the right-hand analysis panel and your plan.'}</p>`;
     if (!c || c.status === 'na') return h + `<p class="empty">${esc(L)} is not moved by economic news, so no events apply.</p></div>`;
     if (c.status === 'none') return h + `<p class="empty">${esc(c.text)}</p></div>`;
     if (c.status === 'partial') h += `<div class="nban amber">${esc(c.text)}</div>`;
@@ -1042,13 +1067,13 @@ a{color:#4F8CFF;font-weight:500}
   /* ── Pro: forecasts and results ── */
   function renderForecasts() {
     const t = now(), ins = !!(D.status && D.status.instructor);
-    const list = D.events.filter(e => e.unit && e.t >= t - 3 * 86400 && e.t <= t + 21 * 86400);
-    return `<div class="card"><h2>Forecasts and results</h2><p class="meta">${ins ? 'You are signed in as the instructor: enter the forecast before each release, with where it came from. Students see your name on it.' : 'Entered by your instructor before each release, with the source they used.'}${D.status && D.status.blsApi ? ' US CPI, PPI and jobs results fill in from the BLS data API.' : ' Results are entered by your instructor.'}</p>
-      ${list.map(e => `<div class="fcrow"><div><b>${esc(e.title)}</b> <span class="chip ${e.imp}">${IMP[e.imp]}</span><div class="meta">${esc(fmt(e.t))} · ${esc(e.period || '')}${e.forecast_by ? ' · forecast by ' + esc(e.forecast_by) : ''}</div></div>
+    const list = D.events.filter(e => (e.unit || e.forecast != null || e.prev != null || e.actual != null) && e.t >= t - 3 * 86400 && e.t <= t + 21 * 86400);
+    return `<div class="card"><div class="row" style="justify-content:space-between"><h2>Forecasts and results</h2><span class="live-pill"><span class="live-dot"></span><span data-k="liveAge">${esc(liveStatusText())}</span></span></div><p class="meta">${ins ? 'Consensus forecasts and release actuals sync automatically. As an instructor, any value you enter overrides the automatic feed.' : 'Market consensus forecasts and release actuals update automatically as releases arrive.'}${D.status && D.status.blsApi ? ' Official US BLS data API is active.' : ''}</p>
+      ${list.map(e => `<div class="fcrow"><div><b>${esc(e.title)}</b> <span class="chip ${e.imp}">${IMP[e.imp]}</span><div class="meta">${esc(fmt(e.t))}${e.period ? ' · ' + esc(e.period) : ''}${e.forecast_by ? ' · forecast: ' + esc(e.forecast_by) : ''}</div></div>
         ${ins ? `<div class="ins"><label>Forecast${e.unit ? ' (' + esc(e.unit) + ')' : ''}<input inputmode="decimal" data-fv="forecast" data-id="${e.id}" value="${e.forecast != null ? e.forecast : ''}"></label><label>Previous<input inputmode="decimal" data-fv="prev" data-id="${e.id}" value="${e.prev != null ? e.prev : ''}"></label><label>Actual<input inputmode="decimal" data-fv="actual" data-id="${e.id}" value="${e.actual != null ? e.actual : ''}" ${t < e.t ? 'disabled title="After the release"' : ''}></label></div>
           <label class="meta">Where the forecast comes from<input class="note" data-fnote="${e.id}" value="${esc(e.forecast_note || '')}" placeholder="For example: average of published bank previews"></label>`
         : `<div class="meta">Forecast <b>${val(e, e.forecast)}</b> · previous <b>${val(e, e.prev)}</b> · actual <b>${t >= e.t ? val(e, e.actual) : '—'}</b>${e.forecast_note ? ' · ' + esc(e.forecast_note) : ''}</div>`}</div>`).join('') || '<p class="empty">No data releases in the next three weeks.</p>'}
-      <p class="hint">Units: % is the month-on-month change unless the release says otherwise; jobs are thousands of jobs added. Every change is logged with who made it.</p></div>`;
+      <p class="hint">Units: % is the month-on-month change unless the release says otherwise; jobs are thousands of jobs added. Every change is logged with its source.</p></div>`;
   }
 
   /* ── Pro: coverage and sources ── */
@@ -1083,6 +1108,10 @@ a{color:#4F8CFF;font-weight:500}
       : ST.tab === 'forecasts' ? renderForecasts() : ST.tab === 'data' ? renderData() : renderEvents();
   }
   function sideEvent(m, t) {
+    if (ST.open) {
+      const sel = rel(m).find(e => e.id === ST.open);
+      if (sel) return sel;
+    }
     const r = riskLabel(m, t);
     return r.ev || rel(m).filter(e => e.t > t && e.imp !== 'lo').sort((a, b) => a.t - b.t)[0] || rel(m).filter(e => e.t > t).sort((a, b) => a.t - b.t)[0] || null;
   }
@@ -1146,7 +1175,7 @@ a{color:#4F8CFF;font-weight:500}
   function onClick(ev) {
     const t0 = ev.target;
     if (t0.closest('[data-hideintro]')) { ev.preventDefault(); ST.intro = false; lsSet(LS.intro, true); return render(); }
-    if (!t0.closest('button,a,input,select,label,details') && !t0.closest('[data-stop]')) { const e = t0.closest('[data-ev]'); if (e) { ST.open = ST.open === e.dataset.ev ? null : e.dataset.ev; return renderBoard(); } }
+    if (!t0.closest('button,a,input,select,label,details') && !t0.closest('[data-stop]')) { const e = t0.closest('[data-ev]'); if (e) { ST.open = ST.open === e.dataset.ev ? null : e.dataset.ev; renderBoard(); renderSide(); return; } }
     const b = t0.closest('button'); if (!b) return;
     const d = b.dataset;
     if (d.evxclose) return EVX.close();
@@ -1192,7 +1221,7 @@ a{color:#4F8CFF;font-weight:500}
   document.addEventListener('keydown', ev => {
     const r = root(); if (!r || r.hidden) return;
     if (ev.key === 'Escape') { if (r.querySelector('.glpop')) r.querySelectorAll('.glpop').forEach(x => x.remove()); else EVX.close(); }
-    if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches && ev.target.matches('[data-ev]')) { ev.preventDefault(); ST.open = ST.open === ev.target.dataset.ev ? null : ev.target.dataset.ev; renderBoard(); }
+    if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches && ev.target.matches('[data-ev]')) { ev.preventDefault(); ST.open = ST.open === ev.target.dataset.ev ? null : ev.target.dataset.ev; renderBoard(); renderSide(); }
   });
 
   /* ── the chip, the ORACLE note and the order ticket ── */

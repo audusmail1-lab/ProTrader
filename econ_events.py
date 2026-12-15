@@ -66,6 +66,10 @@ SOURCES: dict[str, dict] = {
                    "rights": "Forecasts and results entered in PROTrader, with who entered them"},
     "deriv": {"name": "Deriv prices", "show": "full", "summary": True, "drives": True,
               "rights": "Prices PROTrader already streams; used to measure reactions"},
+    "faireconomy": {"name": "FairEconomy / Forex Factory", "show": "full", "summary": True, "drives": True,
+                    "rights": "Public weekly economic calendar consensus forecasts and schedules"},
+    "biquote": {"name": "Biquote Calendar", "show": "full", "summary": True, "drives": False,
+                "rights": "Public economic release actuals feed"},
 }
 FEEDS = [
     {"src": "fed", "kind": "monetary", "url": "https://www.federalreserve.gov/feeds/press_monetary.xml"},
@@ -180,6 +184,10 @@ def _db():
             CREATE TABLE IF NOT EXISTS health(src TEXT PRIMARY KEY, ok_at REAL, err_at REAL, err TEXT, n INTEGER);
             CREATE TABLE IF NOT EXISTS audit(t REAL NOT NULL, uid TEXT, action TEXT NOT NULL, body TEXT);
         """)
+        ev_cols = {r[1] for r in con.execute("PRAGMA table_info(events)")}
+        for col in ("title", "short", "what", "cur", "kind", "unit", "src"):
+            if col not in ev_cols:
+                con.execute(f"ALTER TABLE events ADD COLUMN {col} TEXT")
         yield con
         con.commit()
     finally:
@@ -233,9 +241,16 @@ def _num(v: Any) -> Optional[float]:
 def _event_out(row: sqlite3.Row, series: dict) -> dict:
     s = series.get(row["series"]) or {}
     d = {k: row[k] for k in row.keys()}
-    d.update({"src": s.get("src"), "cur": s.get("cur"), "kind": s.get("kind"), "unit": s.get("unit", ""),
-              "title": s.get("title", row["series"]), "short": s.get("short", ""), "what": s.get("what", ""),
-              "usual_time": bool(row["usual_time"])})
+    d.update({
+        "src": s.get("src") or d.get("src") or "faireconomy",
+        "cur": s.get("cur") or d.get("cur") or "",
+        "kind": s.get("kind") or d.get("kind") or "growth",
+        "unit": s.get("unit", "") if s else (d.get("unit") or ""),
+        "title": s.get("title") or d.get("title") or row["series"],
+        "short": s.get("short") or d.get("short") or d.get("title") or row["series"],
+        "what": s.get("what") or d.get("what") or "",
+        "usual_time": bool(row["usual_time"]),
+    })
     return d
 
 
@@ -400,16 +415,24 @@ def fetch_feeds() -> int:
     return n
 
 
-# ── Results from the BLS public data API (needs BLS_API_KEY; otherwise the instructor enters them) ──
-BLS_SERIES = {"us-cpi": ("CUSR0000SA0", "pct"), "us-ppi": ("WPSFD4", "pct"), "us-jobs": ("CES0000000001", "diff")}
+# ── Results from the BLS public data API (needs BLS_API_KEY; otherwise live feeds/instructor fill them) ──
+BLS_SERIES = {
+    "us-cpi": ("CUSR0000SA0", "pct"),
+    "us-ppi": ("WPSFD4", "pct"),
+    "us-jobs": ("CES0000000001", "diff"),
+    "us-impx": ("EIUIR", "pct"),
+    "us-jolts": ("JTS000000000000000JOL", "millions"),
+}
 MONTHN = {m: i + 1 for i, m in enumerate(["January", "February", "March", "April", "May", "June", "July", "August",
                                           "September", "October", "November", "December"])}
 
 
 def bls_values(series_kind: str, data: list[dict]) -> dict:
-    """{(year, month): value} change series from BLS rows: % m/m to 1 dp, or the level change (thousands)."""
+    """{(year, month): value} series from BLS rows: % m/m to 1 dp, level change (thousands), or level in millions."""
     pts = sorted(((int(r["year"]), int(r["period"][1:]), float(r["value"])) for r in data
                   if str(r.get("period", "")).startswith("M") and r.get("period") != "M13" and _num(r.get("value")) is not None))
+    if series_kind == "millions":
+        return {(y, m): round(v / 1000.0, 2) for y, m, v in pts}
     out = {}
     for (y0, m0, v0), (y1, m1, v1) in zip(pts, pts[1:]):
         if (y1 * 12 + m1) - (y0 * 12 + m0) != 1:
@@ -433,9 +456,11 @@ def fetch_bls(now: float) -> int:
     if not key:
         return 0
     series = calendar_doc().get("series", {})
+    s_keys = tuple(BLS_SERIES.keys())
+    ph = ",".join("?" * len(s_keys))
     with _db() as db:
-        rows = db.execute("SELECT * FROM events WHERE series IN ('us-cpi','us-ppi','us-jobs') AND t>=? AND t<=? AND actual IS NULL",
-                          (int(now - 86400 * 3), int(now + 86400 * 20))).fetchall()
+        rows = db.execute(f"SELECT * FROM events WHERE series IN ({ph}) AND t>=? AND t<=? AND (actual IS NULL OR prev IS NULL)",
+                          (*s_keys, int(now - 86400 * 21), int(now + 86400 * 35))).fetchall()
     evs = [_event_out(r, series) for r in rows]
     if not evs:
         return 0
@@ -457,10 +482,316 @@ def fetch_bls(now: float) -> int:
         act, prev = apply_bls(e, bls_values(kind, by.get(sid, [])))
         if prev is not None and e.get("prev") is None:
             set_value(e["id"], "prev", prev, "BLS data API")
-        if act is not None and now >= e["t"]:
+        if act is not None and now >= e["t"] and e.get("actual") is None:
             set_value(e["id"], "actual", act, "BLS data API")
             n += 1
     return n
+
+
+# ── Live weekly consensus forecasts & release actuals (FairEconomy + Biquote) ──
+FAIRECONOMY_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+BIQUOTE_URL = "https://biquote.io/api/calendar?countries=US,EU"
+
+_OFFICIAL_MATCHERS = {
+    "us-ppi": lambda lo: "ppi" in lo and "m/m" in lo and "core" not in lo,
+    "us-cpi": lambda lo: "cpi" in lo and "m/m" in lo and "core" not in lo and "final" not in lo,
+    "us-impx": lambda lo: "import price" in lo and "m/m" in lo,
+    "us-jobs": lambda lo: ("non-farm" in lo or "nonfarm" in lo) and "adp" not in lo and "employment" in lo,
+    "us-jolts": lambda lo: "jolts" in lo and "opening" in lo,
+    "us-retail": lambda lo: "retail sales" in lo and "m/m" in lo and "core" not in lo and "control" not in lo and "excl" not in lo,
+    "us-pce": lambda lo: "pce" in lo and "m/m" in lo and "core" not in lo,
+    "us-gdp": lambda lo: "gdp" in lo and ("q/q" in lo or "advance" in lo or "prelim" in lo or "final" in lo) and "price" not in lo and "deflator" not in lo,
+    "ea-hicp": lambda lo: ("cpi" in lo or "hicp" in lo) and "y/y" in lo and "core" not in lo,
+}
+
+_SKIP_LIVE_WORDS = (
+    "speaks", "speech", "summit", "auction", "bulletin", "storage", "inventories",
+    "rig count", "cftc", "press conference", "monetary policy statement", "holiday",
+    "treasury", "tic ", "bond", "note", "bill",
+)
+
+
+def _is_instructor(by: Optional[str]) -> bool:
+    return bool(by and "(instructor)" in by)
+
+
+def _parse_iso_epoch(s: Any) -> Optional[int]:
+    if not isinstance(s, str) or not s.strip():
+        return None
+    try:
+        from datetime import datetime
+        dt = datetime.fromisoformat(s.strip().replace("Z", "+00:00"))
+        return int(dt.timestamp())
+    except Exception:
+        return None
+
+
+def _parse_cal_val(raw: Any, target_unit: Optional[str] = None) -> tuple[Optional[float], str]:
+    if raw is None or isinstance(raw, bool):
+        return None, target_unit or ""
+    if isinstance(raw, (int, float)):
+        return (_num(raw), target_unit or "")
+    s = str(raw).strip().replace(",", "")
+    if not s or s in ("-", "—", "N/A"):
+        return None, target_unit or ""
+    m = re.match(r"^([+-]?\d+(?:\.\d+)?)\s*(%|K|k|M|m|B|b)?$", s)
+    if not m:
+        return None, target_unit or ""
+    val = _num(m.group(1))
+    if val is None:
+        return None, target_unit or ""
+    suf = (m.group(2) or "").lower()
+    if suf == "%":
+        return val, target_unit or "%"
+    if suf == "k":
+        if target_unit == "m":
+            return round(val / 1000.0, 3), "m"
+        return val, target_unit or "k"
+    if suf == "m":
+        if target_unit == "k":
+            return round(val * 1000.0, 1), "k"
+        return val, target_unit or "m"
+    if suf == "b":
+        return val, target_unit or "B"
+    return val, target_unit or ""
+
+
+def _infer_kind_and_what(cur: str, title: str) -> tuple[str, str]:
+    lo = title.lower()
+    area = "US" if cur == "USD" else "Euro-area" if cur == "EUR" else cur
+    if any(k in lo for k in ("cpi", "ppi", "pce", "inflation", "hicp", "import price", "export price")):
+        if "core" in lo:
+            return "infl", f"{area} inflation excluding volatile food and energy prices."
+        return "infl", f"{area} price-pressure release watched closely for interest-rate direction."
+    if any(k in lo for k in ("unemploy", "jobless", "claims", "payroll", "nfp", "adp", "employment", "jolts", "wage")):
+        if "claim" in lo:
+            return "jobs", f"Weekly count of new {area} jobless benefit filings."
+        return "jobs", f"{area} labour-market release watched for interest-rate expectations."
+    if any(k in lo for k in ("pmi", "philly", "philadelphia", "empire", "ism", "zew", "ifo", "manufacturing", "industrial")):
+        return "growth", f"{area} business-activity survey tracking expansion or contraction."
+    if any(k in lo for k in ("rate", "fomc", "ecb", "monetary", "refinancing")) or ("fed" in lo and "philly" not in lo and "philadelphia" not in lo and "empire" not in lo):
+        return "cb", f"{area} central-bank interest-rate release."
+    if "retail" in lo:
+        return "growth", f"How much {area} consumers spent — a primary gauge of economic demand."
+    if "sentiment" in lo or "confidence" in lo:
+        return "growth", f"{area} consumer confidence survey linked to future household spending."
+    return "growth", f"{area} economic indicator tracked for currency and gold direction."
+
+
+def _norm_title_tokens(title: str) -> set[str]:
+    lo = re.sub(r"[^a-z0-9/]+", " ", (title or "").lower())
+    lo = lo.replace("nonfarm", "non farm").replace("philly", "philadelphia").replace("uom", "michigan")
+    stop = {"us", "eu", "euro", "area", "fed", "ny", "index", "indicator", "revised", "flash", "final", "the", "of", "and"}
+    return {w for w in lo.split() if len(w) >= 2 and w not in stop}
+
+
+_DISCRIMINATOR_WORDS = (
+    "core", "french", "german", "italian", "spanish", "belgian",
+    "services", "manufacturing", "composite", "import", "export",
+    "deposit", "lending", "refinancing", "control", "excl",
+)
+
+
+def _match_existing_event(evs: list[dict], cur: str, t: int, title: str) -> Optional[dict]:
+    lo = (title or "").lower()
+    near = [e for e in evs if e.get("cur") == cur and abs(int(e["t"]) - t) <= 1800]
+    if not near:
+        return None
+    for e in near:
+        fn = _OFFICIAL_MATCHERS.get(e["series"])
+        if fn and fn(lo):
+            return e
+    # Match live-added events tightly: within 5 minutes, same qualifiers, and strong Jaccard token overlap
+    want = _norm_title_tokens(title)
+    best, best_score = None, 0.0
+    official_series = set(calendar_doc().get("series", {}).keys())
+    for e in near:
+        if e["series"] in official_series:
+            continue
+        if abs(int(e["t"]) - t) > 300:
+            continue
+        elo = (e.get("title") or "").lower()
+        if any((w in lo) != (w in elo) for w in _DISCRIMINATOR_WORDS):
+            continue
+        if ("m/m" in lo and "y/y" in elo) or ("y/y" in lo and "m/m" in elo):
+            continue
+        etok = _norm_title_tokens(elo)
+        if not want or not etok:
+            continue
+        jaccard = len(want & etok) / max(1, len(want | etok))
+        if jaccard >= 0.55 and jaccard > best_score:
+            best, best_score = e, jaccard
+    return best
+
+
+def _slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", (s or "").lower()).strip("-")[:36] or "event"
+
+
+def apply_faireconomy(items: list[dict], now: float) -> int:
+    """Apply FairEconomy / Forex Factory weekly consensus forecasts, previous values, and missing USD/EUR events."""
+    if not isinstance(items, list):
+        return 0
+    series = calendar_doc().get("series", {})
+    with _db() as db:
+        rows = db.execute("SELECT * FROM events WHERE t>=? AND t<=?", (int(now - 86400 * 10), int(now + 86400 * 14))).fetchall()
+    evs = [_event_out(r, series) for r in rows]
+    changed = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        cur = str(it.get("country") or "").upper()
+        if cur not in ("USD", "EUR"):
+            continue
+        title = str(it.get("title") or "").strip()
+        t = _parse_iso_epoch(it.get("date"))
+        if not title or t is None:
+            continue
+        imp_raw = str(it.get("impact") or "").lower()
+        imp = "hi" if imp_raw == "high" else "md" if imp_raw == "medium" else "lo"
+        lo = title.lower()
+
+        matched = _match_existing_event(evs, cur, t, title)
+        if matched:
+            target_unit = matched.get("unit") or None
+            fc, _ = _parse_cal_val(it.get("forecast"), target_unit)
+            pv, _ = _parse_cal_val(it.get("previous"), target_unit)
+            if fc is not None and not _is_instructor(matched.get("forecast_by")) and matched.get("forecast") != fc:
+                set_value(matched["id"], "forecast", fc, "FairEconomy consensus", "Market consensus forecast")
+                matched["forecast"] = fc
+                matched["forecast_by"] = "FairEconomy consensus"
+                changed += 1
+            if pv is not None and matched.get("prev") is None and not _is_instructor(matched.get("prev_by")):
+                set_value(matched["id"], "prev", pv, "FairEconomy calendar")
+                matched["prev"] = pv
+                matched["prev_by"] = "FairEconomy calendar"
+                changed += 1
+            continue
+
+        # Auto-add missing High/Medium impact USD/EUR economic releases (plus Unemployment Claims)
+        is_key_claims = cur == "USD" and "unemployment claims" in lo
+        if imp == "lo" and not is_key_claims:
+            continue
+        if any(w in lo for w in _SKIP_LIVE_WORDS):
+            continue
+        # Skip duplicate ECB rate/statement rows if official ECB event is already at this timestamp
+        if cur == "EUR" and any(e["series"] == "ecb" and abs(int(e["t"]) - t) <= 1800 for e in evs):
+            if "rate" not in lo:
+                continue
+
+        fc, fc_u = _parse_cal_val(it.get("forecast"))
+        pv, pv_u = _parse_cal_val(it.get("previous"))
+        unit = fc_u or pv_u or ("%" if ("m/m" in lo or "y/y" in lo or "q/q" in lo or "rate" in lo) else "")
+        kind, what = _infer_kind_and_what(cur, title)
+        day_str = time.strftime("%Y%m%d", time.gmtime(t))
+        eid = f"live-{cur.lower()}-{day_str}-{_slug(title)}"
+        prefix = "US " if cur == "USD" and not lo.startswith("us ") else ("Euro-area " if cur == "EUR" and not any(lo.startswith(p) for p in ("euro", "ecb", "german", "french", "italian", "spanish", "belgian")) else "")
+        disp_title = (prefix + title)[:120]
+        short_title = disp_title
+        eff_imp = "md" if is_key_claims and imp == "lo" else imp
+        with _db() as db:
+            exists = db.execute("SELECT id, forecast, forecast_by, prev, prev_by FROM events WHERE id=?", (eid,)).fetchone()
+            if not exists:
+                db.execute(
+                    """INSERT INTO events(id, series, t, period, note, usual_time, source_url, imp,
+                                          prev, prev_by, forecast, forecast_by, forecast_note, forecast_at,
+                                          updated, title, short, what, cur, kind, unit, src)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (eid, f"live-{_slug(title)}", t, "", "", 0, "https://www.forexfactory.com/calendar", eff_imp,
+                     pv, "FairEconomy calendar" if pv is not None else None,
+                     fc, "FairEconomy consensus" if fc is not None else None,
+                     "Market consensus forecast" if fc is not None else None,
+                     time.time() if fc is not None else None,
+                     time.time(), disp_title, short_title, what, cur, kind, unit, "faireconomy"),
+                )
+                evs.append({
+                    "id": eid, "series": f"live-{_slug(title)}", "t": t, "cur": cur, "kind": kind,
+                    "unit": unit, "title": disp_title, "short": short_title, "what": what,
+                    "imp": eff_imp, "src": "faireconomy", "forecast": fc, "prev": pv,
+                    "forecast_by": "FairEconomy consensus" if fc is not None else None,
+                    "prev_by": "FairEconomy calendar" if pv is not None else None,
+                })
+                changed += 1
+            else:
+                if fc is not None and not _is_instructor(exists["forecast_by"]) and exists["forecast"] != fc:
+                    set_value(eid, "forecast", fc, "FairEconomy consensus", "Market consensus forecast")
+                    changed += 1
+                if pv is not None and exists["prev"] is None and not _is_instructor(exists["prev_by"]):
+                    set_value(eid, "prev", pv, "FairEconomy calendar")
+                    changed += 1
+    return changed
+
+
+def apply_biquote_actuals(items: list[dict], now: float) -> int:
+    """Apply live release actuals (and fallback previous values) from Biquote once released. Never sets forecasts or overwrites BLS/instructor values."""
+    if not isinstance(items, list):
+        return 0
+    series = calendar_doc().get("series", {})
+    with _db() as db:
+        rows = db.execute("SELECT * FROM events WHERE t>=? AND t<=?", (int(now - 86400 * 10), int(now + 86400 * 7))).fetchall()
+    evs = [_event_out(r, series) for r in rows]
+    changed = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        cur = str(it.get("currency") or "").upper()
+        if cur not in ("USD", "EUR"):
+            continue
+        title = str(it.get("name") or "").strip()
+        t = _parse_iso_epoch(it.get("time"))
+        if not title or t is None:
+            continue
+        matched = _match_existing_event(evs, cur, t, title)
+        if not matched:
+            continue
+        act_raw = it.get("actual")
+        prev_raw = it.get("previous")
+        mult = str(it.get("multiplier") or "none").lower()
+        target_unit = matched.get("unit") or ""
+
+        def _scale(v: Any) -> Optional[float]:
+            n = _num(v)
+            if n is None:
+                return None
+            if mult == "thousand" and target_unit == "m":
+                return round(n / 1000.0, 3)
+            if mult == "million" and target_unit == "k":
+                return round(n * 1000.0, 1)
+            return n
+
+        act = _scale(act_raw)
+        pv = _scale(prev_raw)
+        if act is not None and now >= int(matched["t"]):
+            if not _is_instructor(matched.get("actual_by")) and matched.get("actual_by") != "BLS data API":
+                if matched.get("actual") != act:
+                    set_value(matched["id"], "actual", act, "Biquote live feed")
+                    matched["actual"] = act
+                    matched["actual_by"] = "Biquote live feed"
+                    changed += 1
+        if pv is not None and matched.get("prev") is None and not _is_instructor(matched.get("prev_by")):
+            set_value(matched["id"], "prev", pv, "Biquote live feed")
+            matched["prev"] = pv
+            matched["prev_by"] = "Biquote live feed"
+            changed += 1
+    return changed
+
+
+def fetch_calendar_live(now: float) -> int:
+    """Sync weekly consensus forecasts/events (FairEconomy) and live actual prints (Biquote)."""
+    total = 0
+    try:
+        ff_raw = json.loads(_get(FAIRECONOMY_URL, timeout=15))
+        total += apply_faireconomy(ff_raw, now)
+        _health("calendar:faireconomy", True)
+    except Exception as e:
+        _health("calendar:faireconomy", False, f"{type(e).__name__}: {e}")
+    try:
+        bq_raw = json.loads(_get(BIQUOTE_URL, timeout=15))
+        total += apply_biquote_actuals(bq_raw, now)
+        _health("calendar:biquote", True)
+    except Exception as e:
+        _health("calendar:biquote", False, f"{type(e).__name__}: {e}")
+    return total
 
 
 # ── Reactions from Deriv candles ─────────────────────────────────────────────
@@ -562,25 +893,31 @@ def _near_release(now: float, fams: tuple[str, ...]) -> bool:
 
 
 def pulse_state(now: Optional[float] = None) -> dict:
-    """Lightweight revision pulse so open News tabs auto-update as soon as a release drops."""
+    """Lightweight revision pulse so open Events & News tabs auto-update as soon as a release or forecast lands."""
     t = now or time.time()
     with _db() as db:
         n_row = db.execute("SELECT COUNT(*) AS n, COALESCE(MAX(t),0) AS mx, COALESCE(MAX(fetched),0) AS mf FROM articles").fetchone()
-        e_row = db.execute("SELECT COUNT(actual) AS na, COUNT(forecast) AS nf FROM events").fetchone()
+        e_row = db.execute("SELECT COUNT(*) AS ne, COUNT(actual) AS na, COUNT(forecast) AS nf, COUNT(prev) AS np, COALESCE(MAX(updated),0) AS mu FROM events").fetchone()
         r_row = db.execute("SELECT COUNT(*) AS nr FROM reactions").fetchone()
     n_cnt = int(n_row["n"] or 0)
     n_max = int(n_row["mx"] or 0)
     n_fet = int(n_row["mf"] or 0)
+    e_cnt = int(e_row["ne"] or 0)
     e_act = int(e_row["na"] or 0)
     e_fc = int(e_row["nf"] or 0)
+    e_pv = int(e_row["np"] or 0)
+    e_upd = int(e_row["mu"] or 0)
     r_cnt = int(r_row["nr"] or 0)
-    rev = f"{n_cnt}:{n_max}:{n_fet}:{e_act}:{e_fc}:{r_cnt}"
-    near = _near_release(t, ("fomc", "ecb", "us", "eu", "boe", "uk"))
+    rev = f"{n_cnt}:{n_max}:{n_fet}:{e_cnt}:{e_act}:{e_fc}:{e_pv}:{e_upd}:{r_cnt}"
+    near = _near_release(t, ("fomc", "ecb", "us", "eu", "boe", "uk", "live"))
     return {
         "rev": rev,
         "items_count": n_cnt,
         "latest_item_t": n_max,
+        "events_count": e_cnt,
         "events_actuals": e_act,
+        "events_forecasts": e_fc,
+        "events_prevs": e_pv,
         "reactions_count": r_cnt,
         "near_release": near,
         "server_t": t,
@@ -589,10 +926,15 @@ def pulse_state(now: Optional[float] = None) -> dict:
 
 def tick(now: Optional[float] = None) -> None:
     now = now or time.time()
-    feed_every = 20 if _near_release(now, ("fomc", "ecb", "us", "eu", "boe", "uk")) else 90
+    near_any = _near_release(now, ("fomc", "ecb", "us", "eu", "boe", "uk", "live"))
+    feed_every = 20 if near_any else 90
     if now - _last.get("feeds", 0) >= feed_every:
         _last["feeds"] = now
         fetch_feeds()
+    cal_every = 30 if near_any else 300
+    if now - _last.get("cal_live", 0) >= cal_every:
+        _last["cal_live"] = now
+        fetch_calendar_live(now)
     bls_every = 45 if _near_release(now, ("us",)) else 1800
     if now - _last.get("bls", 0) >= bls_every:
         _last["bls"] = now
