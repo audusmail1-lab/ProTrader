@@ -33,6 +33,7 @@ from fastapi import FastAPI                          # noqa: E402
 from fastapi.responses import FileResponse          # noqa: E402
 from fastapi.staticfiles import StaticFiles          # noqa: E402
 from playwright.sync_api import sync_playwright      # noqa: E402
+from no_live_feed import no_live_feed                  # noqa: E402
 
 import accounts                                      # noqa: E402
 import aria_ai                                       # noqa: E402
@@ -206,6 +207,28 @@ def check_memory(page):
     print("ok  memory: follow-ups carry the conversation; one snapshot per request; kept on the device")
 
 
+def check_snapshot_fits(page):
+    """A busy chart must never make ARIA refuse a question with "The chart snapshot is
+    too large": the app trims optional extras to fit the server's cap and says what it cut."""
+    small = page.evaluate("(() => { const c = { chart: { symbol: 'R_75' }, knowledge: { terms: ['fvg'] } }; ctxFit(c); return c; })()")
+    assert "trimmedForSize" not in small and small["knowledge"], small          # nothing cut when it already fits
+    big = page.evaluate("""(() => { const c = CTX.build({ track: false }); c.knowledge = { terms: ['x'], lesson: 'L'.repeat(9000) };
+        ctxFit(c); return { size: JSON.stringify(c).length, cut: c.trimmedForSize, symbol: c.chart.symbol, price: c.chart.lastPrice }; })()""")
+    assert big["size"] <= 11000 and big["cut"][0] == "knowledge" and big["symbol"] == "R_75" and big["price"] is not None, big
+    # end to end: the real request with an oversized extra still reaches the model, trimmed
+    page.evaluate("window.__kbSearch = KB.search; KB.search = q => ({ terms: ['x'], lesson: 'L'.repeat(9000) })")
+    try:
+        reqs = say(page, "Analyze this chart.")
+    finally:
+        page.evaluate("KB.search = window.__kbSearch")
+    assert reqs, "ARIA refused the question: " + str(last_ai(page))
+    ctx = ctx_of(reqs[0])
+    assert "knowledge" not in ctx and "knowledge" in ctx["trimmedForSize"] and ctx["chart"]["symbol"] == "R_75", ctx.get("trimmedForSize")
+    assert all(isinstance(i, str) for i in ctx.get("justDrawn") or []), ctx.get("justDrawn")    # ids, not a second copy of the drawings
+    assert "too large" not in (last_ai(page)["text"] or "")
+    print("ok  snapshot: an oversized chart snapshot is trimmed to fit, never refused; drawings are not sent twice")
+
+
 def check_risk_and_isolation(page):
     page.evaluate("TR.positions = []; TR.orders = []; VOICE.pending = null")
     call("propose_demo_order", {"side": "buy", "order_type": "market", "stop": 20000, "risk_percent": 5})
@@ -324,13 +347,15 @@ def main():
     args = ["--ignore-certificate-errors"] + ([f"--proxy-server={PROXY}", "--proxy-bypass-list=127.0.0.1;localhost;<local>"] if PROXY else [])
     with sync_playwright() as p:
         b = p.chromium.launch(args=args)
-        page = b.new_context(viewport={"width": 1280, "height": 860}).new_page()
+        page = no_live_feed(b.new_context(viewport={"width": 1280, "height": 860})).new_page()
         errs = []
         page.on("pageerror", lambda e: errs.append(str(e)))
         page.goto(base + "/app", wait_until="domcontentloaded")
         page.wait_for_function("typeof AI !== 'undefined' && typeof COPILOT !== 'undefined' && typeof OT !== 'undefined'")
         page.wait_for_timeout(1500)
         page.evaluate(SETUP)
+        # Live Deriv is kept out (no_live_feed), so mark the practice candles the way a Deriv history reply does.
+        page.evaluate("S.candleProvenance = { symbol: S.sym, timeframe: S.tf, source: 'Deriv', observedAt: Date.now() / 1000, baseTime: S.candles.at(-1).time, needsRefresh: false }")
         page.evaluate("CH.setData ? CH.setData(S.candles) : CH.candle.setData(S.candles.map(c => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close })))")
         page.evaluate("localStorage.removeItem('protrader.aria.chat.v1'); AI.convo = []")
         page.evaluate("VOICE.open(false)")
@@ -342,6 +367,7 @@ def main():
         check_analysis(page)
         check_tools(page)
         check_memory(page)
+        check_snapshot_fits(page)
         check_risk_and_isolation(page)
         check_no_data(page)
         check_quota(page)

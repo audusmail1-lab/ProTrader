@@ -343,6 +343,8 @@ def check_reasoning_and_tools(page):
     m = last_ai(page)
     assert m["text"].startswith("**Observed:**") and m["model"] == "Claude Sonnet 5.5 · promotional credits", m
     assert "Checking" not in m["text"] and "Start from structure" not in page.evaluate("document.getElementById('vxLog').textContent")
+    # the bubble is painted on the next frame: under a busy full run the read could beat it
+    page.wait_for_function("document.getElementById('vxLog').innerHTML.includes('<b>Scenarios (hypothetical):</b>')", timeout=5000)
     html = page.evaluate("document.getElementById('vxLog').innerHTML")
     assert "<b>Observed:</b>" in html and "<b>Scenarios (hypothetical):</b>" in html
     # two Claude requests, two reservations from the persistent ledger
