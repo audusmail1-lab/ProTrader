@@ -68,6 +68,8 @@ SOURCES: dict[str, dict] = {
               "rights": "Prices PROTrader already streams; used to measure reactions"},
     "faireconomy": {"name": "FairEconomy / Forex Factory", "show": "full", "summary": True, "drives": True,
                     "rights": "Public weekly economic calendar consensus forecasts and schedules"},
+    "tradingview": {"name": "TradingView Economic Calendar", "show": "full", "summary": True, "drives": True,
+                    "rights": "Public economic calendar consensus forecasts, previous values, and release actuals"},
     "biquote": {"name": "Biquote Calendar", "show": "full", "summary": True, "drives": False,
                 "rights": "Public economic release actuals feed"},
 }
@@ -488,21 +490,38 @@ def fetch_bls(now: float) -> int:
     return n
 
 
-# ── Live weekly consensus forecasts & release actuals (FairEconomy + Biquote) ──
+# ── Live weekly consensus forecasts & release actuals (TradingView + FairEconomy + Biquote) ──
+TRADINGVIEW_CAL_URL = "https://economic-calendar.tradingview.com/events"
 FAIRECONOMY_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 BIQUOTE_URL = "https://biquote.io/api/calendar?countries=US,EU"
 
+
+def _norm_freq(lo: str) -> str:
+    return re.sub(r"\bmom\b", "m/m", re.sub(r"\byoy\b", "y/y", re.sub(r"\bqoq\b", "q/q", lo)))
+
+
 _OFFICIAL_MATCHERS = {
-    "us-ppi": lambda lo: "ppi" in lo and "m/m" in lo and "core" not in lo,
-    "us-cpi": lambda lo: "cpi" in lo and "m/m" in lo and "core" not in lo and "final" not in lo,
+    "us-ppi": lambda lo: "ppi" in lo and "m/m" in lo and "core" not in lo and "ex food" not in lo,
+    "us-cpi": lambda lo: ("cpi" in lo or "inflation rate" in lo) and "m/m" in lo and "core" not in lo and "final" not in lo,
     "us-impx": lambda lo: "import price" in lo and "m/m" in lo,
-    "us-jobs": lambda lo: ("non-farm" in lo or "nonfarm" in lo) and "adp" not in lo and "employment" in lo,
+    "us-jobs": lambda lo: ("non-farm" in lo or "nonfarm" in lo or "non farm" in lo) and "adp" not in lo and ("employment" in lo or "payroll" in lo),
     "us-jolts": lambda lo: "jolts" in lo and "opening" in lo,
-    "us-retail": lambda lo: "retail sales" in lo and "m/m" in lo and "core" not in lo and "control" not in lo and "excl" not in lo,
+    "us-retail": lambda lo: "retail sales" in lo and "m/m" in lo and "core" not in lo and "control" not in lo and "excl" not in lo and "ex autos" not in lo and "ex gas" not in lo,
     "us-pce": lambda lo: "pce" in lo and "m/m" in lo and "core" not in lo,
     "us-gdp": lambda lo: "gdp" in lo and ("q/q" in lo or "advance" in lo or "prelim" in lo or "final" in lo) and "price" not in lo and "deflator" not in lo,
-    "ea-hicp": lambda lo: ("cpi" in lo or "hicp" in lo) and "y/y" in lo and "core" not in lo,
+    "ea-hicp": lambda lo: ("cpi" in lo or "hicp" in lo or "inflation rate" in lo) and "y/y" in lo and "core" not in lo,
 }
+
+_TV_MED_ALLOW = (
+    "core ppi", "core cpi", "core pce", "retail sales ex autos",
+    "initial jobless claims", "philadelphia fed manufacturing",
+    "ny empire state manufacturing", "michigan consumer sentiment",
+    "ism manufacturing pmi", "ism services pmi", "s&p global manufacturing pmi",
+    "s&p global services pmi", "adp employment", "cb consumer confidence",
+    "existing home sales", "new home sales", "pending home sales",
+    "durable goods orders", "industrial production mom", "zew economic sentiment",
+    "ifo business climate", "inflation rate yoy", "core inflation rate yoy",
+)
 
 _SKIP_LIVE_WORDS = (
     "speaks", "speech", "summit", "auction", "bulletin", "storage", "inventories",
@@ -589,11 +608,12 @@ _DISCRIMINATOR_WORDS = (
     "core", "french", "german", "italian", "spanish", "belgian",
     "services", "manufacturing", "composite", "import", "export",
     "deposit", "lending", "refinancing", "control", "excl",
+    "ex autos", "ex food", "ex gas", "ex transport", "weekly",
 )
 
 
 def _match_existing_event(evs: list[dict], cur: str, t: int, title: str) -> Optional[dict]:
-    lo = (title or "").lower()
+    lo = _norm_freq((title or "").lower())
     near = [e for e in evs if e.get("cur") == cur and abs(int(e["t"]) - t) <= 1800]
     if not near:
         return None
@@ -602,7 +622,7 @@ def _match_existing_event(evs: list[dict], cur: str, t: int, title: str) -> Opti
         if fn and fn(lo):
             return e
     # Match live-added events tightly: within 5 minutes, same qualifiers, and strong Jaccard token overlap
-    want = _norm_title_tokens(title)
+    want = _norm_title_tokens(lo)
     best, best_score = None, 0.0
     official_series = set(calendar_doc().get("series", {}).keys())
     for e in near:
@@ -610,7 +630,7 @@ def _match_existing_event(evs: list[dict], cur: str, t: int, title: str) -> Opti
             continue
         if abs(int(e["t"]) - t) > 300:
             continue
-        elo = (e.get("title") or "").lower()
+        elo = _norm_freq((e.get("title") or "").lower())
         if any((w in lo) != (w in elo) for w in _DISCRIMINATOR_WORDS):
             continue
         if ("m/m" in lo and "y/y" in elo) or ("y/y" in lo and "m/m" in elo):
@@ -686,7 +706,7 @@ def apply_faireconomy(items: list[dict], now: float) -> int:
         day_str = time.strftime("%Y%m%d", time.gmtime(t))
         eid = f"live-{cur.lower()}-{day_str}-{_slug(title)}"
         prefix = "US " if cur == "USD" and not lo.startswith("us ") else ("Euro-area " if cur == "EUR" and not any(lo.startswith(p) for p in ("euro", "ecb", "german", "french", "italian", "spanish", "belgian")) else "")
-        disp_title = (prefix + title)[:120]
+        disp_title = ("ECB Main Refinancing Rate" if cur == "EUR" and lo == "ecb interest rate decision" else (prefix + title))[:120]
         short_title = disp_title
         eff_imp = "md" if is_key_claims and imp == "lo" else imp
         with _db() as db:
@@ -776,15 +796,164 @@ def apply_biquote_actuals(items: list[dict], now: float) -> int:
     return changed
 
 
+def apply_tradingview(items: list[dict], now: float) -> int:
+    """Apply TradingView Economic Calendar consensus forecasts, previous values, actuals, and key USD/EUR releases."""
+    if not isinstance(items, list):
+        return 0
+    series = calendar_doc().get("series", {})
+    with _db() as db:
+        rows = db.execute("SELECT * FROM events WHERE t>=? AND t<=?", (int(now - 86400 * 10), int(now + 86400 * 18))).fetchall()
+    evs = [_event_out(r, series) for r in rows]
+    changed = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        cc = str(it.get("country") or "").upper()
+        cur = "USD" if cc == "US" else "EUR" if cc == "EU" else ""
+        if not cur:
+            continue
+        title = str(it.get("title") or "").strip()
+        t = _parse_iso_epoch(it.get("date"))
+        if not title or t is None:
+            continue
+        lo = title.lower()
+        imp_num = it.get("importance")
+        imp = "hi" if imp_num == 1 else "md" if imp_num == 0 else "lo"
+
+        tv_unit = str(it.get("unit") or "").strip()
+        tv_scale = str(it.get("scale") or "").strip().lower()
+        unit = "%" if tv_unit == "%" else ("k" if tv_scale == "k" else "m" if tv_scale == "m" else "B" if tv_scale == "b" else "")
+
+        def _tv_val(raw: Any, target_u: str) -> Optional[float]:
+            n = _num(raw)
+            if n is None:
+                return None
+            if tv_scale == "k" and target_u == "m":
+                return round(n / 1000.0, 3)
+            if tv_scale == "m" and target_u == "k":
+                return round(n * 1000.0, 1)
+            return n
+
+        matched = _match_existing_event(evs, cur, t, title)
+        if matched:
+            tu = matched.get("unit") or unit
+            fc = _tv_val(it.get("forecast"), tu)
+            pv = _tv_val(it.get("previous"), tu)
+            act = _tv_val(it.get("actual"), tu)
+            if fc is not None and not _is_instructor(matched.get("forecast_by")) and matched.get("forecast_by") != "FairEconomy consensus":
+                if matched.get("forecast") != fc:
+                    set_value(matched["id"], "forecast", fc, "TradingView consensus", "Market consensus forecast")
+                    matched["forecast"] = fc
+                    matched["forecast_by"] = "TradingView consensus"
+                    changed += 1
+            if pv is not None and matched.get("prev") is None and not _is_instructor(matched.get("prev_by")):
+                set_value(matched["id"], "prev", pv, "TradingView calendar")
+                matched["prev"] = pv
+                matched["prev_by"] = "TradingView calendar"
+                changed += 1
+            if act is not None and now >= int(matched["t"]):
+                if not _is_instructor(matched.get("actual_by")) and matched.get("actual_by") != "BLS data API":
+                    if matched.get("actual") != act:
+                        set_value(matched["id"], "actual", act, "TradingView live feed")
+                        matched["actual"] = act
+                        matched["actual_by"] = "TradingView live feed"
+                        changed += 1
+            continue
+
+        # Only auto-add High impact (imp==1) or well-known Medium impact macro movers with a forecast or actual
+        if imp == "lo":
+            continue
+        if imp == "md":
+            if it.get("forecast") is None and it.get("actual") is None:
+                continue
+            if not any(k in lo for k in _TV_MED_ALLOW):
+                continue
+        if any(w in lo for w in _SKIP_LIVE_WORDS):
+            continue
+        if cur == "EUR" and "deposit facility" in lo:
+            continue  # avoid duplicate alongside ECB Interest Rate Decision
+
+        fc = _tv_val(it.get("forecast"), unit)
+        pv = _tv_val(it.get("previous"), unit)
+        act = _tv_val(it.get("actual"), unit) if now >= t else None
+        kind, what = _infer_kind_and_what(cur, title)
+        day_str = time.strftime("%Y%m%d", time.gmtime(t))
+        eid = f"live-{cur.lower()}-{day_str}-{_slug(title)}"
+        prefix = "US " if cur == "USD" and not lo.startswith("us ") else ("Euro-area " if cur == "EUR" and not any(lo.startswith(p) for p in ("euro", "ecb", "german", "french", "italian", "spanish", "s&p")) else "")
+        disp_title = ("ECB Main Refinancing Rate" if cur == "EUR" and lo == "ecb interest rate decision" else (prefix + title))[:120]
+        src_url = str(it.get("source_url") or "https://www.tradingview.com/economic-calendar/").strip()
+        if not src_url.startswith("https://"):
+            src_url = "https://www.tradingview.com/economic-calendar/"
+        period = str(it.get("period") or "")[:60]
+        with _db() as db:
+            exists = db.execute("SELECT id, forecast, forecast_by, prev, prev_by, actual, actual_by FROM events WHERE id=?", (eid,)).fetchone()
+            if not exists:
+                db.execute(
+                    """INSERT INTO events(id, series, t, period, note, usual_time, source_url, imp,
+                                          prev, prev_by, actual, actual_by, actual_at,
+                                          forecast, forecast_by, forecast_note, forecast_at,
+                                          updated, title, short, what, cur, kind, unit, src)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (eid, f"live-{_slug(title)}", t, period, "", 0, src_url, imp,
+                     pv, "TradingView calendar" if pv is not None else None,
+                     act, "TradingView live feed" if act is not None else None,
+                     time.time() if act is not None else None,
+                     fc, "TradingView consensus" if fc is not None else None,
+                     "Market consensus forecast" if fc is not None else None,
+                     time.time() if fc is not None else None,
+                     time.time(), disp_title, disp_title, what, cur, kind, unit, "tradingview"),
+                )
+                evs.append({
+                    "id": eid, "series": f"live-{_slug(title)}", "t": t, "cur": cur, "kind": kind,
+                    "unit": unit, "title": disp_title, "short": disp_title, "what": what,
+                    "imp": imp, "src": "tradingview", "forecast": fc, "prev": pv, "actual": act,
+                    "forecast_by": "TradingView consensus" if fc is not None else None,
+                    "prev_by": "TradingView calendar" if pv is not None else None,
+                    "actual_by": "TradingView live feed" if act is not None else None,
+                })
+                changed += 1
+            else:
+                if fc is not None and not _is_instructor(exists["forecast_by"]) and exists["forecast_by"] != "FairEconomy consensus" and exists["forecast"] != fc:
+                    set_value(eid, "forecast", fc, "TradingView consensus", "Market consensus forecast")
+                    changed += 1
+                if pv is not None and exists["prev"] is None and not _is_instructor(exists["prev_by"]):
+                    set_value(eid, "prev", pv, "TradingView calendar")
+                    changed += 1
+                if act is not None and not _is_instructor(exists["actual_by"]) and exists["actual_by"] != "BLS data API" and exists["actual"] != act:
+                    set_value(eid, "actual", act, "TradingView live feed")
+                    changed += 1
+    return changed
+
+
 def fetch_calendar_live(now: float) -> int:
-    """Sync weekly consensus forecasts/events (FairEconomy) and live actual prints (Biquote)."""
+    """Sync live consensus forecasts, missing weekly releases, and release actuals (TradingView primary, Biquote + FairEconomy fallback)."""
     total = 0
     try:
-        ff_raw = json.loads(_get(FAIRECONOMY_URL, timeout=15))
-        total += apply_faireconomy(ff_raw, now)
-        _health("calendar:faireconomy", True)
+        from datetime import datetime, timezone
+        f_iso = datetime.fromtimestamp(int(now - 7 * 86400), tz=timezone.utc).strftime("%Y-%m-%dT00:00:00.000Z")
+        t_iso = datetime.fromtimestamp(int(now + 14 * 86400), tz=timezone.utc).strftime("%Y-%m-%dT23:59:59.000Z")
+        tv_url = f"{TRADINGVIEW_CAL_URL}?from={f_iso}&to={t_iso}&countries=US,EU"
+        tv_doc = json.loads(_get(tv_url, timeout=15, headers={
+            "Origin": "https://www.tradingview.com",
+            "Referer": "https://www.tradingview.com/",
+            "Accept": "application/json",
+        }))
+        tv_items = tv_doc.get("result") if isinstance(tv_doc, dict) else tv_doc
+        total += apply_tradingview(tv_items, now)
+        _health("calendar:tradingview", True)
     except Exception as e:
-        _health("calendar:faireconomy", False, f"{type(e).__name__}: {e}")
+        _health("calendar:tradingview", False, f"{type(e).__name__}: {e}")
+
+    # FairEconomy (rate-limited on some cloud IPs -> poll at most every 15m and gracefully back off on 429)
+    if now - _last.get("faireconomy_try", 0) >= 900:
+        _last["faireconomy_try"] = now
+        try:
+            ff_raw = json.loads(_get(FAIRECONOMY_URL, timeout=15))
+            total += apply_faireconomy(ff_raw, now)
+            _health("calendar:faireconomy", True)
+        except Exception as e:
+            _health("calendar:faireconomy", False, f"{type(e).__name__}: {e}")
+
     try:
         bq_raw = json.loads(_get(BIQUOTE_URL, timeout=15))
         total += apply_biquote_actuals(bq_raw, now)
