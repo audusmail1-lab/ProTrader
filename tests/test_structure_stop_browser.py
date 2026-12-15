@@ -43,6 +43,7 @@ SETUP = """
   S.candles = Array.from({ length: 240 }, (_, i) => ({ time: t0 + i * tf, open: 1.0840, high: 1.0845, low: 1.0835, close: 1.0840, vol: 0 }));
   S.candles[200].low = 1.0810; S.candles[205].high = 1.0870;
   S.wsConnected = true; drawChart();
+  if (LEVELS.draft) LEVELS.discard(true); Broker.latencyMs = 5;
   OT.toggleSl(false); TK.sl = null; TK.slAuto = null; TK.auto = true;
   OT.setType('market'); OT.setSide('buy');
   document.getElementById('otSlOn').checked = false;
@@ -115,6 +116,67 @@ def check_without_candles_keeps_the_old_seed(page):
     assert s["sl"] == 1.08208 and s["shown"] == "none", s
 
 
+def summary(page):
+    return run(page, "document.getElementById('otSummary').innerText")
+
+
+def check_review_shows_the_structure_and_max_stop(page):
+    """Review: the structural level next to the planned stop, inside or outside it, and the widest stop at this size."""
+    run(page, SETUP)
+    run(page, "OT.toggleSl(true); OT.onSlInput('1.08250'); TK.auto = false; OT.setLots(0.29); OT.render()")
+    t = summary(page)
+    assert "Your stop" in t and "1.08250" in t, t
+    assert "Swing low" in t and "1.08100" in t, t
+    assert "15.0 pips inside" in t, t
+    # $100 at 0.29 lots ($2.90 a pip) = 34.48 pips from 1.08408, rounded toward the entry
+    assert "Max stop" in t and "1.08064" in t, t
+    # one tap: stop past the structure, lot sized back to 1%
+    run(page, "OT.stopPastStructure()")
+    r = run(page, "({ sl: TK.sl, auto: TK.auto, lots: TK.volume })")
+    assert r == {"sl": 1.08072, "auto": True, "lots": 0.29}, r
+    assert "past the swing low" in summary(page) or "outside the structure" in summary(page), summary(page)
+
+
+OPEN = """(() => { Broker.latencyMs = 5; if (LEVELS.draft) LEVELS.discard(true);
+  OT.openPosition({ symbol: 'frxEURUSD', side: 'buy', volume: %s, stopLoss: %s, takeProfit: 1.0890, accountId: TR.acct.id }, 1.08408);
+  LEVELS.render(); const g = LEVELS.groups().find(x => x.kind === 'paper'); LEVELS.begin(g); LEVELS.renderEditor(); return TR.positions[0].id; })()"""
+
+
+def editor(page):
+    return run(page, "document.getElementById('lvlStruct').innerText")
+
+
+def check_editor_max_stop_and_room_to_structure(page):
+    """Open trade: rows for stop, structure and max; the structure past the max is reached by closing part, at 1%."""
+    run(page, SETUP)
+    pid = run(page, OPEN % ("0.5", "1.0825"))
+    t = editor(page)
+    assert "Current stop" in t and "Swing low" in t and "Max allowed stop" in t, t
+    # $100 at 0.5 lots ($5 a pip) = 20 pips: 1.08208
+    assert "1.08208" in t and "1% a trade" in t, t
+    run(page, "LEVELS.setStopToMax()")
+    assert run(page, "LEVELS.draft.sl.price") == 1.08208
+    run(page, "LEVELS.draft.sl = { intent: 'unchanged', price: null }; LEVELS.renderEditor()")
+    label = run(page, "document.getElementById('lvlRoom')?.textContent || ''")
+    assert "Close 0.21 lots" in label, label
+    run(page, "document.getElementById('lvlRoom').click()")
+    page.wait_for_timeout(600)
+    r = run(page, f"(() => {{ const p = TR.positions.find(x => x.id === {pid}); return {{ vol: p.volume, sl: p.sl, loss: -otPnl('buy', p.entry, p.sl, p.volume, 'frxEURUSD') }}; }})()")
+    assert r["vol"] == 0.29 and r["sl"] == 1.08072 and r["loss"] <= 100.0 + 1e-6, r
+
+
+def check_daily_cap_blocks_a_wider_stop(page):
+    """A wider stop that would let today's losses pass 3% is refused, and the max stop says why."""
+    run(page, SETUP)
+    run(page, "S.trades.push({ id: 991, sym: 'frxEURUSD', pair: 'EUR/USD', type: 'sell', volume: 1, entry: 1.08, exit: 1.0825, pnl: -250, openTime: Date.now() - 60000, closeTime: Date.now() - 1000, won: false, reason: 'Stop' })")
+    run(page, OPEN % ("0.5", "1.0825"))
+    assert "3% daily cap" in editor(page), editor(page)
+    run(page, "LEVELS.draft.sl = { intent: 'set', price: 1.0824 }; LEVELS.renderEditor()")
+    err = run(page, "document.getElementById('lvlErr').textContent")
+    assert "3% daily cap" in err, err
+    assert run(page, "document.getElementById('lvlConfirm').disabled")
+
+
 def main():
     httpd = serve()
     port = httpd.server_address[1]
@@ -137,7 +199,10 @@ def main():
                              ("side switch moves the untouched stop", check_side_switch_moves_the_untouched_stop),
                              ("a moved stop is left alone", check_a_moved_stop_is_left_alone),
                              ("no level says so", check_no_level_says_so),
-                             ("without candles keeps the old seed", check_without_candles_keeps_the_old_seed)]:
+                             ("without candles keeps the old seed", check_without_candles_keeps_the_old_seed),
+                             ("review shows the structure and max stop", check_review_shows_the_structure_and_max_stop),
+                             ("editor: max stop and room to structure", check_editor_max_stop_and_room_to_structure),
+                             ("daily cap blocks a wider stop", check_daily_cap_blocks_a_wider_stop)]:
                 try:
                     fn(page)
                     print(f"ok  [{label}] {name}")
