@@ -119,3 +119,40 @@ def test_bls_millions_series_for_jolts():
     ch = econ_events.bls_values("millions", rows)
     assert ch == {(2026, 10): 7.74, (2026, 11): 7.58}
     assert econ_events.apply_bls({"period": "November 2026"}, ch) == (7.58, 7.74)
+
+
+def test_nine_currencies_revisions_and_synonym_dedupe(tmp_path, monkeypatch):
+    db_file = str(tmp_path / "econ_all9.db")
+    monkeypatch.setenv("ECON_EVENTS", "1")
+    monkeypatch.setenv("ECON_DB", db_file)
+    monkeypatch.setenv("PROTRADER_LOCAL_PREVIEW", "1")
+    econ_events.seed()
+    now_t = 1797350000
+
+    tv_items = [
+        {"country": "CN", "date": "2026-12-15T02:00:00.000Z", "importance": 1, "title": "Retail Sales YoY", "actual": 0.5, "forecast": 0.7, "previous": 0.4, "unit": "%"},
+        {"country": "CN", "date": "2026-12-15T02:00:00.000Z", "importance": 0, "title": "Retail Sales YTD YoY", "actual": 0.99, "forecast": None, "previous": 1.04, "unit": "%"},
+        {"country": "GB", "date": "2026-12-15T07:00:00.000Z", "importance": 1, "title": "Unemployment Rate", "actual": 4.7, "forecast": 4.6, "previous": 4.6, "unit": "%"},
+        {"country": "US", "date": "2026-12-16T13:30:00.000Z", "importance": 0, "title": "Retail Sales Ex Autos MoM", "actual": None, "forecast": -0.1, "previous": 0.6, "unit": "%"},
+        {"country": "US", "date": "2026-12-17T13:30:00.000Z", "importance": 0, "title": "Initial Jobless Claims", "actual": None, "forecast": 194, "previous": 193, "unit": None, "scale": "K"},
+    ]
+    ff_items = [
+        {"country": "USD", "date": "2026-12-16T08:30:00-05:00", "impact": "High", "title": "Core Retail Sales m/m", "forecast": "-0.1%", "previous": "0.6%"},
+        {"country": "USD", "date": "2026-12-17T08:30:00-05:00", "impact": "Low", "title": "Unemployment Claims", "forecast": "195K", "previous": "193K"},
+    ]
+    bq_items = [
+        {"currency": "GBP", "time": "2026-12-15T07:00:00Z", "name": "Unemployment Rate", "actual": 4.7, "forecast": 4.6, "previous": 4.6, "revisedPrevious": 4.5, "multiplier": "none"},
+    ]
+    econ_events.apply_tradingview(tv_items, now_t)
+    econ_events.apply_faireconomy(ff_items, now_t)
+    econ_events.apply_biquote_actuals(bq_items, now_t)
+    econ_events._dedupe_live_events()
+
+    evs = econ_events.events_between(now_t - 2 * 86400, now_t + 4 * 86400)
+    cn_retail = [e for e in evs if e["cur"] == "CNY"]
+    assert len(cn_retail) == 1 and cn_retail[0]["actual"] == 0.5  # YTD did not overwrite headline YoY
+    gb_unemp = [e for e in evs if e["cur"] == "GBP"]
+    assert len(gb_unemp) == 1 and gb_unemp[0]["prev"] == 4.5 and gb_unemp[0]["prev_orig"] == 4.6  # Revision recorded!
+    # Synonyms merged into 1 row each (no duplicates!)
+    assert len([e for e in evs if "retail sales" in e["title"].lower() and ("ex autos" in e["title"].lower() or "core" in e["title"].lower())]) == 1
+    assert len([e for e in evs if "claims" in e["title"].lower()]) == 1

@@ -111,7 +111,7 @@ def main():
                   f"{name}: Vol 75 gets no news status, no pause and no note")
             check("Tick" not in (pg.evaluate("OT.validate().general") or "") and "news" not in (pg.evaluate("OT.validate().general") or "").lower(), f"{name}: Vol 75 orders are never held by news")
             gj = pg.evaluate("EVX.ticket('frxGBPJPY', 1)")
-            check(gj["show"] and not gj["block"] and "Not covered yet: UK, Japan news" in gj["html"], f"{name}: GBP/JPY says it is not covered, never all clear", gj.get("html", "")[:120])
+            check(not gj.get("block"), f"{name}: GBP/JPY is now covered (no false block outside pause)", gj)
             # the overlay, Simple
             pg.evaluate(SETUP, "frxXAUUSD"); pg.evaluate("EVX.open()"); pg.wait_for_selector("#evx .light", timeout=8000)
             check(pg.inner_text("#evx .light .say") == "Wait: big news now" and "No new trades 14:00–14:45" in pg.inner_text("#evx .light"), f"{name}: Simple light says wait, with the pause times")
@@ -136,7 +136,7 @@ def main():
             for tab in ("events", "news", "forecasts", "rules", "data"):
                 pg.click(f"#evx [data-tab='{tab}']"); pg.wait_for_timeout(150)
                 sw = max(sw, pg.evaluate("document.documentElement.scrollWidth"))
-            check("5 markets have their main scheduled news covered, 27 are partly covered and 16 are not covered yet" in pg.inner_text("#evx main"), f"{name}: coverage counts are stated")
+            check("27 markets have their main scheduled news covered, 21 are partly covered and 0 are not covered yet" in pg.inner_text("#evx main"), f"{name}: coverage counts are stated")
             pg.click("#evx [data-tab='news']"); pg.wait_for_timeout(150)
             pg.click("#evx [data-nopen='ev:us-ppi-20261215']"); pg.wait_for_timeout(150)
             check("3 of 3 moved the way a number higher than expected usually pushes them" in pg.inner_text("#evx .rd"), f"{name}: Pro cross-market check", pg.inner_text("#evx .rd")[:300])

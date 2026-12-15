@@ -102,10 +102,10 @@ def test_coverage_never_claims_more_than_it_has(E):
     for m in cat:
         st.setdefault(E.coverage(m, cat)["status"], []).append(m)
     assert len(st["na"]) == 41 and len(cat) == 89
-    assert sorted(st["main"]) == ["frxEURUSD", "frxXAGUSD", "frxXAUUSD", "frxXPDUSD", "frxXPTUSD"]
-    assert len(st["partial"]) + len(st["none"]) + len(st["main"]) == 48
-    assert E.coverage("frxGBPJPY", cat)["status"] == "none"
-    assert E.coverage("frxUSDJPY", cat)["missing"] == ["JPY"]
+    assert len(st["main"]) == 27 and "frxXAUUSD" in st["main"] and "frxGBPJPY" in st["main"] and "frxUSDJPY" in st["main"]
+    assert len(st.get("partial", [])) + len(st.get("none", [])) + len(st["main"]) == 48
+    assert E.coverage("frxGBPJPY", cat)["status"] == "main"
+    assert E.coverage("frxUSDMXN", cat)["status"] == "partial" and E.coverage("frxUSDMXN", cat)["missing"] == ["MXN"]
     assert E.coverage("frxNAS100", cat)["missing"] == ["EARN"]
     assert E.coverage("WLDEUR", cat)["status"] == "partial"          # baskets are real-price derived
     assert E.coverage("R_75", cat)["status"] == "na" and E.coverage("BOOM1000", cat)["status"] == "na"
@@ -199,10 +199,10 @@ def test_api_is_off_unless_switched_on(E, monkeypatch):
 def test_api_calendar_values_prefs_and_log(E, monkeypatch):
     c = _client(E, monkeypatch)
     s = c.get("/api/events/status", headers={"x-test-user": "t"}).json()
-    assert s["enabled"] and s["instructor"] and s["signedIn"] and set(s["covered"]) == {"USD", "EUR"}
+    assert s["enabled"] and s["instructor"] and s["signedIn"] and {"USD", "EUR", "GBP", "JPY", "AUD", "CAD", "CHF", "NZD", "CNY"}.issubset(set(s["covered"]))
     assert c.get("/api/events/status").json()["instructor"] is False
     cov = c.get("/api/events/coverage").json()["markets"]
-    assert cov["frxGBPJPY"]["status"] == "none" and len(cov) == 89
+    assert cov["frxGBPJPY"]["status"] == "main" and cov["frxUSDMXN"]["status"] == "partial" and len(cov) == 89
     cal = c.get("/api/events/calendar", params={"start": 1797000000, "end": 1799000000}).json()
     assert [e["id"] for e in cal["events"]][:2] == ["us-ppi-20261215", "us-ecec-20261216"]
     # only an instructor enters forecasts and results

@@ -174,7 +174,29 @@ td{padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
 .sc-note{font-size:11px;color:var(--ink2);margin:2px 0 0;line-height:1.4}
 .live-pill{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;color:var(--up);padding:3px 9px;border-radius:999px;background:rgba(47,191,155,.12)}
 .live-dot{width:6px;height:6px;border-radius:999px;background:var(--up);display:inline-block}
+.live-clk{font-variant-numeric:tabular-nums;font-size:12px;font-weight:600;color:var(--ink2);padding:3px 9px;border-radius:999px;background:var(--wash)}
 .badge-new{background:var(--brand);color:#fff;font-size:10px;font-weight:800;padding:2px 6px;border-radius:999px;letter-spacing:.03em}
+.ff-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0 8px}
+.ff-sep{width:1px;height:18px;background:var(--line);margin:0 2px}
+.ff-ccy{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 8px}
+.ff-ccy .fchip{padding:4px 8px;font-size:11.5px}
+.cur-pill{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.03em;padding:2px 6px;border-radius:6px;background:var(--wash);color:var(--ink);text-align:center}
+.act-better{color:var(--up)!important;font-weight:700}
+.act-worse{color:var(--down)!important;font-weight:700}
+.rev-tri{font-size:10px;margin-left:3px;vertical-align:1px;cursor:help;color:var(--amber)}
+.rev-tri.up{color:var(--up)}.rev-tri.dn{color:var(--down)}
+.nxt-tag{display:inline-flex;align-items:center;gap:3px;font-size:10px;font-weight:800;letter-spacing:.04em;color:#2FBF9B;background:rgba(47,191,155,.14);padding:1px 6px;border-radius:999px;margin-top:2px}
+.bell-btn{border:1px solid var(--line);background:transparent;border-radius:8px;width:28px;height:28px;display:grid;place-items:center;font-size:13px;color:var(--ink2);padding:0}
+.bell-btn[aria-pressed=true]{background:rgba(242,181,68,.16);border-color:rgba(242,181,68,.5);color:#F2B544}
+.mkt-dir{display:inline-block;font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:999px;margin-left:5px}
+.mkt-dir.up{background:rgba(47,191,155,.15);color:var(--up)}.mkt-dir.dn{background:rgba(240,86,79,.15);color:var(--down)}
+.eff-line{margin:0 0 8px;padding:7px 10px;border-radius:10px;background:var(--wash);font-size:12.5px;color:var(--ink2)}
+.eff-line b{color:var(--ink)}
+.sess-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:6px}
+.sess-item{display:flex;justify-content:space-between;align-items:center;padding:6px 9px;border-radius:10px;background:var(--wash);font-size:12px}
+.sess-item.open{box-shadow:inset 0 0 0 1px rgba(47,191,155,.35)}
+.sess-dot{width:6px;height:6px;border-radius:999px;display:inline-block;margin-right:5px;background:var(--ink2);opacity:.4}
+.sess-item.open .sess-dot{background:var(--up);opacity:1}
 .nc-means.muted{color:var(--ink2)}
 .rx{display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px;font-size:13px;font-weight:700;border-radius:12px;padding:3px 10px;margin:4px 0}
 .rx.dn{background:#fde5e7;color:#a5161f}.rx.up{background:#dff5ee;color:#06705e}
@@ -289,10 +311,11 @@ a{color:#4F8CFF;font-weight:500}
 .light .rule,.light .part{background:rgba(255,255,255,.04);color:#A7B0C0}
 .light .say{font-weight:600}
 .filter{color:#A7B0C0}
-.xhead,.ev.xw{display:grid;grid-template-columns:92px 34px minmax(0,1fr) 96px 96px 120px;gap:10px;align-items:center}
-.ev.xw{align-items:start}.ev.xw .sig{margin-top:6px}.ev.xw .num{padding-top:2px}
+.xhead,.ev.xw{display:grid;grid-template-columns:86px 46px 26px minmax(0,1fr) 32px 86px 76px 84px;gap:8px;align-items:center}
+.ev.xw{align-items:start}.ev.xw .sig{margin-top:6px}.ev.xw .num{padding-top:2px}.ev.xw .cur-pill{margin-top:3px}.ev.xw .bell-btn{margin-top:1px}
 .xhead{font-size:12px;color:#6E788A;border-bottom:1px solid rgba(255,255,255,.07);padding:6px 0 8px;margin-top:6px}
-.xhead span:nth-child(n+4){text-align:right}
+.xhead span:nth-child(n+6){text-align:right}
+.xhead span:nth-child(5){text-align:center}
 .xday{font-size:12px;color:#6E788A;letter-spacing:.04em;text-transform:uppercase;padding:14px 0 6px}
 .ev.xw{border-top:0;border-bottom:1px solid rgba(255,255,255,.07);border-radius:0;padding:12px 0;min-height:58px}
 .ev.xw:hover{background:rgba(255,255,255,.025)}
@@ -365,7 +388,7 @@ a{color:#4F8CFF;font-weight:500}
   }
 
   /* ── small helpers ── */
-  const LS = {mode: 'protrader.news.mode.v1', policy: 'protrader.news.policy.v1', plans: 'protrader.news.plans.v1', log: 'protrader.news.log.v1', intro: 'protrader.news.intro.v1'};
+  const LS = {mode: 'protrader.news.mode.v1', policy: 'protrader.news.policy.v1', plans: 'protrader.news.plans.v1', log: 'protrader.news.log.v1', intro: 'protrader.news.intro.v1', alerts: 'protrader.news.alerts.v1'};
   const lsGet = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (_) { return d; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} };
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -384,11 +407,24 @@ a{color:#4F8CFF;font-weight:500}
   const BIG = {hi: 'Big news', md: 'Medium news', lo: 'Small news'};
   const DEF = {before: 30, after: 15, thr: 'hi', action: 'warn', evMax: 1};
   const ACTIONS = [['out', 'Stay out until the pause ends'], ['after', 'Trade only after the first 15-minute candle closes'], ['half', 'Trade at half size'], ['close', 'Close or protect my open trade before']];
-  const AREA = {USD: {area: 'US', ccy: 'dollar', bank: 'The Fed'}, EUR: {area: 'euro-area', ccy: 'euro', bank: 'The ECB'}};
+  const AREA = {
+    USD: {area: 'US', ccy: 'dollar', bank: 'The Fed'},
+    EUR: {area: 'euro-area', ccy: 'euro', bank: 'The ECB'},
+    GBP: {area: 'UK', ccy: 'pound', bank: 'The Bank of England'},
+    JPY: {area: 'Japan', ccy: 'yen', bank: 'The Bank of Japan'},
+    AUD: {area: 'Australia', ccy: 'Australian dollar', bank: 'The RBA'},
+    CAD: {area: 'Canada', ccy: 'Canadian dollar', bank: 'The Bank of Canada'},
+    CHF: {area: 'Switzerland', ccy: 'Swiss franc', bank: 'The SNB'},
+    NZD: {area: 'New Zealand', ccy: 'New Zealand dollar', bank: 'The RBNZ'},
+    CNY: {area: 'China', ccy: 'yuan', bank: 'The PBOC'},
+  };
+  const ALL_CURS = ['USD', 'EUR', 'GBP', 'JPY', 'AUD', 'CAD', 'CHF', 'NZD', 'CNY'];
 
-  const D = {on: false, status: null, cov: {}, needNames: {}, events: [], usual: {}, normal: {}, items: [], prefs: {policy: Object.assign({}, DEF), plans: {}, log: []}, at: 0};
+  const D = {on: false, status: null, cov: {}, needNames: {}, events: [], usual: {}, normal: {}, items: [], prefs: {policy: Object.assign({}, DEF), plans: {}, log: []}, alerts: lsGet(LS.alerts, {}), alertFired: {}, at: 0};
   const ST = {mode: lsGet(LS.mode, 'simple'), tab: 'events', mkt: null, open: null, nOpen: null, nMore: null, nf: {mine: true, big: false, small: false},
-    pf: {scope: 'mkt', topics: [], imp: [], src: [], q: '', sort: 'new'}, hiOnly: false, intro: !lsGet(LS.intro, false), ticked: false, tickKey: ''};
+    pf: {scope: 'mkt', topics: [], imp: [], src: [], q: '', sort: 'new'},
+    ef: {scope: 'mkt', range: 'week', curs: [], imp: []},
+    hiOnly: false, intro: !lsGet(LS.intro, false), ticked: false, tickKey: ''};
   const now = () => (EVX._now != null ? EVX._now : Date.now() / 1000);
   const pol = () => Object.assign({}, DEF, D.prefs.policy || {});
   const curMkt = () => ST.mkt || (typeof S !== 'undefined' && S && S.sym) || 'frxEURUSD';
@@ -419,6 +455,95 @@ a{color:#4F8CFF;font-weight:500}
     return d > tol ? 'hot' : d < -tol ? 'cool' : 'inline';
   }
   const bandWord = b => ({hot: 'higher than expected', cool: 'lower than expected', inline: 'as expected'}[b]);
+  const isInvertedEv = e => !!(e && /unemploy|jobless|claimant|claims/i.test((e.title || '') + ' ' + (e.short || '')));
+  function actualPolarity(e) {
+    const b = band(e);
+    if (!b) return null;
+    if (b === 'inline') return 'inline';
+    const inv = isInvertedEv(e);
+    return (b === 'hot') !== inv ? 'better' : 'worse';
+  }
+  function revHtml(e) {
+    if (e.prev == null) return '—';
+    let s = val(e, e.prev);
+    if (e.prev_orig != null && e.prev_orig !== e.prev) {
+      const inv = isInvertedEv(e);
+      const better = (e.prev > e.prev_orig) !== inv;
+      s += `<span class="rev-tri ${better ? 'up' : 'dn'}" title="Revised from ${esc(val(e, e.prev_orig))} to ${esc(val(e, e.prev))}">◄</span>`;
+    }
+    return s;
+  }
+  function pairImpactChip(e, m) {
+    const pol2 = actualPolarity(e);
+    if (!pol2 || pol2 === 'inline') return '';
+    const d = isIndex(m) ? -1 : effect(m, e.cur);
+    if (!d) return '';
+    const mktUp = (pol2 === 'better' ? 1 : -1) * d > 0;
+    return `<span class="mkt-dir ${mktUp ? 'up' : 'dn'}" title="Typical directional impulse for ${esc(label(m))}">${esc(label(m))} ${mktUp ? '▲' : '▼'}</span>`;
+  }
+  function usualEffectLine(e, m) {
+    const inv = isInvertedEv(e), cur = e.cur || '';
+    const ccyRule = inv ? `Actual less than Forecast is good for ${cur}` : `Actual greater than Forecast is good for ${cur}`;
+    const d = isIndex(m) ? -1 : effect(m, cur);
+    if (!d) return `${ccyRule}.`;
+    const mktTxt = d < 0 ? `typically downward pressure on ${label(m)}` : `typically upward support for ${label(m)}`;
+    return `${ccyRule} — ${mktTxt}.`;
+  }
+  function playAlertChime() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC(), o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o.frequency.setValueAtTime(880, ctx.currentTime);
+      o.frequency.exponentialRampToValueAtTime(1174.66, ctx.currentTime + 0.14);
+      g.gain.setValueAtTime(0.08, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+      o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.36);
+    } catch (_) {}
+  }
+  function fireEventAlert(msg) {
+    toast(msg);
+    playAlertChime();
+    try {
+      if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification('PROTrader Economic Alert', {body: msg});
+      }
+    } catch (_) {}
+  }
+  function checkEventAlerts() {
+    if (!D.alerts || !Object.keys(D.alerts).length) return;
+    const t = now();
+    D.events.forEach(e => {
+      if (!D.alerts[e.id]) return;
+      // 5-minute pre-release alert
+      if (e.t > t && e.t - t <= 300 && !D.alertFired[e.id + ':pre']) {
+        D.alertFired[e.id + ':pre'] = true;
+        fireEventAlert(`🔔 Starting in ${hm(e.t - t)}: ${e.title}${e.forecast != null ? ` (Forecast ${val(e, e.forecast)})` : ''}`);
+      }
+      // Instant release actual alert
+      if (t >= e.t && e.actual != null && !D.alertFired[e.id + ':act']) {
+        D.alertFired[e.id + ':act'] = true;
+        const pol2 = actualPolarity(e);
+        const tag = pol2 === 'better' ? 'Beat' : pol2 === 'worse' ? 'Miss' : 'In-line';
+        fireEventAlert(`🔔 RELEASED (${tag}): ${e.title} — Actual ${val(e, e.actual)}${e.forecast != null ? ` vs ${val(e, e.forecast)} forecast` : ''}`);
+      }
+    });
+  }
+  function liveClockText() {
+    try { return new Intl.DateTimeFormat(undefined, {hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false}).format(new Date()); }
+    catch (_) { return hhmm(now()); }
+  }
+  function renderSessionsCard() {
+    const h = new Date().getUTCHours();
+    const sessions = [
+      {name: 'Sydney', tz: 'Australia/Sydney', open: h >= 22 || h < 7},
+      {name: 'Tokyo', tz: 'Asia/Tokyo', open: h >= 0 && h < 9},
+      {name: 'London', tz: 'Europe/London', open: h >= 8 && h < 17},
+      {name: 'New York', tz: 'America/New_York', open: h >= 13 && h < 22},
+    ];
+    const fmtTz = tz => { try { return new Intl.DateTimeFormat(undefined, {hour: '2-digit', minute: '2-digit', hour12: false, timeZone: tz}).format(new Date()); } catch (_) { return ''; } };
+    return `<div class="sd"><h3>Market sessions (live)</h3><div class="sess-grid">${sessions.map(s => `<div class="sess-item ${s.open ? 'open' : ''}"><span><i class="sess-dot"></i><b>${s.name}</b></span><span class="meta">${esc(fmtTz(s.tz))}${s.open ? ' · Open' : ''}</span></div>`).join('')}</div></div>`;
+  }
   function toast(t) { const r = root(); const host = (r && !r.hidden ? r : document.body); host.querySelectorAll(':scope > .toast').forEach(x => x.remove()); const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; host.appendChild(el); setTimeout(() => el.remove(), 3800); }
 
   /* ── data ── */
@@ -475,6 +600,7 @@ a{color:#4F8CFF;font-weight:500}
         }
       }
     } catch (_) { /* keep what we had; the page says when data is old */ }
+    checkEventAlerts();
     refreshAll();
   }
   async function checkPulse() {
@@ -808,38 +934,49 @@ a{color:#4F8CFF;font-weight:500}
 
   /* ── This week / Events ── */
   function srcChip(e) { const s = (D.status && D.status.sources || {})[e.src]; return `<span class="chip ok">✓ ${esc(s ? s.name.replace(' (dates from the ECB statistical calendar)', '') : e.src)}</span>`; }
-  function eventRowSimple(e) {
-    const t = now(), past = t >= e.t, soon = !past && e.t - t <= 86400, b = band(e);
+  function eventRowSimple(e, nextId) {
+    const t = now(), past = t >= e.t, soon = !past && e.t - t <= 86400, b = band(e), pol2 = actualPolarity(e), m = curMkt();
     const isFreshEv = !!(D.freshEvs && D.freshEvs[e.id] && (Date.now() - D.freshEvs[e.id]) < 180000);
+    const hasAlert = !!(D.alerts && D.alerts[e.id]);
+    const actCls = pol2 === 'better' ? 'act-better' : pol2 === 'worse' ? 'act-worse' : '';
     let h = `<div class="sev" data-ev="${e.id}" role="button" tabindex="0" aria-expanded="${ST.open === e.id}"><span class="bar ${e.imp}"></span>
-      <div class="when ${soon ? 'soon' : ''}">${isFreshEv ? '<span class="badge-new">UPDATED</span> ' : ''}${fmt(e.t)}${soon ? ' · in ' + hm(e.t - t) : past ? ' · done' : ''} · ${IMP[e.imp]} impact${gl('impact')}</div>
-      <div class="nm">${esc(e.title)}${e.period ? ` <span class="meta">(${esc(e.period)})</span>` : ''}</div><div class="what">${esc(e.what)}</div>
+      <div class="row" style="justify-content:space-between"><div class="when ${soon ? 'soon' : ''}">${isFreshEv ? '<span class="badge-new">UPDATED</span> ' : ''}${nextId === e.id ? '<span class="nxt-tag">▸ NEXT</span> ' : ''}${fmt(e.t)}${soon ? ' · in ' + hm(e.t - t) : past ? ' · done' : ''} · ${esc(e.cur)} · ${IMP[e.imp]} impact${gl('impact')}</div>${!past ? `<button class="bell-btn" type="button" data-alert="${e.id}" aria-pressed="${hasAlert}" title="${hasAlert ? 'Alert armed (5m before & on release)' : 'Notify me before & on release'}">${hasAlert ? '🔔' : '🔕'}</button>` : ''}</div>
+      <div class="nm">${esc(e.title)}${e.period ? ` <span class="meta">(${esc(e.period)})</span>` : ''}${past ? pairImpactChip(e, m) : ''}</div><div class="what">${esc(e.what)}</div>
       ${!past && highEnough(e) ? `<span class="pause">${pauseTxt(e)}</span>` : ''}`;
-    if (past && b) h += `<div class="res">Came out <b>${val(e, e.actual)}</b>, ${bandWord(b)} (forecast ${val(e, e.forecast)}).</div>`;
+    if (past && b) h += `<div class="res">Came out <b class="${actCls}">${val(e, e.actual)}</b>, ${bandWord(b)} (forecast ${val(e, e.forecast)}, prev ${revHtml(e)}).</div>`;
     else if (past && e.actual != null) h += `<div class="res">Came out <b>${val(e, e.actual)}</b>.</div>`;
     if (ST.open === e.id) h += detail(e, true);
     return h + '</div>';
   }
-  function eventRow(e) {
-    const t = now(), past = t >= e.t, r = riskLabel(curMkt(), t), b = band(e);
+  function eventRow(e, nextId) {
+    const t = now(), past = t >= e.t, r = riskLabel(curMkt(), t), b = band(e), pol2 = actualPolarity(e), m = curMkt();
     const isFreshEv = !!(D.freshEvs && D.freshEvs[e.id] && (Date.now() - D.freshEvs[e.id]) < 180000);
+    const actCls = pol2 === 'better' ? 'act-better' : pol2 === 'worse' ? 'act-worse' : '';
     const nums = e.forecast == null && e.prev == null && e.actual == null ? (e.unit ? '<span>No forecast yet</span>' : '') :
-      `<span>Forecast <b>${val(e, e.forecast)}</b> · Prev <b>${val(e, e.prev)}</b></span><br><span>Actual <b>${past ? val(e, e.actual) : '—'}</b>${b ? ` · <b>${diffTxt(e)}</b>` : ''}</span>`;
-    return `<div class="ev ${r.ev === e ? 'next' : ''}" data-ev="${e.id}" role="button" tabindex="0" aria-expanded="${ST.open === e.id}"><span class="bar ${e.imp}"></span><time>${esc(dayOf(e.t))}<br>${hhmm(e.t)}${!past && e.t - t <= 86400 ? `<span class="cdn">in ${hm(e.t - t)}</span>` : ''}</time>
-      <div><div class="t">${isFreshEv ? '<span class="badge-new">UPDATED</span> ' : ''}${esc(e.title)} <span class="chip ${e.imp}">${IMP[e.imp]}</span><span class="chip cur">${esc(e.cur)}</span>${srcChip(e)}${e.forecast_by ? `<span class="chip inst">forecast: ${esc(e.forecast_by)}</span>` : ''}</div>
+      `<span>Actual <b class="${actCls}">${past ? val(e, e.actual) : '—'}</b>${b ? ` · <b>${diffTxt(e)}</b>` : ''}</span><br><span>Forecast <b>${val(e, e.forecast)}</b> · Prev <b>${revHtml(e)}</b></span>`;
+    return `<div class="ev ${r.ev === e || nextId === e.id ? 'next' : ''}" data-ev="${e.id}" role="button" tabindex="0" aria-expanded="${ST.open === e.id}"><span class="bar ${e.imp}"></span><time>${esc(dayOf(e.t))}<br>${hhmm(e.t)}${nextId === e.id ? '<span class="nxt-tag">▸ NEXT</span>' : !past && e.t - t <= 86400 ? `<span class="cdn">in ${hm(e.t - t)}</span>` : ''}</time>
+      <div><div class="t">${isFreshEv ? '<span class="badge-new">UPDATED</span> ' : ''}${esc(e.title)} <span class="chip ${e.imp}">${IMP[e.imp]}</span><span class="chip cur">${esc(e.cur)}</span>${past ? pairImpactChip(e, m) : ''}${srcChip(e)}${e.forecast_by ? `<span class="chip inst">forecast: ${esc(e.forecast_by)}</span>` : ''}</div>
         <div class="why">${esc(e.period || '')}${e.usual_time ? ' · usual release time' : ''}${e.note ? ' · ' + esc(e.note) : ''}</div></div>
       <div class="nums">${nums}</div>${ST.open === e.id ? detail(e, false) : ''}</div>`;
   }
   const wide = () => typeof matchMedia === 'function' && matchMedia('(min-width:1000px)').matches;
-  function eventRowWide(e) {
-    const t = now(), past = t >= e.t, r = riskLabel(curMkt(), t), b = band(e), soon = !past && e.t - t <= 86400;
+  function eventRowWide(e, nextId) {
+    const t = now(), past = t >= e.t, r = riskLabel(curMkt(), t), b = band(e), pol2 = actualPolarity(e), soon = !past && e.t - t <= 86400, m = curMkt();
     const isFreshEv = !!(D.freshEvs && D.freshEvs[e.id] && (Date.now() - D.freshEvs[e.id]) < 180000);
-    const n = x => `<div class="num${x === '—' ? ' mut' : ''}">${x}</div>`;
-    return `<div class="ev xw ${r.ev === e ? 'next' : ''} ${ST.open === e.id ? 'sel' : ''}" data-ev="${e.id}" role="button" tabindex="0" aria-expanded="${ST.open === e.id}">
-      <div class="xt"><b>${hhmm(e.t)}</b><small class="${soon ? 'soon' : ''}">${past ? 'done' : 'in ' + hm(e.t - t)}</small></div>
+    const hasAlert = !!(D.alerts && D.alerts[e.id]);
+    const actCls = pol2 === 'better' ? 'act-better' : pol2 === 'worse' ? 'act-worse' : '';
+    const actHtml = past && e.actual != null ? `${val(e, e.actual)}${b ? `<small>${diffTxt(e)}</small>` : ''}` : '—';
+    const fcHtml = val(e, e.forecast);
+    const pvHtml = revHtml(e);
+    return `<div class="ev xw ${r.ev === e || nextId === e.id ? 'next' : ''} ${ST.open === e.id ? 'sel' : ''}" data-ev="${e.id}" role="button" tabindex="0" aria-expanded="${ST.open === e.id}">
+      <div class="xt"><b>${hhmm(e.t)}</b>${nextId === e.id ? `<span class="nxt-tag">▸ ${hm(e.t - t)}</span>` : `<small class="${soon ? 'soon' : ''}">${past ? 'done' : 'in ' + hm(e.t - t)}</small>`}</div>
+      <div><span class="cur-pill">${esc(e.cur)}</span></div>
       <div class="sig ${e.imp}" title="${IMP[e.imp]} impact"><i></i><i></i><i></i></div>
-      <div class="xn"><div class="t">${isFreshEv ? '<span class="badge-new">UPDATED</span> ' : ''}${esc(e.title)}</div><div class="xm">${esc(e.cur)}${e.period ? ' · ' + esc(e.period) : ''}${e.usual_time ? ' · usual release time' : ''} · ${srcChip(e)}${e.forecast_by ? ` · forecast: ${esc(e.forecast_by)}` : ''}</div></div>
-      ${n(val(e, e.forecast))}${n(val(e, e.prev))}${n(past ? val(e, e.actual) + (b ? ` <small>${diffTxt(e)}</small>` : '') : '—')}
+      <div class="xn"><div class="t">${isFreshEv ? '<span class="badge-new">UPDATED</span> ' : ''}${esc(e.title)}${past ? pairImpactChip(e, m) : ''}</div><div class="xm">${e.period ? esc(e.period) + ' · ' : ''}${srcChip(e)}${e.forecast_by ? ` · forecast: ${esc(e.forecast_by)}` : ''}</div></div>
+      <div>${!past ? `<button class="bell-btn" type="button" data-alert="${e.id}" aria-pressed="${hasAlert}" title="${hasAlert ? 'Alert armed (5m before & on release)' : 'Set alert for this release'}">${hasAlert ? '🔔' : '🔕'}</button>` : ''}</div>
+      <div class="num ${actHtml === '—' ? 'mut' : actCls}">${actHtml}</div>
+      <div class="num ${fcHtml === '—' ? 'mut' : ''}">${fcHtml}</div>
+      <div class="num ${pvHtml === '—' ? 'mut' : ''}">${pvHtml}</div>
       ${ST.open === e.id ? detail(e, false) : ''}</div>`;
   }
   function openStopPct(m) {
@@ -848,7 +985,7 @@ a{color:#4F8CFF;font-weight:500}
   }
   function detail(e, simple) {
     const t = now(), past = t >= e.t, m = curMkt(), L = label(m), b = band(e), pl = D.prefs.plans[e.id];
-    let h = '<div class="det" data-stop="1">';
+    let h = `<div class="det" data-stop="1"><p class="eff-line"><b>Usual effect:</b> ${esc(usualEffectLine(e, m))}</p>`;
     if (e.unit || e.forecast != null || e.actual != null) {
       if (e.forecast != null) {
         const hw = meansFor({cur: [e.cur], topics: [e.kind]}, m);
@@ -875,19 +1012,46 @@ a{color:#4F8CFF;font-weight:500}
     return h + '</div>';
   }
   function renderEvents() {
-    const m = curMkt(), L = label(m), c = cov(m), t = now();
-    let h = `<div class="card"><div class="row" style="justify-content:space-between"><h2>${ST.mode === 'simple' ? 'This week' : 'Events'} for ${esc(L)}</h2><span class="live-pill"><span class="live-dot"></span><span data-k="liveAge">${esc(liveStatusText())}</span></span></div><p class="meta">${ST.mode === 'simple' ? 'Tap any news to see what to watch for and make a plan. Forecasts and actuals update automatically.' : 'Official and live consensus calendar. Tap any event to update the right-hand analysis panel and your plan.'}</p>`;
-    if (!c || c.status === 'na') return h + `<p class="empty">${esc(L)} is not moved by economic news, so no events apply.</p></div>`;
-    if (c.status === 'none') return h + `<p class="empty">${esc(c.text)}</p></div>`;
-    if (c.status === 'partial') h += `<div class="nban amber">${esc(c.text)}</div>`;
-    const list = rel(m).filter(e => e.t >= t - 2 * 86400 && e.t <= t + 14 * 86400).filter(e => !ST.hiOnly || e.imp === 'hi');
-    h += `<label class="filter"><input type="checkbox" data-hionly="1" ${ST.hiOnly ? 'checked' : ''}> ${ST.mode === 'simple' ? 'Only big news' : 'High impact only'}</label>`;
+    const m = curMkt(), L = label(m), c = cov(m), t = now(), ef = ST.ef;
+    const isAll = ef.scope === 'all';
+    const hdrTitle = isAll ? 'Global Economic Calendar (9 currencies)' : `${ST.mode === 'simple' ? 'This week' : 'Events'} for ${esc(L)}`;
+    let h = `<div class="card"><div class="row" style="justify-content:space-between"><h2>${hdrTitle}</h2><div class="row"><span class="live-clk" data-k="liveClk">${esc(liveClockText())}</span><span class="live-pill"><span class="live-dot"></span><span data-k="liveAge">${esc(liveStatusText())}</span></span></div></div><p class="meta">${ST.mode === 'simple' ? 'Tap any news to see what to watch for and make a plan. Forecasts and actuals update automatically.' : 'Green actual = currency beat · red = miss (auto-flipped for unemployment/claims). Tap any row to sync the right-hand trade analysis panel.'}</p>`;
+    if (!isAll && (!c || c.status === 'na')) return h + `<div class="ff-bar"><button class="fchip" data-ef="scope" data-v="all" aria-pressed="false">View all 9 currencies</button></div><p class="empty">${esc(L)} is not moved by economic news, so no events apply.</p></div>`;
+    if (!isAll && c.status === 'none') return h + `<div class="ff-bar"><button class="fchip" data-ef="scope" data-v="all" aria-pressed="false">View all 9 currencies</button></div><p class="empty">${esc(c.text)}</p></div>`;
+    if (!isAll && c.status === 'partial') h += `<div class="nban amber">${esc(c.text)}</div>`;
+
+    // Forex-Factory-grade filter bar (Scope · Date range · Impact · Currencies)
+    const chip = (k, v, lbl, pressed) => `<button class="fchip" type="button" data-ef="${k}" data-v="${v}" aria-pressed="${pressed}">${lbl}</button>`;
+    h += `<div class="ff-bar" role="group" aria-label="Calendar filters">
+      ${chip('scope', 'mkt', esc(L), !isAll)}${chip('scope', 'all', 'All 9 currencies', isAll)}
+      <span class="ff-sep"></span>
+      ${chip('range', 'today', 'Today', ef.range === 'today')}${chip('range', 'week', 'This week', ef.range === 'week')}${chip('range', '14d', '14 days', ef.range === '14d')}
+      <span class="ff-sep"></span>
+      ${chip('imp', 'hi', '🔴 High', ef.imp.includes('hi'))}${chip('imp', 'md', '🟠 Med', ef.imp.includes('md'))}${chip('imp', 'lo', '⚪ Low', ef.imp.includes('lo'))}
+    </div>`;
+    if (isAll) {
+      h += `<div class="ff-ccy" role="group" aria-label="Currency filter">${chip('cur', 'ALL', 'All', !ef.curs.length)}${ALL_CURS.map(cc => chip('cur', cc, cc, ef.curs.includes(cc))).join('')}</div>`;
+    }
+
+    const dStart = new Date(t * 1000); dStart.setHours(0, 0, 0, 0);
+    const today0 = dStart.getTime() / 1000;
+    const tMin = ef.range === 'today' ? today0 : t - 2 * 86400;
+    const tMax = ef.range === 'today' ? today0 + 86400 : ef.range === 'week' ? t + 6 * 86400 : t + 14 * 86400;
+    const base = isAll ? D.events : rel(m);
+    const list = base
+      .filter(e => e.t >= tMin && e.t <= tMax)
+      .filter(e => !isAll || !ef.curs.length || ef.curs.includes(e.cur))
+      .filter(e => !ST.hiOnly || e.imp === 'hi')
+      .filter(e => !ef.imp.length || ef.imp.includes(e.imp));
+    const nextEv = list.find(e => e.t > t);
+    const nextId = nextEv ? nextEv.id : null;
+
     if (ST.mode !== 'simple' && wide()) {
       let day = '';
-      h += list.length ? '<div class="xhead"><span>Time</span><span>Impact</span><span>Event</span><span>Forecast</span><span>Previous</span><span>Actual</span></div>' : '';
-      h += list.map(e => { const d = new Date(e.t * 1000).toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long', timeZone: TZ}); const hd = d !== day ? `<div class="xday">${esc(d)}</div>` : ''; day = d; return hd + eventRowWide(e); }).join('') || '<p class="empty">No covered events in the next two weeks.</p>';
-    } else h += list.map(ST.mode === 'simple' ? eventRowSimple : eventRow).join('') || '<p class="empty">No covered events in the next two weeks.</p>';
-    return h + `<p class="hint">Dates come from each publisher's own schedule. Times in ${esc(TZ)}.</p></div>`;
+      h += list.length ? '<div class="xhead"><span>Time</span><span>Ccy</span><span>Imp</span><span>Event</span><span>🔔</span><span>Actual</span><span>Forecast</span><span>Previous</span></div>' : '';
+      h += list.map(e => { const d = new Date(e.t * 1000).toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long', timeZone: TZ}); const hd = d !== day ? `<div class="xday">${esc(d)}</div>` : ''; day = d; return hd + eventRowWide(e, nextId); }).join('') || '<p class="empty">No events match these filters in this window.</p>';
+    } else h += list.map(e => (ST.mode === 'simple' ? eventRowSimple : eventRow)(e, nextId)).join('') || '<p class="empty">No events match these filters in this window.</p>';
+    return h + `<p class="hint">Official schedules + live consensus &amp; actuals across 9 major currencies. ◄ marks revised previous figures. Times in ${esc(TZ)}.</p></div>`;
   }
 
   /* ── News ── */
@@ -1082,7 +1246,7 @@ a{color:#4F8CFF;font-weight:500}
     Object.values(D.cov).filter(c => c.status !== 'na').forEach(c => { (groups[c.group || 'Other'] = groups[c.group || 'Other'] || []).push(c); });
     const cnt = s => Object.values(D.cov).filter(c => c.status === s).length;
     const src = (D.status && D.status.sources) || {}, hl = D.health || (D.status && D.status.health) || {};
-    return `<div class="card"><h2>Coverage</h2><p class="meta">Stage 1 covers US and euro-area news. ${cnt('main')} markets have their main scheduled news covered, ${cnt('partial')} are partly covered and ${cnt('none')} are not covered yet. Synthetic indices (${cnt('na')}) are left out: news doesn't move them.</p>
+    return `<div class="card"><h2>Coverage</h2><p class="meta">Live calendar covers all 9 major currencies (USD, EUR, GBP, JPY, AUD, CAD, CHF, NZD, CNY). ${cnt('main')} markets have their main scheduled news covered, ${cnt('partial')} are partly covered and ${cnt('none')} are not covered yet. Synthetic indices (${cnt('na')}) are left out: news doesn't move them.</p>
       <div class="scroll"><table class="covt"><thead><tr><th>Market</th><th>Status</th><th>What's missing</th></tr></thead><tbody>${Object.keys(groups).sort().map(g => `<tr><td colspan="3" class="meta" style="font-weight:800">${esc(g)}</td></tr>` +
         groups[g].sort((a, b) => a.label.localeCompare(b.label)).map(c => `<tr><td>${esc(c.label)}</td><td><span class="chip ${c.status === 'main' ? 'ok' : c.status === 'partial' ? 'perm' : 'hi'}">${{main: 'Main news', partial: 'Partly', none: 'Not yet'}[c.status]}</span></td><td class="meta">${c.missing.length ? esc(c.missing.map(x => D.needNames[x] || x).join(', ')) : '—'}</td></tr>`).join('')).join('')}</tbody></table></div></div>
       <div class="card"><h2>Sources and what we may do with them</h2><div class="scroll"><table><thead><tr><th>Source</th><th>Rights</th><th>Drives warnings</th></tr></thead><tbody>${Object.values(src).map(s => `<tr><td><b>${esc(s.name)}</b></td><td class="meta">${esc(s.rights)}</td><td>${s.drives ? 'Yes' : 'No'}</td></tr>`).join('')}</tbody></table></div>
@@ -1109,7 +1273,7 @@ a{color:#4F8CFF;font-weight:500}
   }
   function sideEvent(m, t) {
     if (ST.open) {
-      const sel = rel(m).find(e => e.id === ST.open);
+      const sel = D.events.find(e => e.id === ST.open);
       if (sel) return sel;
     }
     const r = riskLabel(m, t);
@@ -1143,7 +1307,9 @@ a{color:#4F8CFF;font-weight:500}
           <button class="btn pri sd-save" data-saveplan="${e.id}">${pl ? 'Update my plan' : 'Save my plan'}</button>${pl ? '<span class="saved">Saved.</span>' : ''}</div>`;
       }
     }
-    // 3. what is covered for this market
+    // 3. live market sessions (Sydney, Tokyo, London, New York)
+    h += renderSessionsCard();
+    // 4. what is covered for this market
     const src = (D.status && D.status.sources) || {};
     h += `<div class="sd"><h3>Coverage for ${esc(L)}</h3><div class="sd-cov">${(c.covered || []).map(x => `<div><span>${esc(D.needNames[x] || x)}</span><span class="ok">✓ Covered</span></div>`).join('')}${(c.missing || []).map(x => `<div><span>${esc(D.needNames[x] || x)}</span><span class="no">Not yet</span></div>`).join('')}</div>
       <p class="hint">Sources: ${Object.values(src).map(x => esc(String(x.name || '').replace(' (dates from the ECB statistical calendar)', ''))).filter(Boolean).join(', ') || 'official publishers'}.</p></div>`;
@@ -1194,6 +1360,28 @@ a{color:#4F8CFF;font-weight:500}
     if (d.nopen) { ST.nOpen = ST.nOpen === d.nopen ? null : d.nopen; return renderBoard(); }
     if (d.nmore) { ST.nMore = ST.nMore === d.nmore ? null : d.nmore; return renderBoard(); }
     if (d.listen) return listen(d.listen);
+    if (d.ef) {
+      const k = d.ef, v = d.v;
+      if (k === 'scope') ST.ef.scope = v;
+      else if (k === 'range') ST.ef.range = v;
+      else if (k === 'imp') ST.ef.imp = ST.ef.imp.includes(v) ? ST.ef.imp.filter(x => x !== v) : ST.ef.imp.concat(v);
+      else if (k === 'cur') {
+        if (v === 'ALL') ST.ef.curs = [];
+        else ST.ef.curs = ST.ef.curs.includes(v) ? ST.ef.curs.filter(x => x !== v) : ST.ef.curs.concat(v);
+      }
+      return renderBoard();
+    }
+    if (d.alert) {
+      const id = d.alert;
+      if (D.alerts[id]) { delete D.alerts[id]; toast('Event alert removed.'); }
+      else {
+        D.alerts[id] = true;
+        toast('🔔 Alert armed: 5 min before & instant actual drop.');
+        try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {}); } catch (_) {}
+      }
+      lsSet(LS.alerts, D.alerts);
+      return renderBoard();
+    }
     if (d.pf) { const k = d.pf, v = d.v; if (k === 'scope') ST.pf.scope = v; else ST.pf[k] = ST.pf[k].includes(v) ? ST.pf[k].filter(x => x !== v) : ST.pf[k].concat(v); return renderBoard(); }
     if (d.pfreset) { ST.pf = {scope: 'mkt', topics: [], imp: [], src: [], q: '', sort: ST.pf.sort}; return renderBoard(); }
   }
@@ -1342,11 +1530,20 @@ a{color:#4F8CFF;font-weight:500}
     load(true);
     let lastSym = null;
     setInterval(() => { if (document.hidden || !D.on) return; const s = (typeof S !== 'undefined' && S && S.sym) || null; if (s !== lastSym) { lastSym = s; chip(); oracleNote(); } }, 2000);
+    setInterval(() => {
+      if (document.hidden || !D.on) return;
+      const r = root();
+      if (r && !r.hidden) {
+        const clk = r.querySelector('[data-k="liveClk"]');
+        if (clk) clk.textContent = liveClockText();
+      }
+    }, 1000);
     setInterval(() => { if (document.hidden || !D.on) return; chip(); oracleNote(); const r = root(); if (r && !r.hidden) render(); }, 30000);
     // Adaptive live auto-refresh: check lightweight /api/events/pulse every 10s near releases / 20s when News is open / 60s in background
     let _pulseTick = 0;
     setInterval(() => {
       if (document.hidden || !D.on) return;
+      checkEventAlerts();
       _pulseTick++;
       const r = root(), isOpen = !!(r && !r.hidden);
       if (D.nearRelease) { checkPulse(); return; }
