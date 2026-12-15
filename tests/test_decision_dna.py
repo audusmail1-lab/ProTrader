@@ -381,6 +381,10 @@ def test_shared_contract_record_event_sync_export_and_delete(dna_env, monkeypatc
     assert decision_dna.export_user_data(101)["decisions"] == []
     assert len(decision_dna.export_user_data(202)["decisions"]) == 1
 
-    # record_event_sync NEVER throws even when DB path is broken
-    monkeypatch.setenv("DECISION_DNA_DB", "/nonexistent_root_dir_xyz/nope/db.sqlite")
+    # record_event_sync NEVER throws even when DB path is broken. The folder sits
+    # under an ordinary file, so it cannot be created even when tests run as root
+    # (a cloud container is root and would create "/nonexistent_..." happily).
+    blocker = os.path.join(os.path.dirname(dna_env.db), "not_a_folder")
+    open(blocker, "w").close()
+    monkeypatch.setenv("DECISION_DNA_DB", os.path.join(blocker, "nope", "db.sqlite"))
     assert decision_dna.record_event_sync(101, event_type="order_attempt") is None

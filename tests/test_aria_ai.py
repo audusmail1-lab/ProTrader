@@ -8,6 +8,7 @@ import logging
 import os
 import sys
 import tempfile
+import time
 
 import pytest
 
@@ -250,7 +251,10 @@ def test_provider_quota_error_fails_safe_and_pauses_without_any_fallback():
     text, ev = reply(ask(c, "analyze the chart"))
     err = [d for e, d in ev if e == "error"]
     assert err and err[0]["error"] == "quota" and err[0]["message"] == aria_ai.QUOTA_MESSAGE
-    assert aria_ai.cooldown("main") > 3600, "a daily quota pauses until Pacific midnight"
+    # The pause must end exactly at the next Pacific midnight. (It used to say
+    # "more than an hour", which failed every day between 07:00 and 08:00 UTC.)
+    until = time.time() + aria_ai.cooldown("main")
+    assert abs(until - aria_ai._next_pt_midnight()) < 5, "a daily quota pauses until Pacific midnight"
     n = len(aria_ai.MockProvider.seen)
     meta = events(ask(c, "analyze the chart").text)[0][1]
     assert meta["model"] == "gemini-3.5-flash-lite", "only the other FREE model may answer"

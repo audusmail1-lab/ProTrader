@@ -219,8 +219,9 @@ def ok(msg):
 
 HTF = """
 (() => {
-  const tf = 14400, t0 = Math.floor(Date.now() / 1000 / tf) * tf - 179 * tf;
-  const cd = Array.from({ length: 180 }, (_, i) => { const base = 43000 + i * 9, o = base + Math.sin(i / 5) * 60, c = base + 9 + Math.sin((i + 1) / 5) * 60;
+  // 260 bars like the live fetch: the multi-timeframe reader needs 200 closed bars
+  const tf = 14400, t0 = Math.floor(Date.now() / 1000 / tf) * tf - 259 * tf;
+  const cd = Array.from({ length: 260 }, (_, i) => { const base = 43000 + i * 9, o = base + Math.sin(i / 5) * 60, c = base + 9 + Math.sin((i + 1) / 5) * 60;
     return { time: t0 + i * tf, open: o, high: Math.max(o, c) + 25, low: Math.min(o, c) - 25, close: c, vol: 0 }; });
   MTF.data[S.sym] = Object.assign(MTF.data[S.sym] || {}, { '4h': cd });
   MTF.refresh = () => {};
@@ -321,7 +322,7 @@ def check_reasoning_and_tools(page):
     assert len(bodies) == 2, len(bodies)
     b0, b1 = bodies
     assert b0["model"] == "claude-sonnet-5-5" and b0["thinking"] == {"type": "between_tools"} and b0["output_config"]["effort"] in ("low", "medium")
-    assert "**Observed:**" in b0["system"] and "Scenarios (hypothetical)" in b0["system"] and {t["name"] for t in b0["tools"]} == aria_ai.TOOL_NAMES
+    assert "**Observed & Confluence:**" in b0["system"] and "Scenarios (hypothetical)" in b0["system"] and {t["name"] for t in b0["tools"]} == aria_ai.TOOL_NAMES
     ctx = ctx_of(b0)
     ch = ctx["chart"]
     assert ch["symbol"] == "R_75" and ch["dataQuality"]["closedCandles"] >= 200 and ch["dataQuality"]["formingCandleIncluded"] is True
@@ -543,7 +544,8 @@ def check_no_retry_or_switch(page):
 
 def check_step_limit(page):
     # a turn that keeps asking for tools stops after its steps and leaves no unanswered call behind
-    CLAUDE["script"] = [{"tool": ("draw_analysis", {"layers": ["zones"]}, f"toolu_loop{i}")} for i in range(4)] + [{"text": "Fresh answer after the limit."}]
+    # The app allows six tool rounds (round 0-5) since 7 Dec; a seventh is never asked for.
+    CLAUDE["script"] = [{"tool": ("draw_analysis", {"layers": ["zones"]}, f"toolu_loop{i}")} for i in range(6)] + [{"text": "Fresh answer after the limit."}]
     ask(page, "Keep marking things for me")
     assert "stopped after several steps" in last_ai(page)["text"]
     convo = page.evaluate("AI.convo")

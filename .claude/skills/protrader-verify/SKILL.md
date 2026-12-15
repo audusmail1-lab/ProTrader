@@ -19,18 +19,16 @@ a browser test drives: those suites take about 25 minutes.
 - `requirements.txt` pins need Python 3.12. The container's Python may be newer:
   the script falls back to unpinned installs. `pywebpush` may not build; that only
   disables phone push locally.
-- The container cannot reach the live site, Deriv or Yahoo. Test failure paths
-  and use the replay server (`tests/deriv_replay_server.py`); never claim a live
-  check you could not make.
-- Suites that need **live Deriv candles** fail in the container with "no candles
-  have loaded" / "Not enough closed candles": `test_aria_ai_browser`,
-  `test_aria_claude_voice_browser`, `test_aria_live_browser`, `test_copilot_browser`
-  and `test_voice_browser` (Deriv's host gets a 403 from the proxy). Record them as
-  "not run: needs Deriv", not as passes or regressions.
-- The other 11 browser suites pass here (fixed 7 Dec 2026: order levels, phone
-  shell, ARIA bubble, paper-account choice). `test_feed_budget_browser` once failed
-  in a full run (EPIPE from its replay server) and passed alone: suspect a port or
-  process left over from the previous suite.
+- The container cannot reach the live site or Yahoo. Since mid-Dec 2026 it **can** reach
+  Deriv (`api.derivws.com`), so the browser's live feed arrives about a second after load.
+  A suite that draws its own practice candles must block it with
+  `tests/no_live_feed.py` (`no_live_feed(context)`), or live bars replace the test's
+  chart and pixel/price checks fail at random. Suites that need live candles
+  (`test_aria_ai_browser`, `test_aria_live_browser`, `test_copilot_browser`,
+  `test_voice_browser`) now run, but can still fail with "no candles have loaded"
+  when Deriv is slow: rerun alone before calling it a regression.
+- The ARIA quota and "Pacific midnight" checks depend on the clock: never assert a
+  fixed number of seconds to midnight.
 
 ## On a failure
 
