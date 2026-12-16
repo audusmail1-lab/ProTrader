@@ -527,6 +527,10 @@
     max-height: 92dvh;
     border-radius: 16px 16px 0 0;
   }
+  .cm-hdr { flex-wrap: wrap; gap: 8px 12px; padding: 12px 14px; }
+  .cm-hdr-title h2 { white-space: normal; }
+  .cm-tabs { flex-wrap: wrap; overflow-x: visible; gap: 4px; padding: 6px 10px; }
+  .cm-tab { padding: 6px 10px; font-size: 12px; }
   .cm-comp-grid { grid-template-columns: 1fr; }
   .cm-grid { grid-template-columns: 1fr; }
 }

@@ -574,7 +574,9 @@
       const h = document.getElementById('historyList'); if (h) h.innerHTML = html;
       const j = document.getElementById('journalPane');
       if (j) {
-        j.querySelectorAll('.jnl-row,.hx-sum,.hx-day,.hx-row,.pos-empty,.jnl-acct-head').forEach(el => el.remove());
+        if (typeof j.querySelectorAll === 'function') {
+          j.querySelectorAll('.jnl-row,.hx-sum,.hx-day,.hx-row,.pos-empty,.jnl-acct-head').forEach(el => el.remove());
+        }
         let box = j.querySelector('#ctrJournalDeals');
         if (!box) {
           box = document.createElement('section');

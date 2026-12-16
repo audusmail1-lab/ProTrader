@@ -913,12 +913,12 @@ body:has(.modal-backdrop.open) .vx-wrap,body:has(dialog[open]) .vx-wrap{z-index:
 .modal-backdrop{
   position:fixed;inset:0;background:rgba(0,0,0,.7);backdrop-filter:blur(8px);
   z-index:500;display:flex;align-items:center;justify-content:center;
-  opacity:0;pointer-events:none;transition:opacity var(--t2);
+  opacity:0;visibility:hidden;overflow:hidden;pointer-events:none;transition:opacity var(--t2);
 }
-.modal-backdrop.open{opacity:1;pointer-events:auto}
+.modal-backdrop.open{opacity:1;visibility:visible;overflow-y:auto;pointer-events:auto}
 .modal{
   background:var(--bg-2);border:1px solid var(--bd-2);border-radius:var(--r-xl);
-  padding:24px;width:360px;max-width:90vw;box-shadow:var(--sh-card);
+  padding:24px;width:360px;max-width:90vw;max-height:calc(100dvh - 24px);overflow-y:auto;box-shadow:var(--sh-card);
   transform:translateY(20px);transition:transform var(--t3);
 }
 .modal-backdrop.open .modal{transform:translateY(0)}
@@ -1213,11 +1213,11 @@ kbd{
   .icon-btn,#menuBtn{width:34px;height:34px;border-radius:12px;font-size:14px}
 
   .chart-toolbar{
-    height:44px;gap:6px;padding:5px 10px;scroll-snap-type:x proximity;
+    height:auto;min-height:40px;gap:5px;row-gap:4px;padding:5px 8px;flex-wrap:wrap;overflow:visible;
     background:rgba(13,19,32,.78);border-bottom-color:rgba(148,163,184,.12);
   }
   .tf-btn,.draw-btn,.ind-btn{
-    min-height:32px;padding:6px 11px;font-size:12px;scroll-snap-align:start;
+    min-height:30px;padding:4px 9px;font-size:12px;
     border-radius:999px;border-color:var(--bd-1);
     background:var(--bg-3);   /* theme token, so light mode inherits a light pill */
   }
@@ -1240,12 +1240,12 @@ kbd{
     max-height:none;overflow:hidden;border-top-color:rgba(148,163,184,.13);
     padding-bottom:0;background:rgba(13,19,32,.82);
   }
-  .bstrip-tabs{height:32px;overflow-x:auto}
+  .bstrip-tabs{height:auto;min-height:32px;flex-wrap:wrap;gap:4px;padding:4px 6px;overflow:visible}
   .bstab{
-    min-width:104px;min-height:32px;padding:0 12px;font-size:12px;
+    min-width:0;min-height:30px;padding:4px 9px;font-size:11.5px;flex:0 1 auto;
     background:rgba(19,27,43,.62);border:1px solid rgba(148,163,184,.13);
     border-bottom-color:rgba(148,163,184,.13);border-radius:999px;color:var(--tx-2);
-    margin:3px 4px;
+    margin:0;
   }
   .bstab.active{background:rgba(79,140,255,.1);border-color:rgba(79,140,255,.28);color:var(--blue-lt)}
   .bstrip-body{height:auto;max-height:110px;overflow-y:auto}
@@ -1255,14 +1255,15 @@ kbd{
 
   .right-panel{
     bottom:calc(var(--mobile-nav-h) + var(--safe-bottom));height:min(72dvh,calc(100dvh - var(--hdr-h) - var(--safe-top) - var(--mobile-nav-h) - var(--safe-bottom)));max-height:none;
-    transform:translateY(100%);border-radius:22px 22px 0 0;
+    transform:translateY(calc(100% + var(--mobile-nav-h) + var(--safe-bottom) + 24px));
+    visibility:hidden;pointer-events:none;border-radius:22px 22px 0 0;
     border-top-color:rgba(148,163,184,.22);z-index:310;
   }
-  .right-panel.open{transform:translateY(0)}
+  .right-panel.open{transform:translateY(0);visibility:visible;pointer-events:auto}
   .right-panel::before{top:9px;width:44px;height:5px;border-radius:999px;background:rgba(203,213,225,.46)}
-  .rpanel-tabs{height:48px;margin-top:16px;padding:0 10px;gap:6px;border-bottom-color:rgba(148,163,184,.12)}
+  .rpanel-tabs{height:auto;min-height:42px;margin-top:16px;padding:6px 8px;gap:5px;flex-wrap:wrap;overflow:visible;border-bottom-color:rgba(148,163,184,.12)}
   .rtab{
-    min-width:70px;height:34px;flex:0 0 auto;border:1px solid var(--bd-1);
+    min-width:0;min-height:32px;height:32px;padding:0 10px;flex:0 1 auto;border:1px solid var(--bd-1);
     background:var(--bg-3);border-radius:999px;font-size:12px;
   }
   .rtab.active{border-bottom-color:rgba(79,140,255,.34)}
@@ -1325,8 +1326,8 @@ kbd{
   .live-price{font-size:16px!important}
   .topbar-right{gap:4px}
   .ws-badge{display:none!important}
-  .chart-toolbar{height:42px;padding-inline:8px}
-  .tf-btn,.draw-btn,.ind-btn{min-height:30px;padding-inline:10px}
+  .chart-toolbar{height:auto;min-height:40px;padding:5px 8px}
+  .tf-btn,.draw-btn,.ind-btn{min-height:30px;padding:4px 9px}
   .bstrip-body{max-height:100px}
   .mobile-nav{padding-inline:7px}
   .mobile-nav-btn{font-size:12px;border-radius:14px}
@@ -1694,7 +1695,7 @@ svg.ico{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.7;st
   .topbar-right{grid-column:4;grid-row:1}
   .mobile-nav-btn{min-height:40px;flex-direction:row;gap:6px;padding:0 6px}
   .right-panel{height:calc(100dvh - var(--hdr-h) - var(--safe-top) - var(--mobile-nav-h) - var(--safe-bottom))}
-  .rpanel-tabs{margin-top:10px;height:42px}
+  .rpanel-tabs{margin-top:10px;height:auto;min-height:40px;flex-wrap:wrap;overflow:visible}
 }
 .chk-money{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding-top:12px;border-top:1px solid var(--bd-1)}
 .chk-mtile{padding:10px 12px;border-radius:9px;background:var(--bg-3);border:1px solid var(--bd-1);display:flex;flex-direction:column;gap:2px;min-width:0}
@@ -1916,7 +1917,8 @@ svg.ico{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.7;st
 .ws-menu summary{list-style:none;cursor:pointer;font-size:var(--fs-1);color:var(--tx-2);padding:6px 9px;border:1px solid var(--bd-1);border-radius:6px;white-space:nowrap;min-height:30px;display:inline-flex;align-items:center}
 .ws-menu summary::-webkit-details-marker{display:none}
 .ws-menu[open] summary{color:var(--blue-lt);border-color:var(--bd-3)}
-.ws-menu-body{position:fixed;z-index:1200;top:var(--menu-top,60px);left:var(--menu-left,10px);min-width:190px;padding:5px;display:grid;gap:2px;background:var(--bg-2);border:1px solid var(--bd-2);border-radius:8px;box-shadow:var(--sh-card);z-index:100}
+.ws-menu:not([open])>.ws-menu-body:not(.is-portal){display:none}
+.ws-menu-body{position:fixed;z-index:1200;top:var(--menu-top,60px);left:var(--menu-left,10px);min-width:190px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow-y:auto;padding:5px;display:grid;gap:2px;background:var(--bg-2);border:1px solid var(--bd-2);border-radius:8px;box-shadow:var(--sh-card)}
 .ws-menu-body button{text-align:left;min-height:34px;border:0!important;color:var(--tx-2);background:transparent;border-radius:6px!important;justify-content:flex-start}
 .ws-menu-body button:hover{background:var(--bg-4)!important}
 .ws-menu-body .ind-btn.active,.ws-menu-body .draw-btn.active{color:var(--blue-lt);background:var(--bg-3)}
@@ -2236,7 +2238,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
     height:50px;padding:7px 8px;gap:2px;margin:0;border-radius:20px 20px 0 0;border:0;
     background:var(--f-card);color:var(--f-ink);box-shadow:0 10px 30px rgba(0,0,0,.18);overflow:visible;
   }
-  [data-theme="forest"] .chart-toolbar .tf-btn,[data-theme="forest"] .chart-toolbar .ws-menu:nth-of-type(2),[data-theme="forest"] .chart-toolbar .ws-button:not(.ws-draw-menu):not(.m-expand){display:none!important}
+  [data-theme="forest"] .chart-toolbar .tf-btn,[data-theme="forest"] .chart-toolbar .ws-menu:nth-of-type(2),[data-theme="forest"] .chart-toolbar .cm-tb-group,[data-theme="forest"] .chart-toolbar .ws-button:not(.ws-draw-menu):not(.m-expand){display:none!important}
   [data-theme="forest"] .m-tf{
     display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 12px 0 14px;border-radius:11px;border:0;flex:0 0 auto;margin-right:2px;
     background:#c9f2dc;color:var(--f-brand);font:600 14px var(--font-display);cursor:pointer;
@@ -2246,10 +2248,16 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
     display:inline-flex!important;align-items:center;justify-content:center;gap:6px;flex:1 1 0;min-width:0;height:34px;padding:0 2px;border:0;border-left:1px solid #e3e8e6;border-radius:0;
     background:transparent;color:var(--f-ink);font:400 14px var(--font-display);letter-spacing:-.1px;white-space:nowrap;cursor:pointer;list-style:none;
   }
-  [data-theme="forest"] .chart-toolbar .ws-menu{flex:1 1 0;min-width:0;display:block}
+  [data-theme="forest"] .chart-toolbar .ws-menu{flex:1.35 1 0;min-width:0;display:block}
   [data-theme="forest"] .chart-toolbar .ws-menu summary::-webkit-details-marker{display:none}
   [data-theme="forest"] .chart-toolbar .ws-menu summary{font-size:0}
   [data-theme="forest"] .chart-toolbar .ws-menu summary::after{content:'Indicators';font:400 13px var(--font-display);letter-spacing:-.1px;color:var(--f-ink)}
+  @media (max-width:400px){
+    [data-theme="forest"] .m-tf{padding:0 8px 0 10px;gap:5px;font-size:13px}
+    [data-theme="forest"] .chart-toolbar .ws-menu summary{gap:4px}
+    [data-theme="forest"] .chart-toolbar .ws-draw-menu,[data-theme="forest"] .m-expand{gap:4px;font-size:12.5px}
+    [data-theme="forest"] .chart-toolbar .ws-menu summary::after{font-size:12.5px}
+  }
   .m-expand .m-exp-in,.m-expand[aria-pressed="true"] .m-exp-out{display:none!important}.m-expand[aria-pressed="true"] .m-exp-in{display:inline-block!important}
   [data-theme="forest"] .chart-toolbar .ws-draw-menu svg,[data-theme="forest"] .m-expand svg{width:17px;height:17px;stroke:var(--f-ink);fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
   [data-theme="forest"] .chart-toolbar .ws-menu summary::before{content:'';width:17px;height:17px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2315211e' stroke-width='1.9' stroke-linecap='round'%3E%3Cpath d='M4 7h10M18 7h2M4 17h4M12 17h8'/%3E%3Ccircle cx='16' cy='7' r='2'/%3E%3Ccircle cx='10' cy='17' r='2'/%3E%3C/svg%3E") center/contain no-repeat;opacity:.85}
@@ -2318,7 +2326,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   [data-theme="forest"] #tradeDockGrip{height:12px;background:transparent;cursor:pointer;position:relative}
   [data-theme="forest"] #tradeDockGrip::before{content:'';position:absolute;left:0;right:0;top:-8px;bottom:-10px}   /* a 30px thumb target around the 12px pill */
   [data-theme="forest"] #tradeDockGrip span{width:38px;height:5px;background:rgba(255,255,255,.32)}
-  [data-theme="forest"] .bstrip-tabs{min-height:30px;padding:0 16px;gap:20px;border-bottom:1px solid rgba(255,255,255,.1);overflow-x:auto;scrollbar-width:none}
+  [data-theme="forest"] .bstrip-tabs{min-height:32px;height:auto;padding:3px 12px;gap:4px 14px;flex-wrap:wrap;border-bottom:1px solid rgba(255,255,255,.1);overflow:visible}
+  @media (max-width:380px){[data-theme="forest"] .bstrip-tabs{gap:4px 10px;padding:3px 10px}[data-theme="forest"] .bstab{font-size:13px}}
   [data-theme="forest"] .bstab{
     position:relative;min-width:0;min-height:30px;padding:0;margin:0;border:0;border-radius:0;background:transparent;
     color:var(--tx-2);font:600 14px var(--font-display);text-transform:none;letter-spacing:0;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;
@@ -2426,13 +2435,13 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
    per region: a slim icon rail on the left replaces the Workspace row; tabs are
    quiet text with an underline; the header carries one large price. */
 @media (min-width:821px) and (min-height:521px),(min-width:821px) and (not (pointer:coarse)){
-  .app{grid-template-columns:72px minmax(0,1fr);grid-template-rows:56px minmax(0,1fr)}
+  .app{grid-template-columns:72px minmax(0,1fr);grid-template-rows:56px minmax(0,1fr);height:100dvh;max-height:100dvh;overflow:hidden}
   .app>.topbar{grid-column:1/-1;height:56px;gap:14px;padding-inline:0 14px}
   .app>.ws-bar{grid-column:1;grid-row:2;flex-direction:column;align-items:stretch;gap:4px;padding:10px 8px;border-bottom:0;border-right:1px solid var(--bd-1);background:var(--bg-1);overflow:hidden auto;min-height:0}
   .app>.workspace{grid-column:2;grid-row:2}
   .ws-bar .ws-brand{display:none}
   .ws-bar .ws-spacer{flex:1}
-  .ws-bar button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:56px;padding:8px 2px;border-radius:12px;font-size:12px;font-weight:500;line-height:1.1;color:var(--tx-3);border:0}
+  .ws-bar button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:56px;padding:8px 2px;border-radius:12px;font-size:12px;font-weight:500;line-height:1.1;color:var(--tx-3);border:0}
   .ws-bar button:hover{color:var(--tx-1);background:var(--bg-3)}
   .ws-bar button.is-on,.ws-bar button[aria-pressed=true]{color:var(--tx-1);background:transparent;border:0;box-shadow:none}
   .ws-bar button.is-on .ws-ico,.ws-bar button[aria-pressed=true] .ws-ico{stroke:var(--blue-lt)}
@@ -2660,15 +2669,95 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   [data-theme="light"] .chk-actions .chk-score-explain:hover{background:#E2E8F0}
   [data-theme="light"] .ohlc-bar{background:transparent;border:0;color:var(--tx-2);text-shadow:0 1px 0 rgba(255,255,255,.95),0 0 6px rgba(255,255,255,.92)}
   [data-theme="light"] .ohlc-bar[data-title]::before{color:var(--tx-1)}
+
+  /* ── Full responsive adaptation across desktop, laptop, tablet-landscape & short screens ── */
+  .chart-toolbar{height:auto;min-height:40px;padding:6px 10px;gap:4px;row-gap:4px;flex-wrap:wrap;overflow:visible;align-items:center}
+  .cm-tb-group{display:inline-flex;align-items:center;gap:4px;flex-wrap:nowrap}
+  @media (max-width:1520px){
+    .chart-toolbar{padding:6px 8px;gap:3px;row-gap:4px}
+    .chart-toolbar .tf-btn{padding:4px 8px;min-height:28px;font-size:12px}
+    .chart-toolbar .m-tf+.tf-btn{padding-left:10px}
+    .chart-toolbar .tf-btn:has(+.ws-draw-menu){padding-right:10px;margin-right:3px}
+    .chart-toolbar .ws-button,.chart-toolbar .ws-menu>summary{padding:4px 7px;min-height:28px;font-size:12px}
+  }
+  @media (max-width:1320px){
+    .rpanel-tabs{padding:0 4px;gap:0}
+    .rpanel-tabs .rtab{font-size:12.5px;padding:0 5px;flex:1 1 auto;justify-content:center;text-align:center}
+  }
+  @media (max-width:1120px){
+    .chart-toolbar{padding:4px 8px;gap:3px;row-gap:3px}
+    .chart-toolbar .tf-btn{padding:3px 7px;min-height:26px;font-size:11.5px}
+    .chart-toolbar .m-tf+.tf-btn{padding-left:9px}
+    .chart-toolbar .tf-btn:has(+.ws-draw-menu){padding-right:9px;margin-right:2px}
+    .chart-toolbar .ws-button,.chart-toolbar .ws-menu>summary{padding:3px 6px;min-height:26px;font-size:11.5px}
+  }
+  @media (max-width:1540px){
+    .topbar-stat:nth-of-type(1),.topbar-stat:nth-of-type(2){display:none}
+    .app>.topbar{gap:8px;padding-inline:0 10px}
+    .topbar .logo{padding-left:12px}
+    .live-price,[data-theme="dark"] .live-price{font-size:24px}
+    .live-price .lp-pip{font-size:28px}
+    .acct-chip{padding:5px 6px 5px 12px;gap:9px}
+    .topbar-stat{padding-inline:6px}
+  }
+  @media (max-width:1400px){
+    .topbar-stat:nth-of-type(3),.sym-sub{display:none}
+  }
+  @media (max-width:1320px){
+    .topbar-stat,.topbar-divider{display:none}
+  }
+  @media (max-width:1040px){
+    .sym-sub,.acct-switch{display:none}
+    .acct-chip{padding:5px 11px;gap:7px}
+    .feed-badge .ws-badge[data-src]:not([data-src=""])::after{content:''}
+    .live-price,[data-theme="dark"] .live-price{font-size:20px}
+    .live-price .lp-pip{font-size:24px}
+    .sym-name #symLabel{font-size:15px}
+  }
+  @media (max-width:920px){
+    .topbar .logo .logo-pro,.topbar .logo .logo-trader{display:none}
+    .topbar .logo{padding-left:10px}
+    .feed-badge{display:none}
+    .app>.topbar{gap:6px;padding-inline:0 8px}
+    .topbar-right{gap:4px}
+    .topbar-right .icon-btn,.topbar-right .voice-btn{width:32px;height:32px}
+    .acct-chip{padding:4px 10px;gap:6px}
+    .acct-chip .acct-bal{font-size:13px}
+    .acct-chip .acct-lbl{font-size:11px}
+  }
+  @media (max-height:820px){
+    .app>.ws-bar{padding:6px;gap:2px}
+    .ws-bar button{min-height:36px;padding:4px 2px}
+    .ws-bar .ws-ico{width:19px;height:19px}
+  }
+  @media (max-height:730px){
+    .ws-bar button{min-height:31px;padding:3px 2px;border-radius:9px}
+    .ws-bar .ws-ico{width:17px;height:17px}
+    .ws-bar .ws-sep{margin:2px auto}
+    #dtBar{margin:6px 0 6px 8px;padding:4px 0;max-height:calc(100% - 12px)}
+    #dtBar .dt-btn{width:32px;height:25px}
+  }
+  @media (max-height:620px){
+    .ws-bar button{min-height:27px;padding:2px}
+    .ws-bar .ws-ico{width:16px;height:16px}
+    #dtBar .dt-btn{height:22px}
+  }
+  @media (max-height:500px){
+    .app{grid-template-rows:46px minmax(0,1fr)}
+    .app>.topbar{height:46px}
+    .app>.ws-bar{scrollbar-width:thin}
+    .ws-bar button{min-height:24px}
+    #dtBar{scrollbar-width:thin}
+  }
 }
 </style>
 <link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207" media="print" onload="this.media='all'"/>
-<link rel="stylesheet" href="/static/community-v1.css?v=v106-20261215" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215" media="print" onload="this.media='all'"/>
-<link rel="stylesheet" href="/static/prop-mode-v1.css?v=v116-20261216" media="print" onload="this.media='all'"/>
-<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v106-20261215"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v116-20261216"/></noscript>
+<link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
+<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/></noscript>
 <script defer src="/static/lesson-practice.js?v=no-blank-save-20261207"></script>
 </head>
 <body>
@@ -3310,8 +3399,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/oracle-analyst.js?v=v84-20261209"></script>
 <script defer src="/static/ctrader-trade.js?v=v118-20261216"></script>
 <script defer src="/static/decision-dna.js?v=v118-20261216"></script>
-<script defer src="/static/journal-v3.js?v=v118-20261216"></script>
-<script defer src="/static/events-v1.js?v=v114-20261215"></script>
+<script defer src="/static/journal-v3.js?v=v119-20261216"></script>
+<script defer src="/static/events-v1.js?v=v119-20261216"></script>
 <script defer src="/static/sessions-v1.js?v=v103-20261215"></script>
 <script defer src="/static/support-privacy.js?v=v84-20261209"></script>
 
@@ -17913,15 +18002,24 @@ const WS = {
   KEY: 'protrader.workspace.v1',
   BOUNDS: { left: [160, 280], right: [280, 420] },
   st: { watch: true, analysis: true, dock: true, tools: true, left: 224, right: 320, rTab: 'check', bTab: 'scanner' },
-  saved: null, _timer: 0,
+  saved: null, _timer: 0, _resizeRaf: 0, _narrowPrefer: null,
 
   init() {
-    try { const raw = localStorage.getItem(this.KEY); if (raw) Object.assign(this.st, JSON.parse(raw)); else if (window.innerWidth < 1100) this.st.watch = false; } catch (_) {}
+    try { const raw = localStorage.getItem(this.KEY); if (raw) Object.assign(this.st, JSON.parse(raw)); else if (window.innerWidth < 1120) this.st.watch = false; } catch (_) {}
     this.apply();
     this.splitters();
     this.wrapTabs();
     this.menus();
-    window.addEventListener('resize', () => this.apply());
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', () => {
+        if (this._resizeRaf) return;
+        this._resizeRaf = requestAnimationFrame(() => {
+          this._resizeRaf = 0;
+          this.apply();
+          this._placeOpenMenus && this._placeOpenMenus();
+        });
+      });
+    }
     this.summary(); setInterval(() => { if (!document.hidden && !isMobile()) this.summary(); }, 1500);
   },
   save() { try { localStorage.setItem(this.KEY, JSON.stringify(this.st)); } catch (_) {} },
@@ -17929,19 +18027,35 @@ const WS = {
   apply() {
     const s = this.st, b = document.body, root = document.documentElement;
     if (isMobile()) { ['ws-watch-off', 'ws-analysis-off', 'ws-dock-off', 'ws-tools-off'].forEach(c => b.classList.remove(c)); root.style.removeProperty('--ws-left'); root.style.removeProperty('--ws-right'); syncRightPanelAccessibility(); return; }
-    b.classList.toggle('ws-watch-off', !s.watch); b.classList.toggle('ws-analysis-off', !s.analysis);
+    const vw = (typeof window !== 'undefined' ? window.innerWidth : 1440) || 1440;
+    let watchOn = !!s.watch;
+    let analysisOn = !!s.analysis;
+    // Prevent sidebars from crushing the center chart on narrow desktop / tablet-landscape screens
+    if (vw < 1120 && watchOn && analysisOn) {
+      if (this._narrowPrefer === 'watch') analysisOn = false;
+      else watchOn = false;
+    }
+    let leftW = this.clampW('left', s.left);
+    let rightW = this.clampW('right', s.right);
+    if (vw < 1320) {
+      leftW = Math.min(leftW, 196);
+      rightW = Math.min(rightW, vw < 1000 ? 256 : 288);
+    }
+    b.classList.toggle('ws-watch-off', !watchOn); b.classList.toggle('ws-analysis-off', !analysisOn);
     b.classList.toggle('ws-dock-off', !s.dock); b.classList.toggle('ws-tools-off', !s.tools);
-    root.style.setProperty('--ws-left', this.clampW('left', s.left) + 'px'); root.style.setProperty('--ws-right', this.clampW('right', s.right) + 'px');
+    root.style.setProperty('--ws-left', leftW + 'px'); root.style.setProperty('--ws-right', rightW + 'px');
     const set = (id, on) => { const el = document.getElementById(id); if (el) { el.classList.toggle('is-on', on); el.setAttribute('aria-pressed', String(on)); } };
-    set('wsTogWatch', s.watch); set('wsTogAnalysis', s.analysis); set('wsTogDock', s.dock); set('wsTogTools', s.tools);
-    const f = document.getElementById('wsFocus'); if (f) { const focused = !s.watch && !s.analysis && !s.dock; f.classList.toggle('is-on', focused); f.setAttribute('aria-pressed', String(focused)); const fl = f.querySelector('.ws-lbl'); if (fl) fl.textContent = focused ? 'Exit' : 'Focus'; else f.textContent = focused ? 'Exit focus' : 'Focus chart'; f.title = focused ? 'Exit focus' : 'Focus chart'; }
+    set('wsTogWatch', watchOn); set('wsTogAnalysis', analysisOn); set('wsTogDock', s.dock); set('wsTogTools', s.tools);
+    const f = document.getElementById('wsFocus'); if (f) { const focused = !watchOn && !analysisOn && !s.dock; f.classList.toggle('is-on', focused); f.setAttribute('aria-pressed', String(focused)); const fl = f.querySelector('.ws-lbl'); if (fl) fl.textContent = focused ? 'Exit' : 'Focus'; else f.textContent = focused ? 'Exit focus' : 'Focus chart'; f.title = focused ? 'Exit focus' : 'Focus chart'; }
     const db = document.getElementById('wsDockBtn'); if (db) db.textContent = s.dock ? 'Collapse' : 'Expand';
     syncRightPanelAccessibility();
-    if (typeof CH !== 'undefined' && CH.ready) requestAnimationFrame(() => { CH.resize && CH.resize(); requestChartRedraw(); });
+    if (typeof CH !== 'undefined' && CH.ready) requestAnimationFrame(() => { CH.resize && CH.resize(); if (typeof MC !== 'undefined' && MC.resizeAll) MC.resizeAll(); requestChartRedraw(); });
   },
   /* the left bar's Portfolio, Timeframes, Learn and Rules: open the analysis panel if it is hidden, then the screen */
   go(tab) {
-    if (!this.st.analysis) { this.st.analysis = true; this.save(); this.apply(); }
+    if ((typeof window !== 'undefined' ? window.innerWidth : 1440) < 1120) this._narrowPrefer = 'analysis';
+    if (!this.st.analysis) { this.st.analysis = true; this.save(); }
+    this.apply();
     if (tab === 'learn') { if (typeof LessonPractice !== 'undefined') LessonPractice.open(); return; }
     setRTab(tab);
   },
@@ -17950,6 +18064,20 @@ const WS = {
       if (k === 'watch') return togglePairMenu();
       if (k === 'analysis') return openMobilePanel(this.st.rTab || 'check');
       if (k === 'dock') { this.st.dock = !this.st.dock; document.body.classList.toggle('ws-dock-off', !this.st.dock); const db = document.getElementById('wsDockBtn'); if (db) db.textContent = this.st.dock ? 'Collapse' : 'Expand'; this.save(); requestChartRedraw(); return; }
+      return;
+    }
+    if ((typeof window !== 'undefined' ? window.innerWidth : 1440) < 1120 && (k === 'watch' || k === 'analysis')) {
+      const wantWatch = k === 'watch' ? !document.body.classList.contains('ws-watch-off') : false;
+      const wantAnalysis = k === 'analysis' ? !document.body.classList.contains('ws-analysis-off') : false;
+      if (k === 'watch') {
+        this._narrowPrefer = wantWatch ? 'analysis' : 'watch';
+        this.st.watch = !wantWatch;
+      } else {
+        this._narrowPrefer = wantAnalysis ? 'watch' : 'analysis';
+        this.st.analysis = !wantAnalysis;
+      }
+      this.saved = null; this.apply(); this.save();
+      if (k === 'analysis' && !document.body.classList.contains('ws-analysis-off')) setRTab(this.st.rTab || 'check', null);
       return;
     }
     this.st[k] = !this.st[k]; this.saved = null; this.apply(); this.save();
@@ -17986,6 +18114,15 @@ const WS = {
      (overflow clips) and a backdrop-filter ancestor would otherwise become the
      containing block for a fixed body. */
   menus() {
+    const placeMenu = (m, body) => {
+      const sum = m.querySelector('summary'); if (!sum || !body) return;
+      const r = sum.getBoundingClientRect(), w = body.offsetWidth || 200, h = body.offsetHeight || 200;
+      body.style.setProperty('--menu-top', Math.round(Math.max(8, Math.min(r.bottom + 6, window.innerHeight - h - 8))) + 'px');
+      body.style.setProperty('--menu-left', Math.round(Math.max(8, Math.min(r.left, window.innerWidth - w - 8))) + 'px');
+    };
+    this._placeOpenMenus = () => {
+      document.querySelectorAll('details.ws-menu[open]').forEach(m => { if (m._body) placeMenu(m, m._body); });
+    };
     document.addEventListener('pointerdown', e => { document.querySelectorAll('details.ws-menu[open]').forEach(m => { if (!m.contains(e.target) && !(m._body && m._body.contains(e.target))) m.open = false; }); });
     document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('details.ws-menu[open]').forEach(m => m.open = false); });
     document.querySelectorAll('details.ws-menu').forEach(m => {
@@ -17994,9 +18131,7 @@ const WS = {
         if (!m.open) { if (body.parentElement === document.body) { body.classList.remove('is-portal'); m.appendChild(body); } return; }
         document.querySelectorAll('details.ws-menu[open]').forEach(o => { if (o !== m) o.open = false; });
         document.body.appendChild(body); body.classList.add('is-portal');
-        const r = m.querySelector('summary').getBoundingClientRect(), w = body.offsetWidth || 200, h = body.offsetHeight || 200;
-        body.style.setProperty('--menu-top', Math.round(Math.min(r.bottom + 6, window.innerHeight - h - 8)) + 'px');
-        body.style.setProperty('--menu-left', Math.round(Math.max(8, Math.min(r.left, window.innerWidth - w - 8))) + 'px');
+        placeMenu(m, body);
       });
       body.addEventListener('click', e => { if (e.target.closest('button')) setTimeout(() => { m.open = false; }, 60); });
     });
@@ -18839,7 +18974,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v118-trade-tf';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v119-responsive-audit';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },

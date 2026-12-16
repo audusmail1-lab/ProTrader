@@ -1081,12 +1081,15 @@ button.prop-tag:hover {
 }
 
 @media (max-width: 820px), (max-height: 520px) and (pointer: coarse) {
-  .prop-hud { padding: 6px 8px; gap: 5px; }
+  .prop-hud { padding: 6px 8px; gap: 5px; max-width: 100%; overflow: visible; }
   .prop-acct-name { max-width: 140px; font-size: 12px; }
   .prop-meters { grid-template-columns: 1fr; gap: 4px; }
   .prop-meter { padding: 4px 7px; }
   .prop-overlay { padding: 8px; align-items: flex-end; }
   .prop-shell { max-height: 90dvh; border-radius: 16px 16px 12px 12px; }
+  .prop-modal-head { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+  .prop-tabs { flex-wrap: wrap; overflow-x: visible; gap: 4px; padding: 6px 10px; }
+  .prop-tab { padding: 6px 10px; font-size: 12px; }
   .prop-grid-2,
   .prop-grid-3,
   .prop-form { grid-template-columns: 1fr; }
