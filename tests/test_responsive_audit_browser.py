@@ -43,7 +43,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-DEFAULT_SHOT_DIR = "/Users/joelaudu/.gemini/antigravity/brain/8d0073b8-5e16-48dd-9ff4-e11dd4cbb2c0/responsive_audit"
+DEFAULT_SHOT_DIR = "/Users/joelaudu/.gemini/antigravity/brain/8d0073b8-5e16-48dd-9ff4-e11dd4cbb2c0/mobile_parity_shots"
 
 ISOLATE_FEED = """
 (() => {
@@ -299,11 +299,13 @@ def run_responsive_and_full_app_audit(tmp_dir: str, shot_dir: str = DEFAULT_SHOT
 
             # ── PART 1: Responsive Viewport Matrix ──────────────────────────────────────────
             viewports = [
-                ("phone_320", 320, 640, "forest", False),
-                ("phone_360", 360, 740, "forest", True),
-                ("phone_390", 390, 844, "forest", False),
+                ("phone_320", 320, 640, "dark", False),
+                ("phone_360", 360, 740, "dark", True),
+                ("phone_390_dark", 390, 844, "dark", True),
+                ("phone_390_light", 390, 844, "light", True),
+                ("phone_390_forest", 390, 844, "forest", True),
                 ("phone_land_844", 844, 390, "dark", False),
-                ("tablet_768", 768, 1024, "forest", True),
+                ("tablet_768", 768, 1024, "dark", True),
                 ("narrow_860", 860, 680, "dark", False),
                 ("laptop_1024", 1024, 768, "dark", True),
                 ("laptop_1150", 1150, 700, "dark", True),
@@ -313,7 +315,7 @@ def run_responsive_and_full_app_audit(tmp_dir: str, shot_dir: str = DEFAULT_SHOT
                 ("desktop_1920", 1920, 1080, "light", False),
             ]
             for name, w, h, theme, save_shot in viewports:
-                ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=2 if w in (360, 1024, 1440) else 1)
+                ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=2 if w in (360, 390, 1024, 1440) else 1, is_mobile=w <= 820, has_touch=w <= 820)
                 ctx.add_cookies([{"name": "pt_session", "value": token, "domain": "127.0.0.1", "path": "/"}])
                 page = ctx.new_page()
                 page.on("pageerror", lambda e: page_errors.append(f"[{name}] {e}"))
@@ -325,6 +327,8 @@ def run_responsive_and_full_app_audit(tmp_dir: str, shot_dir: str = DEFAULT_SHOT
                 page.evaluate(SEED_EURUSD)
                 if w >= 821 and theme in ("dark", "light"):
                     page.evaluate(f"if (typeof toggleTheme === 'function' && S.theme !== '{theme}') toggleTheme();")
+                elif w <= 820:
+                    page.evaluate(f"if (typeof setThemeMode === 'function') setThemeMode('{theme}');")
                 page.wait_for_timeout(350)
 
                 res = page.evaluate(VIEWPORT_CHECK_JS, w >= 821)
@@ -502,6 +506,92 @@ def run_responsive_and_full_app_audit(tmp_dir: str, shot_dir: str = DEFAULT_SHOT
             page.evaluate("document.getElementById('cmHubClose')?.click()")
 
             ctx.close()
+
+            # ── PART 3: Mobile Parity E2E Hands-On Audit (390x844, touch) ─────────────────
+            mctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+            mctx.add_cookies([{"name": "pt_session", "value": token, "domain": "127.0.0.1", "path": "/"}])
+            mpage = mctx.new_page()
+            mpage.on("pageerror", lambda e: page_errors.append(f"[mob] {e}"))
+            mpage.on("console", lambda m: console_errors.append(f"[mob] {m.text}") if m.type == "error" else None)
+            _attach_resp(mpage)
+            mpage.add_init_script(ISOLATE_FEED)
+            mpage.goto(f"{base}/app", wait_until="networkidle", timeout=25000)
+            mpage.wait_for_function("typeof CH !== 'undefined' && CH.ready && typeof MOB !== 'undefined'", timeout=15000)
+            mpage.evaluate(SEED_EURUSD)
+            mpage.wait_for_timeout(300)
+
+            # 1) Telemetry toggle
+            mpage.tap("#mTelBtn"); mpage.wait_for_timeout(200)
+            assert mpage.evaluate("!document.getElementById('mTelemetryBar').hidden")
+            if shot_dir:
+                mpage.screenshot(path=os.path.join(shot_dir, "mobile_telemetry.png"))
+            mpage.tap("#mTelBtn"); mpage.wait_for_timeout(150)
+
+            # 2) Tools sheet & 2v stacked mobile split
+            mpage.tap("#mToolsBtn"); mpage.wait_for_timeout(250)
+            assert mpage.evaluate("!document.getElementById('mToolsSheet').hidden")
+            ts_chk = mpage.evaluate(CHECK_CONTAINER_JS, "#mToolsSheet")
+            assert not ts_chk["clipped"], f"#mToolsSheet clipped: {ts_chk['clipped']}"
+            if shot_dir:
+                mpage.screenshot(path=os.path.join(shot_dir, "mobile_tools_sheet.png"))
+            mpage.tap("#mSplitTile"); mpage.wait_for_timeout(350)
+            assert mpage.evaluate("MC && MC.isSplit() && document.querySelectorAll('[data-mc-pane]').length === 2")
+            if shot_dir:
+                mpage.screenshot(path=os.path.join(shot_dir, "mobile_split_2v.png"))
+            mpage.evaluate("MC && MC.setLayout('1')"); mpage.wait_for_timeout(250)
+
+            # 3) Trade tab + Risk chips + Prop guard
+            mpage.tap(".mobile-nav-btn[data-mobile-view='trade']"); mpage.wait_for_timeout(300)
+            assert mpage.evaluate("document.getElementById('rightPanel').getAttribute('data-mob-mode') === 'trade'")
+            mpage.click(".m-risk-chip[data-pct='0.5']"); mpage.wait_for_timeout(200)
+            assert mpage.evaluate("S.riskPct") == 0.5
+            if shot_dir:
+                mpage.screenshot(path=os.path.join(shot_dir, "mobile_trade_ticket.png"))
+
+            # 4) Analyze tab
+            mpage.tap(".mobile-nav-btn[data-mobile-view='analyze']"); mpage.wait_for_timeout(300)
+            assert mpage.evaluate("document.getElementById('rightPanel').getAttribute('data-mob-mode') === 'analyze'")
+            ar_chk = mpage.evaluate(CHECK_CONTAINER_JS, ".rpanel-tabs")
+            assert not ar_chk["clipped"], f"mobile analyze tabs clipped: {ar_chk['clipped']}"
+            if shot_dir:
+                mpage.screenshot(path=os.path.join(shot_dir, "mobile_analyze.png"))
+
+            # 5) Hub tab + Theme switching + reload persistence
+            mpage.tap(".mobile-nav-btn[data-mobile-view='hub']"); mpage.wait_for_timeout(300)
+            assert mpage.evaluate("!document.getElementById('mHubSheet').hidden")
+            hb_chk = mpage.evaluate(CHECK_CONTAINER_JS, "#mHubSheet")
+            assert not hb_chk["clipped"], f"#mHubSheet clipped: {hb_chk['clipped']}"
+            if shot_dir:
+                mpage.screenshot(path=os.path.join(shot_dir, "mobile_hub.png"))
+            mpage.click('#mHubSheet .m-theme-btn:has-text("Light")'); mpage.wait_for_timeout(250)
+            assert mpage.evaluate("document.documentElement.dataset.theme === 'light'")
+            mpage.reload(wait_until="networkidle", timeout=25000)
+            mpage.wait_for_function("typeof CH !== 'undefined' && CH.ready && typeof MOB !== 'undefined'", timeout=15000)
+            assert mpage.evaluate("document.documentElement.dataset.theme === 'light'")
+            mpage.evaluate(SEED_EURUSD)
+            mpage.evaluate("setThemeMode('dark')"); mpage.wait_for_timeout(200)
+
+            # 6) Markets tab + category chips
+            mpage.tap(".mobile-nav-btn[data-mobile-view='markets']"); mpage.wait_for_timeout(350)
+            assert mpage.evaluate("!!document.querySelector('#pairSheet.open')")
+            mpage.click(".m-cat-chip:has-text('Metals')"); mpage.wait_for_timeout(200)
+            assert "XAU/USD" in mpage.inner_text("#pairSheetList")
+            if shot_dir:
+                mpage.screenshot(path=os.path.join(shot_dir, "mobile_markets.png"))
+            mpage.evaluate("mobileSetView('chart')"); mpage.wait_for_timeout(200)
+
+            # 7) #dtPanel mobile bottom sheet when a drawing is styled
+            mpage.evaluate("DT.arm('horizontal-line')"); mpage.wait_for_timeout(150)
+            mpage.tap("#lwChart", position={"x": 180, "y": 200}); mpage.wait_for_timeout(300)
+            mpage.click('#dtFloat [aria-label="Settings"]'); mpage.wait_for_timeout(250)
+            dtp = mpage.evaluate("(() => { const el = document.getElementById('dtPanel'); if (!el) return null; const r = el.getBoundingClientRect(); const nav = document.querySelector('.mobile-nav').getBoundingClientRect(); return { hidden: el.hidden, right: r.right, bottom: r.bottom, navTop: nav.top }; })()")
+            assert dtp and not dtp["hidden"] and dtp["right"] <= 390 and dtp["bottom"] <= dtp["navTop"] + 2, dtp
+            if shot_dir:
+                mpage.screenshot(path=os.path.join(shot_dir, "mobile_dtpanel.png"))
+            mpage.click("#dtPanel .dt-x")
+            mpage.evaluate("DT.deleteSelected && DT.deleteSelected()")
+
+            mctx.close()
             browser.close()
 
         non_preview_console = [

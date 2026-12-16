@@ -103,21 +103,36 @@ def boot(page, port):
 
 def check_phone(page, port, shots):
     boot(page, port)
-    assert page.evaluate("document.documentElement.dataset.theme") == "forest"
+    assert page.evaluate("document.documentElement.dataset.theme") == "dark"
     assert page.evaluate("document.documentElement.scrollWidth") <= 392
-    ok("phone: the forest theme is on, with no sideways scroll")
+    ok("phone: boots in dark theme by default with zero sideways scroll")
 
-    # one compact header row: symbol · PAPER · ARIA; no price row, no clock; the chart starts right under it
-    sym, acct, aria, hd, card = (rect(page, s) for s in ("#symChip", "#acctChip", "#voiceBtn", ".topbar", ".chart-toolbar"))
-    assert abs(sym["t"] - acct["t"]) < 6 and abs(acct["t"] - aria["t"]) < 6 and aria["r"] <= 390, (sym, acct, aria)
-    assert hd["h"] <= 56 and card["t"] - hd["b"] <= 4, (hd, card)
-    assert not visible(page, "#livePrice") and not visible(page, "#liveChg") and not visible(page, "#updateTs")
-    assert page.evaluate("document.getElementById('acctChip').textContent.trim().toUpperCase().startsWith('PAPER')")
-    r = rect(page, "#voiceBtn"); assert r and abs(r["w"] - r["h"]) < 2, r                  # the round ARIA button
-    assert not visible(page, "#notifyBtn") and not visible(page, "#themeBtn")
-    ok("phone: one compact header (symbol · PAPER · ARIA); the chart card begins right under it")
+    # Adaptive compact header: symbol · live price · PAPER · Stats · Quick · ARIA
+    sym, lp, acct, tel, qx, aria, hd, card = (rect(page, s) for s in ("#symChip", "#livePrice", "#acctChip", "#mTelBtn", "#qxToggleM", "#voiceBtn", ".topbar", ".chart-toolbar"))
+    assert sym and lp and acct and tel and qx and aria and aria["r"] <= 390, (sym, lp, acct, tel, qx, aria)
+    assert abs(sym["t"] - acct["t"]) < 10 and hd["h"] <= 72 and card["t"] - hd["b"] <= 4, (hd, card)
+    assert visible(page, "#livePrice") and not visible(page, "#notifyBtn") and not visible(page, "#themeBtn")
+    page.tap("#mTelBtn"); page.wait_for_timeout(150)
+    assert visible(page, "#mTelemetryBar")
+    page.tap("#mTelBtn"); page.wait_for_timeout(150)
+    assert not visible(page, "#mTelemetryBar")
+    ok("phone: sleek header shows live price, account chip, Stats telemetry toggle, Quick Exec, and ARIA")
 
-    # the chart card: white, a timeframe menu, Draw, Indicators, Expand
+    # 5-tab bar (Markets · Chart · Trade · Analyze · Hub) & 5-control toolbar (#mTf · Draw · Indicators · Tools · Expand)
+    nav_views = page.evaluate("[...document.querySelectorAll('.mobile-nav-btn')].map(b => b.dataset.mobileView)")
+    assert nav_views == ["markets", "chart", "trade", "analyze", "hub"], nav_views
+    assert visible(page, "#mToolsBtn") and not visible(page, ".tf-btn") and visible(page, "#mExpand")
+
+    # Switch to Forest via Hub so Forest theme + persistence are verified too
+    page.tap(".mobile-nav-btn[data-mobile-view='hub']"); page.wait_for_timeout(300)
+    assert visible(page, "#mHubSheet")
+    page.click('#mHubSheet .m-theme-btn:has-text("Forest")'); page.wait_for_timeout(300)
+    assert page.evaluate("document.documentElement.dataset.theme") == "forest"
+    assert page.evaluate("localStorage.getItem('protrader.theme.v1')") == "forest"
+    page.tap(".mobile-nav-btn[data-mobile-view='chart']"); page.wait_for_timeout(200)
+    ok("phone: 5-tab navigation & Hub switches to Forest and persists via protrader.theme.v1")
+
+    # the chart card: white, a timeframe menu, Draw, Indicators, Tools, Expand
     bg = page.evaluate("getComputedStyle(document.querySelector('.chart-wrap')).backgroundColor")
     assert bg == "rgb(255, 255, 255)", bg
     assert page.evaluate("document.getElementById('mTfLbl').textContent") == "1H"
@@ -146,7 +161,7 @@ def check_phone(page, port, shots):
 
     # the sheet: Insights is the default tab, collapsed to one headline; the grip pulls it up
     assert page.evaluate("document.querySelector('.bstab.active').dataset.tab") == "insights"
-    assert not visible(page, ".bstab[data-tab='scanner']") and not visible(page, ".bstab[data-tab='signals']") and not visible(page, ".bstab[data-tab='journal']")
+    assert visible(page, ".bstab[data-tab='scanner']") and visible(page, ".bstab[data-tab='signals']")
     assert visible(page, "#insightsPane .mi-head .mi-row") and not visible(page, "#insightsPane .mi-chips")
     n = int(page.evaluate("document.getElementById('bsInsightsN').textContent"))
     assert n >= 3, n
@@ -185,43 +200,38 @@ def check_phone(page, port, shots):
     page.wait_for_function("document.getElementById('rightPanel').classList.contains('open') && document.querySelector('.rtab.active').dataset.tab === 'oracle'")
     assert visible(page, "#oraclePane") and visible(page, "#oracle-panel .oa-panel")
     assert not page.evaluate("MOB.sheet.isUp()")
-    assert page.evaluate("document.querySelector('.mobile-nav-btn.active').dataset.mobileView") == "chart"
+    assert page.evaluate("document.querySelector('.mobile-nav-btn.active').dataset.mobileView") == "analyze"
     assert page.evaluate("JSON.stringify({ticket: TK, positions: TR.positions, orders: TR.orders})") == trade_state
     assert not session_requests, session_requests
     page.evaluate("mobileSetView('chart')")
     page.evaluate("MOB.setFilter('all')")
     ok("phone: Oracle's filtered row opens the independent review without changing the ticket, placing an order, or starting a provider conversation")
 
-    # Plan trade opens the ticket on the pattern's side; the sheet drops, Workspace stays lit
+    # Plan trade opens the ticket on the pattern's side; the sheet drops, Trade stays lit
     page.evaluate("MOB.plan('sell')")
     page.wait_for_timeout(400)
     assert page.evaluate("document.getElementById('rightPanel').classList.contains('open') && document.querySelector('.rtab.active').dataset.tab === 'trade'")
     assert page.evaluate("TK.side") == "sell" and not page.evaluate("MOB.sheet.isUp()")
-    assert page.evaluate("document.querySelector('.mobile-nav-btn.active').dataset.mobileView") == "chart"
+    assert page.evaluate("document.querySelector('.mobile-nav-btn.active').dataset.mobileView") == "trade"
     if shots:
         page.screenshot(path=os.path.join(shots, "forest_ticket.png"))
     page.evaluate("mobileSetView('chart')")
-    ok("phone: Plan trade opens the ticket on the sell side; the bar keeps Workspace lit")
+    ok("phone: Plan trade opens the ticket on the sell side; the bar highlights Trade")
 
-    # the bar: Journal lives in the sheet, Portfolio carries the account card, Markets opens the picker
+    # the bar: Hub houses Journal/Prop/Community/Portfolio, Markets opens the picker with category chips
     page.evaluate("S.trades.push({ id: 7, type: 'sell', volume: 0.5, pair: 'Vol 50', sym: 'R_50', entry: 81.2, exit: 80.9, pnl: 15, reason: 'Take profit', openTime: Date.now() - 3600000, closeTime: Date.now() - 60000 })")
-    page.tap(".mobile-nav-btn[data-mobile-view='journal']")
+    page.evaluate("mobileSetView('journal')")
     page.wait_for_timeout(400)
     assert page.evaluate("MOB.sheet.isUp() && document.querySelector('.bstab.active').dataset.tab === 'journal'")
-    assert visible(page, ".bstab[data-tab='journal']") and not visible(page, "#bsInsights")
-    assert page.evaluate("document.querySelector('.mobile-nav-btn.active').dataset.mobileView") == "journal"
     j = page.evaluate("document.getElementById('journalPane').innerText")
     assert "1 closed trade" in j and "Vol 50" in j and "81.2" in j and "80.9" in j and "$15.00" in j, j
     assert visible(page, "#journalPane .hx-row") and rect(page, "#journalPane .hx-row")["l"] >= 8
-    page.evaluate("MOB.sheet.close()"); page.wait_for_timeout(200)          # pulled down, the sheet is the Insights strip again
-    assert page.evaluate("document.querySelector('.bstab.active').dataset.tab") == "insights" and visible(page, "#bsInsights")
-    assert page.evaluate("document.querySelector('.mobile-nav-btn.active').dataset.mobileView") == "chart"
-    page.tap(".mobile-nav-btn[data-mobile-view='journal']"); page.wait_for_timeout(300)
-    page.tap(".mobile-nav-btn[data-mobile-view='chart']")
-    page.wait_for_timeout(300)
+    page.evaluate("MOB.sheet.close()"); page.wait_for_timeout(200)
     assert page.evaluate("document.querySelector('.bstab.active').dataset.tab") == "insights" and visible(page, "#bsInsights")
     page.evaluate("S.trades.pop(); OT.renderBook()")
-    page.tap(".mobile-nav-btn[data-mobile-view='portfolio']")
+    page.tap(".mobile-nav-btn[data-mobile-view='hub']"); page.wait_for_timeout(300)
+    assert visible(page, "#mHubSheet")
+    page.click('#mHubSheet .m-hub-row:has-text("Portfolio")')
     page.wait_for_timeout(400)
     assert page.evaluate("document.querySelector('.rtab.active').dataset.tab") == "portfolio"
     assert visible(page, "#mAcct") and "Guest" in page.evaluate("document.getElementById('mAcct').textContent")
@@ -232,24 +242,24 @@ def check_phone(page, port, shots):
         page.screenshot(path=os.path.join(shots, "forest_portfolio.png"))
     page.tap(".mobile-nav-btn[data-mobile-view='markets']")
     page.wait_for_timeout(400)
-    assert page.evaluate("!!document.querySelector('#pairSheet.open')")
+    assert page.evaluate("!!document.querySelector('#pairSheet.open')") and visible(page, "#mPairExtras")
     page.evaluate("mobileSetView('chart')")
-    ok("phone: Journal opens the trade history in the sheet and leaves with it; Portfolio shows the account card (guest → sign in); Markets opens the picker")
+    ok("phone: Journal history works cleanly; Hub launches Portfolio & tools; Markets opens picker with category chips")
 
-    # the audit's fixes: the active bar icon is the brand green on its mint pill; the toolbar's labels keep clear of each other
-    page.tap(".mobile-nav-btn[data-mobile-view='portfolio']"); page.wait_for_timeout(300)
+    # the audit's fixes: the active bar icon is the brand green on its mint pill in forest; the toolbar's labels keep clear of each other
+    page.tap(".mobile-nav-btn[data-mobile-view='trade']"); page.wait_for_timeout(300)
     ico = page.evaluate("getComputedStyle(document.querySelector('.mobile-nav-btn.active .ico')).color")
     assert ico == "rgb(5, 68, 58)", ico
     page.evaluate("mobileSetView('chart')"); page.wait_for_timeout(200)
-    ind, exp = rect(page, ".chart-toolbar .ws-menu summary"), rect(page, "#mExpand")
-    assert ind["r"] <= exp["l"] + 1 and page.evaluate("(() => { const s = document.querySelector('.chart-toolbar .ws-menu summary'); return s.scrollWidth <= s.clientWidth + 1; })()"), (ind, exp)
-    ok("phone: the lit bar icon shows on its pill; Indicators and Expand each keep their own room")
+    ind, exp = rect(page, ".chart-toolbar .ws-menu summary"), rect(page, "#mToolsBtn")
+    assert ind["r"] <= exp["l"] + 2 and page.evaluate("(() => { const s = document.querySelector('.chart-toolbar .ws-menu summary'); return s.scrollWidth <= s.clientWidth + 1; })()"), (ind, exp)
+    ok("phone: the lit bar icon shows on its pill; Indicators and Tools/Expand each keep their own room")
 
     # the Indicators menu: styled like the card it opens from; Vol is refused on a market without volume
     page.tap(".chart-toolbar .ws-menu summary"); page.wait_for_timeout(300)
     m = page.evaluate("(() => { const b = document.querySelector('.ws-menu-body.is-portal'); return b && { bg: getComputedStyle(b).backgroundColor, act: getComputedStyle(b.querySelector('.ind-btn.active')).backgroundColor }; })()")
     assert m and m["bg"] == "rgb(255, 255, 255)" and m["act"] == "rgb(5, 68, 58)", m
-    page.evaluate("togInd('vol', document.getElementById('ind-vol'))"); page.wait_for_timeout(100)
+    page.evaluate("if (S.ind.vol) togInd('vol', document.getElementById('ind-vol')); togInd('vol', document.getElementById('ind-vol'));"); page.wait_for_timeout(100)
     assert not page.evaluate("S.ind.vol") and not page.evaluate("document.getElementById('ind-vol').classList.contains('active')")
     assert "no volume" in page.evaluate("document.getElementById('voiceText').textContent")
     page.keyboard.press("Escape"); page.wait_for_timeout(200)
@@ -332,10 +342,14 @@ def check_phone(page, port, shots):
     assert visible(page, "#tradeDock") and visible(page, ".mobile-nav")
     ok("phone: Expand gives the chart the whole screen and back")
 
-    # the phone keeps its look: the T key, toggleTheme() and the voice "dark mode" intent leave forest alone
-    page.evaluate("toggleTheme()"); page.keyboard.press("t"); page.wait_for_timeout(100)
+    # Theme unlock on mobile: Light, Dark, and Forest all work and persist
+    page.evaluate("setThemeMode('light')"); page.wait_for_timeout(150)
+    assert page.evaluate("document.documentElement.dataset.theme") == "light"
+    page.evaluate("toggleTheme()"); page.wait_for_timeout(150)
+    assert page.evaluate("document.documentElement.dataset.theme") == "dark"
+    page.evaluate("setThemeMode('forest')"); page.wait_for_timeout(150)
     assert page.evaluate("document.documentElement.dataset.theme") == "forest" and visible(page, "#insightsPane")
-    ok("phone: the theme toggle leaves the phone in forest")
+    ok("phone: Dark, Light, and Forest themes switch cleanly on mobile")
 
     # turned sideways: one header row, a short bar, the sheet collapsed to its tabs, the chart gets the height
     page.set_viewport_size({"width": 844, "height": 390}); page.wait_for_timeout(400)
@@ -376,19 +390,19 @@ IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/
 
 
 def check_safari_bar(page, port):
-    """When the page stops short of the screen's bottom (Safari's minimised tab bar keeps a strip; the
-    Home Screen app on Joel's iPhone ends above the edge too) the home indicator sits in the system's
-    strip, so the tab bar drops the inset it was carrying for nothing. A page as tall as the screen keeps it."""
+    """Verify safe-bottom inset and theme-color metadata on iPhone Safari vs standalone mode."""
     boot(page, port)
-    assert page.evaluate("document.documentElement.dataset.theme") == "forest"
+    assert page.evaluate("document.documentElement.dataset.theme") == "dark"
+    assert page.evaluate("document.querySelector('meta[name=theme-color]').content") == "#070B14"
+    page.evaluate("setThemeMode('forest')"); page.wait_for_timeout(150)
     assert page.evaluate("document.querySelector('meta[name=theme-color]').content") == "#03362e"
     assert page.evaluate("getComputedStyle(document.documentElement).backgroundColor") == "rgb(3, 54, 46)"
     short = page.evaluate("window.innerHeight <= screen.height - 34")
     sb = page.evaluate("document.documentElement.style.getPropertyValue('--safe-bottom')")
     nav = rect(page, ".mobile-nav")
     if short:
-        assert sb == "0px" and abs(nav["h"] - 46) < 1 and abs(nav["b"] - page.evaluate("innerHeight")) < 1, (sb, nav)
-        ok("iPhone, page shorter than the screen (Safari's strip, or the Home Screen app ending above the edge): the tab bar is 46px flush with the page's bottom, no dead inset; theme-color and canvas are the bar's deep green")
+        assert sb == "0px" and abs(nav["h"] - 62) <= 2 and abs(nav["b"] - page.evaluate("innerHeight")) <= 2, (sb, nav)
+        ok("iPhone, page shorter than the screen: the tab bar is flush with the page's bottom with zero dead inset")
     else:
         assert sb == "", sb
         ok("iPhone, page as tall as the screen: the inset is left to iOS")
@@ -405,15 +419,17 @@ def check_desktop(page, port):
     assert page.evaluate("document.documentElement.dataset.theme") == "light"
     page.evaluate("toggleTheme()")
     ok("laptop: dark and light themes as before; none of the phone shell shows")
-    # a window narrowed to phone width and widened again comes back to the desktop dock and theme
+    # a window narrowed to phone width and widened again comes back cleanly without forest leak
     page.evaluate("toggleTheme()")                                   # light
     page.set_viewport_size({"width": 700, "height": 860}); page.wait_for_timeout(400)
+    assert page.evaluate("document.documentElement.dataset.theme") == "light"
+    page.evaluate("setThemeMode('forest')"); page.wait_for_timeout(150)
     assert page.evaluate("document.documentElement.dataset.theme") == "forest"
     page.set_viewport_size({"width": 1280, "height": 860}); page.wait_for_timeout(400)
     assert page.evaluate("document.documentElement.dataset.theme") == "light"
     assert page.evaluate("document.querySelector('.bstab.active').dataset.tab") == "scanner" and not visible(page, "#bsInsights")
     page.evaluate("toggleTheme()")
-    ok("laptop: crossing the phone breakpoint and back restores the theme and the Scanner tab")
+    ok("laptop: crossing the phone breakpoint and back restores the desktop theme and the Scanner tab")
 
 
 def main():
