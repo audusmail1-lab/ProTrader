@@ -417,3 +417,18 @@ class OwnerLiveTests(Base):
         finally:
             USERS["cookie-owner"]["role"] = "teacher"
         self.assertEqual(self.live.new_orders, [])
+
+    def test_journal_supports_explicit_account_and_cached_mode(self):
+        o = self.owner_on_live()
+        # Switch back to demo, prime deals via live journal call
+        self.post(o, "/select", {"account": "5005"})
+        self.review_and_send(o)
+        j_live = o.get(API + "/journal?account=5005").json()
+        self.assertEqual(j_live["account_id"], "5005")
+        # Now switch active account to live 9009, but read 5005 cached without touching live socket
+        self.post(o, "/select", {"account": "9009"})
+        j_cached = o.get(API + "/journal?account=5005&cached=1").json()
+        self.assertEqual(j_cached["account_id"], "5005")
+        self.assertEqual(j_cached["live"], False)
+        bad = o.get(API + "/journal?account=999999&cached=1")
+        self.assertEqual(bad.status_code, 409)

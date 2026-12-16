@@ -206,6 +206,16 @@ def _init_schema(con: sqlite3.Connection) -> None:
         "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('schema_version', ?)",
         (str(SCHEMA_VERSION),),
     )
+    for tbl in ("decision_records", "decision_reviews"):
+        cols = {r[1] for r in con.execute(f"PRAGMA table_info({tbl})").fetchall()}
+        if "broker_account_id" not in cols:
+            con.execute(f"ALTER TABLE {tbl} ADD COLUMN broker_account_id TEXT NOT NULL DEFAULT ''")
+    con.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_decisions_user_mode_acct
+            ON decision_records(user_id, account_mode, broker_account_id, created_at DESC)
+        """
+    )
 
 
 def init() -> None:
@@ -970,18 +980,31 @@ def _avg_dims(items: list[dict[str, Any]]) -> dict[str, Optional[float]]:
 def compute_dna_profile(
     user_id: int,
     account_mode: str = "paper",
+    broker_account_id: Optional[str] = None,
 ) -> dict[str, Any]:
-    mode = _norm_mode(account_mode, strict=True)
+    raw_mode = str(account_mode or "paper").strip().lower()
+    mode = "all" if raw_mode == "all" else _norm_mode(account_mode, strict=True)
+    acct_filter = str(broker_account_id or "").strip()[:64]
+    if acct_filter.lower() == "all":
+        acct_filter = ""
+    clauses = ["r.user_id = ?", "d.status = 'closed'"]
+    params: list[Any] = [user_id]
+    if mode != "all":
+        clauses.append("r.account_mode = ?")
+        params.append(mode)
+    if acct_filter:
+        clauses.append("d.broker_account_id = ?")
+        params.append(acct_filter)
     with _db() as db:
         rows = db.execute(
-            """
+            f"""
             SELECT r.*, d.status AS decision_status
             FROM decision_reviews r
             JOIN decision_records d ON d.id = r.decision_id
-            WHERE r.user_id = ? AND r.account_mode = ? AND d.status = 'closed'
+            WHERE {' AND '.join(clauses)}
             ORDER BY r.reviewed_at DESC
             """,
-            (user_id, mode),
+            params,
         ).fetchall()
         flag_rows = db.execute(
             "SELECT flag_key, enabled FROM intervention_flags WHERE user_id = ?",
@@ -1033,8 +1056,10 @@ def compute_dna_profile(
     overall_score = round(sum(r["process_score"] for r in reviews) / sample_size, 2) if sample_size else None
     interventions = evaluate_interventions(reviews, user_flags=user_flags)
 
+    scope_label = "combined" if mode == "all" else mode
     return {
         "account_mode": mode,
+        "broker_account_id": acct_filter,
         "rubric_version": RUBRIC_VERSION,
         "schema_version": SCHEMA_VERSION,
         "sample_size": sample_size,
@@ -1042,10 +1067,10 @@ def compute_dna_profile(
         "insufficient_data": insufficient,
         "remaining_for_profile": max(0, MIN_SAMPLE_SIZE - sample_size),
         "notice": (
-            f"Decision DNA needs at least {MIN_SAMPLE_SIZE} closed reviewed {mode} trades "
+            f"Decision DNA needs at least {MIN_SAMPLE_SIZE} closed reviewed {scope_label} trades "
             f"({sample_size}/{MIN_SAMPLE_SIZE} so far). Per-trade process reviews remain visible."
             if insufficient else
-            f"Decision DNA computed from {sample_size} closed reviewed {mode} trades."
+            f"Decision DNA computed from {sample_size} closed reviewed {scope_label} trades."
         ),
         "process_score": overall_score,
         "dimensions": _avg_dims(reviews),
@@ -1176,10 +1201,12 @@ def delete_user_data(user_id: int) -> int:
 # ── Row serializers ──────────────────────────────────────────────────────────
 
 def _row_to_decision(row: sqlite3.Row) -> dict[str, Any]:
+    keys = row.keys() if hasattr(row, "keys") else ()
     return {
         "id": row["id"],
         "user_id": row["user_id"],
         "account_mode": row["account_mode"],
+        "broker_account_id": row["broker_account_id"] if "broker_account_id" in keys else "",
         "symbol": row["symbol"],
         "timeframe": row["timeframe"],
         "side": row["side"],
@@ -1262,6 +1289,7 @@ def build_router(accounts_mod: Any = None) -> APIRouter:
             raise HTTPException(400, "Send JSON object")
 
         mode = _norm_mode(body.get("account_mode") or body.get("mode") or "paper", strict=True)
+        broker_account_id = str(body.get("broker_account_id") or body.get("brokerAccountId") or "").strip()[:64]
         symbol = str(body.get("symbol") or "").strip()[:48]
         if not symbol:
             raise HTTPException(400, "symbol is required")
@@ -1287,13 +1315,13 @@ def build_router(accounts_mod: Any = None) -> APIRouter:
             db.execute(
                 """
                 INSERT INTO decision_records(
-                    id, user_id, account_mode, symbol, timeframe, side, status,
+                    id, user_id, account_mode, broker_account_id, symbol, timeframe, side, status,
                     pre_trade_json, oracle_snapshot_json, aria_snapshot_json,
                     trade_snapshot_json, created_at, closed_at
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
-                    dec_id, u["id"], mode, symbol, timeframe, side, status,
+                    dec_id, u["id"], mode, broker_account_id, symbol, timeframe, side, status,
                     _json_dumps(pre_trade), _json_dumps(oracle_snap),
                     _json_dumps(aria_snap), _json_dumps(trade_snap),
                     now, closed_at,
@@ -1306,6 +1334,7 @@ def build_router(accounts_mod: Any = None) -> APIRouter:
     def list_decisions(
         request: Request,
         mode: Optional[str] = Query(default=None),
+        broker_account_id: Optional[str] = Query(default=None),
         status: Optional[str] = Query(default=None),
         symbol: Optional[str] = Query(default=None),
         limit: int = Query(default=50, ge=1, le=200),
@@ -1315,9 +1344,13 @@ def build_router(accounts_mod: Any = None) -> APIRouter:
         cutoff = time.time() - days * 86400.0
         clauses = ["d.user_id = ?", "d.created_at >= ?"]
         params: list[Any] = [u["id"], cutoff]
-        if mode:
+        if mode and mode.strip().lower() != "all":
             clauses.append("d.account_mode = ?")
             params.append(_norm_mode(mode, strict=True))
+        acct_filter = str(broker_account_id or "").strip()[:64]
+        if acct_filter and acct_filter.lower() != "all":
+            clauses.append("d.broker_account_id = ?")
+            params.append(acct_filter)
         if status:
             clauses.append("d.status = ?")
             params.append(_norm_status(status))
@@ -1355,9 +1388,13 @@ def build_router(accounts_mod: Any = None) -> APIRouter:
         return {"decisions": items, "count": len(items), "days": days}
 
     @r.get("/dna")
-    def get_dna(request: Request, mode: str = Query(default="paper")) -> dict[str, Any]:
+    def get_dna(
+        request: Request,
+        mode: str = Query(default="paper"),
+        broker_account_id: Optional[str] = Query(default=None),
+    ) -> dict[str, Any]:
         u = _resolve_user(request, accounts_mod)
-        return compute_dna_profile(u["id"], account_mode=mode)
+        return compute_dna_profile(u["id"], account_mode=mode, broker_account_id=broker_account_id)
 
     @r.get("/interventions")
     def get_interventions(request: Request) -> dict[str, Any]:
@@ -1566,12 +1603,13 @@ def build_router(accounts_mod: Any = None) -> APIRouter:
             db.execute(
                 """
                 INSERT INTO decision_reviews(
-                    decision_id, user_id, account_mode, process_score,
+                    decision_id, user_id, account_mode, broker_account_id, process_score,
                     dimension_scores_json, detector_flags_json, serious_violations_json,
                     rubric_version, pnl, r_multiple, reflection, reviewed_at
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(decision_id) DO UPDATE SET
                     process_score=excluded.process_score,
+                    broker_account_id=excluded.broker_account_id,
                     dimension_scores_json=excluded.dimension_scores_json,
                     detector_flags_json=excluded.detector_flags_json,
                     serious_violations_json=excluded.serious_violations_json,
@@ -1582,7 +1620,8 @@ def build_router(accounts_mod: Any = None) -> APIRouter:
                     reviewed_at=excluded.reviewed_at
                 """,
                 (
-                    decision_id, u["id"], dec["account_mode"], scored["process_score"],
+                    decision_id, u["id"], dec["account_mode"], dec.get("broker_account_id", ""),
+                    scored["process_score"],
                     _json_dumps(scored["dimension_scores"]),
                     _json_dumps(scored["detector_flags"]),
                     _json_dumps(scored["serious_violations"]),

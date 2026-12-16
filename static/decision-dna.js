@@ -67,6 +67,11 @@
   let chartCallback = null;
   let preTradeEnabled = false; // opt-in for interactive pre-trade gate unless explicitly enabled or called directly
   let activeMode = 'paper';
+  let activeBrokerAccountId = '';
+  let activeAccountLabel = '';
+  let scopeToAccount = true;
+  let lastDashContainer = null;
+  let lastDashOpts = null;
   let lastBackendMode = 'auto'; // 'server' | 'local' | 'auto'
 
   function getDoc() { return root && root.document ? root.document : null; }
@@ -190,11 +195,15 @@
     };
   }
 
-  function computeLocalDNA(mode = 'paper') {
+  function computeLocalDNA(mode = 'paper', brokerAccountId = '') {
     const st = loadLocal();
-    const m = MODES.includes(mode) ? mode : 'paper';
+    const m = mode === 'all' ? 'all' : (MODES.includes(mode) ? mode : 'paper');
+    const acctFilter = String(brokerAccountId || '').trim();
     const reviews = st.decisions
-      .filter(d => d.account_mode === m && d.status === 'closed' && st.reviews[d.id])
+      .filter(d => (m === 'all' || d.account_mode === m)
+        && (!acctFilter || String(d.broker_account_id || '') === acctFilter)
+        && d.status === 'closed'
+        && st.reviews[d.id])
       .map(d => st.reviews[d.id])
       .sort((a, b) => (b.reviewed_at || 0) - (a.reviewed_at || 0));
 
@@ -235,14 +244,15 @@
     });
     return {
       account_mode: m,
+      broker_account_id: acctFilter,
       rubric_version: 'v0.1',
       sample_size: n,
       min_sample_size: MIN_SAMPLE,
       insufficient_data: n < MIN_SAMPLE,
       remaining_for_profile: Math.max(0, MIN_SAMPLE - n),
       notice: n < MIN_SAMPLE
-        ? `Decision DNA needs at least ${MIN_SAMPLE} closed reviewed ${m} trades (${n}/${MIN_SAMPLE} so far). Per-trade process reviews remain visible.`
-        : `Decision DNA computed from ${n} closed reviewed ${m} trades.`,
+        ? `Decision DNA needs at least ${MIN_SAMPLE} closed reviewed ${m === 'all' ? 'combined' : m} trades (${n}/${MIN_SAMPLE} so far). Per-trade process reviews remain visible.`
+        : `Decision DNA computed from ${n} closed reviewed ${m === 'all' ? 'combined' : m} trades.`,
       process_score: n ? Math.round((reviews.reduce((a, r) => a + r.process_score, 0) / n) * 100) / 100 : null,
       dimensions: avgDims(reviews),
       trends,
@@ -286,6 +296,7 @@
     }
     const body = {
       account_mode: MODES.includes(payload.account_mode) ? payload.account_mode : 'paper',
+      broker_account_id: String(payload.broker_account_id || payload.brokerAccountId || '').trim().slice(0, 64),
       symbol: String(payload.symbol || 'UNKNOWN'),
       timeframe: String(payload.timeframe || ''),
       side: String(payload.side || 'buy').toLowerCase(),
@@ -314,9 +325,11 @@
     }
   }
 
-  async function listDecisions({ mode = null, limit = 50, days = 90 } = {}) {
+  async function listDecisions({ mode = null, brokerAccountId = '', limit = 50, days = 90 } = {}) {
     const q = new URLSearchParams();
-    if (mode && MODES.includes(mode)) q.set('mode', mode);
+    if (mode === 'all' || (mode && MODES.includes(mode))) q.set('mode', mode);
+    const acctFilter = String(brokerAccountId || '').trim();
+    if (acctFilter) q.set('broker_account_id', acctFilter);
     q.set('limit', String(limit));
     q.set('days', String(days));
     try {
@@ -326,7 +339,9 @@
       const st = loadLocal();
       const cutoff = Date.now() / 1000 - days * 86400;
       const items = st.decisions
-        .filter(d => (!mode || d.account_mode === mode) && (d.created_at || 0) >= cutoff)
+        .filter(d => (!mode || mode === 'all' || d.account_mode === mode)
+          && (!acctFilter || String(d.broker_account_id || '') === acctFilter)
+          && (d.created_at || 0) >= cutoff)
         .slice(0, limit)
         .map(d => ({ ...d, review_summary: st.reviews[d.id] || null }));
       return { decisions: items, count: items.length, days, source: 'local' };
@@ -383,12 +398,14 @@
     }
   }
 
-  async function getDnaProfile(mode = 'paper') {
-    const m = MODES.includes(mode) ? mode : 'paper';
+  async function getDnaProfile(mode = 'paper', brokerAccountId = '') {
+    const m = mode === 'all' ? 'all' : (MODES.includes(mode) ? mode : 'paper');
+    const acctFilter = String(brokerAccountId || '').trim();
+    const qs = '?mode=' + encodeURIComponent(m) + (acctFilter ? '&broker_account_id=' + encodeURIComponent(acctFilter) : '');
     try {
-      return await apiCall('/dna?mode=' + encodeURIComponent(m), 'GET');
+      return await apiCall('/dna' + qs, 'GET');
     } catch (_) {
-      return computeLocalDNA(m);
+      return computeLocalDNA(m, acctFilter);
     }
   }
 
@@ -566,6 +583,7 @@
           try {
             const created = await createDecision({
               account_mode: mode,
+              broker_account_id: String(ctx.brokerAccountId || ctx.broker_account_id || '').trim().slice(0, 64),
               symbol: ctx.symbol || 'UNKNOWN',
               timeframe: ctx.timeframe || '',
               side: ctx.side || 'buy',
@@ -693,22 +711,43 @@
     const el = typeof container === 'string' ? doc?.getElementById(container) || doc?.querySelector(container) : container;
     if (!el) return null;
     injectStyle();
-    if (opts.mode && MODES.includes(opts.mode)) activeMode = opts.mode;
+    lastDashContainer = el;
+    lastDashOpts = { ...(lastDashOpts || {}), ...opts };
+    delete lastDashOpts._preserveManual;
+    if (!opts._preserveManual) {
+      if (opts.mode === 'all' || (opts.mode && MODES.includes(opts.mode))) activeMode = opts.mode;
+      if (opts.brokerAccountId !== undefined) {
+        activeBrokerAccountId = String(opts.brokerAccountId || '').trim();
+        scopeToAccount = true;
+      }
+      if (opts.accountLabel !== undefined) activeAccountLabel = String(opts.accountLabel || '').trim();
+    }
 
+    const queryAcctId = (activeMode !== 'all' && scopeToAccount && activeBrokerAccountId) ? activeBrokerAccountId : '';
     const [profile, listRes] = await Promise.all([
-      getDnaProfile(activeMode),
-      listDecisions({ mode: activeMode, limit: 25, days: 90 }),
+      getDnaProfile(activeMode, queryAcctId),
+      listDecisions({ mode: activeMode, brokerAccountId: queryAcctId, limit: 25, days: 90 }),
     ]);
     const decisions = listRes.decisions || [];
     const interventions = profile.interventions || [];
+    const TAB_MODES = [...MODES, 'all'];
+    const TAB_LABELS = { ...MODE_LABELS, all: 'All accounts' };
+    const modeTitle = (queryAcctId && activeAccountLabel) ? activeAccountLabel : (TAB_LABELS[activeMode] || activeMode);
 
-    const tabsHtml = `<div class="dna-tabs" role="tablist" aria-label="Account mode">${MODES.map(m =>
-      `<button type="button" class="dna-tab${m === activeMode ? ' active' : ''}" role="tab" aria-selected="${m === activeMode}" data-dna-mode="${m}">${esc(MODE_LABELS[m])}</button>`
+    const tabsHtml = `<div class="dna-tabs" role="tablist" aria-label="Account mode">${TAB_MODES.map(m =>
+      `<button type="button" class="dna-tab${m === activeMode ? ' active' : ''}" role="tab" aria-selected="${m === activeMode}" data-dna-mode="${m}">${esc(TAB_LABELS[m])}</button>`
     ).join('')}</div>`;
 
+    const acctScopeHtml = (activeBrokerAccountId && (activeMode === 'demo' || activeMode === 'live'))
+      ? `<div class="dna-ctx" style="margin-bottom:8px" role="group" aria-label="Account scope">
+          <button type="button" class="dna-chip${scopeToAccount ? ' on' : ''}" data-dna-scope="exact">${esc(activeAccountLabel || ('Account #' + activeBrokerAccountId))}</button>
+          <button type="button" class="dna-chip${!scopeToAccount ? ' on' : ''}" data-dna-scope="mode">All ${esc(MODE_LABELS[activeMode])} accounts</button>
+        </div>`
+      : '';
+
     const sampleBanner = profile.insufficient_data
-      ? `<div class="dna-card" data-dna-insufficient="1"><strong>Building your ${esc(MODE_LABELS[activeMode])} Decision DNA (${profile.sample_size}/${profile.min_sample_size})</strong><p class="dna-sub" style="margin:4px 0 0">${esc(profile.notice)}</p></div>`
-      : `<div class="dna-card" data-dna-ready="1"><strong>${esc(MODE_LABELS[activeMode])} Decision DNA · ${profile.process_score != null ? Math.round(profile.process_score) : '—'}/100</strong><p class="dna-sub" style="margin:4px 0 0">${esc(profile.notice)} Rubric ${esc(profile.rubric_version)}.</p></div>`;
+      ? `<div class="dna-card" data-dna-insufficient="1"><strong>Building your ${esc(modeTitle)} Decision DNA (${profile.sample_size}/${profile.min_sample_size})</strong><p class="dna-sub" style="margin:4px 0 0">${esc(profile.notice)}</p></div>`
+      : `<div class="dna-card" data-dna-ready="1"><strong>${esc(modeTitle)} Decision DNA · ${profile.process_score != null ? Math.round(profile.process_score) : '—'}/100</strong><p class="dna-sub" style="margin:4px 0 0">${esc(profile.notice)} Rubric ${esc(profile.rubric_version)}.</p></div>`;
 
     const dimsHtml = `<div class="dna-card"><strong>6 Process Dimensions</strong>${DIMENSIONS.map(([k, lbl, wt]) => {
       const val = num(profile.dimensions?.[k]);
@@ -728,41 +767,63 @@
       </div>
     `).join('')}</div>`;
 
-    const recentHtml = `<div class="dna-card"><strong>Recent ${esc(MODE_LABELS[activeMode])} Decisions (${decisions.length})</strong>${decisions.length ? decisions.map(d => {
+    const recentHtml = `<div class="dna-card"><strong>Recent ${esc(modeTitle)} Decisions (${decisions.length})</strong>${decisions.length ? decisions.map(d => {
       const rev = d.review_summary;
       return `<div class="dna-list-row" data-dna-open-review="${esc(d.id)}">
         <span><b>${esc(d.symbol)}</b> ${esc(String(d.side || '').toUpperCase())} · <small>${esc(d.status)}</small></span>
         <span>${rev ? `<b>${Math.round(rev.process_score)}/100</b>` : '<small>Review →</small>'}</span>
       </div>`;
-    }).join('') : '<p class="dna-sub" style="margin:6px 0 0">No decisions recorded in this mode yet.</p>'}</div>`;
+    }).join('') : '<p class="dna-sub" style="margin:6px 0 0">No decisions recorded for this account yet.</p>'}</div>`;
 
-    el.innerHTML = `<div class="dna-dash" data-dna-dashboard="${esc(activeMode)}">${tabsHtml}${sampleBanner}${dimsHtml}${trendsHtml}${intHtml}${recentHtml}</div>`;
+    el.innerHTML = `<div class="dna-dash" data-dna-dashboard="${esc(activeMode)}">${tabsHtml}${acctScopeHtml}${sampleBanner}${dimsHtml}${trendsHtml}${intHtml}${recentHtml}</div>`;
 
     if (!el._dnaBound) {
       el._dnaBound = true;
       el.addEventListener('click', async ev => {
+        const scopeBtn = ev.target?.closest?.('[data-dna-scope]');
+        if (scopeBtn) {
+          scopeToAccount = scopeBtn.dataset.dnaScope === 'exact';
+          await renderDashboard(el, { ...(lastDashOpts || opts), _preserveManual: true });
+          return;
+        }
         const modeBtn = ev.target?.closest?.('[data-dna-mode]');
         if (modeBtn) {
           activeMode = modeBtn.dataset.dnaMode;
-          await renderDashboard(el, opts);
+          await renderDashboard(el, { ...(lastDashOpts || opts), _preserveManual: true });
           return;
         }
         const ivBtn = ev.target?.closest?.('[data-dna-toggle-iv]');
         if (ivBtn) {
           await setInterventionFlag(ivBtn.dataset.dnaToggleIv, ivBtn.dataset.dnaIvNext === '1');
-          await renderDashboard(el, opts);
+          await renderDashboard(el, { ...(lastDashOpts || opts), _preserveManual: true });
           return;
         }
         const row = ev.target?.closest?.('[data-dna-open-review]');
         if (row) {
           await openReviewModal(row.dataset.dnaOpenReview, {
             onViewOnChart: opts.onViewOnChart,
-            onSaved: () => renderDashboard(el, opts),
+            onSaved: () => renderDashboard(el, { ...(lastDashOpts || opts), _preserveManual: true }),
           });
         }
       });
     }
     return profile;
+  }
+
+  async function syncActiveAccount(ctx = {}) {
+    if (ctx.mode === 'all' || (ctx.mode && MODES.includes(ctx.mode))) activeMode = ctx.mode;
+    if (ctx.brokerAccountId !== undefined) activeBrokerAccountId = String(ctx.brokerAccountId || '').trim();
+    if (ctx.accountLabel !== undefined) activeAccountLabel = String(ctx.accountLabel || '').trim();
+    scopeToAccount = true;
+    if (lastDashContainer && lastDashContainer.isConnected) {
+      return await renderDashboard(lastDashContainer, {
+        ...(lastDashOpts || {}),
+        mode: activeMode,
+        brokerAccountId: activeBrokerAccountId,
+        accountLabel: activeAccountLabel,
+      });
+    }
+    return null;
   }
 
   return {
@@ -784,6 +845,7 @@
     openPreTradeSheet,
     openReviewModal,
     renderDashboard,
+    syncActiveAccount,
     setChartCallback: fn => { chartCallback = typeof fn === 'function' ? fn : null; },
     setEmotionalConsent: val => { emotionalConsent = Boolean(val); },
     getEmotionalConsent: () => emotionalConsent,

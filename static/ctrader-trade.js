@@ -179,6 +179,7 @@
         : `Orders now go to ${this.acctName()}. Every order is checked by cTrader's numbers and needs your Send tap.`, 5500);
       this.renderAll();
       if (typeof window !== 'undefined' && window.PROP && typeof window.PROP.refresh === 'function') window.PROP.refresh();
+      if (typeof window !== 'undefined' && typeof window.onAccountSwitched === 'function') { try { window.onAccountSwitched(); } catch (_) {} }
     },
     off() {
       this.mode = false;
@@ -192,6 +193,7 @@
       this.closeSheet();
       this.renderAll();
       if (typeof window !== 'undefined' && window.PROP && typeof window.PROP.refresh === 'function') window.PROP.refresh();
+      if (typeof window !== 'undefined' && typeof window.onAccountSwitched === 'function') { try { window.onAccountSwitched(); } catch (_) {} }
     },
     lost(msg) {
       toast('✕ ' + (msg || 'Connect your cTrader account again.'), 6000);
@@ -291,6 +293,7 @@
         try {
           const preRes = await window.ProTraderDNA.beforeOrder({
             accountMode: this.isLive() ? 'live' : 'demo',
+            brokerAccountId: String((this.account() && this.account().id) || ''),
             broker: 'ctrader',
             symbol: S.sym,
             label: (otSpec(S.sym) || {}).label || S.symLabel || '',
@@ -569,6 +572,7 @@
       const h = document.getElementById('historyList'); if (h) h.innerHTML = html;
       const j = document.getElementById('journalPane');
       if (j) {
+        j.querySelectorAll('.jnl-row,.hx-sum,.hx-day,.hx-row,.pos-empty,.jnl-acct-head').forEach(el => el.remove());
         let box = j.querySelector('#ctrJournalDeals');
         if (!box) {
           box = document.createElement('section');
@@ -578,7 +582,7 @@
           j.appendChild(box);
         }
         box.hidden = false;
-        box.innerHTML = html;
+        box.innerHTML = `<div class="hx-sum jnl-acct-head"><span>Showing: <b>${esc(this.acctName())}</b></span><span>cTrader history</span></div>` + html;
       }
     },
     chip(chip, lbl, bal) {

@@ -3304,13 +3304,13 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/mtf-analysis.js?v=readiness-20261022-final"></script>
 <script defer src="/static/oracle-market.js?v=candle-cache-20261207"></script>
 <script defer src="/static/oracle-review.js?v=1"></script>
-<script defer src="/static/oracle-workspace.js?v=swing-v1-20261209"></script>
+<script defer src="/static/oracle-workspace.js?v=v117-20261216"></script>
 <script defer src="/static/oracle-evidence.js?v=v84-20261209"></script>
 <script defer src="/static/oracle-conversation.js?v=candle-cache-20261207"></script>
 <script defer src="/static/oracle-analyst.js?v=v84-20261209"></script>
-<script defer src="/static/ctrader-trade.js?v=v115-20261216"></script>
-<script defer src="/static/decision-dna.js?v=v84-20261209"></script>
-<script defer src="/static/journal-v3.js?v=v100-20261214"></script>
+<script defer src="/static/ctrader-trade.js?v=v117-20261216"></script>
+<script defer src="/static/decision-dna.js?v=v117-20261216"></script>
+<script defer src="/static/journal-v3.js?v=v117-20261216"></script>
 <script defer src="/static/events-v1.js?v=v114-20261215"></script>
 <script defer src="/static/sessions-v1.js?v=v103-20261215"></script>
 <script defer src="/static/support-privacy.js?v=v84-20261209"></script>
@@ -3320,7 +3320,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/multichart-v1.js?v=v111-20261215"></script>
 <script defer src="/static/community-v1.js?v=v113-20261215"></script>
 <script defer src="/static/patterns-v1.js?v=v110-20261215"></script>
-<script defer src="/static/prop-mode-v1.js?v=v116-20261216"></script>
+<script defer src="/static/prop-mode-v1.js?v=v117-20261216"></script>
 <script>
 /* ════════════════════════════════════════════════════════════════
    PROTrader v4 — Full State
@@ -8413,6 +8413,53 @@ function acctRoute() {
   return { kind: 'paper', paper: true, real: false, label: 'Paper', short: 'PAPER' };
 }
 
+function activeJournalContext() {
+  const route = typeof acctRoute === 'function' ? acctRoute() : { kind: 'paper', paper: true, real: false, label: 'Paper' };
+  const dnaMode = route.paper ? 'paper' : (route.real ? 'live' : 'demo');
+  let brokerAccountId = '';
+  let label = route.label || 'Paper';
+  if (route.kind === 'ctr' && typeof CTR !== 'undefined' && CTR.account) {
+    const ca = CTR.account();
+    if (ca) {
+      brokerAccountId = String(ca.id || '');
+      const pa = (typeof PROP !== 'undefined' && PROP.activeAccount) ? PROP.activeAccount() : null;
+      if (pa && pa.is_enabled && String(pa.broker_account_id || '') === brokerAccountId) {
+        label = `${pa.firm} · #${ca.login || ca.id}`;
+      } else {
+        label = CTR.acctName ? CTR.acctName() : label;
+      }
+    }
+  } else if (route.kind === 'mt5' && typeof LIVE !== 'undefined' && LIVE.acct) {
+    const ma = LIVE.acct();
+    if (ma && ma.login) label = `MT5 ${ma.login}`;
+  } else if (route.paper) {
+    const pa = (typeof PROP !== 'undefined' && PROP.activeAccount) ? PROP.activeAccount() : null;
+    if (pa && pa.is_enabled && (pa.broker_type === 'paper_practice' || pa.broker_type === 'practice')) {
+      label = `${pa.firm} · Paper`;
+    }
+  }
+  return { route, dnaMode, brokerAccountId, label };
+}
+
+function onAccountSwitched() {
+  const ctx = activeJournalContext();
+  if (ctx.route.kind !== 'ctr') {
+    const jBox = document.getElementById('ctrJournalDeals');
+    if (jBox) { jBox.innerHTML = ''; jBox.hidden = true; }
+  }
+  if (typeof OT !== 'undefined' && typeof OT.renderHistory === 'function') OT.renderHistory();
+  if (window.ProTraderDNA && typeof window.ProTraderDNA.syncActiveAccount === 'function') {
+    window.ProTraderDNA.syncActiveAccount({ mode: ctx.dnaMode, brokerAccountId: ctx.brokerAccountId, accountLabel: ctx.label }).catch(() => {});
+  }
+  if (window.OracleWorkspace && typeof window.OracleWorkspace.renderPanel === 'function') {
+    try { window.OracleWorkspace.renderPanel(); } catch (_) {}
+  }
+  if (window.JV3 && typeof window.JV3.syncActiveAccount === 'function') {
+    window.JV3.syncActiveAccount().catch(() => {});
+  }
+}
+if (typeof window !== 'undefined') window.onAccountSwitched = onAccountSwitched;
+
 /* ── Auto-protect (paper): once a trade is far enough in profit, move the
    stop to breakeven (plus an optional offset) and trail it from there.
    The trigger and the trail are measured either in R (the trade's own
@@ -13357,6 +13404,7 @@ const CT_CHART = {
     if (mode) this.refresh();
     renderAcctChip(); OT.render();
     if (CH.ready) CH.refreshLevels();
+    if (typeof onAccountSwitched === 'function') { try { onAccountSwitched(); } catch (_) {} }
   },
   risk() { const r=Number(S.riskPct); return Number.isFinite(r) && r>0 ? Math.min(0.5,r) : 0.5; },
   validate() {
@@ -14251,8 +14299,11 @@ var LIVE = {
     const card = document.getElementById('lvCard');
     if (card && card.scrollIntoView) setTimeout(() => card.scrollIntoView({ block: 'start', behavior: 'smooth' }), 120);
     if (this.online()) this.setRouting(true);
-    else showToast(this.key ? 'MT5 is offline — open MT5 with the bridge EA running, then tick "Send my orders to MT5".'
-                            : 'Set up the MT5 bridge: tap New to create your key.', 5200);
+    else {
+      showToast(this.key ? 'MT5 is offline — open MT5 with the bridge EA running, then tick "Send my orders to MT5".'
+                         : 'Set up the MT5 bridge: tap New to create your key.', 5200);
+      if (typeof onAccountSwitched === 'function') { try { onAccountSwitched(); } catch (_) {} }
+    }
   },
   goDemo() {
     const was = this.routing();
@@ -14260,6 +14311,7 @@ var LIVE = {
     this.save(); this.stop();
     this.renderCard(); this.renderBook(); this.renderHistory();
     if (typeof OT !== 'undefined') { OT.render(); OT.renderHistory(); }
+    if (typeof onAccountSwitched === 'function') { try { onAccountSwitched(); } catch (_) {} }
     showToast(was ? 'Back on the demo account — nothing is sent to MT5.' : 'Demo account — paper money, nothing real is sent.', 3800);
   },
 
@@ -14306,6 +14358,7 @@ var LIVE = {
     } else this.route = !!v;
     this.renderCard(); this.renderBook();
     if (typeof OT !== 'undefined') { OT.render(); OT.renderHistory(); }
+    if (typeof onAccountSwitched === 'function') { try { onAccountSwitched(); } catch (_) {} }
     showToast(this.route ? (this.isReal() ? '⚠ Orders now go to your REAL MT5 account.' : 'Orders now go to your MT5 demo account.')
                          : 'Back to paper trading — nothing is sent to MT5.', 4200);
   },
@@ -15616,6 +15669,8 @@ const OT = {
      survives reloads instead of only existing as DOM rows added at close time. */
   renderHistory() {
     if ((typeof CTR !== 'undefined' && CTR.routing())) { CTR.renderHistory(); return; }   // the broker's own closed trades
+    const jBox = document.getElementById('ctrJournalDeals');
+    if (jBox) { jBox.innerHTML = ''; jBox.hidden = true; }
     const esc = v => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
     const px = (t, v) => { try { return otFmtPx(t.sym, v); } catch (_) { return String(v); } };
     const p2 = n => String(n).padStart(2, '0');
@@ -15658,9 +15713,16 @@ const OT = {
       if (h) h.innerHTML = html;
       if (phoneJournal) { j.innerHTML = '<button class="review-btn" data-learning-journal onclick="openLearningJournal({history:true})">Saved reviews &amp; practice journal</button>'+html; jv3Entry(j); }
     }
-    if (j && !phoneJournal && trades.length) {
-      j.innerHTML = trades.slice(0, 30).map(t => `<div class="jnl-row"><span class="jnl-pair">${esc(String(t.type).toUpperCase())} ${esc(t.volume)} ${esc(t.pair || t.sym)}</span>
-        <span style="color:${(t.pnl || 0) >= 0 ? 'var(--green-lt)' : 'var(--red-lt)'}">${otMoney(t.pnl || 0)}</span></div>`).join('');
+    if (j && !phoneJournal) {
+      const ctx = typeof activeJournalContext === 'function' ? activeJournalContext() : { label: 'Paper' };
+      const headHtml = `<div class="hx-sum jnl-acct-head"><span>Showing: <b>${esc(ctx.label || 'Paper')}</b></span><span>${trades.length} paper trade${trades.length === 1 ? '' : 's'}</span></div>`;
+      const rowsHtml = trades.length
+        ? trades.slice(0, 30).map(t => `<div class="jnl-row"><span class="jnl-pair">${esc(String(t.type).toUpperCase())} ${esc(t.volume)} ${esc(t.pair || t.sym)}</span>
+        <span style="color:${(t.pnl || 0) >= 0 ? 'var(--green-lt)' : 'var(--red-lt)'}">${otMoney(t.pnl || 0)}</span></div>`).join('')
+        : '<div class="pos-empty">No closed paper trades yet.</div>';
+      const openBtn = j.querySelector('[data-jv3-open]');
+      j.innerHTML = headHtml + rowsHtml;
+      if (openBtn) j.prepend(openBtn);
     }
   },
 
@@ -17803,8 +17865,15 @@ function setRTab(tab, btn) {
   if (tab === 'oracle') renderOracle();
   if (tab === 'journal') {
     ensureLearningJournal();
+    if (window.OracleWorkspace?.renderPanel) { try { window.OracleWorkspace.renderPanel(); } catch (_) {} }
     if (window.ProTraderDNA?.renderDashboard) {
-      window.ProTraderDNA.renderDashboard('journal-dna-panel', { onViewOnChart: typeof showTradeSnapshotOnChart === 'function' ? showTradeSnapshotOnChart : undefined }).catch(() => {});
+      const ctx = typeof activeJournalContext === 'function' ? activeJournalContext() : { dnaMode: 'paper', brokerAccountId: '', label: 'Paper' };
+      window.ProTraderDNA.renderDashboard('journal-dna-panel', {
+        mode: ctx.dnaMode,
+        brokerAccountId: ctx.brokerAccountId,
+        accountLabel: ctx.label,
+        onViewOnChart: typeof showTradeSnapshotOnChart === 'function' ? showTradeSnapshotOnChart : undefined,
+      }).catch(() => {});
     }
   }
   if (tab === 'portfolio') renderPortfolio();
@@ -18768,7 +18837,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v116-prop-live';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v117-acct-journal';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },

@@ -1435,15 +1435,34 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
         if limited(uid, "journal", 10):
             return reply({"error": "Refreshing too often."}, 429)
 
+        req_acct = (req.query_params.get("account") or "").strip()
+        cached_only = req.query_params.get("cached") == "1"
+
         async def run():
-            access, account, live = await access_for(uid, req)
-            acct = str(account)
-            async with gw.open(access, account, live=live) as s:
-                table = await gw.symbols(s)
-                end = now_ms()
-                days = 7 if store.deals(uid, acct) else 90
-                rows, more = await deal_rows(s, table, end - days * 86400000, end)
-                store.save_deals(uid, acct, rows)
+            if req_acct:
+                row = store.grant(uid)
+                if not row or row["invalid"]:
+                    raise Reconnect("Connect your cTrader account first.")
+                entry = account_entry(row, req_acct)
+                if entry is None:
+                    raise Blocked("Requested cTrader account is not linked.")
+                live = bool(entry.get("live"))
+                if live and not getattr(req.state, "ctr_live_owner", False):
+                    raise Blocked("Live cTrader accounts are not available on this PROTrader account.")
+                acct = str(req_acct)
+                tokens = store.tokens(row)
+                access = tokens["access"]
+            else:
+                access, account, live = await access_for(uid, req)
+                acct = str(account)
+            more = False
+            days = 90 if cached_only else (7 if store.deals(uid, acct) else 90)
+            if not cached_only:
+                async with gw.open(access, acct, live=live) as s:
+                    table = await gw.symbols(s)
+                    end = now_ms()
+                    rows, more = await deal_rows(s, table, end - days * 86400000, end)
+                    store.save_deals(uid, acct, rows)
             plans = {}
             for rv in store.sent_reviews(uid, acct):
                 try:
@@ -1461,7 +1480,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                               "sentAt": int(rv["dispatched"] * 1000) if rv["dispatched"] else None},
                     "decisionId": fields.get("decision_id"),
                 }
-            return reply({"deals": store.deals(uid, acct), "positions": plans, "live": bool(live), "more": more, "days": days})
+            return reply({"account_id": acct, "deals": store.deals(uid, acct), "positions": plans, "live": bool(live), "more": more, "days": days})
         return await guarded(uid, run)
 
     # ── trading ──

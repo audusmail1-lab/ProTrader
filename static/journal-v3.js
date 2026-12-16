@@ -60,6 +60,16 @@
     });
   }
 
+  function propLabelFor(ctrAcct) {
+    const id = String(ctrAcct.id || ''), tag = ctrAcct.login || id;
+    try {
+      const propList = (typeof PROP !== 'undefined' && PROP._state && Array.isArray(PROP._state.accounts)) ? PROP._state.accounts : [];
+      const pa = propList.find(x => String(x.broker_account_id || '') === id);
+      if (pa && pa.firm) return `${pa.firm} · #${tag}`;
+    } catch (_) {}
+    return ctrAcct.live ? `cTrader REAL #${tag}` : `cTrader demo #${tag}`;
+  }
+
   async function load() {
     const tz = (Intl.DateTimeFormat().resolvedOptions().timeZone) || 'UTC';
     const local = (typeof S !== 'undefined' && Array.isArray(S.trades)) ? S.trades.filter(f => f && f.closeTime) : [];
@@ -75,23 +85,47 @@
     local.forEach(f => merged.set(fkey(f), Object.assign({}, merged.get(fkey(f)) || {}, f)));
     if (server) syncPaper(local, server.paper || []).catch(() => {});
     const paperFills = [...merged.values()].map(f => Object.assign({pair: f.pair || f.sym}, f));
-    const accounts = [{id: 'paper', label: 'Paper', balanceNow: typeof S !== 'undefined' && Number.isFinite(+S.balance) ? +S.balance : null}];
-    let ctr = [], acctId = null;
+    const accounts = [{id: 'paper', cls: 'paper', label: 'Paper', short: 'Paper', balanceNow: typeof S !== 'undefined' && Number.isFinite(+S.balance) ? +S.balance : null}];
+    let ctr = [], defaultCtrId = null;
     const C = typeof CTR !== 'undefined' ? CTR : null;
-    if (C && typeof C.ready === 'function' && C.ready()) {
-      acctId = C.isLive() ? 'ctrader-live' : 'ctrader-demo';
-      try { ctr = ctrDeals(await C.api('/journal'), acctId); } catch (_) { ctr = []; }
-      accounts.push({id: acctId, label: (C.acctName && C.acctName()) || (C.isLive() ? 'cTrader REAL' : 'cTrader demo'), balanceNow: C.state && Number.isFinite(+C.state.balance) ? +C.state.balance : null});
+    const ctrList = (C && C.enabled && C.status && C.status.connected && Array.isArray(C.status.accounts)) ? C.status.accounts.slice(0, 6) : [];
+    if (ctrList.length) {
+      const selId = C.status.selected ? String(C.status.selected) : null;
+      const fetched = await Promise.all(ctrList.map(async ca => {
+        const key = 'ctrader:' + ca.id;
+        const isSel = selId === String(ca.id);
+        const qs = '?account=' + encodeURIComponent(ca.id) + (isSel ? '' : '&cached=1');
+        let deals = [];
+        try { deals = ctrDeals(await C.api('/journal' + qs), key); } catch (_) { deals = []; }
+        const lbl = propLabelFor(ca);
+        return {
+          acct: {id: key, cls: ca.live ? 'ctrader-live' : 'ctrader-demo', label: lbl, short: lbl,
+            balanceNow: isSel && C.state && Number.isFinite(+C.state.balance) ? +C.state.balance : null},
+          deals,
+          isSel,
+        };
+      }));
+      fetched.forEach(item => {
+        accounts.push(item.acct);
+        ctr.push(...item.deals);
+        if (item.isSel && C.routing && C.routing()) defaultCtrId = item.acct.id;
+      });
+    } else if (C && typeof C.ready === 'function' && C.ready()) {
+      const key = 'ctrader:' + ((C.account && C.account() && C.account().id) || (C.isLive() ? 'live' : 'demo'));
+      const cls = C.isLive() ? 'ctrader-live' : 'ctrader-demo';
+      const lbl = (C.acctName && C.acctName()) || (C.isLive() ? 'cTrader REAL' : 'cTrader demo');
+      try { ctr = ctrDeals(await C.api('/journal'), key); } catch (_) { ctr = []; }
+      accounts.push({id: key, cls, label: lbl, short: lbl, balanceNow: C.state && Number.isFinite(+C.state.balance) ? +C.state.balance : null});
+      if (C.routing && C.routing()) defaultCtrId = key;
     }
     let decisions = {};
     const DNA = window.ProTraderDNA;
     if (!guestKnown && DNA && typeof DNA.listDecisions === 'function') {
-      const modes = ['paper'].concat(acctId ? [acctId === 'ctrader-live' ? 'live' : 'demo'] : []);
-      const got = await Promise.all(modes.map(m => DNA.listDecisions({mode: m, limit: 200, days: 365}).catch(() => null)));
-      got.forEach(g => Object.assign(decisions, decMap(g && g.decisions)));
+      const got = await DNA.listDecisions({mode: 'all', limit: 200, days: 365}).catch(() => null);
+      Object.assign(decisions, decMap(got && got.decisions));
     }
     const D = {asOf: Date.now(), timeZone: tz, accounts, paperFills, ctraderDeals: ctr, decisions, notes,
-      defaultAcct: acctId && C.routing && C.routing() ? acctId : 'paper', signedIn};
+      defaultAcct: defaultCtrId || 'paper', signedIn};
     lastD = D;
     return D;
   }
@@ -159,6 +193,8 @@
     const dur = ms => { const m = Math.round(ms / 60000); return m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : Math.floor(m / 1440) + 'd ' + Math.floor((m % 1440) / 60) + 'h'; };
     const ACCT = Object.fromEntries(D.accounts.map(a => [a.id, a]));
     const SHORT = {paper: 'Paper', 'ctrader-demo': 'cTrader demo', 'ctrader-live': 'cTrader REAL'};
+    const acctCls = id => (ACCT[id] && ACCT[id].cls) || id;
+    const acctShort = id => (ACCT[id] && (ACCT[id].short || ACCT[id].label)) || SHORT[id] || id;
 
     /* ── trades: fills → positions, the same rule as the Portfolio (partials netted, flat within half a cent) ── */
     function buildPositions() {
@@ -211,7 +247,30 @@
       }).sort((a, b) => a.closeTime - b.closeTime);
     }
     const POS = buildPositions();
-    const NOTES = Object.fromEntries(Object.entries(D.notes || {}).filter(([k]) => k.startsWith('day:')).map(([k, v]) => [k.slice(4), v.text]));
+    const RAW_NOTES = D.notes || {};
+    const dayNoteVal = (acct, dateKey) => {
+      if (acct && acct !== 'all') {
+        const exact = RAW_NOTES['day:' + acct + ':' + dateKey];
+        if (exact && exact.text) return exact.text;
+        if (acct === 'paper') return (RAW_NOTES['day:' + dateKey] && RAW_NOTES['day:' + dateKey].text) || '';
+        return '';
+      }
+      if (RAW_NOTES['day:' + dateKey] && RAW_NOTES['day:' + dateKey].text) return RAW_NOTES['day:' + dateKey].text;
+      for (const a of D.accounts) {
+        const hit = RAW_NOTES['day:' + a.id + ':' + dateKey];
+        if (hit && hit.text) return hit.text;
+      }
+      return '';
+    };
+    const ruleNoteVal = (acct, weekKey) => {
+      if (acct && acct !== 'all') {
+        const exact = RAW_NOTES['rule:' + acct + ':' + weekKey];
+        if (exact && exact.rule) return exact.rule;
+        if (acct === 'paper') return (RAW_NOTES['rule:' + weekKey] && RAW_NOTES['rule:' + weekKey].rule) || null;
+        return null;
+      }
+      return (RAW_NOTES['rule:' + weekKey] && RAW_NOTES['rule:' + weekKey].rule) || null;
+    };
 
     /* ── view state ── */
     const ST = {acct: 'paper', tab: 'cal', unit: '$', y: 2026, m: 11, f: {pair: '', setup: '', res: '', aria: '', mode: ''}, day: null, trade: null,
@@ -319,8 +378,8 @@
     const periodLabel = () => ST.range ? (ST.range.a === ST.range.b ? shortD(ST.range.a) : shortD(ST.range.a) + '–' + shortD(ST.range.b)) : 'this month';
 
     function renderAccts() {
-      const opts = D.accounts.map(a => [a.id, SHORT[a.id] || a.label]).concat(D.accounts.length > 1 ? [['all', 'All accounts']] : []);
-      $('jvaccts').innerHTML = opts.map(([id, t]) => `<button class="acct ${id}" data-acct="${id}" aria-pressed="${ST.acct === id}">${t}</button>`).join('');
+      const opts = D.accounts.map(a => [a.id, acctCls(a.id), acctShort(a.id)]).concat(D.accounts.length > 1 ? [['all', 'all', 'All accounts']] : []);
+      $('jvaccts').innerHTML = opts.map(([id, cls, t]) => `<button class="acct ${esc(cls)}" data-acct="${esc(id)}" aria-pressed="${ST.acct === id}">${esc(t)}</button>`).join('');
     }
     function filterBar(list) {
       const base = POS.filter(p => ST.acct === 'all' || p.account === ST.acct);
@@ -356,7 +415,7 @@
           const cls = ['day', d ? level(c, max) : '', key === today ? 'today' : '', ST.day === key ? 'sel' : '', ST.range && (key < ST.range.a || key > ST.range.b) ? 'dim' : '', ST.rangeA === key ? 'ra' : ''].join(' ');
           const val = !d ? '' : ST.unit === 'R' ? (d.rN ? rTxt(d.r, 1) : '—') : moneyCell(c);
           const ticks = d ? d.trades.slice(0, 6).map(p => `<i class="${p.res === 'win' ? '' : p.res === 'loss' ? 'l' : 'f'}"></i>`).join('') + (n > 6 ? `<em>+${n - 6}</em>` : '') : '';
-          const marks = (stops.has(key) ? LOCK : '') + (NOTES[key] ? PEN : '');
+          const marks = (stops.has(key) ? LOCK : '') + (dayNoteVal(ST.acct, key) ? PEN : '');
           const label = `${key}: ${d ? money(c) + ', ' + n + ' trade' + (n === 1 ? '' : 's') : future ? 'upcoming' : 'no trades'}`;
           h += `<button class="${cls}" data-day="${key}" data-c="${c}" data-n="${n}" aria-label="${label}" ${future && !d ? 'disabled' : ''}>
             <span class="d">${dn}</span>${marks ? `<span class="mk">${marks}</span>` : ''}<span><span class="v">${val}</span>${d ? `<span class="n">${n} trade${n === 1 ? '' : 's'}${d.partial ? ' · part' : ''}</span>` : ''}<span class="ticks">${ticks}</span></span></button>`;
@@ -380,7 +439,7 @@
 
     function tradeRow(p) {
       return `<button class="trow" data-trade="${esc(p.key)}">
-        <span><span class="l1">${esc(p.pair)} <span class="side-b ${p.side}">${p.side}</span>${p.mode === 'quick' ? '<span class="chip quick">Quick</span>' : ''}${ST.acct === 'all' ? `<span class="chip ${p.account}">${SHORT[p.account]}</span>` : ''}${p.dec && !p.reviewed ? '<span class="chip todo">To review</span>' : ''}</span>
+        <span><span class="l1">${esc(p.pair)} <span class="side-b ${p.side}">${p.side}</span>${p.mode === 'quick' ? '<span class="chip quick">Quick</span>' : ''}${ST.acct === 'all' ? `<span class="chip ${esc(acctCls(p.account))}">${esc(acctShort(p.account))}</span>` : ''}${p.dec && !p.reviewed ? '<span class="chip todo">To review</span>' : ''}</span>
         <span class="l2">${ST.tab !== 'cal' ? esc(shortD(dayKey(p.closeTime))) + ' · ' : ''}${TIMEFMT.format(new Date(p.openTime))}–${TIMEFMT.format(new Date(p.closeTime))} · ${esc(p.setup || 'No setup recorded')}${p.aria != null ? ' · ARIA ' + p.aria * 10 + '%' : ''}</span></span>
         <span class="pl ${p.c > 0 ? 'pos' : p.c < 0 ? 'neg' : ''}">${money(p.c)}<small>${rTxt(p.r, 2)}</small></span></button>`;
     }
@@ -397,12 +456,20 @@
       if (partOnly.length) h += `<p class="hint">Also includes a partial close of ${partOnly.map(p => esc(p.pair) + ' ' + p.side).join(', ')} (${money(partOnly.reduce((a, p) => a + p.fills.filter(f => dayKey(f.closeTime) === key).reduce((x, f) => x + f.c, 0), 0))}); that trade counts on the day it fully closed.</p>`;
       return h + noteBox(key);
     }
-    function noteBox(key) { return `<label class="lb" for="jvdayNote">How did the day go?</label><textarea class="note" id="jvdayNote" data-note="${key}" placeholder="One line on today: what you did well, what to change">${esc(NOTES[key] || '')}</textarea><div class="nsave" id="jvdaySave" aria-live="polite">${NOTES[key] ? 'Saved automatically as you type' : 'Saves automatically as you type'}</div>`; }
+    function noteBox(key) {
+      if (ST.acct === 'all') {
+        const combined = dayNoteVal('all', key);
+        return `<label class="lb" for="jvdayNote">Day note</label><textarea class="note" id="jvdayNote" readonly placeholder="Choose a specific account above to write a note for that account.">${esc(combined)}</textarea><div class="nsave" id="jvdaySave">Viewing All accounts — select a specific account above to edit its daily note.</div>`;
+      }
+      const txt = dayNoteVal(ST.acct, key);
+      const scopedKey = ST.acct + ':' + key;
+      return `<label class="lb" for="jvdayNote">How did the day go? (${esc(acctShort(ST.acct))})</label><textarea class="note" id="jvdayNote" data-note="${esc(scopedKey)}" placeholder="One line on today: what you did well, what to change">${esc(txt)}</textarea><div class="nsave" id="jvdaySave" aria-live="polite">${txt ? 'Saved automatically as you type' : 'Saves automatically as you type'}</div>`;
+    }
 
     function tradePanel(p) {
       const d = p.dec, emo = d && d.pre && d.pre.emotion, rev = d && d.review;
       let h = `${ST.day ? `<button class="back" data-back="1">‹ ${esc(DATEFMT.format(new Date(Date.parse(ST.day + 'T12:00:00Z'))))}</button>` : ''}
-        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><h3 style="margin:0">${esc(p.pair)}</h3><span class="side-b ${p.side}">${p.side}</span>${p.mode === 'quick' ? '<span class="chip quick">Quick execution</span>' : ''}<span class="chip ${p.account}">${esc(ACCT[p.account].label)}</span></div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><h3 style="margin:0">${esc(p.pair)}</h3><span class="side-b ${p.side}">${p.side}</span>${p.mode === 'quick' ? '<span class="chip quick">Quick execution</span>' : ''}<span class="chip ${esc(acctCls(p.account))}">${esc(acctShort(p.account))}</span></div>
         <div class="big-pl ${p.c > 0 ? 'pos' : p.c < 0 ? 'neg' : ''}" data-k="tradenet">${money(p.c)} <span style="font-size:18px;color:var(--ink2)">${rTxt(p.r, 2)}</span></div>`;
       { const c = p.candles, n = c ? c.length : 0, up = ST.rp && ST.rp.key === p.key ? ST.rp.i : n;
         h += `<div class="replay"><div class="cap" style="font-size:12px;font-weight:700;color:var(--ink2)">Trade replay · Deriv candles</div><div id="jvrpFig">${c === undefined ? '<p class="meta" style="margin:8px 0">Loading the price path…</p>' : n ? replaySVG(p, up) : '<p class="meta" style="margin:8px 0">No price history is available for this trade.</p>'}</div>
@@ -720,15 +787,16 @@
       const perRule = RULE_IDS.concat(['early', 'bigloss']).map(id => { const f = W.filter(p => p.flags.has(id)); return {id, f, r: f.filter(p => p.r != null).reduce((s, p) => s + p.r, 0)}; });
       const worst = perRule.filter(x => x.f.length && x.r < 0).sort((a, b) => a.r - b.r)[0];
       const okRules = perRule.filter(x => !x.f.length && RULE_IDS.includes(x.id) && W.length);
-      const lastRule = NOTES['rule:' + wa] || null, ruleHits = lastRule ? W.filter(p => p.flags.has(lastRule)).length : 0, ruleHitsLast = lastRule ? LW.filter(p => p.flags.has(lastRule)).length : 0;
-      const nextWeek = addDays(wa, 7), chosen = NOTES['rule:' + nextWeek];
+      const ruleScopePrefix = ST.acct === 'all' ? '' : (ST.acct + ':');
+      const lastRule = ruleNoteVal(ST.acct, wa), ruleHits = lastRule ? W.filter(p => p.flags.has(lastRule)).length : 0, ruleHitsLast = lastRule ? LW.filter(p => p.flags.has(lastRule)).length : 0;
+      const nextWeek = addDays(wa, 7), chosen = ruleNoteVal(ST.acct, nextWeek);
       h += `<section class="coach" id="jvweekly"><h4>Weekly review · ${wa.slice(0, 7) === wb.slice(0, 7) ? +wa.slice(8) : shortDay(wa)}–${shortDay(wb)}</h4><p class="hint" style="margin:0 0 8px">All trades on this account this week, ignoring filters.</p>
         <div class="kpis"><div><span>Trades</span><b data-k="wk-n">${W.length}</b></div><div><span>Net</span><b class="${wc > 0 ? 'pos' : wc < 0 ? 'neg' : ''}" data-k="wk-net">${money(wc)}</b><small>${rTxt(wR, 1)}</small></div><div><span>Win rate</span><b data-k="wk-win">${pct(W.filter(p => p.res === 'win').length, W.length)}</b></div></div>
         <ul class="clist"><li><b>Costliest this week:</b> <span data-k="wk-worst">${worst ? `${esc(CK[worst.id].name)}, ${worst.f.length} trade${worst.f.length === 1 ? '' : 's'}, ${rTxt(worst.r, 1)}` : 'nothing flagged'}</span></li>
         <li><b>Kept clean:</b> ${okRules.length ? okRules.map(x => esc(CK[x.id].name.charAt(0).toLowerCase() + CK[x.id].name.slice(1))).join(', ') : '—'}</li>
         ${lastRule && CK[lastRule] ? `<li><b>This week's rule</b> (${esc(CK[lastRule].fix || CK[lastRule].name)}): <span data-k="wk-rule">${ruleHits ? `${ruleHits} trade${ruleHits === 1 ? '' : 's'} broke it this week, ${ruleHitsLast} last week` : `kept this week (${ruleHitsLast} last week)`}</span>.</li>` : ''}
         <li><b>Rule for next week:</b> ${worst && CK[worst.id].fix ? esc(CK[worst.id].fix) : 'Keep the same rules; nothing cost you this week.'}</li></ul>
-        ${worst && CK[worst.id].fix ? `<div class="acts"><button class="btn sm" data-saverule="${worst.id}" data-week="${nextWeek}" ${chosen === worst.id ? 'disabled' : ''}>${chosen === worst.id ? 'Saved for next week' : 'Use this rule next week'}</button></div>` : ''}</section>`;
+        ${worst && CK[worst.id].fix ? `<div class="acts"><button class="btn sm" data-saverule="${worst.id}" data-week="${esc(ruleScopePrefix + nextWeek)}" ${chosen === worst.id ? 'disabled' : ''}>${chosen === worst.id ? 'Saved for next week' : 'Use this rule next week'}</button></div>` : ''}</section>`;
       /* warn before the trade */
       const pairs = [...new Set(A.map(p => p.pair))].sort();
       if (!ST.tk.pair || !pairs.includes(ST.tk.pair)) ST.tk.pair = pairs[0] || '';
@@ -863,7 +931,7 @@
       if (ST.csv) {
         const q = v => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
         const f = ms => dayKey(ms) + ' ' + TIMEFMT.format(new Date(ms));
-        const csv = ['account,pair,side,opened_lagos,closed_lagos,lots,entry,exit,stop,target,net_usd,r,setup,aria,habits'].concat(rows.map(p => [SHORT[p.account], p.pair, p.side, f(p.openTime), f(p.closeTime), p.volume, p.entry, +p.exit.toFixed(5), p.sl0 ?? '', p.tp0 ?? '', (p.c / 100).toFixed(2), p.r == null ? '' : p.r.toFixed(2), p.setup || '', p.aria ?? '', [...p.flags].map(id => CK[id].name).join('; ')].map(q).join(','))).join('\n');
+        const csv = ['account,pair,side,opened_lagos,closed_lagos,lots,entry,exit,stop,target,net_usd,r,setup,aria,habits'].concat(rows.map(p => [acctShort(p.account), p.pair, p.side, f(p.openTime), f(p.closeTime), p.volume, p.entry, +p.exit.toFixed(5), p.sl0 ?? '', p.tp0 ?? '', (p.c / 100).toFixed(2), p.r == null ? '' : p.r.toFixed(2), p.setup || '', p.aria ?? '', [...p.flags].map(id => CK[id].name).join('; ')].map(q).join(','))).join('\n');
         h += `<textarea class="note csv" readonly aria-label="CSV of these trades">${esc(csv)}</textarea><p class="hint">In the app this downloads as a file. ${rows.length} rows, matching the filters.</p>`;
       }
       h += `<div class="tlist">${shown.map(tradeRow).join('')}</div>${rows.length > 8 ? `<div class="acts"><button class="btn sm" id="jvallBtn">${ST.all ? 'Show fewer' : `Show all ${rows.length}`}</button></div>` : ''}</div>`;
@@ -883,7 +951,7 @@
       if (t.dataset.day) { ST.day = t.dataset.day; ST.trade = null; return render(); }
       if (t.dataset.hopen) { ST.hopen = ST.hopen === t.dataset.hopen ? null : t.dataset.hopen; return render(); }
       if (t.dataset.lopen) { ST.lopen = ST.lopen === t.dataset.lopen ? null : t.dataset.lopen; return render(); }
-      if (t.dataset.saverule) { HOOKS.saveRule(t.dataset.week, t.dataset.saverule); NOTES['rule:' + t.dataset.week] = t.dataset.saverule; toast('Saved as your rule for next week.'); return render(); }
+      if (t.dataset.saverule) { HOOKS.saveRule(t.dataset.week, t.dataset.saverule); RAW_NOTES['rule:' + t.dataset.week] = {rule: t.dataset.saverule}; toast('Saved as your rule for next week.'); return render(); }
       if (t.dataset.toast) { toast(t.dataset.toast); return; }
       if (t.id === 'jvcsvBtn') { ST.csv = !ST.csv; return render(); }
       if (t.id === 'jvallBtn') { ST.all = !ST.all; return render(); }
@@ -912,7 +980,7 @@
         el.className = 'nsave busy'; el.textContent = 'Saving…'; const v = e.target.value;
         return st => { if (!el.isConnected || e.target.value !== v) return; el.className = 'nsave ' + (st === 'failed' ? 'bad' : 'ok');
           el.textContent = st === 'failed' ? 'Not saved: check your connection, then type again' : st === 'device' ? 'Saved on this device ✓ (sign in to keep it everywhere)' : 'Saved ✓'; }; };
-      if (e.target.dataset.note) { const k = e.target.dataset.note; if (e.target.value.trim()) NOTES[k] = e.target.value; else delete NOTES[k]; HOOKS.saveDay(k, e.target.value.trim(), cue('jvdaySave')); }
+      if (e.target.dataset.note) { const k = e.target.dataset.note; if (e.target.value.trim()) RAW_NOTES['day:' + k] = {text: e.target.value}; else delete RAW_NOTES['day:' + k]; HOOKS.saveDay(k, e.target.value.trim(), cue('jvdaySave')); }
       if (e.target.dataset.tnote) { const p = POS.find(x => x.key === e.target.dataset.tnote); if (p) { p.noteTxt = e.target.value; HOOKS.saveTrade(p, cue('jvtradeSave')); } }
     });
     const onKey = e => { if (!ROOT.isConnected) return document.removeEventListener('keydown', onKey); if (e.key !== 'Escape' || !document.getElementById('jv3')) return; if ((ST.day || ST.trade) && isPhone()) { ST.day = null; ST.trade = null; render(); } else HOOKS.close(); };
@@ -997,5 +1065,20 @@
       return E.ticketWarnings(A, engH).out.slice(0, 2);
     } catch (_) { return []; }
   }
-  window.JV3 = {open, close, load, onClose, ticketAdvice, _last: () => lastD};
+  async function syncActiveAccount() {
+    engSig = '';
+    const root = document.getElementById('jv3');
+    if (!root) return null;
+    try {
+      const D = await load();
+      if (!root.isConnected) return null;
+      if (typeof root.__journalCleanup === 'function') try { root.__journalCleanup(); } catch (_) {}
+      root.innerHTML = MARKUP + '<main class="wrap"><div class="grid"><div class="mcol"><div class="tabdock"></div><section class="card" id="jvmainCard" aria-live="polite"></section></div><aside class="side" id="jvside"></aside></div></main>';
+      const src = root.querySelector('#jvsrc');
+      if (src) src.textContent = D.signedIn ? 'Every closed trade is kept on the server, so nothing drops off after 500 fills.' : 'Signed out: this shows the trades saved on this device. Sign in to keep every closed trade.';
+      run(D, root, hooks(close));
+      return D;
+    } catch (_) { return null; }
+  }
+  window.JV3 = {open, close, load, onClose, ticketAdvice, syncActiveAccount, _last: () => lastD};
 })();

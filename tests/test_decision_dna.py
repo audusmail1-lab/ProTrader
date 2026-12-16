@@ -388,3 +388,41 @@ def test_shared_contract_record_event_sync_export_and_delete(dna_env, monkeypatc
     open(blocker, "w").close()
     monkeypatch.setenv("DECISION_DNA_DB", os.path.join(blocker, "nope", "db.sqlite"))
     assert decision_dna.record_event_sync(101, event_type="order_attempt") is None
+
+
+def test_per_account_broker_id_and_all_mode_filter(dna_env):
+    c = dna_env.client
+    d_paper = c.post(
+        "/api/decisions",
+        json={"account_mode": "paper", "symbol": "frxEURUSD", "side": "buy", "pre_trade": {"reason": "Trend", "sl": 1.09}},
+        headers=_h("tok_alice"),
+    ).json()["id"]
+    d_10k = c.post(
+        "/api/decisions",
+        json={"account_mode": "demo", "broker_account_id": "ctr-10k", "symbol": "frxXAUUSD", "side": "buy", "pre_trade": {"reason": "Zone", "sl": 2600}},
+        headers=_h("tok_alice"),
+    ).json()["id"]
+    d_50k = c.post(
+        "/api/decisions",
+        json={"account_mode": "demo", "broker_account_id": "ctr-50k", "symbol": "frxGBPUSD", "side": "sell", "pre_trade": {"reason": "Sweep", "sl": 1.28}},
+        headers=_h("tok_alice"),
+    ).json()["id"]
+
+    for did, pnl in ((d_paper, 10.0), (d_10k, 100.0), (d_50k, -50.0)):
+        r_rev = c.post(f"/api/decisions/{did}/review", json={"pnl": pnl, "reflection": "Followed setup rules"}, headers=_h("tok_alice"))
+        assert r_rev.status_code == 200
+
+    res_10k = c.get("/api/decisions?mode=demo&broker_account_id=ctr-10k", headers=_h("tok_alice")).json()
+    assert [x["id"] for x in res_10k["decisions"]] == [d_10k]
+    assert res_10k["decisions"][0]["broker_account_id"] == "ctr-10k"
+
+    res_all = c.get("/api/decisions?mode=all", headers=_h("tok_alice")).json()
+    assert {x["id"] for x in res_all["decisions"]} == {d_paper, d_10k, d_50k}
+
+    dna_10k = c.get("/api/decisions/dna?mode=demo&broker_account_id=ctr-10k", headers=_h("tok_alice")).json()
+    assert dna_10k["sample_size"] == 1
+    assert dna_10k["broker_account_id"] == "ctr-10k"
+
+    dna_all = c.get("/api/decisions/dna?mode=all", headers=_h("tok_alice")).json()
+    assert dna_all["account_mode"] == "all"
+    assert dna_all["sample_size"] == 3

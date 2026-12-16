@@ -1719,6 +1719,7 @@
         STATE.modalTab = 'overview';
         renderAll();
         if (typeof OT !== 'undefined') { OT.render(); OT.renderRisk(); }
+        if (typeof window !== 'undefined' && typeof window.onAccountSwitched === 'function') { try { window.onAccountSwitched(); } catch (_) {} }
         toast(`Saved & activated ${acc.firm} Prop Mode.`, 3500);
         return;
       } catch (e) {
@@ -1961,6 +1962,7 @@
           await CTR.choose(cid);
           await loadCtraderStatus();
           renderModal();
+          if (typeof window !== 'undefined' && typeof window.onAccountSwitched === 'function') { try { window.onAccountSwitched(); } catch (_) {} }
         }
       }
       else if (act === 'unlockDaily') await unlockDailyLock(btn.dataset.propSrc || 'ov');
@@ -2009,6 +2011,7 @@
         saveLocalPreview();
         renderAll();
         if (typeof OT !== 'undefined') OT.render();
+        if (typeof window !== 'undefined' && typeof window.onAccountSwitched === 'function') { try { window.onAccountSwitched(); } catch (_) {} }
       }
       else if (act === 'toggleId') {
         const id = btn.dataset.propId;
@@ -2023,6 +2026,7 @@
         }
         renderAll();
         if (typeof OT !== 'undefined') OT.render();
+        if (typeof window !== 'undefined' && typeof window.onAccountSwitched === 'function') { try { window.onAccountSwitched(); } catch (_) {} }
       }
       else if (act === 'deleteId') {
         const id = btn.dataset.propId;
