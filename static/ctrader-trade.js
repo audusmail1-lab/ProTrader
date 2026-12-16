@@ -178,6 +178,7 @@
         ? `REAL MONEY: orders now go to ${this.acctName()}. Every order is checked and needs your tick and Send tap.`
         : `Orders now go to ${this.acctName()}. Every order is checked by cTrader's numbers and needs your Send tap.`, 5500);
       this.renderAll();
+      if (typeof window !== 'undefined' && window.PROP && typeof window.PROP.refresh === 'function') window.PROP.refresh();
     },
     off() {
       this.mode = false;
@@ -190,6 +191,7 @@
       if (jBox) { jBox.innerHTML = ''; jBox.hidden = true; }
       this.closeSheet();
       this.renderAll();
+      if (typeof window !== 'undefined' && window.PROP && typeof window.PROP.refresh === 'function') window.PROP.refresh();
     },
     lost(msg) {
       toast('✕ ' + (msg || 'Connect your cTrader account again.'), 6000);
@@ -219,6 +221,7 @@
         this.err = e.message;
       } finally { this.inflight = false; }
       this.renderAll();
+      if (typeof window !== 'undefined' && window.PROP && typeof window.PROP.refresh === 'function') window.PROP.refresh();
       if (this._queuedRefresh && this.routing()) {
         const nextDay = this._queuedDay;
         this._queuedRefresh = false; this._queuedDay = false;
@@ -306,9 +309,10 @@
           if (preRes && preRes.decisionId) decisionId = String(preRes.decisionId);
         } catch (_) {}
       }
+      const propCap = (typeof window !== 'undefined' && window.PROP && window.PROP.active && window.PROP.active() && window.PROP.maxRiskPct) ? window.PROP.maxRiskPct() : 1;
       const body = {
         symbol: S.sym, label: (otSpec(S.sym) || {}).label || S.symLabel || '', side: TK.side, type: TK.type,
-        riskPct: String(Math.min(1, +S.riskPct || 1)), sl: String(TK.sl),
+        riskPct: String(Math.min(propCap, +S.riskPct || propCap)), sl: String(TK.sl),
         tp: TK.tpOn && Number.isFinite(TK.tp) ? String(TK.tp) : '',
         price: TK.type === 'market' ? '' : String(TK.price), entryRef: String(OT.entryRef()),
         ...(decisionId ? { decisionId } : {}),
@@ -342,6 +346,16 @@
         ['Loss at the stop', `${this.money(rv.risk)} · ${rv.risk_pct}% of equity`],
         ['Open risk after', `${rv.open_risk_after_pct}% of equity (limit 2%)`],
       ];
+      if (rv.prop && typeof rv.prop === 'object') {
+        const pStatus = rv.prop.decision || rv.prop.status || 'Checked';
+        rows.push(['Prop guardrail', `${pStatus}${rv.prop.firm ? ' · ' + rv.prop.firm : ''}`]);
+        if (rv.prop.remaining_buffer_after_loss != null) {
+          rows.push(['Prop buffer after', this.money(rv.prop.remaining_buffer_after_loss)]);
+        }
+        if (rv.prop.daily_loss_room != null) {
+          rows.push(['Prop daily room', this.money(rv.prop.daily_loss_room)]);
+        }
+      }
       const el = document.createElement('div');
       el.className = 'modal-backdrop open ctr-sheet' + (real ? ' real' : '');
       el.id = 'ctrSheet';
@@ -352,6 +366,7 @@
           ? 'cTrader will fill this on your real-money account. Nothing is sent until you tick the box and tap Send.'
           : 'cTrader will fill this on your own demo account. Nothing is sent until you tap Send.'}</div>
         <div class="ctr-rows">${rows.map(([k, v]) => `<div class="ctr-r"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
+        ${rv.prop && rv.prop.message ? `<div class="ctr-note">Prop Mode: ${esc(rv.prop.message)}</div>` : ''}
         ${kind === 'market' ? '<div class="ctr-note">The stop and target keep the distances you drew; cTrader places them from its fill price.</div>' : ''}
         ${real ? `<label class="ctr-confirm"><input type="checkbox" id="ctrReal"> I've checked the size and the stop. This trade uses real money and can lose ${esc(this.money(rv.risk))}.</label>` : ''}
         <div class="ctr-acts">
@@ -409,6 +424,7 @@
         if (typeof OT !== 'undefined') OT.status(r.reason || 'Not filled.', 'bad');
       }
       this.refresh(true);
+      if (typeof window !== 'undefined' && window.PROP && typeof window.PROP.refresh === 'function') window.PROP.refresh();
     },
 
     /* ── managing ── */

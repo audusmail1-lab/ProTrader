@@ -18,16 +18,16 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v114-ff-calendar', () => {
-  assert.match(html, /const SHELL_BUILD = 'v114-ff-calendar';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v114-ff-calendar';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v116-prop-live', () => {
+  assert.match(html, /const SHELL_BUILD = 'v116-prop-live';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v116-prop-live';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/decision-dna.js?v=v84-20261209',
     '/static/support-privacy.js?v=v84-20261209',
     '/static/oracle-evidence.js?v=v84-20261209',
     '/static/oracle-analyst.js?v=v84-20261209',
-    '/static/ctrader-trade.js?v=v103-20261215',
+    '/static/ctrader-trade.js?v=v115-20261216',
     '/static/journal-v3.js?v=v100-20261214',
     '/static/events-v1.js?v=v114-20261215',
     '/static/sessions-v1.js?v=v103-20261215',
@@ -36,6 +36,8 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v114
     '/static/community-v1.js?v=v113-20261215',
     '/static/patterns-v1.css?v=v110-20261215',
     '/static/patterns-v1.js?v=v110-20261215',
+    '/static/prop-mode-v1.css?v=v116-20261216',
+    '/static/prop-mode-v1.js?v=v116-20261216',
   ]) {
     assert.ok(html.includes(asset), `protrader_mobile.html missing ${asset}`);
     assert.ok(sw.includes(asset), `static/sw.js missing ${asset}`);
@@ -189,4 +191,103 @@ test('Tasks 2.2/2.4/2.5/3.4/3.8/4.2/4.3/4.4/5.4/5.5/6.2: Trust, DNA, Oracle-ARIA
   // Academy catalog + CHECK_LESSON_URL wired
   assert.match(html, /const CHECK_LESSON_URL = 'https:\/\/protraderacademy\.company\/classroom#lesson-';/);
   assert.match(html, /\/static\/academy-catalog\.json/);
+});
+
+test('Prop Mode v1: DOM anchors, OT/CTR hooks, zero hardcoded colors in JS, and validateTicket/auto-resize logic', () => {
+  const propCss = fs.readFileSync(path.join(ROOT, 'static/prop-mode-v1.css'), 'utf8');
+  const propJs = fs.readFileSync(path.join(ROOT, 'static/prop-mode-v1.js'), 'utf8');
+  const ctrJs = fs.readFileSync(path.join(ROOT, 'static/ctrader-trade.js'), 'utf8');
+
+  // Shell DOM & OT hooks
+  assert.match(html, /id="wsGoProp"/);
+  assert.match(html, /<section class="prop-hud" id="propHudBar"[^>]*hidden><\/section>/);
+  assert.match(html, /<div class="ot-coach ot-prop" id="otProp"[^>]*><\/div>/);
+  assert.match(html, /id="acctOptProp"/);
+  assert.match(section('validate() {', 'validateCore() {'), /PROP\.validateTicket/);
+  assert.match(section('const propw = el(\'otProp\');', 'const jw = el(\'otJournal\');'), /PROP\.renderTicket/);
+  assert.match(section('stepRisk(d) {', 'sizeToRisk(quiet) {'), /PROP\.maxRiskPct/);
+  assert.match(ctrJs, /rv\.prop/);
+  assert.match(ctrJs, /PROP\.refresh/);
+
+  // Theme tokens rule: no hardcoded hex/rgb/rgba literals inside prop-mode-v1.js
+  const strippedJs = propJs.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.deepEqual(strippedJs.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]+\)/g) || [], []);
+  assert.match(propCss, /\[data-theme="light"\]/);
+  assert.match(propCss, /\[data-theme="forest"\]/);
+
+  // Execute prop-mode-v1.js in VM to verify pre-trade SL check, auto-resize, and lockout
+  const S = { sym: 'frxEURUSD', balance: 100000, riskPct: 1 };
+  const TK = { side: 'buy', type: 'market', slOn: false, sl: null, volume: 2.0, auto: true };
+  let setLotsCalled = null;
+  const ctx = vm.createContext({
+    window: {},
+    document: { readyState: 'complete', addEventListener() {}, getElementById: () => null, querySelectorAll: () => [] },
+    localStorage: { getItem: () => null, setItem() {} },
+    S, TK,
+    OT: {
+      entryRef: () => 1.1000,
+      setLots: v => { TK.volume = v; setLotsCalled = v; },
+      render() {},
+      renderRisk() {},
+    },
+    otSpec: () => ({ label: 'EUR/USD', dp: 5, pip: 0.0001, lotStep: 0.01, minLot: 0.01, maxLot: 50 }),
+    otPipValue: () => 10,
+    otPnl: (side, entry, sl, vol) => -Math.abs(entry - sl) / 0.0001 * 10 * vol,
+    otAccount: () => ({ equity: 100000, unpriced: 0 }),
+    fetch: async () => ({ ok: false, status: 404 }),
+    setInterval: () => 1, clearInterval() {}, setTimeout: () => 1,
+    Intl, Math, Date, Number, Array, Object, JSON,
+  });
+  ctx.window = ctx;
+  vm.runInContext(propJs, ctx);
+
+  // Add an active preview account with tight remaining safety buffer ($250)
+  ctx.PROP._state.accounts.push({
+    id: 'test-1',
+    firm: 'FTMO',
+    program: '2-Step Standard',
+    phase: 'phase_1',
+    is_enabled: true,
+    _local: true,
+    broker_type: 'ctrader_demo',
+    initial_balance: 100000,
+    balance: 95800,
+    equity: 95800,
+    day_start_balance: 100000,
+    day_start_equity: 100000,
+    safety_buffer_pct: 15, // 5% DL = $5000, safety limit = $4250 -> $4200 used -> $50 buffer? Let's test $4000 used ($250 room)
+    daily_loss_used: 4000,
+    daily_loss_limit: 5000,
+    daily_loss_room: 1000,
+    daily_loss_floor: 95000,
+    max_loss_used: 4000,
+    max_loss_limit: 10000,
+    max_loss_room: 6000,
+    max_loss_floor: 90000,
+    safety_buffer_room: 250,
+    connection_state: 'live',
+    last_sync_ts: Math.floor(Date.now() / 1000),
+    rules_config: { drawdown_model: 'STATIC', reset_timezone: 'Europe/Prague', phases: { phase_1: { daily_loss_pct: 5, max_loss_pct: 10, profit_target_pct: 10 } } },
+  });
+  ctx.PROP._state.activeId = 'test-1';
+
+  // 1. Missing SL -> BLOCK
+  const noSl = ctx.PROP.validateTicket({ sym: 'frxEURUSD', side: 'buy', slOn: false, sl: null, volume: 2.0, riskPct: 1 });
+  assert.equal(noSl.block, true);
+  assert.equal(noSl.reason_code, 'MISSING_STOP_LOSS');
+
+  // 2. 2.0 lots with 50-pip SL ($1000 * 1.05 = $1050 > $250 room) -> RESIZE_SUGGESTED
+  TK.slOn = true; TK.sl = 1.0950;
+  const over = ctx.PROP.validateTicket({ sym: 'frxEURUSD', side: 'buy', slOn: true, sl: 1.0950, volume: 2.0, riskPct: 1 });
+  assert.equal(over.decision, 'RESIZE_SUGGESTED');
+  assert.ok(over.suggested_lots > 0 && over.suggested_lots < 2.0);
+  assert.equal(ctx.PROP.applySuggestedLots(), true);
+  assert.equal(setLotsCalled, over.suggested_lots);
+
+  // 3. Disconnected -> STREAM_DISCONNECTED lockout
+  ctx.PROP._state.accounts[0].connection_state = 'disconnected';
+  const disc = ctx.PROP.validateTicket({ sym: 'frxEURUSD', side: 'buy', slOn: true, sl: 1.0950, volume: 0.1, riskPct: 0.25 });
+  assert.equal(disc.block, true);
+  assert.equal(disc.reason_code, 'STREAM_DISCONNECTED');
+  assert.equal(disc.is_lockout, true);
 });

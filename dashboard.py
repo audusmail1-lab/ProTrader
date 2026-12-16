@@ -123,7 +123,27 @@ _ctrader_link.install(app, _accounts.user_from_request, _ctrader_link.Config.rea
 _install_ctrader_production(app, _accounts.user_from_request, os.environ)
 # Users trade their own cTrader demo accounts from the workspace (off unless CTRADER_TRADE=1).
 import ctrader_trade as _ctrader_trade
-_ctrader_trade.install(app, _accounts.user_from_request, os.environ)
+_ctrader_store = _ctrader_trade.install(app, _accounts.user_from_request, os.environ)
+
+# Prop Mode (prop_api.py): firm rules engine, isolated WAL DB (/var/data/prop_mode.db),
+# pre-trade safety buffer guardrails, and persistent disconnect/external-trade monitor.
+try:
+    import prop_api as _prop_api
+    _prop_store, _prop_worker = _prop_api.mount(
+        app,
+        accounts_mod=_accounts,
+        notify_mod=_notify,
+        econ_mod=_econ_events,
+        ctrader_store=_ctrader_store,
+        ctrader_mod=_ctrader_trade,
+    )
+    if os.environ.get("PROTRADER_LOCAL_PREVIEW") != "1":
+        _prop_worker.attach(app)
+except Exception as _prop_err:
+    _log.warning("Prop Mode failed to mount (trading unaffected): %s", _prop_err)
+    _prop_api = None
+    _prop_store = None
+    _prop_worker = None
 
 # Oracle remains private unless explicit account entitlements are configured.
 import oracle_api as _oracle_api
@@ -1319,6 +1339,7 @@ def service_status() -> dict:
         "mt5": True,
         "storagePersistent": mount_ok,
         "newsWeek": _risk_policy.is_news_week(),
+        "propMode": bool(_prop_api is not None),
         "time": time.time(),
     }
 

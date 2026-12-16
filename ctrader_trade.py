@@ -65,6 +65,22 @@ CID = re.compile(r"pt[0-9a-f]{24}\Z")   # our label and clientOrderId
 ACTION_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{8,96}\Z")
 ACTION_DEDUP_TTL = 600        # seconds a clientActionId is remembered
 _active_stores: "weakref.WeakSet[Store]" = weakref.WeakSet()
+_prop_hooks: dict[str, Any] = {"gate": None, "on_execution": None, "on_state": None}
+
+
+def register_prop_hooks(gate=None, on_execution=None, on_state=None, app=None) -> None:
+    """Register optional Prop Mode pre-trade gate, execution, and state sync callbacks."""
+    hooks = {"gate": gate, "on_execution": on_execution, "on_state": on_state}
+    if app is not None:
+        app.state.prop_hooks = hooks
+    else:
+        _prop_hooks.update(hooks)
+
+
+def _get_prop_hooks(app=None) -> dict[str, Any]:
+    if app is not None and hasattr(getattr(app, "state", None), "prop_hooks"):
+        return app.state.prop_hooks
+    return _prop_hooks
 
 NO_STORE = {"Cache-Control": "private, no-store", "Vary": "Cookie",
             "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin"}
@@ -1320,6 +1336,13 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                 if history:
                     out["limits"] = {"perTradePct": float(MAX_RISK_PCT), "openPct": float(OPEN_RISK_PCT),
                                      "dailyLossPct": float(DAILY_LOSS_PCT), "maxLosses": MAX_LOSSES}
+                hooks = _get_prop_hooks(getattr(req, "app", None))
+                on_state = hooks.get("on_state") if hooks else None
+                if callable(on_state):
+                    try:
+                        on_state(uid=uid, broker_account_id=str(account), live=bool(live), state=out)
+                    except Exception:
+                        pass
                 return reply(out)
         return await guarded(uid, run)
 
@@ -1462,7 +1485,29 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
         rate = await conversion_rate(gw, s, sym_row["quote"], acct["_raw"][0].depositAssetId, cache)
         plan = plan_order(intent, snap, sym, bid, ask, rate)
         plan["broker_symbol"] = sym_row["name"]
+        plan["_snap"] = snap
         return plan
+
+    def _run_prop_gate(req: Request, uid: str, account: str, intent: Intent, plan: dict, snap) -> dict | None:
+        gate = _get_prop_hooks(getattr(req, "app", None)).get("gate")
+        if gate is None:
+            return None
+        lots_val = float(plan["lots"]) if plan.get("lots") else float(D(plan["volume"]) / 10_000_000)
+        risk_val = float(plan.get("risk") or 0)
+        prop_order = {
+            "symbol": plan.get("broker_symbol") or intent.app_symbol,
+            "side": intent.side,
+            "order_type": intent.kind,
+            "lots": lots_val,
+            "entry_price": float(plan["entry"]),
+            "stop_loss": float(plan["stop"]),
+            "take_profit": float(plan["target"]) if plan.get("target") else None,
+            "digits": int(plan.get("digits", 5)),
+            "loss_per_lot": (risk_val / lots_val) if lots_val > 0 and risk_val > 0 else None,
+            "min_lot_size": 0.01,
+            "lot_step": 0.01,
+        }
+        return gate(uid, str(account), prop_order, snap=snap)
 
     @app.post(API + "/review", include_in_schema=False)
     async def review(req: Request):
@@ -1489,12 +1534,16 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                 raise Blocked(nw_block)
             async with gw.open(access, account, live=live) as s:
                 plan = await size_intent(s, intent)
+            snap = plan.pop("_snap", None)
             nw_broker_block = risk_policy.check_news_week_block(plan.get("broker_symbol", ""), intent.side)
             if nw_broker_block:
                 _dna_event(uid, "order_blocked_news_week", decision_id=decision_id,
                            symbol=plan.get("broker_symbol"), side=intent.side, payload={"stage": "review"},
                            account_mode=mode_str)
                 raise Blocked(nw_broker_block)
+            prop_res = _run_prop_gate(req, uid, account, intent, plan, snap)
+            if prop_res and prop_res.get("decision") == "BLOCK":
+                raise Blocked(prop_res.get("message") or "Order blocked by Prop Mode rules.")
             plan["live"] = live
             rid = secrets.token_hex(16)
             fields_dict = intent.as_dict()
@@ -1503,8 +1552,11 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             store.add_review(rid, uid, account, fields_dict, plan)
             store.audit(uid, account, "live_reviewed" if live else "reviewed",
                         f"{intent.side} {plan['broker_symbol']} vol {plan['volume']}")
-            return reply({"review": rid, "expires": REVIEW_TTL, **{k: v for k, v in plan.items()
-                          if k not in ("relative_stop", "relative_target", "slippage_points")}})
+            out = {"review": rid, "expires": REVIEW_TTL, **{k: v for k, v in plan.items()
+                   if k not in ("relative_stop", "relative_target", "slippage_points")}}
+            if prop_res:
+                out["prop"] = prop_res
+            return reply(out)
         return await guarded(uid, run)
 
     @app.post(API + "/send", include_in_schema=False)
@@ -1552,10 +1604,15 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                 async with gw.open(access, account, live=live, check_scope=True) as s:
                     # Re-check against the account as it is now; never send more than was reviewed.
                     plan = await size_intent(s, intent)
+                    snap = plan.pop("_snap", None)
                     if plan["symbol_id"] != reviewed["symbol_id"] or plan["volume"] < reviewed["volume"]:
                         store.mark(rid, "refused", result={"state": "refused"})
                         raise Blocked("The account or price changed since the check. Check the order again.")
                     plan["volume"] = reviewed["volume"]
+                    prop_res = _run_prop_gate(req, uid, account, intent, plan, snap)
+                    if prop_res and prop_res.get("decision") == "BLOCK":
+                        store.mark(rid, "refused", result={"state": "refused", "reason": prop_res.get("message")})
+                        raise Blocked(prop_res.get("message") or "Order blocked by Prop Mode rules.")
                     cid = "pt" + rid[:24]
                     side = m.BUY if intent.side == "buy" else m.SELL
                     common = dict(ctidTraderAccountId=s.account, symbolId=plan["symbol_id"], tradeSide=side,
@@ -1618,6 +1675,13 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                                 "lots": plan["lots"], "position": result.get("position"), "order": result.get("order"),
                                 "price": result.get("price"), "sl": result.get("sl"), "tp": result.get("tp")},
                        account_mode=mode_str)
+            if result["state"] in ("filled", "working"):
+                on_exec = _get_prop_hooks(getattr(req, "app", None)).get("on_execution")
+                if on_exec is not None:
+                    try:
+                        on_exec(uid, str(account), result)
+                    except Exception:
+                        pass
             return reply(result)
         return await guarded(uid, run)
 
@@ -1781,6 +1845,27 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                                        payload={"position": pid, "oldSl": old_sl_val, "newSl": float(new_sl),
                                                 "widened": True, "reason": "open_risk_cap"})
                             raise Blocked("That stop would take open risk above 2% of equity.")
+                        gate = _get_prop_hooks(getattr(req, "app", None)).get("gate")
+                        if gate is not None:
+                            lots_val = float(D(pos.tradeData.volume) / 10_000_000)
+                            added_f = float(added)
+                            prop_res = gate(
+                                uid,
+                                str(account),
+                                {
+                                    "symbol": sym_name,
+                                    "side": side_str,
+                                    "order_type": "amend",
+                                    "lots": max(0.01, lots_val),
+                                    "entry_price": float(entry),
+                                    "stop_loss": float(new_sl),
+                                    "digits": int(sym.digits),
+                                    "loss_per_lot": (added_f / max(0.01, lots_val)) if added_f > 0 else 0.0,
+                                },
+                                snap=snap,
+                            )
+                            if prop_res and prop_res.get("decision") == "BLOCK":
+                                raise Blocked(prop_res.get("message") or "Stop widening blocked by Prop Mode rules.")
                     kw = {"takeProfit": float(new_tp)} if new_tp is not None else {}
                     req_ = p.ProtoOAAmendPositionSLTPReq(ctidTraderAccountId=s.account, positionId=pos.positionId,
                                                          stopLoss=float(new_sl), **kw)
@@ -1871,5 +1956,53 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             return reply(out)
         return await guarded(uid, run)
 
+    async def _fetch_live_state(uid: Any, broker_account_id: Optional[str] = None, user: Optional[dict] = None) -> dict:
+        """Fetch live balance, equity, and open positions for one linked cTrader account."""
+        uid_str = str(uid)
+        row = store.grant(uid_str)
+        if not row or row["invalid"]:
+            raise Reconnect("Connect your cTrader account first.")
+        target = str(broker_account_id or row["selected"] or "").strip()
+        if not target:
+            raise Blocked("Choose which cTrader account to sync.")
+        entry = account_entry(row, target)
+        if entry is None:
+            raise Blocked("Selected cTrader account is not linked.")
+        live = bool(entry.get("live"))
+        if live:
+            u = user
+            if u is None:
+                try:
+                    import accounts as _acc
+                    if hasattr(_acc, "get_user_by_id"):
+                        u = _acc.get_user_by_id(int(uid_str))
+                    elif hasattr(_acc, "get_user"):
+                        u = _acc.get_user(int(uid_str))
+                except Exception:
+                    u = None
+            if not cfg.is_live_owner(u):
+                raise Blocked("Live cTrader accounts require CTRADER_TRADE_LIVE_OWNER authorization.")
+        lock = locks.setdefault(uid_str, asyncio.Lock())
+        async with lock:
+            row = store.grant(uid_str)
+            if not row or row["invalid"]:
+                raise Reconnect("Connect your cTrader account first.")
+            tokens = store.tokens(row)
+            if row["expires"] - time.time() < 3 * 86400:
+                try:
+                    fresh = await asyncio.to_thread(gw.refresh, tokens["refresh"])
+                except Blocked:
+                    if row["expires"] <= time.time():
+                        store.invalidate(uid_str)
+                        raise Reconnect("Your cTrader permission expired. Connect again.") from None
+                else:
+                    store.replace_tokens(uid_str, row["encrypted"], fresh)
+                    tokens = fresh
+            async with gw.open(tokens["access"], target, live=live) as s:
+                acct = await read_account(gw, s, with_history=False)
+                return {"broker_account_id": target, "live": live, "state": public(acct)}
+
+    store.fetch_live_state = _fetch_live_state
+    store.ctrader_config = cfg
     return store
 

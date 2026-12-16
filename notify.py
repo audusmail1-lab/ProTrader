@@ -430,8 +430,28 @@ def _send(job: dict) -> dict:
                     _save()
     if job.get("tg"):
         out["tg"] = _send_tg(job["tg"], job["title"], job["body"])
-    out["sent"] = out["push"] or out["tg"]
+    if job.get("email"):
+        out["email"] = _send_email_resend(job["email"], job["title"], job["body"])
+    out["sent"] = out["push"] or out["tg"] or out.get("email", False)
     return out
+
+
+def _send_email_resend(to_email: str, title: str, body: str) -> bool:
+    """Optional transactional email dispatch via Resend when RESEND_API_KEY & NOTIFY_EMAIL_FROM are configured."""
+    api_key = os.environ.get("RESEND_API_KEY", "").strip()
+    sender = os.environ.get("NOTIFY_EMAIL_FROM", "").strip()
+    if not api_key or not sender or not to_email or os.environ.get("PROTRADER_LOCAL_PREVIEW") == "1":
+        return False
+    try:
+        r = requests.post(
+            "https://api.resend.com/emails",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={"from": sender, "to": [to_email], "subject": title[:140], "text": body},
+            timeout=10,
+        )
+        return 200 <= r.status_code < 300
+    except Exception:
+        return False
 
 
 def flush_outbox() -> int:
@@ -941,6 +961,117 @@ class _TelegramPoller(threading.Thread):
             _send_tg(str(chat["id"]), "PROTrader",
                      "This Telegram is not linked to a PROTrader account yet. In PROTrader open Account → "
                      "Link Telegram (you need to be signed in with your Academy account).")
+
+
+CRITICAL_PROP_ALERTS = (
+    "prop_breach_warn",
+    "prop_kill_switch",
+    "prop_external_trade",
+    "prop_disconnect",
+)
+
+
+def send_user_alert(
+    user_id: Any,
+    title: str,
+    body: str,
+    *,
+    key: Optional[str] = None,
+    tag: Optional[str] = None,
+    sym: Optional[str] = None,
+    alert_type: str = "prop_alert",
+) -> dict:
+    """Queue a direct user alert across Web Push (all user devices) and Telegram.
+
+    Critical Prop Mode alerts bypass user mute preferences.
+    """
+    if user_id is None:
+        return {"sent": False, "queued": 0, "push": 0, "tg": False}
+    uid_str = str(user_id)
+    bypass_mute = alert_type in CRITICAL_PROP_ALERTS
+
+    acct_prefs: dict = {}
+    tg_chat: Optional[str] = None
+    user_email: Optional[str] = None
+    try:
+        import accounts
+        try:
+            uid_int = int(user_id)
+        except (TypeError, ValueError):
+            uid_int = None
+        if uid_int is not None:
+            acct_prefs = (accounts.get_setting(uid_int, "notify").get("prefs") or {})
+            tg_chat = accounts.telegram_chat(uid_int)
+            if bypass_mute and hasattr(accounts, "get_user"):
+                u = accounts.get_user(uid_int)
+                if isinstance(u, dict) and u.get("email"):
+                    user_email = str(u["email"]).strip()
+    except Exception as e:
+        log.info("send_user_alert account lookup skipped: %s", e)
+
+    if not bypass_mute and acct_prefs.get(alert_type, True) is False:
+        return {"sent": False, "muted": True, "queued": 0, "push": 0, "tg": False}
+
+    data = {"tag": tag or key or f"{alert_type}-{int(time.time())}", "sym": sym, "type": alert_type}
+    queued = 0
+    push_count = 0
+    tg_queued = False
+    muted_count = 0
+    dirty = False
+
+    with _lock:
+        if key and not bypass_mute and _account_seen(uid_str, key):
+            return {"sent": False, "dup": True, "queued": 0, "push": 0, "tg": False}
+        if key and bypass_mute:
+            # Deduplicate critical alerts per key so repeated ticks don't spam
+            if _account_seen(uid_str, key):
+                return {"sent": False, "dup": True, "queued": 0, "push": 0, "tg": False}
+            dirty = True
+        elif key:
+            dirty = True
+
+        devs = [
+            (dev_id, d)
+            for dev_id, d in (_state.get("devices") or {}).items()
+            if isinstance(d, dict) and d.get("user") is not None and str(d.get("user")) == uid_str
+        ]
+        for dev_id, d in devs:
+            sub = d.get("push")
+            if not sub:
+                continue
+            dev_prefs = d.get("prefs") or {}
+            if not bypass_mute and dev_prefs.get(alert_type, True) is False:
+                muted_count += 1
+                continue
+            if key:
+                seen = d.setdefault("seen", [])
+                if key in seen:
+                    continue
+                seen.append(key)
+                del seen[:-SEEN_KEEP]
+                dirty = True
+            _outbox.put({"device": dev_id, "sub": sub, "tg": None, "title": title, "body": body, "data": data})
+            queued += 1
+            push_count += 1
+
+        if tg_chat:
+            _outbox.put({"device": None, "sub": None, "tg": tg_chat, "title": title, "body": body, "data": data})
+            queued += 1
+            tg_queued = True
+
+        email_queued = False
+        if user_email and os.environ.get("RESEND_API_KEY", "").strip() and os.environ.get("NOTIFY_EMAIL_FROM", "").strip():
+            _outbox.put({"device": None, "sub": None, "tg": None, "email": user_email, "title": title, "body": body, "data": data})
+            queued += 1
+            email_queued = True
+
+        if dirty:
+            _save()
+
+    out = {"sent": queued > 0, "queued": queued, "push": push_count, "tg": tg_queued, "email": email_queued}
+    if queued == 0 and muted_count > 0:
+        out["muted"] = True
+    return out
 
 
 def delete_user_data(user_id: Any) -> int:

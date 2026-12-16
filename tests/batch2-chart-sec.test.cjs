@@ -19,12 +19,16 @@ function section(a, b) {
 test('P1a & sw.js: preconnect to Deriv, non-blocking Google Fonts, and matching SHELL_BUILD/CACHE_VERSION', () => {
   assert.match(html, /<link rel="preconnect" href="https:\/\/api\.derivws\.com" crossorigin\/?>/);
   assert.match(html, /fonts\.googleapis\.com[^>\n]+media="print" onload="this\.media='all'"/);
-  assert.match(html, /const SHELL_BUILD = 'v114-ff-calendar';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v114-ff-calendar';/);
+  assert.match(html, /const SHELL_BUILD = 'v116-prop-live';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v116-prop-live';/);
   assert.match(html, /\/static\/oracle-workspace\.js\?v=swing-v1-20261209/);
   assert.match(sw, /\/static\/oracle-workspace\.js\?v=swing-v1-20261209/);
-  assert.match(html, /\/static\/ctrader-trade\.js\?v=v103-20261215/);
-  assert.match(sw, /\/static\/ctrader-trade\.js\?v=v103-20261215/);
+  assert.match(html, /\/static\/ctrader-trade\.js\?v=v115-20261216/);
+  assert.match(sw, /\/static\/ctrader-trade\.js\?v=v115-20261216/);
+  assert.match(html, /\/static\/prop-mode-v1\.css\?v=v116-20261216/);
+  assert.match(sw, /\/static\/prop-mode-v1\.css\?v=v116-20261216/);
+  assert.match(html, /\/static\/prop-mode-v1\.js\?v=v116-20261216/);
+  assert.match(sw, /\/static\/prop-mode-v1\.js\?v=v116-20261216/);
   assert.match(html, /!_allQuotesWanted&&!\(typeof OT!=='undefined'&&OT\._quotesDeferred\)&&marketListVisible\(\)/);
   assert.match(html, /\.price-tag\{[^}]*display:none;/);
 });

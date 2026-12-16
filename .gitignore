@@ -36,3 +36,5 @@ econ.db-*
 community.db
 community.db-*
 community_snapshots/
+prop_mode.db
+prop_mode.db-*

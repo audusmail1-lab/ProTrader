@@ -281,6 +281,16 @@ def _public(u: sqlite3.Row | dict) -> dict:
             "owner": u["role"] == "teacher"}
 
 
+def get_user_by_id(user_id: int) -> Optional[dict]:
+    """Return user dict by numeric ID if permitted, or None."""
+    with _db() as db:
+        row = db.execute("SELECT * FROM users WHERE id=?", (int(user_id),)).fetchone()
+    if not row:
+        return None
+    u = {k: row[k] for k in row.keys()}
+    return u if allowed(u) else None
+
+
 # ── sessions ────────────────────────────────────────────────────────────────
 
 def _ensure_session_meta(db, tok_hash: str, created: float, ip_hint: str = "") -> sqlite3.Row:
@@ -1232,6 +1242,11 @@ async def account_delete_data(request: Request):
         _econ.delete_user_data(uid)
     except Exception as e:
         log.warning("econ_events.delete_user_data failed for %s: %s", uid, e)
+    try:
+        import prop_store as _prop_store
+        _prop_store.delete_user_data(uid)
+    except Exception as e:
+        log.warning("prop_store.delete_user_data failed for %s: %s", uid, e)
 
     resp = JSONResponse(
         {"deleted": True, "idpDeleteUrl": f"{ACADEMY_URL}/#privacy"},

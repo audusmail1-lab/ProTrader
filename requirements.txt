@@ -24,3 +24,6 @@ cryptography==50.0.1
 
 # cTrader account discovery: pinned Spotware schemas.
 protobuf==6.33.6
+
+# IANA timezone database for Python zoneinfo inside python:3.12-slim containers.
+tzdata
