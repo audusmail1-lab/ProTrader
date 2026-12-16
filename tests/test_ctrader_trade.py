@@ -432,3 +432,22 @@ class OwnerLiveTests(Base):
         self.assertEqual(j_cached["live"], False)
         bad = o.get(API + "/journal?account=999999&cached=1")
         self.assertEqual(bad.status_code, 409)
+
+    def test_entry_timeframe_persisted_on_review_journal_and_history(self):
+        o = self.linked("cookie-a", "code-a")
+        ord_body = dict(self.order(), tf="4H")
+        rv = self.post(o, "/review", ord_body)
+        self.assertEqual(rv.status_code, 200, rv.text)
+        sent = self.post(o, "/send", {"review": rv.json()["review"]}).json()
+        pos_id = sent["position"]
+        self.assertEqual(self.post(o, "/close", {"position": pos_id}).json()["state"], "closed")
+        j = o.get(API + "/journal").json()
+        self.assertEqual(j["positions"][pos_id]["tf"], "4h")
+        hx = o.get(API + "/history?days=7").json()
+        self.assertTrue(any(d.get("position") == pos_id and d.get("tf") == "4h" for d in hx["deals"]))
+        # Garbage timeframe is ignored cleanly
+        bad_rv = self.post(o, "/review", dict(self.order(), tf="99z<script>"))
+        self.assertEqual(bad_rv.status_code, 200)
+        sent2 = self.post(o, "/send", {"review": bad_rv.json()["review"]}).json()
+        j2 = o.get(API + "/journal").json()
+        self.assertIsNone(j2["positions"][sent2["position"]]["tf"])

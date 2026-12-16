@@ -315,6 +315,7 @@
       const propCap = (typeof window !== 'undefined' && window.PROP && window.PROP.active && window.PROP.active() && window.PROP.maxRiskPct) ? window.PROP.maxRiskPct() : 1;
       const body = {
         symbol: S.sym, label: (otSpec(S.sym) || {}).label || S.symLabel || '', side: TK.side, type: TK.type,
+        tf: (typeof S !== 'undefined' && S.tf) ? String(S.tf) : '',
         riskPct: String(Math.min(propCap, +S.riskPct || propCap)), sl: String(TK.sl),
         tp: TK.tpOn && Number.isFinite(TK.tp) ? String(TK.tp) : '',
         price: TK.type === 'market' ? '' : String(TK.price), entryRef: String(OT.entryRef()),
@@ -561,7 +562,8 @@
         const day = new Date(d.time).toDateString();
         if (day !== last) { html += `<div class="hx-day">${esc(day)}</div>`; last = day; }
         const cls = (d.pnl || 0) >= 0 ? 'win' : 'loss';
-        html += `<div class="hx-row ${cls}"><div class="hx-l1"><span class="hx-sym">${esc(d.symbol)} <span class="hx-side ${esc(d.side)}">${esc(d.side)}</span></span>
+        const tfTag = d.tf ? `<span class="hx-tf">${esc(String(d.tf).toUpperCase())}</span>` : '';
+        html += `<div class="hx-row ${cls}"><div class="hx-l1"><span class="hx-sym">${esc(d.symbol)} <span class="hx-side ${esc(d.side)}">${esc(d.side)}</span>${tfTag}</span>
           <span class="hx-pnl ${cls}">${this.money(d.pnl)}</span></div>
           <div class="hx-l2"><span>${this.px(d.app, d.entry)} → ${this.px(d.app, d.price)}</span><span>${new Date(d.time).toLocaleTimeString()}</span></div></div>`;
       });
@@ -665,6 +667,7 @@
       .ct-stale{color:#f59e0b;font-weight:600}
       .ct-updated{opacity:.68;font-size:11px}
       .ctr-journal-deals{display:flex;flex-direction:column;gap:3px}
+      .hx-tf{display:inline-block;margin-left:5px;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;letter-spacing:.03em;background:rgba(148,163,184,.18);color:var(--tx-2,#94a3b8)}
       .ctr-opt-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
       .ctr-link{border:1px solid rgba(37,99,235,.5);background:rgba(37,99,235,.12);color:#93c5fd;border-radius:8px;padding:7px 10px;font-weight:700;font-size:12px;cursor:pointer}
       .ctr-link.quiet{border-color:rgba(148,163,184,.3);background:transparent;color:var(--tx-3,#64748b)}

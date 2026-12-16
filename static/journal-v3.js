@@ -41,7 +41,7 @@
     (list || []).forEach(d => {
       const pre = d.pre_trade || {}, ar = d.aria_snapshot || {}, rv = d.review_summary;
       const reasons = Array.isArray(pre.reasons) && pre.reasons.length ? pre.reasons : null;
-      out[d.id] = {id: d.id, mode: d.account_mode, pre: {reasons, confidence: pre.confidence || null, emotion: pre.emotion || null},
+      out[d.id] = {id: d.id, mode: d.account_mode, timeframe: d.timeframe || null, pre: {reasons, confidence: pre.confidence || null, emotion: pre.emotion || null},
         aria: ar && Number.isFinite(+ar.score) && ar.score !== '' && ar.score != null ? {score: +ar.score} : null,
         review: {status: rv ? 'reviewed' : 'pending', process_score: rv ? rv.process_score : null}, tags: [], note: ''};
     });
@@ -56,7 +56,7 @@
         volume: d.volume, lots: lots != null ? lots : +(d.volume / 100).toFixed(2), lotsKnown: lots != null, units: d.volume / 100, price: d.price, time: d.time, kind: 'close',
         entry: d.entry, pnl: d.pnl, gross: d.gross != null ? d.gross : d.pnl, commission: d.commission || 0, swap: d.swap || 0, fromApp: !!d.fromApp,
         opened: op ? op.time : (pl.check && pl.check.sentAt) || d.time, reason: 'Closed', sl0: pl.sl0 ?? null, tp0: pl.tp0 ?? null, risk0: pl.risk0 ?? null,
-        riskPct: pl.riskPct ?? null, decisionId: pl.decisionId || null, check: pl.check && pl.check.price ? pl.check : null};
+        tf: pl.tf || null, riskPct: pl.riskPct ?? null, decisionId: pl.decisionId || null, check: pl.check && pl.check.price ? pl.check : null};
     });
   }
 
@@ -195,6 +195,8 @@
     const SHORT = {paper: 'Paper', 'ctrader-demo': 'cTrader demo', 'ctrader-live': 'cTrader REAL'};
     const acctCls = id => (ACCT[id] && ACCT[id].cls) || id;
     const acctShort = id => (ACCT[id] && (ACCT[id].short || ACCT[id].label)) || SHORT[id] || id;
+    const fmtTf = tf => tf ? String(tf).trim().toUpperCase() : '';
+    const TF_ORDER = ['1M', '5M', '15M', '30M', '1H', '4H', '1D', '1W'];
 
     /* ── trades: fills → positions, the same rule as the Portfolio (partials netted, flat within half a cent) ── */
     function buildPositions() {
@@ -203,7 +205,7 @@
         const key = 'paper|' + (t.id != null ? 'id' + t.id : t.sym + '|' + t.type) + '@' + t.entry;
         let p = g.get(key);
         if (!p) g.set(key, p = {key, account: 'paper', sym: t.sym, pair: t.pair, side: t.type, entry: t.entry, sl0: t.sl0, tp0: t.tp0, risk0: t.risk0 > 0 ? t.risk0 : null,
-          openTime: t.openTime, closeTime: 0, decisionId: t.decisionId, fromApp: true, ref: '#' + t.id, fills: [], tf: t.tf, bal0: t.bal0 || null, spread0: t.spread0 ?? null, aria0: t.aria0 ?? null,
+          openTime: t.openTime, closeTime: 0, decisionId: t.decisionId, fromApp: true, ref: '#' + t.id, fills: [], tf: t.tf ? String(t.tf).trim().toLowerCase() : null, bal0: t.bal0 || null, spread0: t.spread0 ?? null, aria0: t.aria0 ?? null,
           mode: t.mode === 'quick' ? 'quick' : 'guided'});
         if (t.mx != null) p.mx = p.mx == null ? t.mx : Math.max(p.mx, t.mx); if (t.mn != null) p.mn = p.mn == null ? t.mn : Math.min(p.mn, t.mn);
         if (p.bal0 == null && t.bal0) p.bal0 = t.bal0;
@@ -213,8 +215,9 @@
         const key = d.account + '|' + d.position;
         let p = g.get(key);
         if (!p) g.set(key, p = {key, account: d.account, sym: d.app, pair: d.symbol, side: d.side, entry: d.entry, sl0: d.sl0, tp0: d.tp0, risk0: d.risk0 > 0 ? d.risk0 : null,
-          openTime: d.opened, closeTime: 0, decisionId: d.decisionId, fromApp: d.fromApp, ref: 'position ' + d.position, fills: [], tf: null, check: null, gross: 0, comm: 0, swap: 0,
+          openTime: d.opened, closeTime: 0, decisionId: d.decisionId, fromApp: d.fromApp, ref: 'position ' + d.position, fills: [], tf: d.tf ? String(d.tf).trim().toLowerCase() : null, check: null, gross: 0, comm: 0, swap: 0,
           riskPctPlan: d.riskPct ?? null, unitsOnly: !d.lotsKnown, units: 0, mode: 'guided'});
+        if (!p.tf && d.tf) p.tf = String(d.tf).trim().toLowerCase();
         p.units += d.units || 0;
         p.fills.push({closeTime: d.time, c: cents(d.pnl), volume: d.lots, exit: d.price, reason: d.reason});
         if (d.check) p.check = d.check; p.gross += d.gross || 0; p.comm += d.commission || 0; p.swap += d.swap || 0;
@@ -229,6 +232,7 @@
         p.res = p.c > 0 ? 'win' : p.c < 0 ? 'loss' : 'flat';
         p.r = p.risk0 ? (p.c / 100) / p.risk0 : null;
         p.dec = p.decisionId ? D.decisions[p.decisionId] || null : null;
+        if (!p.tf && p.dec && p.dec.timeframe) p.tf = String(p.dec.timeframe).trim().toLowerCase();
         p.setup = p.dec && p.dec.pre && p.dec.pre.reasons && p.dec.pre.reasons[0] || null;
         p.aria = p.dec && p.dec.aria ? p.dec.aria.score : null;
         p.reviewed = !!(p.dec && p.dec.review && p.dec.review.status === 'reviewed');
@@ -273,7 +277,7 @@
     };
 
     /* ── view state ── */
-    const ST = {acct: 'paper', tab: 'cal', unit: '$', y: 2026, m: 11, f: {pair: '', setup: '', res: '', aria: '', mode: ''}, day: null, trade: null,
+    const ST = {acct: 'paper', tab: 'cal', unit: '$', y: 2026, m: 11, f: {pair: '', tf: '', setup: '', res: '', aria: '', mode: ''}, day: null, trade: null,
       range: null, rangeMode: false, rangeA: null, hopen: null, sort: 'new', csv: false, all: false, tk: {pair: '', hour: null, aria: 7, since: 'none', losses: 0, today: 0}, rp: null};
     const months = [...new Set(POS.flatMap(p => p.fills.map(f => dayKey(f.closeTime).slice(0, 7))))].sort();
     const ariaBand = s => s == null ? 'none' : s >= 8 ? '80' : s === 7 ? '70' : 'low';
@@ -282,6 +286,7 @@
       if (ST.acct !== 'all' && p.account !== ST.acct) return false;
       const f = ST.f;
       if (f.pair && p.pair !== f.pair) return false;
+      if (f.tf && (fmtTf(p.tf) || 'none') !== f.tf) return false;
       if (f.setup && (p.setup || 'none') !== f.setup) return false;
       if (f.res && p.res !== f.res) return false;
       if (f.aria && ariaBand(p.aria) !== f.aria) return false;
@@ -384,11 +389,13 @@
     function filterBar(list) {
       const base = POS.filter(p => ST.acct === 'all' || p.account === ST.acct);
       const pairs = [...new Set(base.map(p => p.pair))].sort();
+      const tfs = [...new Set(base.map(p => fmtTf(p.tf)).filter(Boolean))].sort((a, b) => (TF_ORDER.indexOf(a) + 1 || 99) - (TF_ORDER.indexOf(b) + 1 || 99));
+      const hasNoTf = tfs.length && base.some(p => !fmtTf(p.tf));
       const setups = [...new Set(base.map(p => p.setup || 'none'))].sort();
       const sel = (k, all, items) => `<select id="jvf_${k}" data-f="${k}" class="${ST.f[k] ? 'on' : ''}" aria-label="${all}"><option value="">${all}</option>${items.map(([v, t]) => `<option value="${esc(v)}" ${ST.f[k] === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
       const any = Object.values(ST.f).some(Boolean) || ST.range;
       const rl = ST.range ? (ST.range.a === ST.range.b ? shortD(ST.range.a) : shortD(ST.range.a) + '–' + shortD(ST.range.b)) : '';
-      return `<div class="filters">${ST.range ? `<button class="rchip" id="jvclearRange" aria-label="Clear dates ${rl}">${rl} ✕</button>` : ''}${ST.tab === 'cal' && !ST.range ? `<button class="rchip ${ST.rangeMode ? 'pick' : ''}" id="jvpickRange" aria-pressed="${ST.rangeMode}">${ST.rangeMode ? (ST.rangeA ? 'Now tap the last day' : 'Tap the first day') : 'Pick dates'}</button>` : ''}${sel('pair', 'All pairs', pairs.map(p => [p, p]))}${sel('setup', 'All setups', setups.map(s => [s, s === 'none' ? 'No setup recorded' : s]))}${sel('res', 'Wins and losses', [['win', 'Wins'], ['loss', 'Losses'], ['flat', 'Break-even']])}${sel('aria', 'Any ARIA score', ['80', '70', 'low', 'none'].map(b => [b, 'ARIA ' + ARIA_LABEL[b]]))}${base.some(p => p.mode === 'quick') || ST.f.mode ? sel('mode', 'Quick and guided', [['quick', 'Quick trades'], ['guided', 'Guided trades']]) : ''}${any ? '<button class="clear" id="jvclearF">Clear</button>' : ''}</div>`;
+      return `<div class="filters">${ST.range ? `<button class="rchip" id="jvclearRange" aria-label="Clear dates ${rl}">${rl} ✕</button>` : ''}${ST.tab === 'cal' && !ST.range ? `<button class="rchip ${ST.rangeMode ? 'pick' : ''}" id="jvpickRange" aria-pressed="${ST.rangeMode}">${ST.rangeMode ? (ST.rangeA ? 'Now tap the last day' : 'Tap the first day') : 'Pick dates'}</button>` : ''}${sel('pair', 'All pairs', pairs.map(p => [p, p]))}${tfs.length || ST.f.tf ? sel('tf', 'All timeframes', tfs.map(tf => [tf, tf]).concat(hasNoTf ? [['none', 'No timeframe']] : [])) : ''}${sel('setup', 'All setups', setups.map(s => [s, s === 'none' ? 'No setup recorded' : s]))}${sel('res', 'Wins and losses', [['win', 'Wins'], ['loss', 'Losses'], ['flat', 'Break-even']])}${sel('aria', 'Any ARIA score', ['80', '70', 'low', 'none'].map(b => [b, 'ARIA ' + ARIA_LABEL[b]]))}${base.some(p => p.mode === 'quick') || ST.f.mode ? sel('mode', 'Quick and guided', [['quick', 'Quick trades'], ['guided', 'Guided trades']]) : ''}${any ? '<button class="clear" id="jvclearF">Clear</button>' : ''}</div>`;
     }
     function level(c, max) { if (!c) return ''; const k = Math.abs(c) / (max || 1); const n = k > 0.66 ? 3 : k > 0.25 ? 2 : 1; return (c > 0 ? 'p' : 'l') + n; }
     function renderCal() {
@@ -439,7 +446,7 @@
 
     function tradeRow(p) {
       return `<button class="trow" data-trade="${esc(p.key)}">
-        <span><span class="l1">${esc(p.pair)} <span class="side-b ${p.side}">${p.side}</span>${p.mode === 'quick' ? '<span class="chip quick">Quick</span>' : ''}${ST.acct === 'all' ? `<span class="chip ${esc(acctCls(p.account))}">${esc(acctShort(p.account))}</span>` : ''}${p.dec && !p.reviewed ? '<span class="chip todo">To review</span>' : ''}</span>
+        <span><span class="l1">${esc(p.pair)} <span class="side-b ${p.side}">${p.side}</span>${p.tf ? `<span class="chip" data-k="tf-chip">${esc(fmtTf(p.tf))}</span>` : ''}${p.mode === 'quick' ? '<span class="chip quick">Quick</span>' : ''}${ST.acct === 'all' ? `<span class="chip ${esc(acctCls(p.account))}">${esc(acctShort(p.account))}</span>` : ''}${p.dec && !p.reviewed ? '<span class="chip todo">To review</span>' : ''}</span>
         <span class="l2">${ST.tab !== 'cal' ? esc(shortD(dayKey(p.closeTime))) + ' · ' : ''}${TIMEFMT.format(new Date(p.openTime))}–${TIMEFMT.format(new Date(p.closeTime))} · ${esc(p.setup || 'No setup recorded')}${p.aria != null ? ' · ARIA ' + p.aria * 10 + '%' : ''}</span></span>
         <span class="pl ${p.c > 0 ? 'pos' : p.c < 0 ? 'neg' : ''}">${money(p.c)}<small>${rTxt(p.r, 2)}</small></span></button>`;
     }
@@ -481,7 +488,7 @@
       const fx = (k, v) => `<div><span>${k}</span><b>${v}</b></div>`;
       const px = v => v == null ? '—' : (+v).toLocaleString('en-US', {maximumFractionDigits: 5});
       h += `<div class="facts">${fx('Entry → exit', px(p.entry) + ' → ' + px(+p.exit.toFixed(5)))}${fx('Size', p.unitsOnly ? (+p.units.toFixed(2)).toLocaleString('en-US') + ' units' : p.volume + ' lots')}${fx('Stop · target at entry', px(p.sl0) + ' · ' + px(p.tp0))}${fx('Planned R', p.sl0 != null && p.tp0 != null && p.entry !== p.sl0 ? (Math.abs(p.tp0 - p.entry) / Math.abs(p.entry - p.sl0)).toFixed(1) + 'R' : '—')}${fx('Risk at the stop', p.risk0 ? money(cents(p.risk0)).replace('+', '') : '—')}
-        ${fx('Opened', esc(DATEFMT.format(new Date(p.openTime))) + ' ' + TIMEFMT.format(new Date(p.openTime)))}${fx('Held', dur(p.closeTime - p.openTime))}${fx('Closed by', esc(p.reason) + (p.fills.length > 1 ? ` (${p.fills.length} closes)` : ''))}${fx('Record', esc(p.ref))}
+        ${fx('Opened', esc(DATEFMT.format(new Date(p.openTime))) + ' ' + TIMEFMT.format(new Date(p.openTime)))}${fx('Entry timeframe', p.tf ? esc(fmtTf(p.tf)) : '—')}${fx('Held', dur(p.closeTime - p.openTime))}${fx('Closed by', esc(p.reason) + (p.fills.length > 1 ? ` (${p.fills.length} closes)` : ''))}${fx('Record', esc(p.ref))}
         ${fx('Realised R', rTxt(p.r, 2))}${p.riskPct != null ? fx('Risk of account', p.riskPct.toFixed(2) + '%') : ''}${execFacts(p, fx)}
         ${p.fromApp ? fx('ARIA at entry', p.aria != null ? p.aria * 10 + '% · ' + p.aria + '/10' : '—') + fx('Setup', esc(p.setup || '—')) + fx('Confidence', d && d.pre.confidence ? d.pre.confidence + ' of 5' : '—') + fx('Feeling before', esc(emo || 'Not shared')) : ''}</div>`;
       h += `<label class="lb">What happened</label><ol class="tl" id="jvtimeline">${eventsFor(p)}</ol>`;
@@ -517,6 +524,7 @@
       if (S.list.some(p => p.mode === 'quick')) h += group('Quick against guided', p => p.mode === 'quick' ? 'Quick execution' : 'Guided (ARIA flow)');
       h += group('By setup', p => p.setup || 'No setup recorded');
       h += group('By pair', p => p.pair);
+      if (S.list.some(p => fmtTf(p.tf))) h += group('By entry timeframe', p => fmtTf(p.tf) || 'Not recorded', (a, b) => (TF_ORDER.indexOf(a[0]) + 1 || 99) - (TF_ORDER.indexOf(b[0]) + 1 || 99));
       h += group('By time opened (2-hour blocks)', p => blockLabel(blockOf(p.openTime)), (a, b) => a[0] < b[0] ? -1 : 1);
       const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], wd = p => WD[(new Date(Date.parse(dayKey(p.openTime) + 'T12:00:00Z')).getUTCDay() + 6) % 7];
       h += group('By weekday opened', wd, (a, b) => WD.indexOf(a[0]) - WD.indexOf(b[0]));
@@ -931,7 +939,7 @@
       if (ST.csv) {
         const q = v => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
         const f = ms => dayKey(ms) + ' ' + TIMEFMT.format(new Date(ms));
-        const csv = ['account,pair,side,opened_lagos,closed_lagos,lots,entry,exit,stop,target,net_usd,r,setup,aria,habits'].concat(rows.map(p => [acctShort(p.account), p.pair, p.side, f(p.openTime), f(p.closeTime), p.volume, p.entry, +p.exit.toFixed(5), p.sl0 ?? '', p.tp0 ?? '', (p.c / 100).toFixed(2), p.r == null ? '' : p.r.toFixed(2), p.setup || '', p.aria ?? '', [...p.flags].map(id => CK[id].name).join('; ')].map(q).join(','))).join('\n');
+        const csv = ['account,pair,side,timeframe,opened_lagos,closed_lagos,lots,entry,exit,stop,target,net_usd,r,setup,aria,habits'].concat(rows.map(p => [acctShort(p.account), p.pair, p.side, fmtTf(p.tf), f(p.openTime), f(p.closeTime), p.volume, p.entry, +p.exit.toFixed(5), p.sl0 ?? '', p.tp0 ?? '', (p.c / 100).toFixed(2), p.r == null ? '' : p.r.toFixed(2), p.setup || '', p.aria ?? '', [...p.flags].map(id => CK[id].name).join('; ')].map(q).join(','))).join('\n');
         h += `<textarea class="note csv" readonly aria-label="CSV of these trades">${esc(csv)}</textarea><p class="hint">In the app this downloads as a file. ${rows.length} rows, matching the filters.</p>`;
       }
       h += `<div class="tlist">${shown.map(tradeRow).join('')}</div>${rows.length > 8 ? `<div class="acts"><button class="btn sm" id="jvallBtn">${ST.all ? 'Show fewer' : `Show all ${rows.length}`}</button></div>` : ''}</div>`;
@@ -941,7 +949,7 @@
     /* ── interaction ── */
     ROOT.addEventListener('click', e => {
       const t = e.target.closest('button,[data-close]'); if (!t) return;
-      if (t.dataset.acct) { ST.acct = t.dataset.acct; ST.f = {pair: '', setup: '', res: '', aria: '', mode: ''}; ST.day = null; ST.trade = null; ST.hopen = null; return render(); }
+      if (t.dataset.acct) { ST.acct = t.dataset.acct; ST.f = {pair: '', tf: '', setup: '', res: '', aria: '', mode: ''}; ST.day = null; ST.trade = null; ST.hopen = null; return render(); }
       if (t.dataset.tab) { ST.tab = t.dataset.tab; ST.trade = null; ST.rangeMode = false; ST.rangeA = null; if (ST.tab !== 'cal') ST.day = null; return render(); }
       if (t.dataset.unit) { ST.unit = t.dataset.unit; return render(); }
       if (t.id === 'jvprevM' || t.id === 'jvnextM') { const i = months.indexOf(monthKey()) + (t.id === 'jvprevM' ? -1 : 1); const [y, m] = months[Math.max(0, Math.min(months.length - 1, i))].split('-'); ST.y = +y; ST.m = +m - 1; ST.day = null; ST.trade = null; return render(); }
@@ -962,7 +970,7 @@
       if (t.dataset.trade) { ST.trade = t.dataset.trade; if (ST.tab === 'cal' && !ST.day) ST.day = dayKey(POS.find(p => p.key === ST.trade).closeTime); return render(); }
       if (t.dataset.back) { ST.trade = null; return render(); }
       if (t.dataset.close) { ST.day = null; ST.trade = null; return render(); }
-      if (t.id === 'jvclearF') { ST.f = {pair: '', setup: '', res: '', aria: '', mode: ''}; ST.range = null; return render(); }
+      if (t.id === 'jvclearF') { ST.f = {pair: '', tf: '', setup: '', res: '', aria: '', mode: ''}; ST.range = null; return render(); }
       if (t.id === 'jvreviewNext') { const p = scoped().filter(x => x.dec && !x.reviewed).sort((a, b) => a.closeTime - b.closeTime)[0]; if (p) { ST.trade = p.key; renderSide(); } return; }
       if (t.dataset.tag) { const p = POS.find(x => x.key === ST.trade); const i = p.tags.indexOf(t.dataset.tag); if (i < 0) p.tags.push(t.dataset.tag); else p.tags.splice(i, 1); t.classList.toggle('on'); t.setAttribute('aria-pressed', i < 0); HOOKS.saveTrade(p); return; }
       if (t.dataset.act) {

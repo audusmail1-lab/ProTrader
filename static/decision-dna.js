@@ -770,7 +770,7 @@
     const recentHtml = `<div class="dna-card"><strong>Recent ${esc(modeTitle)} Decisions (${decisions.length})</strong>${decisions.length ? decisions.map(d => {
       const rev = d.review_summary;
       return `<div class="dna-list-row" data-dna-open-review="${esc(d.id)}">
-        <span><b>${esc(d.symbol)}</b> ${esc(String(d.side || '').toUpperCase())} · <small>${esc(d.status)}</small></span>
+        <span><b>${esc(d.symbol)}</b> ${esc(String(d.side || '').toUpperCase())}${d.timeframe ? ` <span class="dna-pill">${esc(String(d.timeframe).toUpperCase())}</span>` : ''} · <small>${esc(d.status)}</small></span>
         <span>${rev ? `<b>${Math.round(rev.process_score)}/100</b>` : '<small>Review →</small>'}</span>
       </div>`;
     }).join('') : '<p class="dna-sub" style="margin:6px 0 0">No decisions recorded for this account yet.</p>'}</div>`;

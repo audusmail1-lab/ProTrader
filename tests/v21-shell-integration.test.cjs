@@ -18,17 +18,17 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v117-acct-journal', () => {
-  assert.match(html, /const SHELL_BUILD = 'v117-acct-journal';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v117-acct-journal';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v118-trade-tf', () => {
+  assert.match(html, /const SHELL_BUILD = 'v118-trade-tf';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v118-trade-tf';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
-    '/static/decision-dna.js?v=v117-20261216',
+    '/static/decision-dna.js?v=v118-20261216',
     '/static/support-privacy.js?v=v84-20261209',
     '/static/oracle-evidence.js?v=v84-20261209',
     '/static/oracle-analyst.js?v=v84-20261209',
-    '/static/ctrader-trade.js?v=v117-20261216',
-    '/static/journal-v3.js?v=v117-20261216',
+    '/static/ctrader-trade.js?v=v118-20261216',
+    '/static/journal-v3.js?v=v118-20261216',
     '/static/events-v1.js?v=v114-20261215',
     '/static/sessions-v1.js?v=v103-20261215',
     '/static/multichart-v1.js?v=v111-20261215',

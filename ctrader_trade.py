@@ -64,6 +64,12 @@ COMMENT = "PROTrader"         # shown in cTrader's Comment column
 CID = re.compile(r"pt[0-9a-f]{24}\Z")   # our label and clientOrderId
 ACTION_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{8,96}\Z")
 ACTION_DEDUP_TTL = 600        # seconds a clientActionId is remembered
+_VALID_TFS = {"1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w"}
+
+
+def _clean_tf(raw: Any) -> str:
+    s = str(raw or "").strip().lower()
+    return s if s in _VALID_TFS else ""
 _active_stores: "weakref.WeakSet[Store]" = weakref.WeakSet()
 _prop_hooks: dict[str, Any] = {"gate": None, "on_execution": None, "on_state": None}
 
@@ -1399,6 +1405,19 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                 end = now_ms()
                 rows, more = await deal_rows(s, table, end - days * 86400000, end)
                 store.save_deals(uid, str(account), rows)
+                tf_by_pos: dict[str, str] = {}
+                for rv in store.sent_reviews(uid, str(account)):
+                    try:
+                        flds = json.loads(rv["fields"])
+                    except (TypeError, ValueError):
+                        continue
+                    tf_v = _clean_tf(flds.get("tf"))
+                    if tf_v:
+                        tf_by_pos[str(rv["position"])] = tf_v
+                for row in rows:
+                    tf_v = tf_by_pos.get(row.get("position") or "")
+                    if tf_v:
+                        row["tf"] = tf_v
                 return reply({"deals": rows, "more": more})
         return await guarded(uid, run)
 
@@ -1478,6 +1497,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                     "check": {"price": float(plan["base_price"]) if plan.get("base_price") else None,
                               "checkedAt": int(rv["created"] * 1000),
                               "sentAt": int(rv["dispatched"] * 1000) if rv["dispatched"] else None},
+                    "tf": _clean_tf(fields.get("tf")) or None,
                     "decisionId": fields.get("decision_id"),
                 }
             return reply({"account_id": acct, "deals": store.deals(uid, acct), "positions": plans, "live": bool(live), "more": more, "days": days})
@@ -1540,6 +1560,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             data = await body(req)
             intent = Intent.parse(data)
             decision_id = _clean_decision_id(data.get("decisionId") or data.get("decision_id"))
+            tf = _clean_tf(data.get("tf") or data.get("timeframe"))
             access, account, live = await access_for(uid, req)
             mode_str = "live" if live else "demo"
             nw_block = (
@@ -1568,6 +1589,8 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             fields_dict = intent.as_dict()
             if decision_id:
                 fields_dict["decision_id"] = decision_id
+            if tf:
+                fields_dict["tf"] = tf
             store.add_review(rid, uid, account, fields_dict, plan)
             store.audit(uid, account, "live_reviewed" if live else "reviewed",
                         f"{intent.side} {plan['broker_symbol']} vol {plan['volume']}")

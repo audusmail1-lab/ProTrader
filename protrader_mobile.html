@@ -3304,13 +3304,13 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/mtf-analysis.js?v=readiness-20261022-final"></script>
 <script defer src="/static/oracle-market.js?v=candle-cache-20261207"></script>
 <script defer src="/static/oracle-review.js?v=1"></script>
-<script defer src="/static/oracle-workspace.js?v=v117-20261216"></script>
+<script defer src="/static/oracle-workspace.js?v=v118-20261216"></script>
 <script defer src="/static/oracle-evidence.js?v=v84-20261209"></script>
 <script defer src="/static/oracle-conversation.js?v=candle-cache-20261207"></script>
 <script defer src="/static/oracle-analyst.js?v=v84-20261209"></script>
-<script defer src="/static/ctrader-trade.js?v=v117-20261216"></script>
-<script defer src="/static/decision-dna.js?v=v117-20261216"></script>
-<script defer src="/static/journal-v3.js?v=v117-20261216"></script>
+<script defer src="/static/ctrader-trade.js?v=v118-20261216"></script>
+<script defer src="/static/decision-dna.js?v=v118-20261216"></script>
+<script defer src="/static/journal-v3.js?v=v118-20261216"></script>
 <script defer src="/static/events-v1.js?v=v114-20261215"></script>
 <script defer src="/static/sessions-v1.js?v=v103-20261215"></script>
 <script defer src="/static/support-privacy.js?v=v84-20261209"></script>
@@ -15694,12 +15694,14 @@ const OT = {
           const day = t.closeTime ? new Date(t.closeTime).toDateString() : 'Earlier';
           if (day !== lastDay) { html += `<div class="hx-day">${esc(day)}</div>`; lastDay = day; }
           const cls = (t.pnl || 0) >= 0 ? 'win' : 'loss';
+          const tfTag = t.tf ? ` <span class="ord-status">${esc(String(t.tf).toUpperCase())}</span>` : '';
           html += `<div class="hx-row ${cls}" onclick="this.classList.toggle('open')">
-            <div class="hx-l1"><span class="hx-sym">${esc(t.pair || t.sym)} <span class="hx-side ${esc(t.type)}">${esc(t.type)} ${esc(t.volume)}</span></span>
+            <div class="hx-l1"><span class="hx-sym">${esc(t.pair || t.sym)} <span class="hx-side ${esc(t.type)}">${esc(t.type)} ${esc(t.volume)}</span>${tfTag}</span>
               <span class="hx-pnl ${cls}">${otMoney(t.pnl || 0)}</span></div>
             <div class="hx-l2"><span>${px(t, t.entry)} → ${px(t, t.exit)}</span><span>${t.closeTime ? stamp(t.closeTime) : ''}</span></div>
             <div class="hx-det">
               <span>Opened <b>${t.openTime ? stamp(t.openTime) : '—'}</b></span>
+              <span>Timeframe <b>${esc(t.tf ? String(t.tf).toUpperCase() : '—')}</b></span>
               <span>Held <b>${t.openTime && t.closeTime ? dur(t.closeTime - t.openTime) : '—'}</b></span>
               <span>Closed by <b>${esc(t.reason || 'Manual')}</b></span>
               <span>Ticket <b>#${esc(t.id)}</b></span>
@@ -15717,7 +15719,7 @@ const OT = {
       const ctx = typeof activeJournalContext === 'function' ? activeJournalContext() : { label: 'Paper' };
       const headHtml = `<div class="hx-sum jnl-acct-head"><span>Showing: <b>${esc(ctx.label || 'Paper')}</b></span><span>${trades.length} paper trade${trades.length === 1 ? '' : 's'}</span></div>`;
       const rowsHtml = trades.length
-        ? trades.slice(0, 30).map(t => `<div class="jnl-row"><span class="jnl-pair">${esc(String(t.type).toUpperCase())} ${esc(t.volume)} ${esc(t.pair || t.sym)}</span>
+        ? trades.slice(0, 30).map(t => `<div class="jnl-row"><span class="jnl-pair">${esc(String(t.type).toUpperCase())} ${esc(t.volume)} ${esc(t.pair || t.sym)}${t.tf ? ` <small style="opacity:.7">${esc(String(t.tf).toUpperCase())}</small>` : ''}</span>
         <span style="color:${(t.pnl || 0) >= 0 ? 'var(--green-lt)' : 'var(--red-lt)'}">${otMoney(t.pnl || 0)}</span></div>`).join('')
         : '<div class="pos-empty">No closed paper trades yet.</div>';
       const openBtn = j.querySelector('[data-jv3-open]');
@@ -18837,7 +18839,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v117-acct-journal';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v118-trade-tf';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [],
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
