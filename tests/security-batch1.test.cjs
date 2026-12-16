@@ -41,7 +41,7 @@ test('static/ctrader-trade.js: zero inline onclick, escapes side, queues refresh
   CTR.mode = true;
   CTR.state = {
     balance: 10000, equity: 10000, currency: 'USD',
-    positions: [{ id: "p'1\"><img onerror=1>", app: "frx'EURUSD", symbol: 'EURUSD', side: 'buy"><img src=x>', lots: 0.1, entry: 1.1, sl: 1.09, tp: 1.12, pnl: 5, fromApp: true }],
+    positions: [{ id: "p'1\"><img onerror=1>", app: "frx'EURUSD", symbol: 'EURUSD', side: 'buy"><img src=x>', lots: 0.1, volume: 1000000, minVolume: 100000, stepVolume: 100000, lotSize: 10000000, entry: 1.1, currentPrice: 1.105, sl: 1.09, tp: 1.12, pnl: 5, swap: -0.25, commission: -0.7, atStop: -10, atTarget: 20, usedMargin: 50, rMultiple: 0.5, tf: '4h<script>', trailingStop: false, canBreakeven: true, atBreakeven: false, fromApp: true }],
     orders: [{ id: "o'2", app: 'frxEURUSD', symbol: 'EURUSD', side: 'sell"><svg>', kind: 'limit', lots: 0.1, price: 1.08, sl: 1.07, tp: 1.11 }],
   };
 
@@ -49,10 +49,14 @@ test('static/ctrader-trade.js: zero inline onclick, escapes side, queues refresh
   const ordHtml = CTR.ordHtml();
   assert.doesNotMatch(posHtml, /onclick=/i);
   assert.doesNotMatch(ordHtml, /onclick=/i);
-  assert.doesNotMatch(posHtml, /<img/);
+  assert.doesNotMatch(posHtml, /<img|<script/);
   assert.doesNotMatch(ordHtml, /<svg/);
+  assert.match(posHtml, /data-ctr-action="breakeven"/);
+  assert.match(posHtml, /data-ctr-action="trail"/);
   assert.match(posHtml, /data-ctr-action="editStops"/);
+  assert.match(posHtml, /data-ctr-action="closeHalf"/);
   assert.match(posHtml, /data-ctr-action="close"/);
+  assert.match(ordHtml, /data-ctr-action="editOrder"/);
   assert.match(ordHtml, /data-ctr-action="cancel"/);
 
   // Queued refresh preserves day=true when triggered while inflight

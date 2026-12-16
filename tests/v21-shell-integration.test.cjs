@@ -18,16 +18,16 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v122-mobile-ios-fit', () => {
-  assert.match(html, /const SHELL_BUILD = 'v122-mobile-ios-fit';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v122-mobile-ios-fit';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v123-ctrader-parity', () => {
+  assert.match(html, /const SHELL_BUILD = 'v123-ctrader-parity';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v123-ctrader-parity';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/decision-dna.js?v=v118-20261216',
     '/static/support-privacy.js?v=v84-20261209',
     '/static/oracle-evidence.js?v=v84-20261209',
     '/static/oracle-analyst.js?v=v84-20261209',
-    '/static/ctrader-trade.js?v=v118-20261216',
+    '/static/ctrader-trade.js?v=v123-20261216',
     '/static/journal-v3.js?v=v119-20261216',
     '/static/events-v1.js?v=v119-20261216',
     '/static/sessions-v1.js?v=v103-20261215',

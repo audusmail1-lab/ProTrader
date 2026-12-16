@@ -451,3 +451,109 @@ class OwnerLiveTests(Base):
         sent2 = self.post(o, "/send", {"review": bad_rv.json()["review"]}).json()
         j2 = o.get(API + "/journal").json()
         self.assertIsNone(j2["positions"][sent2["position"]]["tf"])
+
+    def test_full_position_fields_be_trail_partial_close_and_order_amend(self):
+        a = self.linked()
+        _, sent = self.review_and_send(a, tf="1h")
+        pid = int(sent["position"])
+        # Inject realistic swap, commission, usedMargin, and trailing metadata via broker
+        self.broker.call(lambda: self.acct(1001)["positions"][pid].update(swap=-150, commission=-320, usedMargin=4500, trailing=False))
+        st = a.get(API + "/state", params={"day": "1"}).json()
+        self.assertEqual(st["live"], False)
+        self.assertIn("openRisk", st)
+        self.assertIn("limits", st)
+        pos = st["positions"][0]
+        # Every expected position field is populated accurately
+        for key in (
+            "grossPnl", "netPnl", "swap", "commission", "trailingStop", "guaranteedStopLoss",
+            "currentPrice", "bid", "ask", "usedMargin", "atStop", "atTarget",
+            "riskUsd", "riskPct", "rMultiple", "atBreakeven", "canBreakeven",
+            "digits", "minLot", "lotStep", "minVolume", "stepVolume", "tf", "sl0", "tp0", "risk0",
+        ):
+            self.assertIn(key, pos, f"missing position field: {key}")
+        self.assertEqual(pos["tf"], "1h")
+        self.assertEqual(pos["swap"], -1.5)
+        self.assertEqual(pos["commission"], -3.2)
+        self.assertFalse(pos["trailingStop"])
+        self.assertFalse(pos["atBreakeven"])
+        self.assertFalse(pos["canBreakeven"])  # still at spread loss
+
+        # Breakeven blocked when market has not moved into profit
+        be_fail = self.post(a, "/breakeven", {"position": str(pid)})
+        self.assertEqual(be_fail.status_code, 409)
+        self.assertIn("not moved far enough", be_fail.json()["error"])
+
+        # Move price into profit -> breakeven succeeds & preserves TP & is idempotent
+        self.broker.call(lambda: self.broker.prices.update({1: (D("1.08700"), D("1.08710"))}))
+        st2 = a.get(API + "/state").json()
+        self.assertTrue(st2["positions"][0]["canBreakeven"])
+        caid_be = "be-idempotent-12345"
+        be_ok = self.post(a, "/breakeven", {"position": str(pid), "clientActionId": caid_be}).json()
+        self.assertEqual(be_ok["state"], "amended")
+        self.assertAlmostEqual(be_ok["sl"], 1.08510, places=5)
+        self.assertAlmostEqual(be_ok["tp"], 1.08910, places=5)
+        self.assertTrue(self.post(a, "/breakeven", {"position": str(pid), "clientActionId": caid_be}).json()["deduplicated"])
+        st3 = a.get(API + "/state").json()
+        self.assertTrue(st3["positions"][0]["atBreakeven"])
+
+        # Toggle native trailing stop on via /trail and off via /amend
+        tr_on = self.post(a, "/trail", {"position": str(pid), "enabled": True}).json()
+        self.assertEqual((tr_on["state"], tr_on["trailingStop"]), ("amended", True))
+        self.assertTrue(a.get(API + "/state").json()["positions"][0]["trailingStop"])
+        tr_off = self.post(a, "/amend", {"position": str(pid), "sl": "1.08550", "tp": "1.09100", "trailingStop": False}).json()
+        self.assertEqual((tr_off["state"], tr_off["trailingStop"]), ("amended", False))
+        self.assertFalse(a.get(API + "/state").json()["positions"][0]["trailingStop"])
+
+        # Partial close (half) reduces position volume and keeps remainder open
+        half = self.post(a, "/close", {"position": str(pid), "fraction": 0.5}).json()
+        self.assertEqual((half["state"], half["partial"]), ("closed", True))
+        self.assertEqual((half["closedLots"], half["remainingLots"]), ("0.23", "0.24"))
+        st4 = a.get(API + "/state").json()
+        self.assertEqual(len(st4["positions"]), 1)
+        self.assertEqual(st4["positions"][0]["lots"], "0.24")
+
+        # Partial close invalid below min lot is rejected cleanly
+        too_small = self.post(a, "/close", {"position": str(pid), "lots": "0.001"})
+        self.assertEqual(too_small.status_code, 409)
+        self.assertIn("minimum", too_small.json()["error"])
+
+        # Pending order amend (/amend-order) works and updates price/sl/tp
+        _, lim = self.review_and_send(a, type="limit", price="1.08000", sl="1.07800", tp="1.08400")
+        oid = lim["order"]
+        amd_ord = self.post(a, "/amend-order", {"order": oid, "price": "1.08100", "sl": "1.07900", "tp": "1.08600"}).json()
+        self.assertEqual((amd_ord["state"], amd_ord["price"], amd_ord["sl"], amd_ord["tp"]), ("amended", 1.081, 1.079, 1.086))
+        ord_state = a.get(API + "/state").json()["orders"][0]
+        self.assertEqual((ord_state["price"], ord_state["sl"], ord_state["tp"]), (1.081, 1.079, 1.086))
+        self.assertEqual(self.post(a, "/cancel", {"order": oid}).json()["state"], "cancelled")
+
+        # Close all closes remaining positions cleanly
+        call_res = self.post(a, "/close-all", {}).json()
+        self.assertEqual((call_res["state"], call_res["closed"]), ("closed", 1))
+        self.assertEqual(a.get(API + "/state").json()["positions"], [])
+
+    def test_live_account_supports_all_position_actions_and_token_refresh(self):
+        o = self.owner_on_live()
+        rv = self.post(o, "/review", self.order(riskPct="0.5"))
+        sent = self.post(o, "/send", {"review": rv.json()["review"], "confirmReal": True}).json()
+        pid = sent["position"]
+        self.live.call(lambda: self.live.prices.update({1: (D("1.08700"), D("1.08710"))}))
+        # BE, Trail, partial close work on live host
+        self.assertEqual(self.post(o, "/breakeven", {"position": pid}).json()["state"], "amended")
+        self.assertTrue(self.post(o, "/trail", {"position": pid, "enabled": True}).json()["trailingStop"])
+        half = self.post(o, "/close", {"position": pid, "fraction": 0.5}).json()
+        self.assertEqual((half["state"], half["partial"]), ("closed", True))
+        # /close-all on live requires confirmReal=True
+        no_tick = self.post(o, "/close-all", {})
+        self.assertEqual(no_tick.status_code, 409)
+        self.assertIn("real-money account", no_tick.json()["error"])
+        ok_all = self.post(o, "/close-all", {"confirmReal": True}).json()
+        self.assertEqual((ok_all["state"], ok_all["closed"]), ("closed", 1))
+
+        # Near-expiry token refresh also runs on /journal?account=<id>
+        with self.store.db() as db:
+            db.execute("UPDATE grants SET expires=? WHERE uid='7'", (int(time.time()) + 300,))
+        refreshed = {"access": "tok-owner", "refresh": "r-new", "expires_at": int(time.time()) + 30 * 86400}
+        with patch.object(FakeGateway, "refresh", return_value=refreshed) as mock_ref:
+            j = o.get(API + "/journal?account=9009")
+            self.assertEqual(j.status_code, 200)
+            mock_ref.assert_called_once()

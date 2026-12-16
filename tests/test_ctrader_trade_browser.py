@@ -177,19 +177,75 @@ def main():
         check("EURUSD" in pos and "0.47 lot" in pos and "SL 1.08310" in pos.replace("SL 1.0831", "SL 1.08310").replace("1.083100", "1.08310"),
               "positions list shows the cTrader position", pos)
         check("balance $10,000.00" in pos, "account line shows cTrader's balance", pos)
+        check(all(act in pg.inner_html("#positionsPane") for act in ("breakeven", "trail", "editStops", "closeHalf", "close")),
+              "position exposes full controls (BE, Trail, SL·TP, ½, Close)")
+        check(pg.locator(".ws-trade-label.entry").count() == 1 and pg.locator(".ws-trade-label.sl").count() == 1 and pg.locator(".ws-trade-label.tp").count() == 1,
+              "interactive chart LEVELS pills rendered for cTrader position")
         lines = pg.evaluate("CTR.lines('frxEURUSD').map(l => l.title)")
         check(lines[:3] == ["cTrader buy 0.47", "cTrader SL", "cTrader TP"], "chart draws the position's entry, stop and target", lines)
         pg.wait_for_timeout(5200 if SHOTS else 0)
         shot(pg, "4_positions")
 
-        # 5. move the stop and target, then close
+        # 4b. on-screen drag of SL pill & on-screen manual close (×) directly on chart
+        pg.evaluate("MOB.sheet && MOB.sheet.snap && MOB.sheet.snap('peek')")
+        pg.wait_for_timeout(300)
+        sl_box = pg.locator(".ws-trade-label.sl").bounding_box()
+        check(sl_box is not None and sl_box["height"] > 0, "on-chart SL pill is visible and positioned")
+        sl_before = pg.evaluate("CTR.state.positions[0].sl")
+        sx, sy = sl_box["x"] + sl_box["width"] / 2, sl_box["y"] + sl_box["height"] / 2
+        pg.mouse.move(sx, sy)
+        pg.mouse.down()
+        pg.mouse.move(sx, sy - 18, steps=6)
+        # During drag, the keyed LWC price line tracks the dragged draft price immediately
+        line_drag = pg.evaluate("(() => { const p = CTR.state.positions[0]; const l = CH._lineById && CH._lineById.get('ctr:' + p.id + ':sl'); return l ? l.options().price : null; })()")
+        check(line_drag is not None and abs(line_drag - sl_before) > 1e-6, "chart price line glides live while dragging SL pill", [sl_before, line_drag])
+        pg.mouse.up()
+        pg.wait_for_function(f"CTR.state && CTR.state.positions[0] && Math.abs(CTR.state.positions[0].sl - {sl_before}) > 1e-6", timeout=20000)
+        check(True, "releasing dragged SL pill amends stop loss on cTrader")
+
+        # On-screen manual close via × on entry pill opens custom close dialog
+        pg.locator(".ws-trade-label.entry .lvl-x").click()
+        pg.wait_for_selector("#ctrCloseLots", timeout=10000)
+        check(pg.input_value("#ctrCloseLots") == "0.47", "on-chart manual close opens dialog prefilled with full 0.47 lots", pg.input_value("#ctrCloseLots"))
+        pg.click("#ctrCancel")
+
+        pg.evaluate("MOB.sheet && MOB.sheet.snap ? MOB.sheet.snap('half') : null; setBTab('positions')")
+        pg.wait_for_timeout(300)
+
+        # 5. move the stop and target, toggle trail, move to breakeven in profit, MT5-style custom lot partial close, then close remainder
         pg.evaluate(f"CTR.editStops(CTR.state.positions[0].id)")
         pg.fill("#ctrSl", "1.08400"); pg.fill("#ctrTp", "1.09000")
         shot(pg, "5_edit")
         pg.click("#ctrOk")
         pg.wait_for_function("CTR.state && CTR.state.positions[0] && Math.abs(CTR.state.positions[0].sl - 1.084) < 1e-9", timeout=20000)
         check(True, "stop moved on cTrader")
+
+        # Trail toggle
+        pg.click("#positionsPane [data-ctr-action='trail']")
+        pg.click("#ctrOk")
+        pg.wait_for_function("CTR.state && CTR.state.positions[0] && CTR.state.positions[0].trailingStop === true", timeout=20000)
+        check("Trailing" in pg.inner_text("#positionsPane"), "trailing stop toggle updates UI state")
+
+        # Price moves into profit -> Breakeven then MT5-style custom lot partial close (0.10 out of 0.47 -> 0.37)
         broker.call(lambda: broker.prices.update({1: (D("1.08700"), D("1.08710"))}))
+        pg.evaluate("CTR.refresh(false)")
+        pg.wait_for_function("CTR.state && CTR.state.positions[0] && CTR.state.positions[0].canBreakeven === true", timeout=20000)
+        pg.click("#positionsPane [data-ctr-action='breakeven']")
+        pg.click("#ctrOk")
+        pg.wait_for_function("CTR.state && CTR.state.positions[0] && CTR.state.positions[0].atBreakeven === true", timeout=20000)
+        check("At BE" in pg.inner_text("#positionsPane"), "breakeven button updates to At BE")
+
+        pg.click("#positionsPane [data-ctr-action='closeHalf']")
+        pg.wait_for_selector("#ctrCloseLots", timeout=10000)
+        pg.fill("#ctrCloseLots", "0.10")
+        pg.dispatch_event("#ctrCloseLots", "input")
+        ok_lbl = pg.text_content("#ctrOk") or ""
+        sum_txt = pg.inner_text("#ctrCloseSummary")
+        check("0.10 lots (Partial)" in ok_lbl and "0.37 lots" in sum_txt, "custom partial close dialog previews arbitrary 0.10 lot split", [ok_lbl, sum_txt])
+        pg.click("#ctrOk")
+        pg.wait_for_function("CTR.state && CTR.state.positions[0] && CTR.state.positions[0].lots === '0.37'", timeout=20000)
+        check(True, "custom lot partial close reduced position from 0.47 to 0.37 lots")
+
         pg.evaluate("CTR.close(CTR.state.positions[0].id)")
         pg.click("#ctrOk")
         pg.wait_for_function("CTR.state && CTR.state.positions.length === 0", timeout=20000)
@@ -268,6 +324,24 @@ def main():
         lo = live_broker.new_orders[live_before:]
         check(len(lo) == 1 and lo[0][0] == 9009, "one order reached the owner's real-money account on the live host", lo)
         check(not any(o[0] == 9009 for o in broker.new_orders), "nothing for the real account went to the demo host", broker.new_orders)
+        op.evaluate("closeMobilePanel(); setBTab('positions')")
+        op.wait_for_timeout(300)
+        check(all(act in op.inner_html("#positionsPane") for act in ("breakeven", "trail", "editStops", "closeHalf", "close")),
+              "live account position also exposes all 5 controls")
+        live_broker.call(lambda: live_broker.prices.update({1: (D("1.08700"), D("1.08710"))}))
+        op.evaluate("CTR.refresh(false)")
+        op.wait_for_function("CTR.state && CTR.state.positions[0] && CTR.state.positions[0].canBreakeven === true", timeout=20000)
+        op.click("#positionsPane [data-ctr-action='breakeven']")
+        op.click("#ctrOk")
+        op.wait_for_function("CTR.state && CTR.state.positions[0] && CTR.state.positions[0].atBreakeven === true", timeout=20000)
+        check(True, "owner moved real-money live position to breakeven")
+        op.click("#positionsPane [data-ctr-action='closeHalf']")
+        op.wait_for_selector("#ctrCloseLots", timeout=10000)
+        op.fill("#ctrCloseLots", "0.10")
+        op.dispatch_event("#ctrCloseLots", "input")
+        op.click("#ctrOk")
+        op.wait_for_function("CTR.state && CTR.state.positions[0] && CTR.state.positions[0].lots === '0.37'", timeout=20000)
+        check(True, "owner took custom 0.10 lot partial on real-money live position")
         op.evaluate("CTR.close(CTR.state.positions[0].id)")
         op.click("#ctrOk")
         op.wait_for_function("CTR.state && CTR.state.positions.length === 0", timeout=20000)

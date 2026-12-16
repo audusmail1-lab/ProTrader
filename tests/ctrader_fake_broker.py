@@ -108,8 +108,17 @@ class FakeBroker:
             kw["stopLoss"] = float(pos["sl"])
         if pos.get("tp"):
             kw["takeProfit"] = float(pos["tp"])
-        return m.ProtoOAPosition(positionId=pos["id"], tradeData=td, positionStatus=status, swap=0,
-                                 price=float(pos["price"]), commission=0, moneyDigits=2, **kw)
+        if pos.get("usedMargin") is not None:
+            kw["usedMargin"] = int(pos["usedMargin"])
+        return m.ProtoOAPosition(
+            positionId=pos["id"], tradeData=td, positionStatus=status,
+            swap=int(pos.get("swap", 0)), price=float(pos["price"]),
+            commission=int(pos.get("commission", 0)), moneyDigits=2,
+            trailingStopLoss=bool(pos.get("trailing", False)),
+            guaranteedStopLoss=bool(pos.get("guaranteed", False)),
+            utcLastUpdateTimestamp=int(pos.get("updated", pos["opened"])),
+            **kw,
+        )
 
     def order_msg(self, o, status):
         td = m.ProtoOATradeData(symbolId=o["symbol"], volume=o["volume"], tradeSide=o["side"],
@@ -191,7 +200,7 @@ class FakeBroker:
             p.ProtoOASymbolsForConversionReq, p.ProtoOASubscribeSpotsReq, p.ProtoOAReconcileReq,
             p.ProtoOAGetPositionUnrealizedPnLReq, p.ProtoOADealListReq, p.ProtoOACashFlowHistoryListReq,
             p.ProtoOAOrderListReq, p.ProtoOANewOrderReq, p.ProtoOAClosePositionReq,
-            p.ProtoOAAmendPositionSLTPReq, p.ProtoOACancelOrderReq)}
+            p.ProtoOAAmendPositionSLTPReq, p.ProtoOAAmendOrderReq, p.ProtoOACancelOrderReq)}
         cls = req_types.get(t)
         if cls is None:
             err("UNSUPPORTED_MESSAGE", mid)
@@ -242,10 +251,13 @@ class FakeBroker:
                                        position=[self.position_msg(x) for x in acct["positions"].values()],
                                        order=[self.order_msg(o, m.ORDER_STATUS_ACCEPTED) for o in acct["orders"].values()]), mid)
         elif cls is p.ProtoOAGetPositionUnrealizedPnLReq:
-            send(p.ProtoOAGetPositionUnrealizedPnLRes(ctidTraderAccountId=a, moneyDigits=2, positionUnrealizedPnL=[
-                m.ProtoOAPositionUnrealizedPnL(positionId=x["id"], grossUnrealizedPnL=int(self.unrealized(a, x) * 100),
-                                               netUnrealizedPnL=int(self.unrealized(a, x) * 100))
-                for x in acct["positions"].values()]), mid)
+            rows = []
+            for x in acct["positions"].values():
+                gross_cents = int(self.unrealized(a, x) * 100)
+                net_cents = gross_cents + int(x.get("swap", 0)) - abs(int(x.get("commission", 0)))
+                rows.append(m.ProtoOAPositionUnrealizedPnL(
+                    positionId=x["id"], grossUnrealizedPnL=gross_cents, netUnrealizedPnL=net_cents))
+            send(p.ProtoOAGetPositionUnrealizedPnLRes(ctidTraderAccountId=a, moneyDigits=2, positionUnrealizedPnL=rows), mid)
         elif cls is p.ProtoOADealListReq:
             deals = [d for d in acct["deals"] if r.fromTimestamp <= d.executionTimestamp <= r.toTimestamp]
             send(p.ProtoOADealListRes(ctidTraderAccountId=a, deal=deals, hasMore=False), mid)
@@ -270,10 +282,26 @@ class FakeBroker:
                 return
             pos["sl"] = D(str(r.stopLoss)) if r.HasField("stopLoss") else None
             pos["tp"] = D(str(r.takeProfit)) if r.HasField("takeProfit") else None
+            if r.HasField("trailingStopLoss"):
+                pos["trailing"] = bool(r.trailingStopLoss)
+            pos["updated"] = now_ms()
             o = {"id": next(self.ids), "symbol": pos["symbol"], "volume": pos["volume"], "side": pos["side"],
                  "created": now_ms(), "label": pos["label"], "type": m.STOP_LOSS_TAKE_PROFIT, "position": pos["id"]}
             send(p.ProtoOAExecutionEvent(ctidTraderAccountId=a, executionType=m.ORDER_REPLACED,
                                          position=self.position_msg(pos), order=self.order_msg(o, m.ORDER_STATUS_ACCEPTED)), mid)
+        elif cls is p.ProtoOAAmendOrderReq:
+            o = acct["orders"].get(r.orderId)
+            if not o:
+                send(p.ProtoOAOrderErrorEvent(ctidTraderAccountId=a, errorCode="OA_ORDER_NOT_FOUND"), mid)
+                return
+            if r.HasField("limitPrice"):
+                o["limitPrice"] = D(str(r.limitPrice))
+            if r.HasField("stopPrice"):
+                o["stopPrice"] = D(str(r.stopPrice))
+            o["stopLoss"] = D(str(r.stopLoss)) if r.HasField("stopLoss") else None
+            o["takeProfit"] = D(str(r.takeProfit)) if r.HasField("takeProfit") else None
+            send(p.ProtoOAExecutionEvent(ctidTraderAccountId=a, executionType=m.ORDER_REPLACED,
+                                         order=self.order_msg(o, m.ORDER_STATUS_ACCEPTED)), mid)
         elif cls is p.ProtoOACancelOrderReq:
             o = acct["orders"].pop(r.orderId, None)
             if not o:
@@ -337,31 +365,39 @@ class FakeBroker:
                                       deal=deal), mid)
 
     def _close(self, a, acct, pos, volume, mid, send, *, by_stop=False):
+        close_vol = min(int(volume), int(pos["volume"]))
         bid, ask = self.prices[pos["symbol"]]
         exit_ = (pos["sl"] if by_stop else (bid if pos["side"] == m.BUY else ask))
         sign = 1 if pos["side"] == m.BUY else -1
-        gross = (exit_ - pos["price"]) * sign * D(volume) / 100 * self.rate_to_usd(SYMBOLS[pos["symbol"]][2])
+        gross = (exit_ - pos["price"]) * sign * D(close_vol) / 100 * self.rate_to_usd(SYMBOLS[pos["symbol"]][2])
         acct["balance"] += int(gross * 100)
-        del acct["positions"][pos["id"]]
+        partial = close_vol < pos["volume"]
+        if partial:
+            pos["volume"] -= close_vol
+            pos["updated"] = now_ms()
+            pos_status = m.POSITION_STATUS_OPEN
+        else:
+            del acct["positions"][pos["id"]]
+            pos_status = m.POSITION_STATUS_CLOSED
         side = m.SELL if pos["side"] == m.BUY else m.BUY
-        o = {"id": next(self.ids), "symbol": pos["symbol"], "volume": volume, "side": side, "created": now_ms(),
+        o = {"id": next(self.ids), "symbol": pos["symbol"], "volume": close_vol, "side": side, "created": now_ms(),
              "label": pos["label"], "type": m.MARKET, "closing": True, "position": pos["id"],
-             "status": m.ORDER_STATUS_FILLED, "executed": volume}
+             "status": m.ORDER_STATUS_FILLED, "executed": close_vol}
         acct["history"].append(o)
-        deal = m.ProtoOADeal(dealId=next(self.ids), orderId=o["id"], positionId=pos["id"], volume=volume,
-                             filledVolume=volume, symbolId=pos["symbol"], createTimestamp=now_ms(),
+        deal = m.ProtoOADeal(dealId=next(self.ids), orderId=o["id"], positionId=pos["id"], volume=close_vol,
+                             filledVolume=close_vol, symbolId=pos["symbol"], createTimestamp=now_ms(),
                              executionTimestamp=now_ms(), executionPrice=float(exit_), tradeSide=side,
                              dealStatus=m.FILLED, moneyDigits=2, label=pos["label"],
                              closePositionDetail=m.ProtoOAClosePositionDetail(
                                  entryPrice=float(pos["price"]), grossProfit=int(gross * 100), swap=0, commission=0,
-                                 balance=acct["balance"], moneyDigits=2, closedVolume=volume))
+                                 balance=acct["balance"], moneyDigits=2, closedVolume=close_vol))
         acct["deals"].append(deal)
         if send:
             send(p.ProtoOAExecutionEvent(ctidTraderAccountId=a, executionType=m.ORDER_ACCEPTED,
                                          order=self.order_msg(o, m.ORDER_STATUS_ACCEPTED)), mid)
             send(p.ProtoOAExecutionEvent(ctidTraderAccountId=a, executionType=m.ORDER_FILLED,
                                          order=self.order_msg(o, m.ORDER_STATUS_FILLED),
-                                         position=self.position_msg(pos, m.POSITION_STATUS_CLOSED), deal=deal), mid)
+                                         position=self.position_msg(pos, pos_status), deal=deal), mid)
         return gross
 
     def hit_stop(self, account, position_id):

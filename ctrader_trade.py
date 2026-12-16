@@ -519,6 +519,12 @@ class Session:
             e = p.ProtoOAOrderErrorEvent.FromString(frame.payload)
             if e.ctidTraderAccountId == self.account:
                 self.errors.append((frame.clientMsgId, e))
+        elif hasattr(p, "ProtoOAClientDisconnectEvent") and t == p.ProtoOAClientDisconnectEvent().payloadType:
+            raise Blocked("cTrader ended this connection. Try again shortly.")
+        elif hasattr(p, "ProtoOAAccountDisconnectEvent") and t == p.ProtoOAAccountDisconnectEvent().payloadType:
+            e = p.ProtoOAAccountDisconnectEvent.FromString(frame.payload)
+            if e.ctidTraderAccountId == self.account:
+                raise Blocked("cTrader disconnected this account session. Try again shortly.")
         elif t == p.ProtoOAAccountsTokenInvalidatedEvent().payloadType:
             raise Reconnect("cTrader ended this connection. Connect your cTrader account again.")
 
@@ -636,6 +642,11 @@ BROKER_TEXT = {
     "ORDER_NOT_FOUND": "cTrader no longer has that order (it may have filled or been cancelled).",
     "TOO_MANY_REQUESTS": "cTrader asked us to slow down. Try again in a few seconds.",
     "REQUEST_FREQUENCY_EXCEEDED": "cTrader asked us to slow down. Try again in a few seconds.",
+    "CH_CTID_TRADER_ACCOUNT_NOT_FOUND": "This cTrader account is not available on the selected host.",
+    "STOP_LOSS_TOO_CLOSE": "cTrader refused the stop loss because it is too close to the current price.",
+    "TAKE_PROFIT_TOO_CLOSE": "cTrader refused the take profit because it is too close to the current price.",
+    "TRAILING_STOP_LOSS_NOT_ALLOWED": "cTrader does not allow trailing stops on this market or order.",
+    "INVALID_REQUEST": "cTrader rejected the request parameters.",
 }
 
 
@@ -645,6 +656,14 @@ def broker_error(code: str) -> Blocked:
     if code in ("CH_ACCESS_TOKEN_INVALID", "OA_AUTH_TOKEN_EXPIRED", "ACCESS_TOKEN_INVALID", "ACCOUNT_NOT_AUTHORIZED"):
         return Reconnect(text)
     return Blocked(text)
+
+
+async def _close_writer(writer) -> None:
+    try:
+        writer.close()
+        await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
+    except Exception:
+        pass
 
 
 class Gateway:
@@ -685,7 +704,7 @@ class Gateway:
                         for a in res.ctidTraderAccount
                         if a.HasField("isLive") and (not a.isLive or include_live)][:50]
             finally:
-                writer.close()
+                await _close_writer(writer)
 
     @asynccontextmanager
     async def open(self, access, account: str, *, live=False, check_scope=False):
@@ -711,7 +730,7 @@ class Gateway:
                                 p.ProtoOAAccountAuthRes)
                 yield s
             finally:
-                writer.close()
+                await _close_writer(writer)
 
     # cached broker reference data (per account; refreshed every 30 minutes)
     async def symbols(self, s):
@@ -1005,7 +1024,7 @@ async def conversion_rate(gw: Gateway, s: Session, quote_asset: int, deposit_ass
     return rate
 
 
-async def read_account(gw: Gateway, s: Session, *, with_history=True):
+async def read_account(gw: Gateway, s: Session, *, with_history=True, with_quotes=True):
     """Balance, equity, positions, orders and today's results, straight from cTrader."""
     from ctrader_proto import OpenApiMessages_pb2 as p, OpenApiModelMessages_pb2 as m
     tr = (await s.request(p.ProtoOATraderReq(ctidTraderAccountId=s.account), p.ProtoOATraderRes)).trader
@@ -1017,30 +1036,133 @@ async def read_account(gw: Gateway, s: Session, *, with_history=True):
     if rec.position:
         u = await s.request(p.ProtoOAGetPositionUnrealizedPnLReq(ctidTraderAccountId=s.account),
                             p.ProtoOAGetPositionUnrealizedPnLRes)
-        pnl = {x.positionId: money(x.netUnrealizedPnL, u.moneyDigits) for x in u.positionUnrealizedPnL}
+        pnl = {
+            x.positionId: (money(x.netUnrealizedPnL, u.moneyDigits), money(x.grossUnrealizedPnL, u.moneyDigits))
+            for x in u.positionUnrealizedPnL
+        }
     balance = money(tr.balance, digits)
-    equity = balance + sum(pnl.values(), D(0))
+    equity = balance + sum((v[0] for v in pnl.values()), D(0))
     name = lambda sid: (table.get(sid) or {}).get("name") or str(sid)
     used = sorted({x.tradeData.symbolId for x in rec.position} | {o.tradeData.symbolId for o in rec.order})
     dets = await gw.details(s, used) if used else {}
 
+    quotes: dict[int, tuple[Decimal, Decimal]] = {}
+    if with_quotes and used:
+        try:
+            quotes = await s.quotes(used, timeout=1.5)
+        except (Blocked, TimeoutError):
+            quotes = {}
+
+    rate_cache: dict[int, Decimal] = {}
+    if with_quotes and used:
+        for sid in used:
+            q_asset = (table.get(sid) or {}).get("quote")
+            if q_asset is not None and q_asset not in rate_cache:
+                try:
+                    rate_cache[q_asset] = await conversion_rate(gw, s, q_asset, tr.depositAssetId, rate_cache)
+                except (Blocked, TimeoutError):
+                    pass
+
     def lots(sid, volume):
         lot = getattr(dets.get(sid), "lotSize", 0)
         return str((D(volume) / D(lot)).normalize()) if lot else None
+
+    def sym_specs(sid):
+        sym_det = dets.get(sid)
+        s_digits = int(getattr(sym_det, "digits", 5) or 5)
+        lot_sz = int(getattr(sym_det, "lotSize", 0) or 0)
+        min_vol = int(getattr(sym_det, "minVolume", 0) or 0)
+        step_vol = int(getattr(sym_det, "stepVolume", 0) or 0)
+        max_vol = int(getattr(sym_det, "maxVolume", 0) or 0)
+        min_lot = str((D(min_vol) / D(lot_sz)).normalize()) if (lot_sz and min_vol) else None
+        lot_step = str((D(step_vol) / D(lot_sz)).normalize()) if (lot_sz and step_vol) else None
+        tick = D(1).scaleb(-s_digits)
+        min_dist = tick
+        if sym_det is not None and sym_det.HasField("slDistance") and sym_det.slDistance:
+            if getattr(sym_det, "distanceSetIn", 0) == 2:
+                q_bid, q_ask = quotes.get(sid, (None, None))
+                if q_ask:
+                    min_dist = max(tick, q_ask * D(sym_det.slDistance) / 10000)
+            else:
+                min_dist = max(tick, D(sym_det.slDistance) * tick)
+        return s_digits, lot_sz, min_vol, step_vol, max_vol, min_lot, lot_step, min_dist
+
     open_pos_msgs = [x for x in rec.position if x.positionStatus == m.POSITION_STATUS_OPEN]
-    positions = [{
-        "id": str(x.positionId), "symbol": name(x.tradeData.symbolId), "symbolId": x.tradeData.symbolId,
-        "app": app_symbol_for(name(x.tradeData.symbolId)),
-        "side": "buy" if x.tradeData.tradeSide == m.BUY else "sell", "volume": x.tradeData.volume,
-        "lots": lots(x.tradeData.symbolId, x.tradeData.volume),
-        "entry": float(x.price) if x.HasField("price") else None,
-        "sl": float(x.stopLoss) if x.HasField("stopLoss") and x.stopLoss else None,
-        "tp": float(x.takeProfit) if x.HasField("takeProfit") and x.takeProfit else None,
-        "pnl": float(pnl.get(x.positionId, D(0))), "opened": x.tradeData.openTimestamp,
-        "usedMargin": float(money(x.usedMargin, x.moneyDigits if x.HasField("moneyDigits") else digits))
-                      if x.HasField("usedMargin") else None,
-        "fromApp": bool(CID.match(x.tradeData.label or "")),
-    } for x in open_pos_msgs]
+    positions = []
+    open_risk_total = D(0)
+    unprotected_count = 0
+
+    for x in open_pos_msgs:
+        sid = x.tradeData.symbolId
+        sym_name = name(sid)
+        is_buy = x.tradeData.tradeSide == m.BUY
+        vol = x.tradeData.volume
+        md = x.moneyDigits if x.HasField("moneyDigits") else digits
+        s_digits, lot_sz, min_vol, step_vol, max_vol, min_lot, lot_step, min_dist = sym_specs(sid)
+        net_pnl, gross_pnl = pnl.get(x.positionId, (D(0), D(0)))
+        swap_val = money(x.swap, md) if x.HasField("swap") else D(0)
+        comm_val = money(x.commission, md) if x.HasField("commission") else D(0)
+        mirror_comm = money(x.mirroringCommission, md) if x.HasField("mirroringCommission") else D(0)
+        bid, ask = quotes.get(sid, (None, None))
+        cur_px = (bid if is_buy else ask)
+        entry_dec = D(str(x.price)) if x.HasField("price") and x.price > 0 else None
+        sl_dec = D(str(x.stopLoss)) if x.HasField("stopLoss") and x.stopLoss else None
+        tp_dec = D(str(x.takeProfit)) if x.HasField("takeProfit") and x.takeProfit else None
+        q_asset = (table.get(sid) or {}).get("quote")
+        rate = rate_cache.get(q_asset) if q_asset is not None else None
+        sign = 1 if is_buy else -1
+        at_stop = (
+            float(((sl_dec - entry_dec) * sign * D(vol) / 100 * rate).quantize(D("0.01")))
+            if (sl_dec is not None and entry_dec is not None and rate is not None) else None
+        )
+        at_target = (
+            float(((tp_dec - entry_dec) * sign * D(vol) / 100 * rate).quantize(D("0.01")))
+            if (tp_dec is not None and entry_dec is not None and rate is not None) else None
+        )
+        risk_usd = round(max(0.0, -at_stop), 2) if at_stop is not None else None
+        if risk_usd is not None and risk_usd > 0:
+            open_risk_total += D(str(risk_usd))
+        if sl_dec is None:
+            unprotected_count += 1
+        risk_pct = round(risk_usd / float(equity) * 100, 2) if (risk_usd is not None and equity > 0) else None
+        r_mult = round(float(net_pnl) / risk_usd, 2) if (risk_usd is not None and risk_usd > 0) else None
+        at_be = bool(
+            sl_dec is not None and entry_dec is not None
+            and ((is_buy and sl_dec >= entry_dec) or (not is_buy and sl_dec <= entry_dec))
+        )
+        can_be = bool(
+            not at_be and cur_px is not None and entry_dec is not None
+            and ((is_buy and cur_px > entry_dec + min_dist) or (not is_buy and cur_px < entry_dec - min_dist))
+        )
+        positions.append({
+            "id": str(x.positionId), "symbol": sym_name, "symbolId": sid,
+            "app": app_symbol_for(sym_name),
+            "side": "buy" if is_buy else "sell", "volume": vol,
+            "lots": lots(sid, vol),
+            "entry": float(entry_dec) if entry_dec is not None else None,
+            "sl": float(sl_dec) if sl_dec is not None else None,
+            "tp": float(tp_dec) if tp_dec is not None else None,
+            "pnl": float(net_pnl), "netPnl": float(net_pnl), "grossPnl": float(gross_pnl),
+            "swap": float(swap_val), "commission": float(comm_val), "mirroringCommission": float(mirror_comm),
+            "trailingStop": bool(x.trailingStopLoss) if x.HasField("trailingStopLoss") else False,
+            "guaranteedStopLoss": bool(x.guaranteedStopLoss) if x.HasField("guaranteedStopLoss") else False,
+            "opened": x.tradeData.openTimestamp,
+            "updated": x.utcLastUpdateTimestamp if x.HasField("utcLastUpdateTimestamp") else None,
+            "usedMargin": float(money(x.usedMargin, md)) if x.HasField("usedMargin") else None,
+            "marginRate": float(x.marginRate) if x.HasField("marginRate") else None,
+            "label": x.tradeData.label or "",
+            "comment": x.tradeData.comment or "",
+            "fromApp": bool(CID.match(x.tradeData.label or "")),
+            "digits": s_digits, "lotSize": lot_sz, "minVolume": min_vol, "stepVolume": step_vol, "maxVolume": max_vol,
+            "minLot": min_lot, "lotStep": lot_step,
+            "bid": float(bid) if bid is not None else None,
+            "ask": float(ask) if ask is not None else None,
+            "currentPrice": float(cur_px) if cur_px is not None else None,
+            "atStop": at_stop, "atTarget": at_target,
+            "riskUsd": risk_usd, "riskPct": risk_pct, "rMultiple": r_mult,
+            "atBreakeven": at_be, "canBreakeven": can_be,
+        })
+
     if not open_pos_msgs:
         used_margin_val: Decimal | None = D(0)
         free_margin_val: Decimal | None = equity
@@ -1056,22 +1178,62 @@ async def read_account(gw: Gateway, s: Session, *, with_history=True):
         used_margin_val = None
         free_margin_val = None
         margin_level_val = None
+
     kinds = {m.LIMIT: "limit", m.STOP: "stop", m.STOP_LIMIT: "stop limit", m.MARKET_RANGE: "market", m.MARKET: "market"}
-    orders = [{
-        "id": str(o.orderId), "symbol": name(o.tradeData.symbolId), "symbolId": o.tradeData.symbolId,
-        "app": app_symbol_for(name(o.tradeData.symbolId)), "kind": kinds.get(o.orderType, "order"),
-        "side": "buy" if o.tradeData.tradeSide == m.BUY else "sell", "volume": o.tradeData.volume,
-        "lots": lots(o.tradeData.symbolId, o.tradeData.volume),
-        "price": float(o.limitPrice if o.HasField("limitPrice") else o.stopPrice) if (o.HasField("limitPrice") or o.HasField("stopPrice")) else None,
-        "sl": float(o.stopLoss) if o.HasField("stopLoss") and o.stopLoss else None,
-        "tp": float(o.takeProfit) if o.HasField("takeProfit") and o.takeProfit else None,
-        "fromApp": bool(CID.match(o.tradeData.label or "")),
-    } for o in rec.order if not o.closingOrder and o.orderType in (m.LIMIT, m.STOP, m.STOP_LIMIT)]
+    orders = []
+    for o in rec.order:
+        if o.closingOrder or o.orderType not in (m.LIMIT, m.STOP, m.STOP_LIMIT):
+            continue
+        sid = o.tradeData.symbolId
+        sym_name = name(sid)
+        is_buy = o.tradeData.tradeSide == m.BUY
+        s_digits, lot_sz, min_vol, step_vol, max_vol, min_lot, lot_step, _min_dist = sym_specs(sid)
+        bid, ask = quotes.get(sid, (None, None))
+        cur_px = (ask if is_buy else bid)
+        ord_px = D(str(o.limitPrice if o.HasField("limitPrice") else o.stopPrice)) if (o.HasField("limitPrice") or o.HasField("stopPrice")) else None
+        ord_sl = D(str(o.stopLoss)) if o.HasField("stopLoss") and o.stopLoss else None
+        ord_tp = D(str(o.takeProfit)) if o.HasField("takeProfit") and o.takeProfit else None
+        if ord_sl is None:
+            unprotected_count += 1
+        elif ord_px is not None:
+            q_asset = (table.get(sid) or {}).get("quote")
+            rate = rate_cache.get(q_asset) if q_asset is not None else None
+            if rate is not None:
+                sign = 1 if is_buy else -1
+                ord_loss = (ord_px - ord_sl) * sign * D(o.tradeData.volume) / 100 * rate
+                if ord_loss > 0:
+                    open_risk_total += ord_loss.quantize(D("0.01"))
+        orders.append({
+            "id": str(o.orderId), "symbol": sym_name, "symbolId": sid,
+            "app": app_symbol_for(sym_name), "kind": kinds.get(o.orderType, "order"),
+            "side": "buy" if is_buy else "sell", "volume": o.tradeData.volume,
+            "lots": lots(sid, o.tradeData.volume),
+            "price": float(ord_px) if ord_px is not None else None,
+            "sl": float(ord_sl) if ord_sl is not None else None,
+            "tp": float(ord_tp) if ord_tp is not None else None,
+            "trailingStop": bool(o.trailingStopLoss) if o.HasField("trailingStopLoss") else False,
+            "opened": o.tradeData.openTimestamp if o.tradeData.HasField("openTimestamp") else None,
+            "updated": o.utcLastUpdateTimestamp if o.HasField("utcLastUpdateTimestamp") else None,
+            "expiration": o.expirationTimestamp if o.HasField("expirationTimestamp") else None,
+            "label": o.tradeData.label or "",
+            "comment": o.tradeData.comment or "",
+            "fromApp": bool(CID.match(o.tradeData.label or "")),
+            "digits": s_digits, "lotSize": lot_sz, "minVolume": min_vol, "stepVolume": step_vol, "maxVolume": max_vol,
+            "minLot": min_lot, "lotStep": lot_step,
+            "bid": float(bid) if bid is not None else None,
+            "ask": float(ask) if ask is not None else None,
+            "currentPrice": float(cur_px) if cur_px is not None else None,
+        })
+
+    open_risk_pct = round(float(open_risk_total) / float(equity) * 100, 2) if equity > 0 else 0.0
     out = {"account": str(s.account), "currency": assets.get(tr.depositAssetId, ""), "balance": float(balance),
            "equity": float(equity),
            "usedMargin": float(used_margin_val) if used_margin_val is not None else None,
            "freeMargin": float(free_margin_val) if free_margin_val is not None else None,
            "marginLevel": float(margin_level_val) if margin_level_val is not None else None,
+           "openRisk": float(open_risk_total.quantize(D("0.01"))),
+           "openRiskPct": open_risk_pct,
+           "unprotectedCount": unprotected_count,
            "positions": positions, "orders": orders, "login": str(tr.traderLogin or ""),
            "_raw": (tr, rec, table, digits)}
     if with_history:
@@ -1181,6 +1343,20 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
     def account_entry(row, account):
         return next((a for a in json.loads(row["accounts"]) if a["id"] == account), None)
 
+    async def _ensure_fresh_access(uid_str: str, row) -> str:
+        tokens = store.tokens(row)
+        if row["expires"] - time.time() < 3 * 86400:
+            try:
+                fresh = await asyncio.to_thread(gw.refresh, tokens["refresh"])
+            except Blocked:
+                if row["expires"] <= time.time():
+                    store.invalidate(uid_str)
+                    raise Reconnect("Your cTrader permission expired. Connect again.") from None
+            else:
+                store.replace_tokens(uid_str, row["encrypted"], fresh)
+                tokens = fresh
+        return tokens["access"]
+
     async def access_for(uid, req):
         """Access token, selected account and whether it is live; refreshes the token when near expiry.
         A live account is usable only while this request's user is the configured owner."""
@@ -1193,18 +1369,8 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
         live = bool(entry.get("live"))
         if live and not getattr(req.state, "ctr_live_owner", False):
             raise Blocked("Live cTrader accounts are not available on this PROTrader account.")
-        tokens = store.tokens(row)
-        if row["expires"] - time.time() < 3 * 86400:
-            try:
-                fresh = await asyncio.to_thread(gw.refresh, tokens["refresh"])
-            except Blocked:
-                if row["expires"] <= time.time():
-                    store.invalidate(uid)
-                    raise Reconnect("Your cTrader permission expired. Connect again.") from None
-            else:
-                store.replace_tokens(uid, row["encrypted"], fresh)
-                tokens = fresh
-        return tokens["access"], row["selected"], live
+        access = await _ensure_fresh_access(uid, row)
+        return access, row["selected"], live
 
     async def guarded(uid, fn):
         lock = locks.setdefault(uid, asyncio.Lock())
@@ -1338,10 +1504,36 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                 if pending:
                     await settle(uid, account, s, acct, pending)
                 out = public(acct)
+                out["live"] = bool(live)
+                meta_by_pos: dict[str, dict] = {}
+                for rv in store.sent_reviews(uid, str(account)):
+                    try:
+                        flds = json.loads(rv["fields"])
+                        pln = json.loads(rv["plan"])
+                    except (TypeError, ValueError):
+                        continue
+                    meta_by_pos[str(rv["position"])] = {
+                        "tf": _clean_tf(flds.get("tf")) or None,
+                        "sl0": float(pln["stop"]) if pln.get("stop") else None,
+                        "tp0": float(pln["target"]) if pln.get("target") else None,
+                        "risk0": float(pln["risk"]) if pln.get("risk") else None,
+                        "decisionId": flds.get("decision_id"),
+                    }
+                for pos in out.get("positions") or []:
+                    meta = meta_by_pos.get(str(pos.get("id") or ""))
+                    if meta:
+                        if meta["tf"]:
+                            pos["tf"] = meta["tf"]
+                        pos["sl0"] = meta["sl0"]
+                        pos["tp0"] = meta["tp0"]
+                        pos["risk0"] = meta["risk0"]
+                        if meta["decisionId"]:
+                            pos["decisionId"] = meta["decisionId"]
+                        if (pos.get("rMultiple") is None or pos.get("atBreakeven")) and meta["risk0"] and meta["risk0"] > 0:
+                            pos["rMultiple"] = round(float(pos["pnl"]) / float(meta["risk0"]), 2)
                 out["checking"] = [{"review": r["id"], "since": r["dispatched"]} for r in store.unresolved(uid, account)]
-                if history:
-                    out["limits"] = {"perTradePct": float(MAX_RISK_PCT), "openPct": float(OPEN_RISK_PCT),
-                                     "dailyLossPct": float(DAILY_LOSS_PCT), "maxLosses": MAX_LOSSES}
+                out["limits"] = {"perTradePct": float(MAX_RISK_PCT), "openPct": float(OPEN_RISK_PCT),
+                                 "dailyLossPct": float(DAILY_LOSS_PCT), "maxLosses": MAX_LOSSES}
                 hooks = _get_prop_hooks(getattr(req, "app", None))
                 on_state = hooks.get("on_state") if hooks else None
                 if callable(on_state):
@@ -1469,8 +1661,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                 if live and not getattr(req.state, "ctr_live_owner", False):
                     raise Blocked("Live cTrader accounts are not available on this PROTrader account.")
                 acct = str(req_acct)
-                tokens = store.tokens(row)
-                access = tokens["access"]
+                access = await _ensure_fresh_access(uid, row)
             else:
                 access, account, live = await access_for(uid, req)
                 acct = str(account)
@@ -1505,7 +1696,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
 
     # ── trading ──
     async def risk_view(s, intent=None):
-        acct = await read_account(gw, s, with_history=True)
+        acct = await read_account(gw, s, with_history=True, with_quotes=False)
         tr = acct["_raw"][0]
         cache = {}
         risk, bare = await open_risk(gw, s, acct, tr.depositAssetId, cache)
@@ -1735,6 +1926,21 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                 return x, rec
         raise Blocked("cTrader no longer has that position (it may already be closed).")
 
+    def _fire_prop_exec(req: Request, uid: str, account: str, payload: dict) -> None:
+        on_exec = _get_prop_hooks(getattr(req, "app", None)).get("on_execution")
+        if on_exec is not None:
+            try:
+                on_exec(uid, str(account), payload)
+            except Exception:
+                pass
+
+    def _min_stop_distance(sym, ref_ask: Decimal, tick: Decimal) -> Decimal:
+        if sym is not None and sym.HasField("slDistance") and sym.slDistance:
+            if getattr(sym, "distanceSetIn", 0) == 2:
+                return max(tick, ref_ask * D(sym.slDistance) / 10000)
+            return max(tick, D(sym.slDistance) * tick)
+        return tick
+
     def parse_action_id(data: dict) -> str | None:
         raw = data.get("clientActionId") or data.get("client_action_id")
         if raw is None or raw == "":
@@ -1758,6 +1964,20 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             pid = str(data.get("position", ""))
             if not pid.isdigit():
                 raise Blocked("Choose a position to close.")
+            req_fraction = data.get("fraction")
+            req_lots = data.get("lots")
+            req_volume = data.get("volume")
+            if req_fraction not in (None, ""):
+                try:
+                    frac_dec = D(str(req_fraction))
+                except InvalidOperation:
+                    raise Blocked("Invalid partial close fraction.") from None
+                if not (D("0") < frac_dec <= D("1")):
+                    raise Blocked("Partial close fraction must be between 0 and 1.")
+            else:
+                frac_dec = None
+            lots_dec = number(req_lots, "lots") if req_lots not in (None, "") else None
+            vol_dec = number(req_volume, "volume") if req_volume not in (None, "") else None
             decision_id = _clean_decision_id(data.get("decisionId") or data.get("decision_id"))
             caid = parse_action_id(data)
             if caid:
@@ -1771,6 +1991,10 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             sym_name = None
             side_str = None
             mode_str = "demo"
+            close_vol = 0
+            remaining_vol = 0
+            closed_lots = None
+            remaining_lots = None
             try:
                 access, account, live = await access_for(uid, req)
                 mode_str = "live" if live else "demo"
@@ -1779,17 +2003,52 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                     table = await gw.symbols(s)
                     sym_name = (table.get(pos.tradeData.symbolId) or {}).get("name") or str(pos.tradeData.symbolId)
                     side_str = "buy" if pos.tradeData.tradeSide == 1 else "sell"
+                    sym = (await gw.details(s, [pos.tradeData.symbolId]))[pos.tradeData.symbolId]
+                    total_vol = int(pos.tradeData.volume)
+                    min_vol = max(1, int(getattr(sym, "minVolume", 1) or 1))
+                    step_vol = max(1, int(getattr(sym, "stepVolume", 1) or 1))
+                    lot_sz = int(getattr(sym, "lotSize", 0) or 0)
+                    if frac_dec is not None and frac_dec < D("1"):
+                        raw_vol = int((D(total_vol) * frac_dec).to_integral_value(rounding=ROUND_FLOOR))
+                    elif lots_dec is not None:
+                        if lot_sz <= 0:
+                            raise Blocked("cTrader did not report lot size for this market.")
+                        raw_vol = int((lots_dec * D(lot_sz)).to_integral_value(rounding=ROUND_FLOOR))
+                    elif vol_dec is not None:
+                        raw_vol = int(vol_dec.to_integral_value(rounding=ROUND_FLOOR))
+                    else:
+                        raw_vol = total_vol
+
+                    if raw_vol >= total_vol:
+                        close_vol = total_vol
+                    else:
+                        if raw_vol < min_vol:
+                            raise Blocked("Partial close size is below this market's minimum size.")
+                        close_vol = min_vol + ((raw_vol - min_vol) // step_vol) * step_vol
+                        if close_vol < min_vol:
+                            raise Blocked("Partial close size is below this market's minimum size.")
+                        if close_vol >= total_vol:
+                            close_vol = total_vol
+                    remaining_vol = max(0, total_vol - close_vol)
+                    if 0 < remaining_vol < min_vol:
+                        raise Blocked("Remaining size would fall below this market's minimum size. Close the full position instead.")
+                    if lot_sz > 0:
+                        closed_lots = str((D(close_vol) / D(lot_sz)).normalize())
+                        remaining_lots = str((D(remaining_vol) / D(lot_sz)).normalize())
                     req_ = p.ProtoOAClosePositionReq(ctidTraderAccountId=s.account, positionId=pos.positionId,
-                                                     volume=pos.tradeData.volume)
-                    store.audit(uid, account, "close_sent", pid)
+                                                     volume=close_vol)
+                    store.audit(uid, account, "close_sent", f"{pid} vol {close_vol}/{total_vol}")
                     dispatched = True
                     outcome, e = await s.execute(req_, lambda ev: ev.HasField("position") and ev.position.positionId == pos.positionId)
             except Exception:
                 if caid and not dispatched:
                     store.drop_action(uid, "close", caid)
                 raise
+            is_partial = remaining_vol > 0
             if outcome == "filled":
-                out = {"state": "closed", "position": pid,
+                out = {"state": "closed", "position": pid, "symbol": sym_name,
+                       "partial": is_partial, "closedVolume": close_vol, "remainingVolume": remaining_vol,
+                       "closedLots": closed_lots, "remainingLots": remaining_lots,
                        "price": float(e.deal.executionPrice) if e.HasField("deal") and e.deal.HasField("executionPrice") else None}
                 if e.HasField("deal") and e.deal.HasField("closePositionDetail"):
                     c = e.deal.closePositionDetail
@@ -1802,10 +2061,250 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             if caid:
                 store.finish_action(uid, "close", caid, out)
             store.audit(uid, account, "close_result", out["state"])
-            close_ev = "position_closed" if out["state"] == "closed" else "position_close"
+            close_ev = ("partial_close" if is_partial else "position_closed") if out["state"] == "closed" else "position_close"
             _dna_event(uid, close_ev, decision_id=decision_id, symbol=sym_name, side=side_str,
-                       payload={"position": pid, "state": out["state"], "price": out.get("price"), "pnl": out.get("pnl")},
+                       payload={"position": pid, "state": out["state"], "partial": is_partial,
+                                "closedVolume": close_vol, "remainingVolume": remaining_vol,
+                                "price": out.get("price"), "pnl": out.get("pnl")},
                        account_mode=mode_str)
+            if out["state"] == "closed":
+                _fire_prop_exec(req, uid, account, out)
+            return reply(out)
+        return await guarded(uid, run)
+
+    @app.post(API + "/close-all", include_in_schema=False)
+    async def close_all(req: Request):
+        uid, bad = who(req, write=True)
+        if bad:
+            return bad
+        if limited(uid, "close", 30):
+            return reply({"error": "Too many requests. Wait a moment."}, 429)
+
+        async def run():
+            from ctrader_proto import OpenApiMessages_pb2 as p, OpenApiModelMessages_pb2 as m
+            data = await body(req)
+            caid = parse_action_id(data)
+            if caid:
+                st, cached = store.claim_action(uid, "close_all", caid)
+                if st == "replay" and cached is not None:
+                    return reply({**cached, "deduplicated": True})
+                if st == "inflight":
+                    return reply({"state": "checking", "deduplicated": True,
+                                  "reason": "Close-all is already in progress; it is not sent again."})
+            dispatched = False
+            results = []
+            try:
+                access, account, live = await access_for(uid, req)
+                if live and data.get("confirmReal") is not True:
+                    raise Blocked("This is your real-money account: tick the confirmation before closing all positions.")
+                mode_str = "live" if live else "demo"
+                async with gw.open(access, account, live=live, check_scope=True) as s:
+                    rec = await s.request(p.ProtoOAReconcileReq(ctidTraderAccountId=s.account), p.ProtoOAReconcileRes)
+                    open_pos = [x for x in rec.position if x.positionStatus == m.POSITION_STATUS_OPEN]
+                    if not open_pos:
+                        out = {"state": "none", "closed": 0, "total": 0, "results": []}
+                        if caid:
+                            store.finish_action(uid, "close_all", caid, out)
+                        return reply(out)
+                    table = await gw.symbols(s)
+                    store.audit(uid, account, "close_all_sent", str(len(open_pos)))
+                    dispatched = True
+                    for pos in open_pos:
+                        pid = str(pos.positionId)
+                        sym_name = (table.get(pos.tradeData.symbolId) or {}).get("name") or str(pos.tradeData.symbolId)
+                        side_str = "buy" if pos.tradeData.tradeSide == 1 else "sell"
+                        req_ = p.ProtoOAClosePositionReq(ctidTraderAccountId=s.account, positionId=pos.positionId,
+                                                         volume=pos.tradeData.volume)
+                        outcome, e = await s.execute(req_, lambda ev, target_pid=pos.positionId: ev.HasField("position") and ev.position.positionId == target_pid)
+                        item = {"position": pid, "symbol": sym_name}
+                        if outcome == "filled":
+                            item["state"] = "closed"
+                            item["price"] = float(e.deal.executionPrice) if e.HasField("deal") and e.deal.HasField("executionPrice") else None
+                            if e.HasField("deal") and e.deal.HasField("closePositionDetail"):
+                                c = e.deal.closePositionDetail
+                                md = c.moneyDigits if c.HasField("moneyDigits") else 2
+                                item["pnl"] = float(money(c.grossProfit + c.swap - abs(c.commission) - abs(c.pnlConversionFee), md))
+                            _dna_event(uid, "position_closed", symbol=sym_name, side=side_str,
+                                       payload={"position": pid, "state": "closed", "price": item.get("price"), "pnl": item.get("pnl")},
+                                       account_mode=mode_str)
+                            _fire_prop_exec(req, uid, account, item)
+                        elif outcome == "rejected":
+                            item["state"] = "rejected"
+                            item["reason"] = str(e) if isinstance(e, Blocked) else "cTrader did not close it."
+                        else:
+                            item["state"] = "checking"
+                        results.append(item)
+            except Exception:
+                if caid and not dispatched:
+                    store.drop_action(uid, "close_all", caid)
+                raise
+            n_closed = sum(1 for r_ in results if r_["state"] == "closed")
+            overall = "closed" if n_closed == len(results) else ("partial" if n_closed > 0 else "rejected")
+            out = {"state": overall, "closed": n_closed, "total": len(results), "results": results}
+            if caid:
+                store.finish_action(uid, "close_all", caid, out)
+            store.audit(uid, account, "close_all_result", f"{n_closed}/{len(results)}")
+            return reply(out)
+        return await guarded(uid, run)
+
+    @app.post(API + "/breakeven", include_in_schema=False)
+    async def breakeven(req: Request):
+        uid, bad = who(req, write=True)
+        if bad:
+            return bad
+        if limited(uid, "amend", 30):
+            return reply({"error": "Too many requests. Wait a moment."}, 429)
+
+        async def run():
+            from ctrader_proto import OpenApiMessages_pb2 as p
+            data = await body(req)
+            pid = str(data.get("position", ""))
+            if not pid.isdigit():
+                raise Blocked("Choose a position.")
+            decision_id = _clean_decision_id(data.get("decisionId") or data.get("decision_id"))
+            caid = parse_action_id(data)
+            if caid:
+                st, cached = store.claim_action(uid, "breakeven", caid)
+                if st == "replay" and cached is not None:
+                    return reply({**cached, "deduplicated": True})
+                if st == "inflight":
+                    return reply({"state": "checking", "position": pid, "deduplicated": True,
+                                  "reason": "Breakeven move is already in progress; it is not sent again."})
+            dispatched = False
+            sym_name = None
+            side_str = None
+            old_sl_val = None
+            mode_str = "demo"
+            be_sl = None
+            existing_tp = None
+            trailing = False
+            try:
+                access, account, live = await access_for(uid, req)
+                mode_str = "live" if live else "demo"
+                async with gw.open(access, account, live=live, check_scope=True) as s:
+                    pos, _ = await find_position(s, pid)
+                    table = await gw.symbols(s)
+                    sym_name = (table.get(pos.tradeData.symbolId) or {}).get("name") or str(pos.tradeData.symbolId)
+                    sym = (await gw.details(s, [pos.tradeData.symbolId]))[pos.tradeData.symbolId]
+                    tick = D(1).scaleb(-sym.digits)
+                    buy = pos.tradeData.tradeSide == 1
+                    side_str = "buy" if buy else "sell"
+                    be_sl = round_to(price(pos.price), tick)
+                    old_sl_val = float(pos.stopLoss) if pos.HasField("stopLoss") and pos.stopLoss else None
+                    existing_tp = float(pos.takeProfit) if pos.HasField("takeProfit") and pos.takeProfit else None
+                    trailing = bool(pos.trailingStopLoss) if pos.HasField("trailingStopLoss") else False
+                    if old_sl_val is not None and ((buy and D(str(old_sl_val)) >= be_sl) or (not buy and D(str(old_sl_val)) <= be_sl)):
+                        raise Blocked("The stop is already at or beyond breakeven.")
+                    prices = await s.quotes([pos.tradeData.symbolId])
+                    bid, ask = prices[pos.tradeData.symbolId]
+                    mark_ = bid if buy else ask
+                    min_dist = _min_stop_distance(sym, ask, tick)
+                    if (buy and be_sl > mark_ - min_dist) or (not buy and be_sl < mark_ + min_dist):
+                        raise Blocked("Price has not moved far enough past entry to set a breakeven stop.")
+                    kw = {}
+                    if existing_tp is not None:
+                        kw["takeProfit"] = existing_tp
+                    if pos.HasField("trailingStopLoss"):
+                        kw["trailingStopLoss"] = trailing
+                    req_ = p.ProtoOAAmendPositionSLTPReq(ctidTraderAccountId=s.account, positionId=pos.positionId,
+                                                         stopLoss=float(be_sl), **kw)
+                    store.audit(uid, account, "breakeven_sent", pid)
+                    dispatched = True
+                    outcome, e = await s.execute(req_, lambda ev: ev.HasField("position") and ev.position.positionId == pos.positionId)
+            except Exception:
+                if caid and not dispatched:
+                    store.drop_action(uid, "breakeven", caid)
+                raise
+            if outcome in ("done", "filled", "working"):
+                out = {"state": "amended", "position": pid, "symbol": sym_name, "sl": float(be_sl),
+                       "tp": existing_tp, "breakeven": True, "trailingStop": trailing}
+            elif outcome == "rejected":
+                out = {"state": "rejected", "reason": str(e) if isinstance(e, Blocked) else "cTrader did not move the stop."}
+            else:
+                out = {"state": "checking", "reason": "cTrader has not confirmed breakeven yet. Refreshing will show it."}
+            if caid:
+                store.finish_action(uid, "breakeven", caid, out)
+            store.audit(uid, account, "breakeven_result", out["state"])
+            _dna_event(uid, "sl_breakeven", decision_id=decision_id, symbol=sym_name, side=side_str,
+                       payload={"position": pid, "oldSl": old_sl_val, "newSl": float(be_sl), "state": out["state"]},
+                       account_mode=mode_str)
+            if out["state"] == "amended":
+                _fire_prop_exec(req, uid, account, out)
+            return reply(out)
+        return await guarded(uid, run)
+
+    @app.post(API + "/trail", include_in_schema=False)
+    async def trail(req: Request):
+        uid, bad = who(req, write=True)
+        if bad:
+            return bad
+        if limited(uid, "amend", 30):
+            return reply({"error": "Too many requests. Wait a moment."}, 429)
+
+        async def run():
+            from ctrader_proto import OpenApiMessages_pb2 as p
+            data = await body(req)
+            pid = str(data.get("position", ""))
+            if not pid.isdigit():
+                raise Blocked("Choose a position.")
+            decision_id = _clean_decision_id(data.get("decisionId") or data.get("decision_id"))
+            caid = parse_action_id(data)
+            if caid:
+                st, cached = store.claim_action(uid, "trail", caid)
+                if st == "replay" and cached is not None:
+                    return reply({**cached, "deduplicated": True})
+                if st == "inflight":
+                    return reply({"state": "checking", "position": pid, "deduplicated": True,
+                                  "reason": "Trailing stop update is already in progress; it is not sent again."})
+            dispatched = False
+            sym_name = None
+            side_str = None
+            mode_str = "demo"
+            sl_val = None
+            tp_val = None
+            target_enabled = False
+            try:
+                access, account, live = await access_for(uid, req)
+                mode_str = "live" if live else "demo"
+                async with gw.open(access, account, live=live, check_scope=True) as s:
+                    pos, _ = await find_position(s, pid)
+                    if not pos.HasField("stopLoss") or not pos.stopLoss:
+                        raise Blocked("Set a stop loss before enabling trailing stop.")
+                    table = await gw.symbols(s)
+                    sym_name = (table.get(pos.tradeData.symbolId) or {}).get("name") or str(pos.tradeData.symbolId)
+                    side_str = "buy" if pos.tradeData.tradeSide == 1 else "sell"
+                    sl_val = float(pos.stopLoss)
+                    tp_val = float(pos.takeProfit) if pos.HasField("takeProfit") and pos.takeProfit else None
+                    cur_trail = bool(pos.trailingStopLoss) if pos.HasField("trailingStopLoss") else False
+                    if "enabled" in data and isinstance(data.get("enabled"), bool):
+                        target_enabled = bool(data["enabled"])
+                    else:
+                        target_enabled = not cur_trail
+                    kw = {"takeProfit": tp_val} if tp_val is not None else {}
+                    req_ = p.ProtoOAAmendPositionSLTPReq(ctidTraderAccountId=s.account, positionId=pos.positionId,
+                                                         stopLoss=sl_val, trailingStopLoss=target_enabled, **kw)
+                    store.audit(uid, account, "trail_sent", f"{pid}:{int(target_enabled)}")
+                    dispatched = True
+                    outcome, e = await s.execute(req_, lambda ev: ev.HasField("position") and ev.position.positionId == pos.positionId)
+            except Exception:
+                if caid and not dispatched:
+                    store.drop_action(uid, "trail", caid)
+                raise
+            if outcome in ("done", "filled", "working"):
+                out = {"state": "amended", "position": pid, "symbol": sym_name, "sl": sl_val, "tp": tp_val,
+                       "trailingStop": target_enabled}
+            elif outcome == "rejected":
+                out = {"state": "rejected", "reason": str(e) if isinstance(e, Blocked) else "cTrader did not update trailing stop."}
+            else:
+                out = {"state": "checking", "reason": "cTrader has not confirmed the trailing stop change yet. Refreshing will show it."}
+            if caid:
+                store.finish_action(uid, "trail", caid, out)
+            store.audit(uid, account, "trail_result", out["state"])
+            _dna_event(uid, "sl_trailing_toggle", decision_id=decision_id, symbol=sym_name, side=side_str,
+                       payload={"position": pid, "trailingStop": target_enabled, "state": out["state"]},
+                       account_mode=mode_str)
+            if out["state"] == "amended":
+                _fire_prop_exec(req, uid, account, out)
             return reply(out)
         return await guarded(uid, run)
 
@@ -1825,6 +2324,8 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                 raise Blocked("Choose a position.")
             new_sl = number(data.get("sl"), "stop loss (a cTrader position keeps one)")
             new_tp = number(data.get("tp"), "take profit") if data.get("tp") not in (None, "") else None
+            has_trail_arg = isinstance(data.get("trailingStop"), bool)
+            req_trail = bool(data["trailingStop"]) if has_trail_arg else None
             decision_id = _clean_decision_id(data.get("decisionId") or data.get("decision_id"))
             caid = parse_action_id(data)
             if caid:
@@ -1840,6 +2341,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             old_sl_val = None
             mode_str = "demo"
             widen_info = {"widened": False, "blocked": False}
+            final_trail = False
             try:
                 access, account, live = await access_for(uid, req)
                 mode_str = "live" if live else "demo"
@@ -1859,8 +2361,11 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                     prices = await s.quotes([pos.tradeData.symbolId])
                     bid, ask = prices[pos.tradeData.symbolId]
                     mark_ = bid if buy else ask
+                    min_dist = _min_stop_distance(sym, ask, tick)
                     if (buy and new_sl >= mark_) or (not buy and new_sl <= mark_):
                         raise Blocked("The stop must stay on the losing side of the current price.")
+                    if abs(mark_ - new_sl) < min_dist:
+                        raise Blocked(f"cTrader needs the stop at least {min_dist.normalize()} away on this market.")
                     if new_tp is not None and ((buy and new_tp <= mark_) or (not buy and new_tp >= mark_)):
                         raise Blocked("The take profit must stay on the winning side of the current price.")
                     widen_info = risk_policy.check_stop_widening(old_sl_val, float(new_sl), side_str)
@@ -1909,6 +2414,12 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                             if prop_res and prop_res.get("decision") == "BLOCK":
                                 raise Blocked(prop_res.get("message") or "Stop widening blocked by Prop Mode rules.")
                     kw = {"takeProfit": float(new_tp)} if new_tp is not None else {}
+                    if has_trail_arg:
+                        kw["trailingStopLoss"] = req_trail
+                        final_trail = req_trail
+                    elif pos.HasField("trailingStopLoss"):
+                        kw["trailingStopLoss"] = bool(pos.trailingStopLoss)
+                        final_trail = bool(pos.trailingStopLoss)
                     req_ = p.ProtoOAAmendPositionSLTPReq(ctidTraderAccountId=s.account, positionId=pos.positionId,
                                                          stopLoss=float(new_sl), **kw)
                     store.audit(uid, account, "amend_sent", pid)
@@ -1919,8 +2430,9 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                     store.drop_action(uid, "amend", caid)
                 raise
             if outcome in ("done", "filled", "working"):
-                out = {"state": "amended", "position": pid, "sl": float(new_sl),
-                       "tp": float(new_tp) if new_tp else None, "widened": bool(widen_info["widened"])}
+                out = {"state": "amended", "position": pid, "symbol": sym_name, "sl": float(new_sl),
+                       "tp": float(new_tp) if new_tp else None, "widened": bool(widen_info["widened"]),
+                       "trailingStop": final_trail}
             elif outcome == "rejected":
                 out = {"state": "rejected", "reason": str(e) if isinstance(e, Blocked) else "cTrader did not change it."}
             else:
@@ -1931,8 +2443,121 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             _dna_event(uid, "sl_modified", decision_id=decision_id, symbol=sym_name, side=side_str,
                        payload={"position": pid, "oldSl": old_sl_val, "newSl": float(new_sl),
                                 "newTp": float(new_tp) if new_tp else None,
-                                "widened": bool(widen_info["widened"]), "state": out["state"]},
+                                "widened": bool(widen_info["widened"]), "trailingStop": final_trail,
+                                "state": out["state"]},
                        account_mode=mode_str)
+            if out["state"] == "amended":
+                _fire_prop_exec(req, uid, account, out)
+            return reply(out)
+        return await guarded(uid, run)
+
+    @app.post(API + "/amend-order", include_in_schema=False)
+    async def amend_order(req: Request):
+        uid, bad = who(req, write=True)
+        if bad:
+            return bad
+        if limited(uid, "amend", 30):
+            return reply({"error": "Too many requests. Wait a moment."}, 429)
+
+        async def run():
+            from ctrader_proto import OpenApiMessages_pb2 as p, OpenApiModelMessages_pb2 as m
+            data = await body(req)
+            oid = str(data.get("order", ""))
+            if not oid.isdigit():
+                raise Blocked("Choose an order.")
+            req_price = number(data.get("price"), "order price") if data.get("price") not in (None, "") else None
+            new_sl = number(data.get("sl"), "stop loss (every cTrader order keeps one)")
+            new_tp = number(data.get("tp"), "take profit") if data.get("tp") not in (None, "") else None
+            decision_id = _clean_decision_id(data.get("decisionId") or data.get("decision_id"))
+            caid = parse_action_id(data)
+            if caid:
+                st, cached = store.claim_action(uid, "amend_order", caid)
+                if st == "replay" and cached is not None:
+                    return reply({**cached, "deduplicated": True})
+                if st == "inflight":
+                    return reply({"state": "checking", "order": oid, "deduplicated": True,
+                                  "reason": "Order amendment is already in progress; it is not sent again."})
+            dispatched = False
+            sym_name = None
+            side_str = None
+            mode_str = "demo"
+            new_price = None
+            try:
+                access, account, live = await access_for(uid, req)
+                mode_str = "live" if live else "demo"
+                async with gw.open(access, account, live=live, check_scope=True) as s:
+                    acct, snap, cache = await risk_view(s)
+                    _, rec, table, _ = acct["_raw"]
+                    match_order = next((o for o in rec.order if str(o.orderId) == oid), None)
+                    if match_order is None:
+                        raise Blocked("cTrader no longer has that order (it may have filled or been cancelled).")
+                    if match_order.orderType not in (m.LIMIT, m.STOP):
+                        raise Blocked("Only Limit and Stop orders can be amended here.")
+                    sid = match_order.tradeData.symbolId
+                    sym_name = (table.get(sid) or {}).get("name") or str(sid)
+                    sym = (await gw.details(s, [sid]))[sid]
+                    tick = D(1).scaleb(-sym.digits)
+                    buy = match_order.tradeData.tradeSide == m.BUY
+                    side_str = "buy" if buy else "sell"
+                    cur_ord_px = price(match_order.limitPrice if match_order.HasField("limitPrice") else match_order.stopPrice)
+                    new_price = round_to(req_price if req_price is not None else cur_ord_px, tick)
+                    new_sl = round_to(new_sl, tick)
+                    new_tp = round_to(new_tp, tick) if new_tp is not None else None
+                    if (buy and not new_sl < new_price) or (not buy and not new_sl > new_price):
+                        raise Blocked("For a Buy, stop loss must be below order price (above for Sell).")
+                    if new_tp is not None and ((buy and not new_tp > new_price) or (not buy and not new_tp < new_price)):
+                        raise Blocked("The take profit must be on the profit side of the order price.")
+                    prices = await s.quotes([sid])
+                    bid, ask = prices[sid]
+                    rests = (new_price < ask) if buy else (new_price > bid)
+                    if match_order.orderType == m.LIMIT and not rests:
+                        raise Blocked("A Buy Limit sits below the price (a Sell Limit above).")
+                    if match_order.orderType == m.STOP and rests:
+                        raise Blocked("A Buy Stop sits above the price (a Sell Stop below).")
+                    min_dist = _min_stop_distance(sym, ask, tick)
+                    if abs(new_price - new_sl) < min_dist:
+                        raise Blocked(f"cTrader needs the stop at least {min_dist.normalize()} away on this market.")
+                    sign = 1 if buy else -1
+                    old_sl_dec = price(match_order.stopLoss) if match_order.HasField("stopLoss") and match_order.stopLoss else None
+                    old_loss = max(D(0), (cur_ord_px - old_sl_dec) * sign) if old_sl_dec is not None else None
+                    new_loss = max(D(0), (new_price - new_sl) * sign)
+                    if old_loss is None or new_loss > old_loss:
+                        rate = await conversion_rate(gw, s, table[sid]["quote"], acct["_raw"][0].depositAssetId, cache)
+                        added = (new_loss - (old_loss or D(0))) * D(match_order.tradeData.volume) / 100 * rate
+                        if new_loss * D(match_order.tradeData.volume) / 100 * rate > snap.equity * MAX_RISK_PCT / 100:
+                            raise Blocked("That stop would risk more than 1% of equity on this order.")
+                        if snap.open_risk + added > snap.equity * OPEN_RISK_PCT / 100:
+                            raise Blocked("That stop would take open risk above 2% of equity.")
+                    kw = {"takeProfit": float(new_tp)} if new_tp is not None else {}
+                    if match_order.orderType == m.LIMIT:
+                        kw["limitPrice"] = float(new_price)
+                    else:
+                        kw["stopPrice"] = float(new_price)
+                    req_ = p.ProtoOAAmendOrderReq(ctidTraderAccountId=s.account, orderId=match_order.orderId,
+                                                  volume=match_order.tradeData.volume, stopLoss=float(new_sl), **kw)
+                    store.audit(uid, account, "amend_order_sent", oid)
+                    dispatched = True
+                    outcome, e = await s.execute(req_, lambda ev: str(ev.order.orderId) == oid)
+            except Exception:
+                if caid and not dispatched:
+                    store.drop_action(uid, "amend_order", caid)
+                raise
+            if outcome in ("done", "filled", "working"):
+                out = {"state": "amended", "order": oid, "symbol": sym_name, "price": float(new_price),
+                       "sl": float(new_sl), "tp": float(new_tp) if new_tp else None}
+            elif outcome == "rejected":
+                out = {"state": "rejected", "reason": str(e) if isinstance(e, Blocked) else "cTrader did not amend the order."}
+            else:
+                out = {"state": "checking", "reason": "cTrader has not confirmed the order change yet. Refreshing will show it."}
+            if caid:
+                store.finish_action(uid, "amend_order", caid, out)
+            store.audit(uid, account, "amend_order_result", out["state"])
+            _dna_event(uid, "order_amended", decision_id=decision_id, symbol=sym_name, side=side_str,
+                       payload={"order": oid, "price": float(new_price), "sl": float(new_sl),
+                                "tp": float(new_tp) if new_tp else None, "state": out["state"]},
+                       account_mode=mode_str)
+            if out["state"] == "amended":
+                _fire_prop_exec(req, uid, account, out)
             return reply(out)
         return await guarded(uid, run)
 
@@ -1995,6 +2620,8 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             store.audit(uid, account, "cancel_result", out["state"])
             _dna_event(uid, "order_cancel", decision_id=decision_id, symbol=sym_name, side=side_str,
                        payload={"order": oid, "state": out["state"]}, account_mode=mode_str)
+            if out["state"] == "cancelled":
+                _fire_prop_exec(req, uid, account, out)
             return reply(out)
         return await guarded(uid, run)
 
@@ -2029,18 +2656,8 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             row = store.grant(uid_str)
             if not row or row["invalid"]:
                 raise Reconnect("Connect your cTrader account first.")
-            tokens = store.tokens(row)
-            if row["expires"] - time.time() < 3 * 86400:
-                try:
-                    fresh = await asyncio.to_thread(gw.refresh, tokens["refresh"])
-                except Blocked:
-                    if row["expires"] <= time.time():
-                        store.invalidate(uid_str)
-                        raise Reconnect("Your cTrader permission expired. Connect again.") from None
-                else:
-                    store.replace_tokens(uid_str, row["encrypted"], fresh)
-                    tokens = fresh
-            async with gw.open(tokens["access"], target, live=live) as s:
+            access = await _ensure_fresh_access(uid_str, row)
+            async with gw.open(access, target, live=live) as s:
                 acct = await read_account(gw, s, with_history=False)
                 return {"broker_account_id": target, "live": live, "state": public(acct)}
 
