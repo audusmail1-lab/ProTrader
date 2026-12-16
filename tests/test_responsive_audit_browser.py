@@ -329,6 +329,7 @@ def run_responsive_and_full_app_audit(tmp_dir: str, shot_dir: str = DEFAULT_SHOT
                     page.evaluate(f"if (typeof toggleTheme === 'function' && S.theme !== '{theme}') toggleTheme();")
                 elif w <= 820:
                     page.evaluate(f"if (typeof setThemeMode === 'function') setThemeMode('{theme}');")
+                    assert page.evaluate("(() => { const a = document.querySelector('.topbar .logo .logo-app')?.getBoundingClientRect(); const o = document.querySelector('.topbar .logo .logo-old')?.getBoundingClientRect(); return a && a.width >= 20 && (!o || o.width === 0); })()"), f"{name} mobile brand logo-app missing or logo-old shown"
                 page.wait_for_timeout(350)
 
                 res = page.evaluate(VIEWPORT_CHECK_JS, w >= 821)
@@ -565,6 +566,12 @@ def run_responsive_and_full_app_audit(tmp_dir: str, shot_dir: str = DEFAULT_SHOT
                 mpage.screenshot(path=os.path.join(shot_dir, "mobile_hub.png"))
             mpage.click('#mHubSheet .m-theme-btn:has-text("Light")'); mpage.wait_for_timeout(250)
             assert mpage.evaluate("document.documentElement.dataset.theme === 'light'")
+            assert mpage.evaluate("document.querySelector('meta[name=theme-color]').content === '#F4F6FA'")
+            if shot_dir:
+                mpage.screenshot(path=os.path.join(shot_dir, "mobile_hub_light.png"))
+            mpage.tap(".mobile-nav-btn[data-mobile-view='trade']"); mpage.wait_for_timeout(300)
+            if shot_dir:
+                mpage.screenshot(path=os.path.join(shot_dir, "mobile_trade_light.png"))
             mpage.reload(wait_until="networkidle", timeout=25000)
             mpage.wait_for_function("typeof CH !== 'undefined' && CH.ready && typeof MOB !== 'undefined'", timeout=15000)
             assert mpage.evaluate("document.documentElement.dataset.theme === 'light'")

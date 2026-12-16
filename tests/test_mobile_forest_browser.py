@@ -111,6 +111,7 @@ def check_phone(page, port, shots):
     sym, lp, acct, tel, qx, aria, hd, card = (rect(page, s) for s in ("#symChip", "#livePrice", "#acctChip", "#mTelBtn", "#qxToggleM", "#voiceBtn", ".topbar", ".chart-toolbar"))
     assert sym and lp and acct and tel and qx and aria and aria["r"] <= 390, (sym, lp, acct, tel, qx, aria)
     assert abs(sym["t"] - acct["t"]) < 10 and hd["h"] <= 72 and card["t"] - hd["b"] <= 4, (hd, card)
+    assert visible(page, ".topbar .logo .logo-app") and not visible(page, ".topbar .logo .logo-old")
     assert visible(page, "#livePrice") and not visible(page, "#notifyBtn") and not visible(page, "#themeBtn")
     page.tap("#mTelBtn"); page.wait_for_timeout(150)
     assert visible(page, "#mTelemetryBar")
@@ -130,7 +131,8 @@ def check_phone(page, port, shots):
     assert page.evaluate("document.documentElement.dataset.theme") == "forest"
     assert page.evaluate("localStorage.getItem('protrader.theme.v1')") == "forest"
     page.tap(".mobile-nav-btn[data-mobile-view='chart']"); page.wait_for_timeout(200)
-    ok("phone: 5-tab navigation & Hub switches to Forest and persists via protrader.theme.v1")
+    assert visible(page, ".topbar .logo .logo-app") and not visible(page, ".topbar .logo .logo-old")
+    ok("phone: 5-tab navigation & Hub switches to Forest with unified brand logo and persistence")
 
     # the chart card: white, a timeframe menu, Draw, Indicators, Tools, Expand
     bg = page.evaluate("getComputedStyle(document.querySelector('.chart-wrap')).backgroundColor")
@@ -393,7 +395,7 @@ def check_safari_bar(page, port):
     """Verify safe-bottom inset and theme-color metadata on iPhone Safari vs standalone mode."""
     boot(page, port)
     assert page.evaluate("document.documentElement.dataset.theme") == "dark"
-    assert page.evaluate("document.querySelector('meta[name=theme-color]').content") == "#070B14"
+    assert page.evaluate("document.querySelector('meta[name=theme-color]').content") == "#0B111E"
     page.evaluate("setThemeMode('forest')"); page.wait_for_timeout(150)
     assert page.evaluate("document.querySelector('meta[name=theme-color]').content") == "#03362e"
     assert page.evaluate("getComputedStyle(document.documentElement).backgroundColor") == "rgb(3, 54, 46)"
@@ -401,7 +403,7 @@ def check_safari_bar(page, port):
     sb = page.evaluate("document.documentElement.style.getPropertyValue('--safe-bottom')")
     nav = rect(page, ".mobile-nav")
     if short:
-        assert sb == "0px" and abs(nav["h"] - 62) <= 2 and abs(nav["b"] - page.evaluate("innerHeight")) <= 2, (sb, nav)
+        assert sb == "0px" and abs(nav["h"] - 58) <= 2 and abs(nav["b"] - page.evaluate("innerHeight")) <= 2, (sb, nav)
         ok("iPhone, page shorter than the screen: the tab bar is flush with the page's bottom with zero dead inset")
     else:
         assert sb == "", sb

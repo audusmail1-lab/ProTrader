@@ -12,7 +12,7 @@
   var t=m?(saved==='dark'||saved==='light'||saved==='forest'?saved:'dark'):(saved==='light'||saved==='dark'?saved:'dark');
   document.documentElement.setAttribute('data-theme',t);
   var mc=document.querySelector('meta[name="theme-color"]');
-  if(mc)mc.setAttribute('content',t==='forest'?'#03362e':t==='light'?'#F8FAFC':'#070B14');
+  if(mc)mc.setAttribute('content',t==='forest'?'#03362e':t==='light'?(m?'#F4F6FA':'#F8FAFC'):(m?'#0B111E':'#070B14'));
 })();
 </script>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
@@ -2757,8 +2757,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
-<link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v120-20261216"/>
-<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v120-20261216"/></noscript>
+<link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v121-20261216"/>
+<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v121-20261216"/></noscript>
 <script defer src="/static/lesson-practice.js?v=no-blank-save-20261207"></script>
 </head>
 <body>
@@ -18754,8 +18754,9 @@ function syncThemeButtons() {
 }
 function applyAllThemeSurfaces() {
   const mode = document.documentElement.getAttribute('data-theme') || S.theme || 'dark';
+  const mob = typeof isMobile === 'function' && isMobile();
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', mode === 'forest' ? '#03362e' : mode === 'light' ? '#F8FAFC' : '#070B14');
+  if (meta) meta.setAttribute('content', mode === 'forest' ? '#03362e' : mode === 'light' ? (mob ? '#F4F6FA' : '#F8FAFC') : (mob ? '#0B111E' : '#070B14'));
   syncThemeButtons();
   if (typeof CH !== 'undefined' && CH.ready) CH.applyTheme();
   if (typeof COPILOT !== 'undefined' && COPILOT.rethemeDrawings) COPILOT.rethemeDrawings();
@@ -18778,7 +18779,7 @@ function setThemeMode(mode) {
   document.documentElement.setAttribute('data-theme', next);
   try { localStorage.setItem(CHART_THEME.STORAGE_KEY, next); } catch (_) {}
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', next === 'forest' ? '#03362e' : next === 'light' ? '#F8FAFC' : '#070B14');
+  if (meta) meta.setAttribute('content', next === 'forest' ? '#03362e' : next === 'light' ? (mob ? '#F4F6FA' : '#F8FAFC') : (mob ? '#0B111E' : '#070B14'));
   applyAllThemeSurfaces();
   if (typeof MOB !== 'undefined' && MOB.renderHub && !document.getElementById('mHubSheet')?.hidden) MOB.renderHub();
 }
@@ -19077,7 +19078,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v120-mobile-parity';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v121-mobile-polish';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -19106,7 +19107,7 @@ const MOB = {
       S.theme = cur === 'light' ? 'light' : 'dark';
     }
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', this.forest() ? '#03362e' : S.theme === 'light' ? '#F8FAFC' : '#070B14');
+    if (meta) meta.setAttribute('content', this.forest() ? '#03362e' : S.theme === 'light' ? (this.on() ? '#F4F6FA' : '#F8FAFC') : (this.on() ? '#0B111E' : '#070B14'));
     if (typeof syncThemeButtons === 'function') syncThemeButtons();
     this.safeBottom();
     this.chartStyle();

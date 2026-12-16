@@ -2,12 +2,12 @@
    Caches the app shell (page + chart library + icons) so the terminal opens
    instantly and even offline; market data always goes to the network.
    Bump CACHE_VERSION whenever the shell changes to evict the old copy. */
-const CACHE_VERSION = 'protrader-shell-v120-mobile-parity';
+const CACHE_VERSION = 'protrader-shell-v121-mobile-polish';
 const VENDOR = '/vendor/lightweight-charts.standalone.production.js?v=5.0.9';
 const DRAWING = '/vendor/lightweight-charts-drawing.umd.js?v=0.2.5';
 const SCREENSHOT_LIB = '/vendor/modern-screenshot.umd.js?v=4.6.6';
 const REVIEW_ASSETS = [
-  '/static/lesson-practice.css?v=readiness-20261022-stylefix', '/static/oracle-workspace.css?v=readiness-20261022-stylefix', '/static/oracle-analyst.css?v=oracle-md-20261207', '/static/community-v1.css?v=v119-20261216', '/static/patterns-v1.css?v=v110-20261215', '/static/prop-mode-v1.css?v=v119-20261216', '/static/mobile-parity-v1.css?v=v120-20261216',
+  '/static/lesson-practice.css?v=readiness-20261022-stylefix', '/static/oracle-workspace.css?v=readiness-20261022-stylefix', '/static/oracle-analyst.css?v=oracle-md-20261207', '/static/community-v1.css?v=v119-20261216', '/static/patterns-v1.css?v=v110-20261215', '/static/prop-mode-v1.css?v=v119-20261216', '/static/mobile-parity-v1.css?v=v121-20261216',
   '/static/candle-store.js?v=v100-20261214', '/static/decision-dna.js?v=v118-20261216', '/static/support-privacy.js?v=v84-20261209',
   '/static/academy-catalog.json',
   '/static/lesson-practice.js?v=no-blank-save-20261207', '/static/mtf-analysis.js?v=readiness-20261022-final',
