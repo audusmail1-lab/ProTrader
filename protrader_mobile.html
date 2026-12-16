@@ -11,6 +11,14 @@
   var saved=null;try{saved=localStorage.getItem(K);}catch(_){}
   var t=m?(saved==='dark'||saved==='light'||saved==='forest'?saved:'dark'):(saved==='light'||saved==='dark'?saved:'dark');
   document.documentElement.setAttribute('data-theme',t);
+  var standalone=m&&((window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true);
+  if(standalone){
+    document.documentElement.classList.add('is-standalone');
+    var land=window.innerWidth>window.innerHeight;
+    var sh=land?Math.min(screen.width,screen.height):Math.max(screen.width,screen.height);
+    var fh=Math.max(window.innerHeight||0,sh||0);
+    if(fh>0)document.documentElement.style.setProperty('--m-app-h',fh+'px');
+  }
   var mc=document.querySelector('meta[name="theme-color"]');
   if(mc)mc.setAttribute('content',t==='forest'?'#03362e':t==='light'?(m?'#F4F6FA':'#F8FAFC'):(m?'#0B111E':'#070B14'));
 })();
@@ -2757,8 +2765,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
-<link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v121-20261216"/>
-<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v121-20261216"/></noscript>
+<link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v122-20261216"/>
+<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v122-20261216"/></noscript>
 <script defer src="/static/lesson-practice.js?v=no-blank-save-20261207"></script>
 </head>
 <body>
@@ -2788,7 +2796,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   </button>
 
   <!-- Live price -->
-  <div class="m-price-group"><div class="live-price" id="livePrice">—</div><div class="live-chg" id="liveChg"></div></div>
+  <div class="live-price" id="livePrice">—</div>
+  <div class="live-chg" id="liveChg"></div>
   <span class="feed-badge" title="Price feed status — not your account"><span class="mkt-dot" id="mktDot"></span><span class="ws-badge" id="wsBadge">SIM</span></span>
 
   <div class="topbar-divider"></div>
@@ -19078,7 +19087,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v121-mobile-polish';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v122-mobile-ios-fit';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -19113,10 +19122,20 @@ const MOB = {
     this.chartStyle();
   },
   safeBottom() {
-    const root = document.documentElement.style;
+    const doc = document.documentElement, root = doc.style;
     const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
     const landscape = window.innerWidth > window.innerHeight;
     const screenH = landscape ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+    if (this.on() && ios && standalone) {
+      doc.classList.add('is-standalone');
+      const fullH = Math.max(window.innerHeight || 0, screenH || 0);
+      if (fullH > 0) root.setProperty('--m-app-h', fullH + 'px');
+      root.removeProperty('--safe-bottom');
+      return;
+    }
+    doc.classList.remove('is-standalone');
+    root.removeProperty('--m-app-h');
     const systemOwnsBottom = this.on() && ios && window.innerHeight <= screenH - 34;
     if (systemOwnsBottom) root.setProperty('--safe-bottom', '0px'); else root.removeProperty('--safe-bottom');
   },

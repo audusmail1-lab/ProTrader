@@ -434,6 +434,23 @@ def check_desktop(page, port):
     ok("laptop: crossing the phone breakpoint and back restores the desktop theme and the Scanner tab")
 
 
+def check_standalone_pwa(page, port):
+    """Simulate iPhone Pro Max Home Screen standalone PWA with WebKit black-translucent truncated innerHeight."""
+    page.add_init_script("Object.defineProperty(navigator, 'standalone', { get: () => true });")
+    boot(page, port)
+    page.evaluate("setThemeMode('light')"); page.wait_for_timeout(200)
+    assert page.evaluate("document.documentElement.classList.contains('is-standalone')"), "is-standalone class missing"
+    app_r = rect(page, ".app")
+    nav_r = rect(page, ".mobile-nav")
+    hd_r = rect(page, ".topbar")
+    assert abs(app_r["h"] - 956) <= 1, f".app height did not fill screen: {app_r}"
+    assert abs(nav_r["b"] - 956) <= 1, f".mobile-nav not flush with physical bottom: {nav_r}"
+    assert hd_r["h"] <= 56, f"440px topbar wrapped onto multiple rows: {hd_r}"
+    aria_bg = page.evaluate("(() => { const el = document.querySelector('#insightsPane .mi-bd.aria'); return el ? getComputedStyle(el).backgroundColor : null; })()")
+    assert aria_bg == "rgb(29, 78, 216)", f"Light ARIA badge missing cobalt background: {aria_bg}"
+    ok("iPhone Pro Max standalone PWA: 956px flush bottom, single-row topbar, visible Light ARIA badge")
+
+
 def main():
     shots = sys.argv[1] if len(sys.argv) > 1 else None
     httpd = serve()
@@ -446,6 +463,7 @@ def main():
         for name, kw, fn in [("phone", dict(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True), lambda pg: check_phone(pg, port, shots)),
                              ("safari", dict(viewport={"width": 390, "height": 790}, screen={"width": 390, "height": 844}, device_scale_factor=3, is_mobile=True, has_touch=True, user_agent=IPHONE_UA), lambda pg: check_safari_bar(pg, port)),
                              ("installed", dict(viewport={"width": 390, "height": 844}, screen={"width": 390, "height": 844}, device_scale_factor=3, is_mobile=True, has_touch=True, user_agent=IPHONE_UA), lambda pg: check_safari_bar(pg, port)),
+                             ("iphone_standalone_pwa", dict(viewport={"width": 440, "height": 863}, screen={"width": 440, "height": 956}, device_scale_factor=3, is_mobile=True, has_touch=True, user_agent=IPHONE_UA), lambda pg: check_standalone_pwa(pg, port)),
                              ("laptop", dict(viewport={"width": 1280, "height": 860}), lambda pg: check_desktop(pg, port))]:
             ctx = b.new_context(locale="en-US", timezone_id="UTC", **kw)
             page = ctx.new_page()

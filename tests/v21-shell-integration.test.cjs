@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v121-mobile-polish', () => {
-  assert.match(html, /const SHELL_BUILD = 'v121-mobile-polish';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v121-mobile-polish';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v122-mobile-ios-fit', () => {
+  assert.match(html, /const SHELL_BUILD = 'v122-mobile-ios-fit';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v122-mobile-ios-fit';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/decision-dna.js?v=v118-20261216',
@@ -32,7 +32,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v121
     '/static/events-v1.js?v=v119-20261216',
     '/static/sessions-v1.js?v=v103-20261215',
     '/static/multichart-v1.js?v=v120-20261216',
-    '/static/mobile-parity-v1.css?v=v121-20261216',
+    '/static/mobile-parity-v1.css?v=v122-20261216',
     '/static/community-v1.css?v=v119-20261216',
     '/static/community-v1.js?v=v113-20261215',
     '/static/patterns-v1.css?v=v110-20261215',
