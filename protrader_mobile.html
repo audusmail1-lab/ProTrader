@@ -3188,7 +3188,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
             </div>
             <input class="ot-inp" id="otPrice" type="number" inputmode="decimal"
                    oninput="OT.onPriceInput(this.value)"/>
-            <div class="ot-err" id="otPriceErr" style="display:none"></div>
+            <div class="ot-err" id="otPriceErr" role="alert" style="display:none"></div>
           </div>
 
           <!-- protection -->
@@ -3202,7 +3202,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
               <span class="ot-prot-meta" id="otSlMeta">—</span>
             </div>
             <div class="ot-sl-why" id="otSlWhy" style="display:none"></div>
-            <div class="ot-err" id="otSlErr" style="display:none"></div>
+            <div class="ot-err" id="otSlErr" role="alert" style="display:none"></div>
 
             <label class="ot-tog">
               <input type="checkbox" id="otTpOn" onchange="OT.toggleTp(this.checked)"/>
@@ -3212,7 +3212,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
               <input class="ot-inp" id="otTp" type="number" inputmode="decimal" oninput="OT.onTpInput(this.value)"/>
               <span class="ot-prot-meta" id="otTpMeta">—</span>
             </div>
-            <div class="ot-err" id="otTpErr" style="display:none"></div>
+            <div class="ot-err" id="otTpErr" role="alert" style="display:none"></div>
 
             <div class="ot-rr" id="otRrRow" style="display:none">
               <span class="ot-lbl">Risk / Reward</span>
@@ -3252,7 +3252,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
                          oninput="OT.onVolumeInput(this.value)" onblur="OT.normalizeVolume()"/>
                   <button class="ot-step-btn" id="otVolUp" onclick="OT.stepVolume(1)" aria-label="Increase lot size">+</button>
                 </div>
-                <div class="ot-err" id="otVolErr" style="display:none"></div>
+                <div class="ot-err" id="otVolErr" role="alert" style="display:none"></div>
               </div>
 
               <!-- metrics -->
@@ -16299,7 +16299,11 @@ const OT = {
     const errs = this.validate();
     const bindErr = (inputId, errId, msg) => {
       const inp = el(inputId), box = el(errId);
-      if (inp) inp.classList.toggle('bad', !!msg);
+      if (inp) {
+        inp.classList.toggle('bad', !!msg);
+        inp.setAttribute('aria-invalid', msg ? 'true' : 'false');
+        if (msg) inp.setAttribute('aria-describedby', errId); else inp.removeAttribute('aria-describedby');
+      }
       if (box) { box.style.display = msg ? 'flex' : 'none'; box.textContent = msg || ''; }
     };
     bindErr('otVol', 'otVolErr', errs.volume);
@@ -19400,7 +19404,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v123-ctrader-parity';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v124-ot-field-errors-aria';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
