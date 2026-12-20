@@ -13,3 +13,4 @@ before relying on it, and delete it when it turns out wrong.
 | A new or resumed cloud session on a busy repo | `entries/2026-12-07-build-on-current-main.md` |
 | Playwright: "Executable doesn't exist at /opt/pw-browsers/..." | `entries/2026-12-07-playwright-version-match.md` |
 | A module saves to an account-synced localStorage key | `entries/2026-12-07-no-blank-saves-in-synced-keys.md` |
+| Daily-improvement target hunt stalls because obvious areas are already guarded | `entries/2026-12-20-fork-exploration-when-obvious-areas-are-guarded.md` |
