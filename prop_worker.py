@@ -320,6 +320,8 @@ class PropWorker:
         )
         if updated:
             self._cache[account_id] = updated
+            while len(self._cache) > 100:
+                self._cache.pop(next(iter(self._cache)), None)
 
         # Pre-news (15m) & pre-weekend (30m) proactive warnings for open positions
         pos_list = list(self._open_positions.get(account_id) or [])
@@ -599,6 +601,8 @@ class PropWorker:
             )
         if updated:
             self._cache[account_id] = updated
+            while len(self._cache) > 100:
+                self._cache.pop(next(iter(self._cache)), None)
         return updated
 
     def check_staleness(self, now_ts: Optional[float] = None) -> list[str]:

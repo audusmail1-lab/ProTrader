@@ -732,28 +732,45 @@ class Gateway:
             finally:
                 await _close_writer(writer)
 
-    # cached broker reference data (per account; refreshed every 30 minutes)
+    # cached broker reference data (per account; refreshed every 30 minutes, bounded for 512 MB hosts)
+    _LIST_CACHE_MAX = 16
+    _DETAILS_CACHE_MAX = 200
+
+    def _prune_ref_cache(self, now: float) -> None:
+        for store_d, cap in ((self._lists, self._LIST_CACHE_MAX),
+                             (self._assets, self._LIST_CACHE_MAX),
+                             (self._details, self._DETAILS_CACHE_MAX)):
+            for k in [k for k, v in store_d.items() if now - v[0] >= 1800]:
+                store_d.pop(k, None)
+            if len(store_d) > cap:
+                for k in sorted(store_d, key=lambda kk: store_d[kk][0])[:len(store_d) - cap]:
+                    store_d.pop(k, None)
+
     async def symbols(self, s):
         from ctrader_proto import OpenApiMessages_pb2 as p
+        now = time.time()
         hit = self._lists.get(s.account)
-        if hit and time.time() - hit[0] < 1800:
+        if hit and now - hit[0] < 1800:
             return hit[1]
         res = await s.request(p.ProtoOASymbolsListReq(ctidTraderAccountId=s.account), p.ProtoOASymbolsListRes)
         table = {x.symbolId: {"id": x.symbolId, "name": x.symbolName, "enabled": bool(x.enabled),
                               "base": x.baseAssetId, "quote": x.quoteAssetId, "description": x.description}
                  for x in res.symbol}
-        self._lists[s.account] = (time.time(), table)
+        self._lists[s.account] = (now, table)
+        self._prune_ref_cache(now)
         return table
 
     async def details(self, s, ids):
         from ctrader_proto import OpenApiMessages_pb2 as p
+        now = time.time()
         need = [i for i in set(ids) if not (self._details.get((s.account, i)) and
-                                            time.time() - self._details[(s.account, i)][0] < 1800)]
+                                            now - self._details[(s.account, i)][0] < 1800)]
         if need:
             res = await s.request(p.ProtoOASymbolByIdReq(ctidTraderAccountId=s.account, symbolId=sorted(need)),
                                   p.ProtoOASymbolByIdRes)
             for x in res.symbol:
-                self._details[(s.account, x.symbolId)] = (time.time(), x)
+                self._details[(s.account, x.symbolId)] = (now, x)
+            self._prune_ref_cache(now)
         out = {}
         for i in ids:
             hit = self._details.get((s.account, i))
@@ -764,12 +781,14 @@ class Gateway:
 
     async def assets(self, s):
         from ctrader_proto import OpenApiMessages_pb2 as p
+        now = time.time()
         hit = self._assets.get(s.account)
-        if hit and time.time() - hit[0] < 1800:
+        if hit and now - hit[0] < 1800:
             return hit[1]
         res = await s.request(p.ProtoOAAssetListReq(ctidTraderAccountId=s.account), p.ProtoOAAssetListRes)
         table = {a.assetId: a.name for a in res.asset}
-        self._assets[s.account] = (time.time(), table)
+        self._assets[s.account] = (now, table)
+        self._prune_ref_cache(now)
         return table
 
     def exchange(self, code):
@@ -859,6 +878,7 @@ class Intent:
     stop: Decimal
     target: Decimal | None
     risk_pct: Decimal
+    lots: Decimal | None = None
 
     @classmethod
     def parse(cls, body):
@@ -879,13 +899,14 @@ class Intent:
         risk = number(body.get("riskPct", "1"), "risk %")
         if risk > MAX_RISK_PCT:
             raise Blocked("Risk per trade is capped at 1% of equity.")
+        lots = number(body.get("lots"), "lot size") if body.get("lots") not in (None, "") else None
         if side == "buy" and not stop < entry:
             raise Blocked("For a Buy, the stop loss must be below the entry.")
         if side == "sell" and not stop > entry:
             raise Blocked("For a Sell, the stop loss must be above the entry.")
         if target is not None and ((side == "buy" and not target > entry) or (side == "sell" and not target < entry)):
             raise Blocked("The take profit must be on the profit side of the entry.")
-        return cls(sym, label, side, kind, entry, stop, target, risk)
+        return cls(sym, label, side, kind, entry, stop, target, risk, lots)
 
     def as_dict(self):
         return {k: (str(v) if isinstance(v, Decimal) else v) for k, v in self.__dict__.items()}
@@ -964,15 +985,26 @@ def plan_order(intent: Intent, acct: Account, sym, bid: Decimal, ask: Decimal, r
     if open_left <= 0:
         raise Blocked("Open risk is already at 2% of equity. Close or tighten a trade first.")
     loss_per_volume = distance * rate / 100          # volume is in 0.01 of a unit
-    volume = int((budget * SIZE_RESERVE / loss_per_volume).to_integral_value(rounding=ROUND_FLOOR))
-    volume = min(volume, sym.maxVolume)
-    if volume < sym.minVolume:
+    max_volume = int((budget * SIZE_RESERVE / loss_per_volume).to_integral_value(rounding=ROUND_FLOOR))
+    max_volume = min(max_volume, sym.maxVolume)
+    if max_volume < sym.minVolume:
         smallest = (D(sym.minVolume) * loss_per_volume / acct.equity * 100).quantize(D("0.01"))
         raise Blocked(f"The smallest size on this market would risk {smallest}% of equity, "
                       f"more than the {min(intent.risk_pct, OPEN_RISK_PCT).normalize()}% allowed here. Move the stop closer.")
-    volume = sym.minVolume + (volume - sym.minVolume) // sym.stepVolume * sym.stepVolume
-    risk = D(volume) * loss_per_volume
+    max_volume = sym.minVolume + (max_volume - sym.minVolume) // sym.stepVolume * sym.stepVolume
     lot = D(sym.lotSize) if sym.HasField("lotSize") and sym.lotSize > 0 else None
+    volume = max_volume
+    if intent.lots is not None and lot is not None:
+        req_vol = int((intent.lots * lot).to_integral_value(rounding=ROUND_FLOOR))
+        if req_vol < sym.minVolume:
+            min_lots = (D(sym.minVolume) / lot).normalize()
+            raise Blocked(f"Minimum lot on this market is {min_lots}.")
+        req_vol = sym.minVolume + (req_vol - sym.minVolume) // sym.stepVolume * sym.stepVolume
+        if req_vol > max_volume:
+            max_lots = (D(max_volume) / lot).normalize()
+            raise Blocked(f"Requested {intent.lots.normalize()} lots exceeds your risk cap (max safe size: {max_lots} lots). Reduce lots or tighten the stop.")
+        volume = req_vol
+    risk = D(volume) * loss_per_volume
     fx = lambda x: f"{x:.{sym.digits}f}"
     plan = {
         "symbol_id": sym.symbolId, "volume": volume,
@@ -1822,7 +1854,8 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                 intent = Intent.parse({"symbol": fields["app_symbol"], "label": fields["label"],
                                        "side": fields["side"], "type": fields["kind"],
                                        "price": fields["entry"], "entryRef": fields["entry"], "sl": fields["stop"],
-                                       "tp": fields["target"], "riskPct": fields["risk_pct"]})
+                                       "tp": fields["target"], "riskPct": fields["risk_pct"],
+                                       "lots": fields.get("lots")})
                 nw_block = (
                     risk_policy.check_news_week_block(intent.app_symbol, intent.side)
                     or risk_policy.check_news_week_block(intent.label, intent.side)

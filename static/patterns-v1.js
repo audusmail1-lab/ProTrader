@@ -1714,6 +1714,7 @@
       S.showPatterns = true;
       const b = document.getElementById('ind-pat');
       if (b) b.classList.add('active');
+      if (typeof window !== 'undefined' && window.IND_PREFS && typeof window.IND_PREFS.save === 'function') window.IND_PREFS.save();
     }
     state.selectedId = id;
     renderFloatBar(pat);

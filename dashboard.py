@@ -5,9 +5,11 @@ Run: uvicorn dashboard:app --reload --port 8000
 
 import os
 import sys
+import gc
 import json
 import math
 import re
+import resource
 import sqlite3
 import tempfile
 import time
@@ -180,7 +182,7 @@ history: deque = deque(maxlen=50)
 _quote_cache: dict[str, dict] = {}   # ticker → last quote (see /api/quotes)
 _quote_cache_lock = threading.Lock()
 QUOTE_TTL_S = 5.0                    # batch-quote cache lifetime
-QUOTE_CACHE_MAX = 500                # /api/quotes?tickers= is free-form user input,
+QUOTE_CACHE_MAX = 150                # /api/quotes?tickers= is free-form user input,
                                       # so cap how many distinct labels we'll remember
 MOBILE_HTML_FILE = "protrader_mobile.html"
 alerts:  dict[str, dict] = {}   # id → alert dict
@@ -271,7 +273,7 @@ MAX_PERIOD_MAP: dict[str, str] = {
 _hist_cache: "OrderedDict[tuple, tuple]" = OrderedDict()   # (symbol, interval) -> (fetched_at, DataFrame)
 _hist_lock = threading.Lock()
 HISTORY_TTL_S = 180.0
-HISTORY_CACHE_MAX = 40   # ~3 MB each for a deep 1h frame; bounded so strangers cannot fill RAM
+HISTORY_CACHE_MAX = 8    # ~3 MB each for a deep 1h frame; keep tight for 512 MB Render instances
 
 
 def _load_history(sym: str, interval: str) -> pd.DataFrame:
@@ -298,7 +300,11 @@ def _load_history(sym: str, interval: str) -> pd.DataFrame:
         full["EMA_200"] = full["Close"].ewm(span=200, adjust=False).mean()
         full["VWAP"] = _vwap_series(full)
     with _hist_lock:
-        _hist_cache[key] = (time.time(), full)
+        now = time.time()
+        expired = [k for k, v in _hist_cache.items() if now - v[0] >= HISTORY_TTL_S]
+        for k in expired:
+            _hist_cache.pop(k, None)
+        _hist_cache[key] = (now, full)
         _hist_cache.move_to_end(key)
         while len(_hist_cache) > HISTORY_CACHE_MAX:
             _hist_cache.popitem(last=False)
@@ -350,8 +356,57 @@ def _is_deriv_synthetic(ticker: str) -> bool:
     return ticker.upper().strip() in DERIV_SYNTHETICS
 
 
-_executor = ThreadPoolExecutor(max_workers=10)
+_executor = ThreadPoolExecutor(max_workers=4)
 _yf_lock  = threading.Lock()   # yfinance download is not thread-safe
+
+
+def _rss_mb() -> float:
+    """Current resident set size in MB (VmRSS on Linux, maxrss fallback elsewhere)."""
+    try:
+        with open("/proc/self/status", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return float(line.split()[1]) / 1024.0
+    except OSError:
+        pass
+    ru = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    return ru / (1024.0 * 1024.0) if sys.platform == "darwin" else ru / 1024.0
+
+
+def _trim_memory() -> float:
+    """Evict expired caches, run gc, and release freed arenas back to the OS on Linux."""
+    now = time.time()
+    with _hist_lock:
+        for k in [k for k, v in _hist_cache.items() if now - v[0] >= HISTORY_TTL_S]:
+            _hist_cache.pop(k, None)
+    with _quote_cache_lock:
+        for k in [k for k, v in _quote_cache.items() if now - v.get("_ts", 0) >= QUOTE_TTL_S * 6]:
+            _quote_cache.pop(k, None)
+    try:
+        with _oracle_api._GEMINI_ORACLE_LOCK:
+            _oracle_api._prune_gemini_sessions(now)
+    except Exception:
+        pass
+    gc.collect()
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
+    return _rss_mb()
+
+
+if os.environ.get("PROTRADER_LOCAL_PREVIEW") != "1":
+    def _mem_trim_loop() -> None:
+        while True:
+            time.sleep(300)
+            try:
+                rss = _trim_memory()
+                if rss > 350.0:
+                    _log.warning("memory pressure: RSS=%.1f MB after trim", rss)
+            except Exception as _me:
+                _log.debug("mem trim skipped: %s", _me)
+    threading.Thread(target=_mem_trim_loop, name="mem-trim", daemon=True).start()
 
 
 def _quick_snapshot(ticker: str) -> dict:
@@ -1314,6 +1369,7 @@ def health() -> dict:
         "persistent": all(storage.values()),
         "varDataMounted": mount_ok,
         "storage": storage,
+        "memoryRssMb": round(_rss_mb(), 1),
         "time": time.time(),
     }
 
@@ -1392,7 +1448,7 @@ async def submit_support_report(request: Request):
     now = time.time()
     ip = _support_client_ip(request)
     with _support_lock:
-        if len(_support_ip_hits) > 2000:
+        if len(_support_ip_hits) > 200:
             for k in [k for k, q in _support_ip_hits.items() if not q or now - q[-1] > _SUPPORT_RATE_WINDOW_S]:
                 _support_ip_hits.pop(k, None)
         q = _support_ip_hits.setdefault(ip, deque())

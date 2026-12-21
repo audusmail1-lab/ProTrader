@@ -315,22 +315,38 @@ def _audit(db, uid: str, action: str, body: dict) -> None:
     db.execute("INSERT INTO audit(t, uid, action, body) VALUES(?,?,?,?)", (time.time(), uid, action, json.dumps(body)[:2000]))
 
 
+ACTUAL_HOOKS: list = []
+
+
 def set_value(event_id: str, field: str, value: Optional[float], by: str, note: Optional[str] = None, uid: str = "") -> bool:
     if field not in ("forecast", "actual", "prev"):
         return False
+    fired_row: Optional[dict] = None
     with _db() as db:
-        if not db.execute("SELECT 1 FROM events WHERE id=?", (event_id,)).fetchone():
+        existing = db.execute("SELECT actual FROM events WHERE id=?", (event_id,)).fetchone()
+        if not existing:
             return False
         now = time.time()
         if field == "forecast":
             db.execute("UPDATE events SET forecast=?, forecast_by=?, forecast_note=?, forecast_at=?, updated=? WHERE id=?",
                        (value, by if value is not None else None, (note or "")[:160] if value is not None else None, now, now, event_id))
         elif field == "actual":
+            old_val = existing["actual"]
             db.execute("UPDATE events SET actual=?, actual_by=?, actual_at=?, updated=? WHERE id=?",
                        (value, by if value is not None else None, now if value is not None else None, now, event_id))
+            if value is not None and old_val != value and ACTUAL_HOOKS:
+                row = db.execute("SELECT * FROM events WHERE id=?", (event_id,)).fetchone()
+                if row:
+                    fired_row = dict(row)
         else:
             db.execute("UPDATE events SET prev=?, prev_by=?, updated=? WHERE id=?", (value, by if value is not None else None, now, event_id))
         _audit(db, uid, f"set_{field}", {"event": event_id, "value": value, "by": by, "note": note})
+    if fired_row is not None:
+        for fn in list(ACTUAL_HOOKS):
+            try:
+                fn(fired_row)
+            except Exception as e:
+                log.warning("econ actual hook failed: %s", e)
     return True
 
 

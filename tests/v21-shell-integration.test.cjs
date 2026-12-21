@@ -18,25 +18,26 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v123-ctrader-parity', () => {
-  assert.match(html, /const SHELL_BUILD = 'v123-ctrader-parity';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v123-ctrader-parity';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v125-quick-alerts-oom', () => {
+  assert.match(html, /const SHELL_BUILD = 'v125-quick-alerts-oom';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v125-quick-alerts-oom';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
+    '/static/alert-engine.js?v=v124-20261216',
     '/static/decision-dna.js?v=v118-20261216',
     '/static/support-privacy.js?v=v84-20261209',
     '/static/oracle-evidence.js?v=v84-20261209',
     '/static/oracle-analyst.js?v=v84-20261209',
-    '/static/ctrader-trade.js?v=v123-20261216',
+    '/static/ctrader-trade.js?v=v125-20261221',
     '/static/journal-v3.js?v=v119-20261216',
-    '/static/events-v1.js?v=v119-20261216',
+    '/static/events-v1.js?v=v124-20261216',
     '/static/sessions-v1.js?v=v103-20261215',
     '/static/multichart-v1.js?v=v120-20261216',
-    '/static/mobile-parity-v1.css?v=v122-20261216',
+    '/static/mobile-parity-v1.css?v=v125-20261221',
     '/static/community-v1.css?v=v119-20261216',
-    '/static/community-v1.js?v=v113-20261215',
+    '/static/community-v1.js?v=v125-20261221',
     '/static/patterns-v1.css?v=v110-20261215',
-    '/static/patterns-v1.js?v=v110-20261215',
+    '/static/patterns-v1.js?v=v125-20261221',
     '/static/prop-mode-v1.css?v=v119-20261216',
     '/static/prop-mode-v1.js?v=v117-20261216',
   ]) {

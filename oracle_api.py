@@ -50,7 +50,7 @@ def _oracle_configuration() -> tuple[str, str]:
 
 _GEMINI_ORACLE_LOCK = threading.Lock()
 _GEMINI_ORACLE_SESSIONS: OrderedDict = OrderedDict()
-_GEMINI_ORACLE_MAX_IMAGE_BYTES = 32 * 1024 * 1024   # global base64 buffer cap across all Gemini Oracle sessions
+_GEMINI_ORACLE_MAX_IMAGE_BYTES = 12 * 1024 * 1024   # global base64 buffer cap across all Gemini Oracle sessions
 _GEMINI_ORACLE_SYSTEM = """You are Oracle, an independent market-review analyst inside PRO Trader Academy (paper/educational only).
 
 RULES
@@ -124,10 +124,10 @@ def _evict_gemini_images_to_cap(keep_conv: str | None = None, keep_file: str | N
 
 
 def _prune_gemini_sessions(now: float) -> None:
-    expired = [cid for cid, s in _GEMINI_ORACLE_SESSIONS.items() if now - s["created"] > 7200]
+    expired = [cid for cid, s in _GEMINI_ORACLE_SESSIONS.items() if now - s["created"] > 1800]
     for cid in expired:
         _GEMINI_ORACLE_SESSIONS.pop(cid, None)
-    while len(_GEMINI_ORACLE_SESSIONS) > 256:
+    while len(_GEMINI_ORACLE_SESSIONS) > 64:
         _GEMINI_ORACLE_SESSIONS.popitem(last=False)
 
 

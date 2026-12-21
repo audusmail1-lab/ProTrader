@@ -40,6 +40,7 @@ import socket
 import threading
 import time
 from collections import deque
+from datetime import datetime, timezone
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
@@ -68,6 +69,9 @@ _KEY_RE = re.compile(r"^[A-Za-z0-9._-]{16,128}$")
 MAX_DEVICES = 500
 SEEN_KEEP = 400          # de-dupe memory per device (event keys)
 CLOSED_KEEP = 50         # unacknowledged server-side closes kept per device
+ALERT_KEEP = 40          # max active/triggered price alerts retained per device
+_ALLOWED_TONES = ("chime", "bell", "pulse", "radar", "soft", "none")
+_last_tick_px: dict[str, float] = {}
 
 try:
     from pywebpush import webpush, WebPushException   # type: ignore
@@ -221,16 +225,25 @@ def _device(device_id: str, create: bool = True) -> dict:
                     1 if (_state["devices"][k].get("user") is not None
                           or _state["devices"][k].get("push")
                           or _state["devices"][k].get("tg")
-                          or _state["devices"][k].get("paper")) else 0,
+                          or _state["devices"][k].get("paper")
+                          or _state["devices"][k].get("price_alerts")
+                          or (_state["devices"][k].get("news_alerts") or {}).get("event_ids")) else 0,
                     _state["devices"][k].get("touched", 0),
                 ),
             )
             _state["devices"].pop(oldest, None)
         d = _state["devices"][device_id] = {
             "push": None, "tg": None, "bridge": None, "prefs": {},
+            "alert_prefs": {}, "price_alerts": {}, "triggered_alerts": [],
+            "news_alerts": {"event_ids": [], "high_impact": True, "pre_min": 5},
             "paper": {}, "closed": [], "seen": [], "touched": time.time(),
             "mt5_seen_positions": None, "mt5_last_deal": 0,
         }
+    else:
+        d.setdefault("alert_prefs", {})
+        d.setdefault("price_alerts", {})
+        d.setdefault("triggered_alerts", [])
+        d.setdefault("news_alerts", {"event_ids": [], "high_impact": True, "pre_min": 5})
     d["touched"] = time.time()
     return d
 
@@ -296,6 +309,54 @@ def format_event(ev: dict) -> tuple[str, str]:
         title = f"{sym} · {what}"
         body = f"{side} {vol} closed at {_px(ev.get('price'), dp)} · {_money(ev.get('pnl'), ccy)}"
         return title, body + acct_tag
+    if t == "price_alert":
+        cond = ev.get("condition") or "cross"
+        cond_txt = {"above": "Rose to", "below": "Fell to", "cross": "Crossed"}.get(cond, "Hit")
+        lbl = str(ev.get("label") or "Price alert").strip() or "Price alert"
+        title = f"{sym} · {lbl}"
+        hit_px = ev.get("hit_price") if ev.get("hit_price") is not None else ev.get("price")
+        body = f"{cond_txt} {_px(ev.get('price'), dp)} · Now {_px(hit_px, dp)}"
+        note = str(ev.get("note") or "").strip()
+        if note:
+            body += f" · {note}"
+        return title, body
+    if t in ("news_pre", "news_release", "news_actual"):
+        ccy_e = str(ev.get("currency") or "NEWS").upper()
+        ev_title = str(ev.get("title") or "Economic event")
+        unit = str(ev.get("unit") or "")
+        def _fmt_ev_num(v: Any) -> Optional[str]:
+            if v is None:
+                return None
+            try:
+                f = float(v)
+                if not math.isfinite(f):
+                    return None
+                return (f"{int(f)}" if f == int(f) else f"{f:g}") + unit
+            except (TypeError, ValueError):
+                return str(v)
+        fc = _fmt_ev_num(ev.get("forecast"))
+        pv = _fmt_ev_num(ev.get("prev"))
+        if t == "news_pre":
+            mins = int(ev.get("pre_min") or 5)
+            imp_lbl = {"hi": "High", "md": "Medium", "lo": "Low"}.get(ev.get("imp"), "Scheduled")
+            parts = [f"{imp_lbl} impact"]
+            if fc is not None:
+                parts.append(f"Forecast {fc}")
+            return f"{ccy_e} Release in {mins}m · {ev_title}", " · ".join(parts)
+        if t == "news_release":
+            parts = ["Release time reached"]
+            if fc is not None:
+                parts.append(f"Forecast {fc}")
+            if pv is not None:
+                parts.append(f"Prev {pv}")
+            return f"{ccy_e} News Released · {ev_title}", " · ".join(parts)
+        act = _fmt_ev_num(ev.get("actual")) or "—"
+        parts = [f"Actual {act}"]
+        if fc is not None:
+            parts.append(f"Forecast {fc}")
+        if pv is not None:
+            parts.append(f"Prev {pv}")
+        return f"{ccy_e} Actual Out: {act} · {ev_title}", " · ".join(parts)
     if t == "test":
         return "PROTrader notifications are on", "You'll hear about fills, stops and targets here."
     return f"{sym} · {t}", ev.get("body") or ""
@@ -311,7 +372,14 @@ def _send_push(sub: dict, title: str, body: str, data: dict) -> int:
     except HTTPException:
         log.info("push skipped: disallowed endpoint")
         return 0
-    payload = json.dumps({"title": title, "body": body, "data": data, "tag": data.get("tag")})
+    payload = json.dumps({
+        "title": title,
+        "body": body,
+        "data": data,
+        "tag": data.get("tag"),
+        "silent": bool(data.get("silent")),
+        "renotify": bool(data.get("renotify")),
+    })
     try:
         webpush(subscription_info=sub, data=payload, ttl=600,
                 vapid_private_key=VAPID_PRIVATE,
@@ -333,11 +401,13 @@ def _redact(e: BaseException) -> str:
     return s.replace(TG_TOKEN, "<token>") if TG_TOKEN else s
 
 
-def _send_tg(chat_id: str, title: str, body: str, button: Optional[tuple] = None) -> bool:
+def _send_tg(chat_id: str, title: str, body: str, button: Optional[tuple] = None, silent: bool = False) -> bool:
     if not TG_TOKEN or not chat_id:
         return False
     text = f"<b>{_esc(title)}</b>\n{_esc(body)}"
     msg = {"chat_id": chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
+    if silent:
+        msg["disable_notification"] = True
     if button:
         msg["reply_markup"] = {"inline_keyboard": [[{"text": button[0], "url": button[1]}]]}
     try:
@@ -381,6 +451,96 @@ def _account_seen(uid: Any, key: str) -> bool:
 _outbox: "queue.Queue[dict]" = queue.Queue()
 
 
+def _category_for(ev_type: Optional[str]) -> str:
+    t = str(ev_type or "")
+    if t == "price_alert":
+        return "price"
+    if t in ("news_pre", "news_release", "news_actual"):
+        return "news"
+    return "trade"
+
+
+def _parse_hhmm(raw: Any) -> Optional[int]:
+    m = re.match(r"^(\d{2}):(\d{2})$", str(raw or "").strip())
+    if not m:
+        return None
+    hh, mm = int(m.group(1)), int(m.group(2))
+    if hh > 23 or mm > 59:
+        return None
+    return hh * 60 + mm
+
+
+def _clean_alert_prefs(raw: Any) -> dict:
+    r = raw if isinstance(raw, dict) else {}
+    rn = r.get("news") if isinstance(r.get("news"), dict) else {}
+    rp = r.get("price") if isinstance(r.get("price"), dict) else {}
+    rd = r.get("dnd") if isinstance(r.get("dnd"), dict) else {}
+    def _vol(v: Any, default: float) -> float:
+        try:
+            f = float(v)
+            return max(0.0, min(1.0, round(f, 2))) if math.isfinite(f) else default
+        except (TypeError, ValueError):
+            return default
+    def _tone(v: Any, default: str) -> str:
+        s = str(v or "").lower().strip()
+        return s if s in _ALLOWED_TONES else default
+    try:
+        tz_off = max(-840, min(840, int(rd.get("tzOffsetMin") or 0)))
+    except (TypeError, ValueError):
+        tz_off = 0
+    try:
+        pre = int(rn.get("preReleaseMin", 5))
+    except (TypeError, ValueError):
+        pre = 5
+    return {
+        "news": {
+            "enabled": rn.get("enabled", True) is not False,
+            "tone": _tone(rn.get("tone"), "chime"),
+            "volume": _vol(rn.get("volume"), 0.8),
+            "highImpactAuto": rn.get("highImpactAuto", True) is not False,
+            "preReleaseMin": pre if pre in (0, 5, 15) else 5,
+        },
+        "price": {
+            "enabled": rp.get("enabled", True) is not False,
+            "tone": _tone(rp.get("tone"), "bell"),
+            "volume": _vol(rp.get("volume"), 0.85),
+        },
+        "dnd": {
+            "enabled": bool(rd.get("enabled", False)),
+            "quietHours": bool(rd.get("quietHours", False)),
+            "quietStart": str(rd.get("quietStart") or "22:00")[:5] if _parse_hhmm(rd.get("quietStart")) is not None else "22:00",
+            "quietEnd": str(rd.get("quietEnd") or "07:00")[:5] if _parse_hhmm(rd.get("quietEnd")) is not None else "07:00",
+            "tzOffsetMin": tz_off,
+        },
+    }
+
+
+def _is_silent_for(d: dict, cat: str, now_ts: Optional[float] = None) -> bool:
+    ap = d.get("alert_prefs") or {}
+    dnd = ap.get("dnd") or {}
+    if dnd.get("enabled"):
+        return True
+    if dnd.get("quietHours"):
+        start = _parse_hhmm(dnd.get("quietStart"))
+        end = _parse_hhmm(dnd.get("quietEnd"))
+        if start is not None and end is not None and start != end:
+            off = int(dnd.get("tzOffsetMin") or 0) * 60
+            dt = datetime.fromtimestamp((now_ts if now_ts is not None else time.time()) + off, tz=timezone.utc)
+            mins = dt.hour * 60 + dt.minute
+            if (start < end and start <= mins < end) or (start > end and (mins >= start or mins < end)):
+                return True
+    if cat in ("news", "price"):
+        cc = ap.get(cat) or {}
+        if cc.get("tone") == "none":
+            return True
+        try:
+            if float(cc.get("volume", 1.0)) <= 0.0:
+                return True
+        except (TypeError, ValueError):
+            pass
+    return False
+
+
 def _deliver(device_id: str, d: dict, ev: dict, key: Optional[str] = None, sync: bool = False) -> dict:
     """Decide one event for every channel the device has. `key` de-duplicates:
     the same (device, key) is delivered once, whoever reports it first.
@@ -397,13 +557,36 @@ def _deliver(device_id: str, d: dict, ev: dict, key: Optional[str] = None, sync:
         del d["seen"][:-SEEN_KEEP]
     acct = _account(d)
     prefs = (acct["prefs"] if acct else d.get("prefs")) or {}
-    if ev.get("type") != "test" and prefs.get(ev.get("type", ""), True) is False:
-        return {"sent": False, "muted": True}
+    ev_type = str(ev.get("type") or "")
+    cat = _category_for(ev_type)
+    ap = d.get("alert_prefs") or {}
+    if ev_type != "test":
+        if cat == "price" and ((ap.get("price") or {}).get("enabled", True) is False or prefs.get("price_alert", True) is False):
+            return {"sent": False, "muted": True}
+        if cat == "news" and ((ap.get("news") or {}).get("enabled", True) is False or prefs.get("news_alert", True) is False):
+            return {"sent": False, "muted": True}
+        if cat == "trade" and prefs.get(ev_type, True) is False:
+            return {"sent": False, "muted": True}
     title, body = format_event(ev)
-    data = {"tag": key or f"{ev.get('type')}-{int(time.time())}", "sym": ev.get("symbol"), "type": ev.get("type")}
+    silent = _is_silent_for(d, cat) if ev_type != "test" else False
+    renotify = bool(ev.get("renotify") or ev_type == "news_actual")
+    default_url = (
+        f"/app?open=events&ev={ev['event_id']}" if ev.get("event_id")
+        else (f"/app?sym={ev['symbol']}" if ev.get("symbol") else "/app")
+    )
+    data = {
+        "tag": key or f"{ev_type}-{int(time.time())}",
+        "sym": ev.get("symbol"),
+        "type": ev_type,
+        "category": cat,
+        "silent": silent,
+        "renotify": renotify,
+        "eventId": ev.get("event_id"),
+        "url": ev.get("url") or default_url,
+    }
     tg = None
     if acct:
-        if acct["tg"] and (not key or ev.get("type") == "test" or not _account_seen(acct["id"], key)):
+        if acct["tg"] and (not key or ev_type == "test" or not _account_seen(acct["id"], key)):
             tg = acct["tg"]
     elif d.get("tg"):
         tg = d["tg"]
@@ -413,7 +596,7 @@ def _deliver(device_id: str, d: dict, ev: dict, key: Optional[str] = None, sync:
     if sync:
         return {"sent": True, "job": job}
     _outbox.put(job)
-    return {"sent": True, "queued": True, "push": bool(job["sub"]), "tg": bool(tg)}
+    return {"sent": True, "queued": True, "push": bool(job["sub"]), "tg": bool(tg), "silent": silent}
 
 
 def _send(job: dict) -> dict:
@@ -429,7 +612,10 @@ def _send(job: dict) -> dict:
                     d["push"] = None
                     _save()
     if job.get("tg"):
-        out["tg"] = _send_tg(job["tg"], job["title"], job["body"])
+        if (job.get("data") or {}).get("silent"):
+            out["tg"] = _send_tg(job["tg"], job["title"], job["body"], silent=True)
+        else:
+            out["tg"] = _send_tg(job["tg"], job["title"], job["body"])
     if job.get("email"):
         out["email"] = _send_email_resend(job["email"], job["title"], job["body"])
     out["sent"] = out["push"] or out["tg"] or out.get("email", False)
@@ -718,22 +904,114 @@ def _paper_ack(request: Request, b: dict) -> dict:
         return {"pendingCloses": len(d["closed"])}
 
 
+@router.post("/alerts/sync")
+async def alerts_sync(request: Request) -> dict:
+    """Sync active price alerts, armed news releases, and per-type sound/DND
+    preferences from the app so the server can deliver background & lock-screen
+    alerts even when no tab is open."""
+    _same_origin(request)
+    b = await _body(request)
+    return await run_in_threadpool(_alerts_sync, request, b)
+
+
+def _alerts_sync(request: Request, b: dict) -> dict:
+    user = _request_user(request)
+    with _lock:
+        d = _device(str(b.get("device", "")))
+        _assert_device_owner(d, user)
+        if user:
+            d["user"] = user["id"]
+        ack_ids = {str(i) for i in (b.get("ackAlertIds") or [])}
+        if ack_ids:
+            d["triggered_alerts"] = [c for c in (d.get("triggered_alerts") or []) if str(c.get("id")) not in ack_ids]
+
+        if "alertPrefs" in b and isinstance(b.get("alertPrefs"), dict):
+            d["alert_prefs"] = _clean_alert_prefs(b["alertPrefs"])
+
+        if "priceAlerts" in b:
+            raw_pa = b.get("priceAlerts")
+            if not isinstance(raw_pa, list):
+                raise HTTPException(400, "priceAlerts must be a list")
+            already_triggered = {str(c.get("id")) for c in (d.get("triggered_alerts") or [])}
+            watched_alerts: dict[str, dict] = {}
+            for a in raw_pa[:ALERT_KEEP]:
+                if not isinstance(a, dict):
+                    continue
+                try:
+                    aid = str(a["id"])[:64]
+                    sym = str(a["sym"])[:40]
+                    dsym = str(a.get("derivSym") or sym)[:40]
+                    price = float(a["price"])
+                    cond = str(a.get("condition") or "cross")
+                    if cond not in ("above", "below", "cross"):
+                        cond = "cross"
+                    if not aid or not sym or not math.isfinite(price):
+                        continue
+                    if aid in ack_ids or aid in already_triggered:
+                        continue
+                    sp_raw = a.get("startPrice")
+                    start_px = float(sp_raw) if sp_raw is not None and math.isfinite(float(sp_raw)) else None
+                    dp = max(0, min(8, int(a.get("dp") if a.get("dp") is not None else 2)))
+                    watched_alerts[aid] = {
+                        "id": aid,
+                        "sym": sym,
+                        "deriv_sym": dsym,
+                        "label": str(a.get("label") or "Price alert")[:40],
+                        "note": str(a.get("note") or "")[:180],
+                        "condition": cond,
+                        "price": price,
+                        "start_price": start_px,
+                        "dp": dp,
+                    }
+                except (KeyError, TypeError, ValueError):
+                    continue
+            d["price_alerts"] = watched_alerts
+
+        if "newsAlerts" in b and isinstance(b.get("newsAlerts"), dict):
+            na = b["newsAlerts"]
+            ev_ids = [str(x)[:80] for x in (na.get("eventIds") or []) if x][:100]
+            try:
+                pre_min = int(na.get("preMin", 5))
+            except (TypeError, ValueError):
+                pre_min = 5
+            d["news_alerts"] = {
+                "event_ids": ev_ids,
+                "high_impact": bool(na.get("highImpact", True)),
+                "pre_min": pre_min if pre_min in (0, 5, 15) else 5,
+            }
+
+        triggered = list(d.get("triggered_alerts") or [])
+        na_cur = d.get("news_alerts") or {}
+        pa_count = len(d.get("price_alerts") or {})
+        _save()
+    _feed.want(_all_symbols())
+    return {
+        "watchingPriceAlerts": pa_count,
+        "watchingNews": len(na_cur.get("event_ids") or []),
+        "highImpact": bool(na_cur.get("high_impact", True)),
+        "triggeredAlerts": triggered,
+    }
+
+
 def _all_symbols() -> set:
     with _lock:
         out = set()
         for d in _state["devices"].values():
             for p in (d.get("paper") or {}).values():
                 out.add(p["symbol"])
+            for a in (d.get("price_alerts") or {}).values():
+                out.add(a.get("deriv_sym") or a["sym"])
         return out
 
 
 def _on_tick(symbol: str, quote: float, tbid: Optional[float] = None, task: Optional[float] = None) -> None:
-    """Runs on every Deriv tick for a watched symbol. A stop or target is
-    'hit' the way the app judges it: buys close on the bid, sells on the ask.
-    The venue's own bid/ask are used when the tick carries them; otherwise
-    half the last-known spread is applied each way around the quote."""
+    """Runs on every Deriv tick for a watched symbol. Checks paper SL/TP
+    positions and synced price alerts cleanly under lock."""
     fired = []
+    price_hit = False
     with _lock:
+        prev_px = _last_tick_px.get(symbol)
+        _last_tick_px[symbol] = quote
         for dev_id, d in _state["devices"].items():
             for pid, p in list((d.get("paper") or {}).items()):
                 if p["symbol"] != symbol:
@@ -761,11 +1039,57 @@ def _on_tick(symbol: str, quote: float, tbid: Optional[float] = None, task: Opti
                 ev = {"type": reason, "account": "paper", "id": pid, "symbol": symbol, "label": p["label"],
                       "side": p["side"], "volume": p["volume"], "price": price, "pnl": pnl, "dp": p["dp"]}
                 fired.append((dev_id, d, ev, f"paper:{pid}:close"))
+
+            for aid, a in list((d.get("price_alerts") or {}).items()):
+                match_sym = a.get("deriv_sym") or a.get("sym")
+                if match_sym != symbol:
+                    continue
+                target = float(a["price"])
+                cond = a.get("condition") or "cross"
+                start_px = a.get("start_price")
+                hit = False
+                if cond == "above":
+                    hit = quote >= target
+                elif cond == "below":
+                    hit = quote <= target
+                else:
+                    if prev_px is not None and ((prev_px < target and quote >= target) or (prev_px > target and quote <= target)):
+                        hit = True
+                    elif start_px is not None and ((start_px < target and quote >= target) or (start_px > target and quote <= target)):
+                        hit = True
+                if not hit:
+                    continue
+                price_hit = True
+                d["price_alerts"].pop(aid, None)
+                trig = d.setdefault("triggered_alerts", [])
+                trig.append({
+                    "id": aid,
+                    "sym": a["sym"],
+                    "price": target,
+                    "hit_price": round(quote, a.get("dp", 2)),
+                    "condition": cond,
+                    "at": time.time(),
+                })
+                del trig[:-ALERT_KEEP]
+                ev = {
+                    "type": "price_alert",
+                    "id": aid,
+                    "symbol": a["sym"],
+                    "label": a.get("label") or "Price alert",
+                    "price": target,
+                    "hit_price": quote,
+                    "condition": cond,
+                    "note": a.get("note") or "",
+                    "dp": a.get("dp", 2),
+                }
+                fired.append((dev_id, d, ev, f"price:{aid}"))
         if fired:
             _save()
     for dev_id, d, ev, key in fired:
         with _lock:
             _deliver(dev_id, d, ev, key)
+    if price_hit:
+        _feed.want(_all_symbols())
 
 
 class _DerivFeed(threading.Thread):
@@ -1110,6 +1434,136 @@ def delete_user_data(user_id: Any) -> int:
     return removed
 
 
+def _news_event_armed(d: dict, ev: dict) -> bool:
+    na = d.get("news_alerts") or {}
+    ap = (d.get("alert_prefs") or {}).get("news") or {}
+    ev_id = str(ev.get("id") or "")
+    if ev_id and ev_id in (na.get("event_ids") or []):
+        return True
+    hi_auto = ap.get("highImpactAuto", na.get("high_impact", True))
+    return bool(hi_auto and ev.get("imp") == "hi")
+
+
+def _check_news_alerts(events_list: list[dict], now: Optional[float] = None) -> int:
+    """Check armed / high-impact news events against `now` with 1-second accuracy.
+    Returns count of delivered (queued) alert messages."""
+    t_now = float(now if now is not None else time.time())
+    sent_count = 0
+    dirty = False
+    with _lock:
+        for e in events_list or []:
+            if not isinstance(e, dict) or not e.get("id"):
+                continue
+            try:
+                ev_t = float(e["t"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            ev_id = str(e["id"])
+            for dev_id, d in _state["devices"].items():
+                if not d.get("push") and not d.get("tg") and not d.get("user"):
+                    continue
+                if not _news_event_armed(d, e):
+                    continue
+                na = d.get("news_alerts") or {}
+                ap = (d.get("alert_prefs") or {}).get("news") or {}
+                try:
+                    pre_min = int(ap.get("preReleaseMin", na.get("pre_min", 5)) or 0)
+                except (TypeError, ValueError):
+                    pre_min = 5
+                if ev_t <= t_now <= ev_t + 120:
+                    ev = {
+                        "type": "news_release",
+                        "event_id": ev_id,
+                        "currency": e.get("currency") or e.get("cur"),
+                        "title": e.get("title"),
+                        "imp": e.get("imp"),
+                        "forecast": e.get("forecast"),
+                        "prev": e.get("prev"),
+                        "unit": e.get("unit"),
+                    }
+                    r = _deliver(dev_id, d, ev, key=f"news:{ev_id}:release")
+                    if r.get("sent"):
+                        sent_count += 1
+                        dirty = True
+                elif pre_min > 0 and (ev_t - pre_min * 60) <= t_now < (ev_t - 15):
+                    ev = {
+                        "type": "news_pre",
+                        "event_id": ev_id,
+                        "pre_min": pre_min,
+                        "currency": e.get("currency") or e.get("cur"),
+                        "title": e.get("title"),
+                        "imp": e.get("imp"),
+                        "forecast": e.get("forecast"),
+                        "unit": e.get("unit"),
+                    }
+                    r = _deliver(dev_id, d, ev, key=f"news:{ev_id}:pre")
+                    if r.get("sent"):
+                        sent_count += 1
+                        dirty = True
+        if dirty:
+            _save()
+    return sent_count
+
+
+def econ_events_actual_hook(ev_row: dict) -> int:
+    """Invoked by econ_events.set_value() immediately when a release actual lands."""
+    if not isinstance(ev_row, dict) or not ev_row.get("id") or ev_row.get("actual") is None:
+        return 0
+    ev_id = str(ev_row["id"])
+    sent_count = 0
+    dirty = False
+    with _lock:
+        for dev_id, d in _state["devices"].items():
+            if not d.get("push") and not d.get("tg") and not d.get("user"):
+                continue
+            if not _news_event_armed(d, ev_row):
+                continue
+            ev = {
+                "type": "news_actual",
+                "event_id": ev_id,
+                "currency": ev_row.get("currency") or ev_row.get("cur"),
+                "title": ev_row.get("title"),
+                "imp": ev_row.get("imp"),
+                "actual": ev_row.get("actual"),
+                "forecast": ev_row.get("forecast"),
+                "prev": ev_row.get("prev"),
+                "unit": ev_row.get("unit"),
+                "renotify": True,
+            }
+            r = _deliver(dev_id, d, ev, key=f"news:{ev_id}:actual")
+            if r.get("sent"):
+                sent_count += 1
+                dirty = True
+        if dirty:
+            _save()
+    return sent_count
+
+
+class _NewsAlertScheduler(threading.Thread):
+    """Checks upcoming economic releases every second so alerts fire at exact release time."""
+    def __init__(self):
+        super().__init__(daemon=True, name="notify-news-alerts")
+
+    def run(self) -> None:
+        cached: list[dict] = []
+        last_refresh = 0.0
+        while True:
+            try:
+                now = time.time()
+                if now - last_refresh >= 20.0:
+                    last_refresh = now
+                    import econ_events
+                    if econ_events.enabled():
+                        cached = econ_events.events_between(int(now - 120), int(now + 1200))
+                    else:
+                        cached = []
+                if cached:
+                    _check_news_alerts(cached, now)
+            except Exception as e:
+                log.debug("news alert scheduler pass skipped: %s", e)
+            time.sleep(1.0)
+
+
 def start() -> None:
     """Call once at import time from dashboard.py."""
     _load()
@@ -1118,8 +1572,15 @@ def start() -> None:
         mt5_bridge.SNAPSHOT_HOOKS.append(mt5_snapshot_hook)
     except Exception as e:
         log.warning("MT5 notifications off: %s", e)
+    try:
+        import econ_events
+        if econ_events_actual_hook not in econ_events.ACTUAL_HOOKS:
+            econ_events.ACTUAL_HOOKS.append(econ_events_actual_hook)
+    except Exception as e:
+        log.warning("Economic release hooks off: %s", e)
     _feed.want(_all_symbols())
     _feed.start()
     _Sender().start()
     _TelegramPoller().start()
+    _NewsAlertScheduler().start()
     log.info("notify ready — push:%s telegram:%s state:%s", bool(webpush and VAPID_PUBLIC), bool(TG_TOKEN), STATE_PATH)

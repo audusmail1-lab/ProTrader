@@ -393,18 +393,18 @@
     justify-content: center;
     gap: 3px;
     height: 30px;
-    padding: 0 8px;
+    padding: 0 7px;
     border-radius: 999px;
     border: 1px solid var(--m-border);
     background: var(--m-surface);
     color: var(--m-ink-2);
     box-shadow: var(--m-shadow-sm), var(--m-inset-hi);
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 600;
     cursor: pointer;
     flex-shrink: 0;
   }
-  .qx-tbm svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; flex-shrink: 0; }
+  .qx-tbm svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; flex-shrink: 0; }
   .qx-tbm[aria-pressed="true"] {
     background: rgba(242, 179, 61, 0.22);
     border-color: var(--amber);
@@ -414,7 +414,7 @@
     background: #FEF3C7;
     color: #92400E;
   }
-  .qx-tbm span { display: none; }
+  .qx-tbm span { display: inline; white-space: nowrap; }
   .voice-btn,
   [data-theme="forest"] .voice-btn {
     width: 30px !important;

@@ -492,42 +492,130 @@ a{color:#4F8CFF;font-weight:500}
     return `${ccyRule} — ${mktTxt}.`;
   }
   function playAlertChime() {
+    if (typeof window !== 'undefined' && window.ALERT_ENGINE && typeof window.ALERT_ENGINE.playTone === 'function') {
+      return window.ALERT_ENGINE.playTone('news');
+    }
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       const ctx = new AC(), o = ctx.createOscillator(), g = ctx.createGain();
-      o.type = 'sine'; o.frequency.setValueAtTime(880, ctx.currentTime);
-      o.frequency.exponentialRampToValueAtTime(1174.66, ctx.currentTime + 0.14);
-      g.gain.setValueAtTime(0.08, ctx.currentTime);
-      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
-      o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.36);
+      o.type = 'sine'; o.frequency.setValueAtTime(1046.5, ctx.currentTime);
+      o.frequency.exponentialRampToValueAtTime(1568.0, ctx.currentTime + 0.14);
+      g.gain.setValueAtTime(0.28, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.38);
+      o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.4);
     } catch (_) {}
   }
-  function fireEventAlert(msg) {
-    toast(msg);
+  function isEventArmed(e) {
+    if (!e || !e.id) return false;
+    if (D.alerts && D.alerts[e.id]) return true;
+    const ae = typeof window !== 'undefined' ? window.ALERT_ENGINE : null;
+    const hiAuto = ae && typeof ae.config === 'function' ? !!ae.config().news.highImpactAuto : true;
+    return hiAuto && e.imp === 'hi';
+  }
+  function newsPreMin() {
+    const ae = typeof window !== 'undefined' ? window.ALERT_ENGINE : null;
+    return ae && typeof ae.config === 'function' ? Number(ae.config().news.preReleaseMin || 0) : 5;
+  }
+  function fireEventAlert(eOrMsg, kind) {
+    if (typeof eOrMsg === 'string') {
+      toast(eOrMsg);
+      playAlertChime();
+      return;
+    }
+    const e = eOrMsg;
+    const ccy = String(e.cur || e.currency || 'NEWS').toUpperCase();
+    const ae = typeof window !== 'undefined' ? window.ALERT_ENGINE : null;
+    const preMin = newsPreMin();
+    let title = `${ccy} News Released · ${e.title}`;
+    let body = 'Release time reached';
+    if (kind === 'pre') {
+      title = `${ccy} Release in ${preMin || 5}m · ${e.title}`;
+      body = (IMP[e.imp] || 'Scheduled') + ' impact' + (e.forecast != null ? ` · Forecast ${val(e, e.forecast)}` : '');
+    } else if (kind === 'actual') {
+      const pol2 = actualPolarity(e);
+      const tagTxt = pol2 === 'better' ? 'Beat' : pol2 === 'worse' ? 'Miss' : 'Actual';
+      title = `${ccy} ${tagTxt}: ${val(e, e.actual)} · ${e.title}`;
+      body = `Actual ${val(e, e.actual)}` + (e.forecast != null ? ` vs ${val(e, e.forecast)} forecast` : '') + (e.prev != null ? ` · Prev ${val(e, e.prev)}` : '');
+    } else {
+      const parts = ['Exact release time reached'];
+      if (e.forecast != null) parts.push(`Forecast ${val(e, e.forecast)}`);
+      if (e.prev != null) parts.push(`Prev ${val(e, e.prev)}`);
+      body = parts.join(' · ');
+    }
+    if (ae && typeof ae.fire === 'function') {
+      ae.fire({
+        category: 'news',
+        id: e.id,
+        tag: `news:${e.id}:${kind}`,
+        title,
+        body,
+        eventId: e.id,
+        url: `/app?open=events&ev=${encodeURIComponent(e.id)}`,
+        renotify: kind === 'actual',
+      });
+      return;
+    }
+    toast(`🔔 ${title} — ${body}`);
     playAlertChime();
     try {
       if ('Notification' in window && Notification.permission === 'granted') {
-        new Notification('PROTrader Economic Alert', {body: msg});
+        new Notification(title, { body, tag: `news:${e.id}:${kind}` });
       }
     } catch (_) {}
   }
   function checkEventAlerts() {
-    if (!D.alerts || !Object.keys(D.alerts).length) return;
+    if (!D.events || !D.events.length) return;
     const t = now();
+    const preMin = newsPreMin();
+    const ae = typeof window !== 'undefined' ? window.ALERT_ENGINE : null;
+    const hasFired = k => !!D.alertFired[k] || !!(ae && typeof ae.hasFired === 'function' && ae.hasFired('news:' + k));
     D.events.forEach(e => {
-      if (!D.alerts[e.id]) return;
-      // 5-minute pre-release alert
-      if (e.t > t && e.t - t <= 300 && !D.alertFired[e.id + ':pre']) {
+      if (!isEventArmed(e)) return;
+      const diff = e.t - t;
+      // Pre-release warning (5m or 15m before)
+      if (preMin > 0 && diff > 15 && diff <= preMin * 60 && !hasFired(e.id + ':pre')) {
         D.alertFired[e.id + ':pre'] = true;
-        fireEventAlert(`🔔 Starting in ${hm(e.t - t)}: ${e.title}${e.forecast != null ? ` (Forecast ${val(e, e.forecast)})` : ''}`);
+        fireEventAlert(e, 'pre');
       }
-      // Instant release actual alert
-      if (t >= e.t && e.actual != null && !D.alertFired[e.id + ':act']) {
-        D.alertFired[e.id + ':act'] = true;
-        const pol2 = actualPolarity(e);
-        const tag = pol2 === 'better' ? 'Beat' : pol2 === 'worse' ? 'Miss' : 'In-line';
-        fireEventAlert(`🔔 RELEASED (${tag}): ${e.title} — Actual ${val(e, e.actual)}${e.forecast != null ? ` vs ${val(e, e.forecast)} forecast` : ''}`);
+      // Exact release timestamp alert (fires right at e.t even before actual number prints)
+      if (t >= e.t && t - e.t <= 120 && !hasFired(e.id + ':release')) {
+        D.alertFired[e.id + ':release'] = true;
+        fireEventAlert(e, 'release');
+      }
+      // Instant actual number drop
+      const actWin = (D.alerts && D.alerts[e.id]) ? 21600 : 3600;
+      if (t >= e.t && t - e.t <= actWin && e.actual != null && !hasFired(e.id + ':actual')) {
+        D.alertFired[e.id + ':actual'] = true;
+        fireEventAlert(e, 'actual');
+      }
+    });
+  }
+  let _releaseTimers = [];
+  function scheduleReleaseTimers() {
+    while (_releaseTimers.length) clearTimeout(_releaseTimers.pop());
+    if (!D.on || !D.events || !D.events.length) return;
+    const msNow = Date.now();
+    const preMin = newsPreMin();
+    D.events.forEach(e => {
+      if (!isEventArmed(e)) return;
+      const relMs = e.t * 1000;
+      const delay = relMs - msNow;
+      if (delay >= -2000 && delay <= 7200000) {
+        const tId = setTimeout(() => {
+          checkEventAlerts();
+          [3000, 9000, 20000].forEach(d => {
+            const pId = setTimeout(() => { if (D.on) checkPulse(); }, d);
+            _releaseTimers.push(pId);
+          });
+        }, Math.max(0, delay));
+        _releaseTimers.push(tId);
+      }
+      if (preMin > 0) {
+        const preDelay = (relMs - preMin * 60 * 1000) - msNow;
+        if (preDelay >= 0 && preDelay <= 7200000) {
+          _releaseTimers.push(setTimeout(() => checkEventAlerts(), preDelay));
+        }
       }
     });
   }
@@ -603,6 +691,7 @@ a{color:#4F8CFF;font-weight:500}
       }
     } catch (_) { /* keep what we had; the page says when data is old */ }
     checkEventAlerts();
+    scheduleReleaseTimers();
     refreshAll();
   }
   async function checkPulse() {
@@ -1030,6 +1119,8 @@ a{color:#4F8CFF;font-weight:500}
       ${chip('range', 'today', 'Today', ef.range === 'today')}${chip('range', 'week', 'This week', ef.range === 'week')}${chip('range', '14d', '14 days', ef.range === '14d')}
       <span class="ff-sep"></span>
       ${chip('imp', 'hi', '🔴 High', ef.imp.includes('hi'))}${chip('imp', 'md', '🟠 Med', ef.imp.includes('md'))}${chip('imp', 'lo', '⚪ Low', ef.imp.includes('lo'))}
+      <span class="ff-sep"></span>
+      <button class="fchip" type="button" data-alert-cfg="1" title="Configure news alert tones, volume and push notifications">🔔 Alert settings</button>
     </div>`;
     if (isAll) {
       h += `<div class="ff-ccy" role="group" aria-label="Currency filter">${chip('cur', 'ALL', 'All', !ef.curs.length)}${ALL_CURS.map(cc => chip('cur', cc, cc, ef.curs.includes(cc))).join('')}</div>`;
@@ -1373,15 +1464,21 @@ a{color:#4F8CFF;font-weight:500}
       }
       return renderBoard();
     }
+    if (d.alertCfg) { if (typeof window !== 'undefined' && window.NOTIFY && typeof window.NOTIFY.open === 'function') window.NOTIFY.open('news'); return; }
     if (d.alert) {
       const id = d.alert;
+      if (typeof window !== 'undefined' && window.ALERT_ENGINE && typeof window.ALERT_ENGINE.unlock === 'function') window.ALERT_ENGINE.unlock();
       if (D.alerts[id]) { delete D.alerts[id]; toast('Event alert removed.'); }
       else {
         D.alerts[id] = true;
-        toast('🔔 Alert armed: 5 min before & instant actual drop.');
+        const pre = newsPreMin();
+        toast(pre > 0 ? `🔔 Alert armed: ${pre}m before, exact release & actual.` : '🔔 Alert armed: exact release & actual drop.');
         try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {}); } catch (_) {}
       }
       lsSet(LS.alerts, D.alerts);
+      scheduleReleaseTimers();
+      checkEventAlerts();
+      if (typeof window !== 'undefined' && window.NOTIFY && typeof window.NOTIFY.syncAlerts === 'function') window.NOTIFY.syncAlerts(true);
       return renderBoard();
     }
     if (d.pf) { const k = d.pf, v = d.v; if (k === 'scope') ST.pf.scope = v; else ST.pf[k] = ST.pf[k].includes(v) ? ST.pf[k].filter(x => x !== v) : ST.pf[k].concat(v); return renderBoard(); }
@@ -1504,6 +1601,9 @@ a{color:#4F8CFF;font-weight:500}
       } catch (_) {}
     },
     refresh: refreshAll, reload: () => load(true), checkPulse,
+    armedIds: () => Object.keys(D.alerts || {}).filter(k => D.alerts[k]),
+    syncTimers: () => { checkEventAlerts(); scheduleReleaseTimers(); },
+    _checkAlerts: checkEventAlerts,
     _state: () => ({D, ST}), _riskLabel: riskLabel, _whyMoving: whyMoving, _meansFor: meansFor, _scenarios: scenarioProjections,
   };
 
@@ -1530,6 +1630,9 @@ a{color:#4F8CFF;font-weight:500}
     if (op && !document.getElementById('evxOracle')) { const d = document.createElement('div'); d.id = 'evxOracle'; op.insertBefore(d, op.firstChild); }
     document.addEventListener('change', ev => { if (ev.target && ev.target.matches && ev.target.matches('[data-evx-tick]')) { EVX.setTick(ev.target.checked); if (typeof OT !== 'undefined' && OT.render) OT.render(); } });
     load(true);
+    if (typeof window !== 'undefined' && window.ALERT_ENGINE && typeof window.ALERT_ENGINE.onChange === 'function') {
+      window.ALERT_ENGINE.onChange(() => { scheduleReleaseTimers(); checkEventAlerts(); });
+    }
     let lastSym = null;
     setInterval(() => { if (document.hidden || !D.on) return; const s = (typeof S !== 'undefined' && S && S.sym) || null; if (s !== lastSym) { lastSym = s; chip(); oracleNote(); } }, 2000);
     setInterval(() => {
@@ -1544,15 +1647,16 @@ a{color:#4F8CFF;font-weight:500}
     // Adaptive live auto-refresh: check lightweight /api/events/pulse every 10s near releases / 20s when News is open / 60s in background
     let _pulseTick = 0;
     setInterval(() => {
-      if (document.hidden || !D.on) return;
+      if (!D.on) return;
       checkEventAlerts();
+      if (document.hidden) return;
       _pulseTick++;
       const r = root(), isOpen = !!(r && !r.hidden);
       if (D.nearRelease) { checkPulse(); return; }
       if (isOpen && _pulseTick % 2 === 0) { checkPulse(); return; }
       if (_pulseTick % 6 === 0) checkPulse();
     }, 10000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && D.on) checkPulse(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && D.on) { checkEventAlerts(); checkPulse(); } });
     setInterval(() => { if (!document.hidden && D.on) load(true); }, 900000);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();

@@ -1952,7 +1952,14 @@ svg.ico{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.7;st
 .qx-tbm{display:none}.qx-tb svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;vertical-align:-2px;margin-right:4px}
 .qx-tb[aria-pressed="true"]{background:rgba(242,179,61,.16)!important;border-color:var(--amber)!important;color:var(--amber-lt)!important}
 .qx-bar{position:absolute;left:12px;top:40px;z-index:30;display:flex;flex-direction:column;gap:6px;pointer-events:none;font-family:var(--font-display)}
+.qx-bar.qx-fixed{position:fixed;right:auto;bottom:auto;z-index:340;max-width:calc(100vw - 16px)}
 .qx-bar[hidden]{display:none!important}
+.qx-drag-hd{pointer-events:auto;display:inline-flex;align-items:center;gap:6px;width:fit-content;padding:3px 8px;border-radius:999px;background:var(--bg-2);border:1px solid var(--bd-2);color:var(--tx-2);font:600 11px/1.2 var(--font-display);cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;box-shadow:var(--sh-card)}
+.qx-drag-hd:active,.qx-bar.dragging .qx-drag-hd{cursor:grabbing;border-color:var(--amber);color:var(--tx-1)}
+.qx-grip{letter-spacing:-1px;color:var(--tx-3);font-size:12px;line-height:1}
+.qx-hd-x{border:0;background:transparent;color:var(--tx-3);font:700 14px/1 var(--font-display);padding:0 2px;cursor:pointer}
+.qx-hd-x:hover{color:var(--tx-1)}
+.qx-chip.live{background:var(--red-dk);color:var(--tx-1);border-color:var(--red)}
 .qx-btns{display:flex;gap:6px;pointer-events:auto}
 .qx-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:96px;height:52px;padding:0 12px;border-radius:10px;border:1px solid transparent;cursor:pointer;color:#fff;font:600 14px/1.1 var(--font-display);letter-spacing:.05em;box-shadow:0 6px 18px rgba(0,0,0,.35);touch-action:manipulation;user-select:none;-webkit-user-select:none}
 .qx-btn small{font:600 12px/1.2 var(--font-mono);opacity:.92;margin-top:4px;letter-spacing:0;white-space:nowrap}
@@ -2087,8 +2094,22 @@ button.qx-chip{cursor:pointer}.qx-short{display:none}
 #notifyBtn.on{color:var(--green)}#notifyBtn.on::after{content:'';position:absolute;top:6px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--green)}
 #notifyBtn{position:relative}
 .ws-button:disabled{opacity:.45;cursor:default}
-.nt-channel{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--bd-1);border-radius:10px}.nt-channel>div{flex:1;min-width:0;display:grid;gap:3px}.nt-channel small{color:var(--tx-3);line-height:1.45}.nt-channel.on{border-color:rgba(47,191,155,.5)}
+.nt-channel{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--bd-1);border-radius:10px}.nt-channel>div{flex:1;min-width:0;display:grid;gap:3px}.nt-channel small{color:var(--tx-3);line-height:1.45}.nt-channel.on{border-color:var(--green)}
 .nt-events{border:1px solid var(--bd-1);border-radius:10px;padding:6px 12px 10px;display:grid;gap:6px}.nt-events legend{font-size:var(--fs-1);color:var(--tx-3);padding:0 4px}
+.nt-sec{border:1px solid var(--bd-1);border-radius:10px;padding:10px 12px;display:grid;gap:8px;background:var(--bg-3)}
+.nt-sec-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:var(--fs-2);font-weight:600;color:var(--tx-1)}
+.nt-tone-row{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center}
+.nt-vol-row{display:grid;grid-template-columns:auto 1fr 40px;gap:8px;align-items:center;font-size:var(--fs-1);color:var(--tx-2)}
+.nt-vol-row output{text-align:right;font-variant-numeric:tabular-nums;color:var(--tx-1)}
+.nt-dnd-times{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.nt-dnd-times label{grid-template-columns:auto 1fr!important;gap:6px!important}
+.nt-pa-form{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.nt-pa-form .nt-pa-full{grid-column:1 / -1}
+.nt-pa-list{display:grid;gap:6px;max-height:190px;overflow:auto}
+.nt-pa-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border-radius:8px;border:1px solid var(--bd-1);background:var(--bg-2);font-size:var(--fs-1)}
+.nt-pa-item>div{min-width:0;display:grid;gap:2px}.nt-pa-item small{color:var(--tx-3)}
+.nt-pill{display:inline-block;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;text-transform:uppercase;border:1px solid var(--bd-2);color:var(--tx-2)}
+.nt-pill.live{color:var(--green);border-color:var(--green)}.nt-pill.hit{color:var(--amber);border-color:var(--amber)}
 /* ── ARIA Sentinel pane ── */
 .sn{display:flex;flex-direction:column;gap:8px;font-size:12px;color:var(--tx-2)}
 .sn-hd{display:flex;align-items:center;gap:8px}
@@ -2290,7 +2311,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   [data-theme="forest"] .qx-tbm{display:inline-flex;align-items:center;gap:5px;height:36px;padding:0 12px;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);color:#fff;font:600 13px var(--font-display);cursor:pointer;flex:0 0 auto}
   [data-theme="forest"] .qx-tbm svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
   [data-theme="forest"] .qx-tbm[aria-pressed="true"]{background:#fde7bb;border-color:#fde7bb;color:#3b2a06}
-  [data-theme="forest"] .qx-bar{left:8px;right:62px;top:auto;bottom:30px;gap:5px}
+  [data-theme="forest"] .qx-bar:not(.qx-fixed){left:8px;right:62px;top:auto;bottom:30px;gap:5px}
+  [data-theme="forest"] .qx-bar.qx-fixed{max-width:calc(100vw - 16px);gap:5px}
   [data-theme="forest"] .qx-btns .qx-btn{flex:1 1 0;min-width:0;height:60px;border-radius:14px;font-size:16px;box-shadow:0 6px 16px rgba(0,0,0,.22)}
   [data-theme="forest"] .qx-btns .qx-close{flex:1.3 1 0;background:#fff;color:#15211e;border:2px solid #15211e}
   [data-theme="forest"] .qx-btns .qx-close:disabled{border-color:#cfd8d5;color:#8a9894;opacity:1}
@@ -2775,8 +2797,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
-<link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v122-20261216"/>
-<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v122-20261216"/></noscript>
+<link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v125-20261221"/>
+<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v125-20261221"/></noscript>
 <script defer src="/static/lesson-practice.js?v=no-blank-save-20261207"></script>
 </head>
 <body>
@@ -2965,6 +2987,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
       <div class="chart-status-banner" id="chartStatusBanner" role="status" aria-live="polite" hidden></div>
       <div class="chart-loading" id="chartLoading">Connecting to the market feed…</div>
       <div class="qx-bar" id="qxBar" hidden role="group" aria-label="Quick Execution">
+        <div class="qx-drag-hd" id="qxDragHandle" title="Drag Quick Execution anywhere on screen"><span class="qx-grip" aria-hidden="true">⋮⋮</span><span>Quick</span><button type="button" class="qx-hd-x" onclick="QX.setOn(false)" aria-label="Hide Quick Execution">×</button></div>
         <div class="qx-btns">
           <button type="button" class="qx-btn qx-sell" id="qxSell" onclick="QX.trade('sell')"><span>SELL</span><small id="qxBid">—</small></button>
           <button type="button" class="qx-btn qx-close" id="qxClose" onclick="QX.closeAll()"><span>CLOSE</span><small id="qxCloseSub">no quick trade</small></button>
@@ -3247,6 +3270,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
                   <span class="ot-hint" id="otVolHint">—</span>
                 </div>
                 <div class="ot-step">
+                  <button type="button" class="ot-step-btn" id="otVolMin" onclick="OT.setMinVolume()" aria-label="Set minimum lot size" title="Lowest allowed lot" style="font-size:11px;padding:0 8px;width:auto">Min</button>
                   <button class="ot-step-btn" id="otVolDown" onclick="OT.stepVolume(-1)" aria-label="Decrease lot size">−</button>
                   <input class="ot-inp" id="otVol" type="number" inputmode="decimal" value="0.10"
                          oninput="OT.onVolumeInput(this.value)" onblur="OT.normalizeVolume()"/>
@@ -3463,6 +3487,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 </div>
 
 <script src="/static/candle-store.js?v=v100-20261214"></script>
+<script src="/static/alert-engine.js?v=v124-20261216"></script>
 <script src="/vendor/lightweight-charts.standalone.production.js?v=5.0.9"></script>
 <script defer src="/static/mtf-analysis.js?v=readiness-20261022-final"></script>
 <script defer src="/static/oracle-market.js?v=candle-cache-20261207"></script>
@@ -3471,18 +3496,18 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/oracle-evidence.js?v=v84-20261209"></script>
 <script defer src="/static/oracle-conversation.js?v=candle-cache-20261207"></script>
 <script defer src="/static/oracle-analyst.js?v=v84-20261209"></script>
-<script defer src="/static/ctrader-trade.js?v=v123-20261216"></script>
+<script defer src="/static/ctrader-trade.js?v=v125-20261221"></script>
 <script defer src="/static/decision-dna.js?v=v118-20261216"></script>
 <script defer src="/static/journal-v3.js?v=v119-20261216"></script>
-<script defer src="/static/events-v1.js?v=v119-20261216"></script>
+<script defer src="/static/events-v1.js?v=v124-20261216"></script>
 <script defer src="/static/sessions-v1.js?v=v103-20261215"></script>
 <script defer src="/static/support-privacy.js?v=v84-20261209"></script>
 
 <script defer src="/vendor/lightweight-charts-drawing.umd.js?v=0.2.5"></script>
 <script defer src="/vendor/modern-screenshot.umd.js?v=4.6.6"></script>
 <script defer src="/static/multichart-v1.js?v=v120-20261216"></script>
-<script defer src="/static/community-v1.js?v=v113-20261215"></script>
-<script defer src="/static/patterns-v1.js?v=v110-20261215"></script>
+<script defer src="/static/community-v1.js?v=v125-20261221"></script>
+<script defer src="/static/patterns-v1.js?v=v125-20261221"></script>
 <script defer src="/static/prop-mode-v1.js?v=v117-20261216"></script>
 <script>
 /* ════════════════════════════════════════════════════════════════
@@ -12681,19 +12706,40 @@ const PALERT = {
   },
   save() { try { localStorage.setItem(this.KEY, JSON.stringify(this.items.slice(-40))); } catch (_) {} },
   forSym(sym) { return this.items.filter(x => x.sym === sym); },
+  active() { return this.items.filter(x => !x.triggeredAt); },
   add({ sym, price, condition, label, note, currentPrice }) {
     const p = Number(price);
     if (!sym || !Number.isFinite(p)) return null;
-    const cond = ['above', 'below', 'cross'].includes(condition) ? condition : (Number.isFinite(currentPrice) ? (p >= currentPrice ? 'above' : 'below') : 'cross');
+    const liveQ = Number.isFinite(currentPrice) ? currentPrice
+      : (typeof otQuote === 'function' && otQuote(sym).ok ? otQuote(sym).last : null);
+    const cond = ['above', 'below', 'cross'].includes(condition)
+      ? condition
+      : (Number.isFinite(liveQ) ? (p >= liveQ ? 'above' : 'below') : 'cross');
+    const dp = typeof otSpec === 'function' ? otSpec(sym).dp : (typeof PAIR_MAP !== 'undefined' && PAIR_MAP[sym] ? PAIR_MAP[sym].dp : 2);
+    const dSym = typeof derivSym === 'function' ? (derivSym(sym) || sym) : sym;
     const a = {
       id: 'al_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5),
-      sym, price: p, condition: cond,
+      sym, derivSym: dSym, price: p, condition: cond,
+      startPrice: Number.isFinite(liveQ) ? liveQ : null,
+      dp,
       label: String(label || 'Price alert').replace(/[\u0000-\u001f<>]/g, '').slice(0, 32),
       note: String(note || '').replace(/[\u0000-\u001f]/g, ' ').slice(0, 180),
-      at: Date.now(), triggeredAt: null,
+      at: Date.now(), triggeredAt: null, hitPrice: null,
     };
     this.items.push(a);
     this.save();
+    if (typeof window !== 'undefined' && window.ALERT_ENGINE && typeof window.ALERT_ENGINE.unlock === 'function') {
+      window.ALERT_ENGINE.unlock();
+    }
+    try {
+      if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+    } catch (_) {}
+    if (typeof subscribeTick === 'function' && typeof S !== 'undefined' && S.wsConnected) {
+      try { subscribeTick(sym); } catch (_) {}
+    }
+    if (typeof NOTIFY !== 'undefined' && typeof NOTIFY.syncAlerts === 'function') {
+      NOTIFY.syncAlerts(true);
+    }
     return a;
   },
   remove(sym, id) {
@@ -12701,7 +12747,58 @@ const PALERT = {
     if (id === 'all') this.items = this.items.filter(x => x.sym !== sym);
     else this.items = this.items.filter(x => x.id !== id);
     this.save();
+    if (before !== this.items.length && typeof NOTIFY !== 'undefined' && typeof NOTIFY.syncAlerts === 'function') {
+      NOTIFY.syncAlerts(true);
+    }
     return before - this.items.length;
+  },
+  _dispatch(a, hitPx, source) {
+    const dp = a.dp != null ? a.dp : (typeof otSpec === 'function' ? otSpec(a.sym).dp : 2);
+    const symName = (typeof PAIR_MAP !== 'undefined' && PAIR_MAP[a.sym] && PAIR_MAP[a.sym].label)
+      || (typeof VOICE !== 'undefined' && VOICE.name ? VOICE.name(a.sym) : a.sym);
+    const condWord = a.condition === 'above' ? 'Rose to' : a.condition === 'below' ? 'Fell to' : 'Crossed';
+    const pxNow = Number.isFinite(hitPx) ? hitPx : a.price;
+    const title = `${symName} · ${a.label || 'Price alert'}`;
+    const body = `${condWord} ${a.price.toFixed(dp)} · Now ${pxNow.toFixed(dp)}` + (a.note ? ` · ${a.note}` : '');
+    const ae = typeof window !== 'undefined' ? window.ALERT_ENGINE : null;
+    if (ae && typeof ae.fire === 'function') {
+      ae.fire({
+        category: 'price',
+        id: a.id,
+        tag: `price:${a.id}`,
+        title,
+        body,
+        sym: a.sym,
+        url: `/app?sym=${encodeURIComponent(a.sym)}`,
+        source: source || 'tick',
+      });
+    } else {
+      if (typeof toast === 'function') toast(`🔔 ${title} — ${body}`, 6000);
+      if ('Notification' in window && Notification.permission === 'granted') {
+        try { new Notification(title, { body, tag: `price:${a.id}` }); } catch (_) {}
+      }
+    }
+    if (typeof VOICE !== 'undefined') VOICE.addLog('vx', `🔔 ${title} (${body})`);
+  },
+  reconcileServer(list) {
+    if (!Array.isArray(list) || !list.length) return [];
+    const acked = [];
+    let changed = false;
+    for (const c of list) {
+      if (!c || !c.id) continue;
+      acked.push(String(c.id));
+      const a = this.items.find(x => String(x.id) === String(c.id));
+      if (!a || a.triggeredAt) continue;
+      a.triggeredAt = c.at ? Math.round(Number(c.at) * 1000) : Date.now();
+      a.hitPrice = Number.isFinite(Number(c.hit_price)) ? Number(c.hit_price) : a.price;
+      changed = true;
+      this._dispatch(a, a.hitPrice, 'server');
+    }
+    if (changed) {
+      this.save();
+      if (typeof NOTIFY !== 'undefined' && document.getElementById('notifySheet')) NOTIFY.renderSheet();
+    }
+    return acked;
   },
   check(sym, price) {
     if (!Number.isFinite(price)) return;
@@ -12710,25 +12807,26 @@ const PALERT = {
     let changed = false;
     for (const a of this.items) {
       if (a.sym !== sym || a.triggeredAt) continue;
-      const hit = a.condition === 'above' ? (price >= a.price && (prev == null || prev < a.price))
-        : a.condition === 'below' ? (price <= a.price && (prev == null || prev > a.price))
-        : (prev != null && ((prev < a.price && price >= a.price) || (prev > a.price && price <= a.price)));
+      const refPrev = prev != null ? prev : a.startPrice;
+      const hit = a.condition === 'above' ? (price >= a.price)
+        : a.condition === 'below' ? (price <= a.price)
+        : (refPrev != null && ((refPrev < a.price && price >= a.price) || (refPrev > a.price && price <= a.price)));
       if (hit) {
         a.triggeredAt = Date.now();
+        a.hitPrice = price;
         changed = true;
-        const dp = typeof otSpec === 'function' ? otSpec(sym).dp : 2;
-        const msg = `🔔 Alert hit on ${VOICE.name(sym)}: ${a.label} @ ${a.price.toFixed(dp)}`;
-        if (typeof toast === 'function') toast(msg, 6000);
-        if (typeof VOICE !== 'undefined') VOICE.addLog('vx', msg + (a.note ? ` — ${a.note}` : ''));
-        if ('Notification' in window && Notification.permission === 'granted') {
-          try { new Notification('PROTrader Price Alert', { body: msg }); } catch (_) {}
-        }
+        this._dispatch(a, price, 'tick');
       }
     }
-    if (changed) this.save();
+    if (changed) {
+      this.save();
+      if (typeof NOTIFY !== 'undefined' && typeof NOTIFY.syncAlerts === 'function') NOTIFY.syncAlerts(true);
+      if (typeof NOTIFY !== 'undefined' && document.getElementById('notifySheet')) NOTIFY.renderSheet();
+    }
   },
 };
 PALERT.load();
+window.PALERT = PALERT;
 
 const AITOOLS = {
   ok(x) { return Object.assign({ ok: true }, x); },
@@ -13665,7 +13763,7 @@ const CLASS_SPECS = {
   forex:  { contractSize: 100000, minLot: 0.01, maxLot: 100, lotStep: 0.01, leverage: 100, minStopPts: 20 },
   metal:  { contractSize: 100,    minLot: 0.01, maxLot: 50,  lotStep: 0.01, leverage: 50,  minStopPts: 30 },
   crypto: { contractSize: 1,      minLot: 0.01, maxLot: 20,  lotStep: 0.01, leverage: 5,   minStopPts: 100 },
-  index:  { contractSize: 1,      minLot: 0.10, maxLot: 100, lotStep: 0.10, leverage: 20,  minStopPts: 50 },
+  index:  { contractSize: 1,      minLot: 0.01, maxLot: 100, lotStep: 0.01, leverage: 20,  minStopPts: 50 },
   syn:    { contractSize: 1,      minLot: 0.01, maxLot: 50,  lotStep: 0.01, leverage: 100, minStopPts: 20 },
   basket: { contractSize: 1,      minLot: 0.01, maxLot: 50,  lotStep: 0.01, leverage: 100, minStopPts: 20 },
 };
@@ -13831,7 +13929,8 @@ function otSpec(id) {
   // While orders are routed to MT5, lot limits and contract size come from
   // the terminal itself — the paper defaults above do not apply there.
   const live = (LIVE && LIVE.routing()) ? LIVE.specLimits(id) : null;
-  return Object.assign({}, base, SPEC_OVERRIDE[id] || {}, live || {}, {
+  const ctr = (!live && typeof CTR !== 'undefined' && CTR.routing && CTR.routing() && typeof CTR.symLimits === 'function') ? CTR.symLimits(id) : null;
+  return Object.assign({}, base, SPEC_OVERRIDE[id] || {}, live || ctr || {}, {
     dp, tick, pip,
     isForex: p.market === 'forex',
     market: p.market || 'syn',
@@ -15139,7 +15238,8 @@ const OT = {
 
   volDp() {
     const step = otSpec(S.sym).lotStep;
-    return step >= 1 ? 0 : String(step).split('.')[1].length;
+    const str = Number(step).toFixed(8).replace(/0+$/, '');
+    return str.includes('.') ? str.split('.')[1].length : 0;
   },
   snapVolume(v) {
     const s = otSpec(S.sym);
@@ -15179,6 +15279,14 @@ const OT = {
     const s = otSpec(S.sym);
     if (!Number.isFinite(TK.volume)) return;
     TK.volume = Math.max(s.minLot, Math.min(s.maxLot, this.snapVolume(TK.volume)));
+    const el = document.getElementById('otVol');
+    if (el) el.value = TK.volume.toFixed(this.volDp());
+    this.render();
+  },
+  setMinVolume() {
+    const s = otSpec(S.sym);
+    TK.volume = s.minLot;
+    TK.auto = false;
     const el = document.getElementById('otVol');
     if (el) el.value = TK.volume.toFixed(this.volDp());
     this.render();
@@ -15337,7 +15445,7 @@ const OT = {
     const v = TK.volume;
 
     if (!Number.isFinite(v) || v <= 0) e.volume = 'Enter a lot size.';
-    else if (v < s.minLot) e.volume = `Minimum lot for ${s.label} is ${s.minLot}.`;
+    else if (v + 1e-9 < s.minLot) e.volume = `Minimum lot for ${s.label} is ${s.minLot}.`;
     else if (v > s.maxLot) e.volume = `Maximum lot for ${s.label} is ${s.maxLot}.`;
     else if (Math.abs(v - this.snapVolume(v)) > 1e-9) e.volume = `Lot must be a multiple of ${s.lotStep}.`;
 
@@ -16281,9 +16389,13 @@ const OT = {
       if (b) b.className = 'ot-seg-btn' + (TK.type === t ? ' on' : '');
     });
 
-    set('otVolHint', CT_CHART.mode ? 'Size calculated by server using cTrader equity' : `min ${s.minLot} · step ${s.lotStep} · max ${s.maxLot}`);
-    el('otVolDown').disabled = !Number.isFinite(TK.volume) || TK.volume <= s.minLot;
-    el('otVolUp').disabled = !Number.isFinite(TK.volume) || TK.volume >= s.maxLot;
+    const ctrOn = typeof CTR !== 'undefined' && CTR.routing && CTR.routing();
+    set('otVolHint', CT_CHART.mode ? 'Size calculated by server using cTrader equity'
+      : ctrOn ? (TK.auto ? `Auto from risk · min ${s.minLot} (enter smaller lot manually)` : `Manual ${Number.isFinite(TK.volume) ? TK.volume : '—'} lots · min ${s.minLot} · capped by risk`)
+      : `min ${s.minLot} · step ${s.lotStep} · max ${s.maxLot}`);
+    if (el('otVolMin')) el('otVolMin').disabled = !Number.isFinite(TK.volume) || TK.volume <= s.minLot + 1e-9;
+    el('otVolDown').disabled = !Number.isFinite(TK.volume) || TK.volume <= s.minLot + 1e-9;
+    el('otVolUp').disabled = !Number.isFinite(TK.volume) || TK.volume >= s.maxLot - 1e-9;
 
     const priceField = el('otPriceField');
     if (priceField) priceField.style.display = TK.type === 'market' ? 'none' : 'flex';
@@ -16568,9 +16680,9 @@ const OT = {
       const st = CTR.state, pct = Math.min(cap, +S.riskPct || cap);
       if (el('otRiskUsd')) el('otRiskUsd').textContent = st ? CTR.money(st.equity * pct / 100) : '—';
       if (el('otRiskPct')) el('otRiskPct').textContent = pct;
-      if (el('otRiskHead')) el('otRiskHead').textContent = 'Size from risk · cTrader';
-      if (el('otRiskLots')) el('otRiskLots').textContent = 'on check';
-      if (el('otRiskNote')) el('otRiskNote').textContent = TK.slOn ? "set from cTrader's prices when you tap the order button" : 'needs a stop loss';
+      if (el('otRiskHead')) el('otRiskHead').textContent = TK.auto ? 'Size from risk · cTrader' : 'Manual lot · cTrader';
+      if (el('otRiskLots')) el('otRiskLots').textContent = !TK.auto && Number.isFinite(TK.volume) ? `${TK.volume.toFixed(this.volDp())} lots` : 'on check';
+      if (el('otRiskNote')) el('otRiskNote').textContent = !TK.auto ? 'capped by cTrader risk · tap for auto' : (TK.slOn ? "set from cTrader's prices (or enter smaller lot in Details)" : 'needs a stop loss');
       return;
     }
     const risk = S.balance * S.riskPct / 100;
@@ -16715,16 +16827,20 @@ const OT = {
    sheet and cTrader's review step, which is the owner's decision to make. */
 const QX = {
   KEY: 'protrader.quick.v1',
+  POS_KEY: 'protrader.quick.pos.v1',
   // The owner's risk rules are the ceiling: at most 1% of the account lost on one
   // trade and 3% in a day. A trader may set tighter limits, never looser.
   MAX_TRADE_PCT: 1, MAX_DAY_PCT: 3,
   DEF: { size: 'lots', lots: 0.1, riskPct: 0.5, maxLossPct: 1, dailyCapPct: 3, streak: 3, coolMin: 15, tpOn: false, tpMoney: 50 },
-  st: { setup: null, ack: false, on: false, lockDay: null, streakFrom: 0 },
-  busy: false, _last: 0, _closing: false,
+  st: { setup: null, ack: false, ackLive: false, on: false, lockDay: null, streakFrom: 0 },
+  busy: false, _last: 0, _closing: false, _dragBound: false,
 
   init() {
     this.load();
+    this.bindDrag();
     this.render();
+    window.addEventListener('resize', () => { if (this.active()) this.applyPos(); });
+    window.addEventListener('orientationchange', () => { setTimeout(() => { if (this.active()) this.applyPos(); }, 120); });
     setInterval(() => { if (!document.hidden) this.render(); }, 500);
   },
   load() {
@@ -16732,12 +16848,84 @@ const QX = {
       const d = JSON.parse(localStorage.getItem(this.KEY) || 'null');
       if (!d || typeof d !== 'object') return;
       const setup = this.clean(d.setup), ack = !!setup && d.ack === true;
-      this.st = { setup, ack, on: ack && d.on === true,
+      this.st = { setup, ack, ackLive: ack && d.ackLive === true, on: ack && d.on === true,
                   lockDay: typeof d.lockDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.lockDay) ? d.lockDay : null,
                   streakFrom: Number.isFinite(+d.streakFrom) ? +d.streakFrom : 0 };
     } catch (_) {}
   },
   save() { try { localStorage.setItem(this.KEY, JSON.stringify(this.st)); } catch (_) {} },
+
+  loadPos() {
+    try {
+      const p = JSON.parse(localStorage.getItem(this.POS_KEY) || 'null');
+      if (p && Number.isFinite(+p.x) && Number.isFinite(+p.y)) return { x: +p.x, y: +p.y };
+    } catch (_) {}
+    return null;
+  },
+  savePos(x, y) {
+    try { localStorage.setItem(this.POS_KEY, JSON.stringify({ x: Math.round(x), y: Math.round(y) })); } catch (_) {}
+  },
+  clampPos(x, y, bar) {
+    const bw = (bar && bar.offsetWidth) || 320;
+    const bh = (bar && bar.offsetHeight) || 100;
+    const maxX = Math.max(8, window.innerWidth - bw - 8);
+    const maxY = Math.max(8, window.innerHeight - bh - 8);
+    return { x: Math.max(8, Math.min(maxX, x)), y: Math.max(8, Math.min(maxY, y)) };
+  },
+  applyPos() {
+    const bar = document.getElementById('qxBar');
+    if (!bar || bar.hidden) return;
+    const pos = this.loadPos();
+    if (!pos) {
+      bar.classList.remove('qx-fixed');
+      bar.style.left = '';
+      bar.style.top = '';
+      return;
+    }
+    bar.classList.add('qx-fixed');
+    const c = this.clampPos(pos.x, pos.y, bar);
+    bar.style.left = c.x + 'px';
+    bar.style.top = c.y + 'px';
+  },
+  bindDrag() {
+    if (this._dragBound) return;
+    const handle = document.getElementById('qxDragHandle');
+    const bar = document.getElementById('qxBar');
+    if (!handle || !bar) return;
+    this._dragBound = true;
+    let dragging = null;
+    handle.addEventListener('pointerdown', ev => {
+      if (ev.target && ev.target.closest && ev.target.closest('.qx-hd-x')) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const rect = bar.getBoundingClientRect();
+      dragging = { id: ev.pointerId, dx: ev.clientX - rect.left, dy: ev.clientY - rect.top };
+      bar.classList.add('qx-fixed', 'dragging');
+      const initP = this.clampPos(rect.left, rect.top, bar);
+      bar.style.left = initP.x + 'px';
+      bar.style.top = initP.y + 'px';
+      try { handle.setPointerCapture(ev.pointerId); } catch (_) {}
+    });
+    handle.addEventListener('pointermove', ev => {
+      if (!dragging || ev.pointerId !== dragging.id) return;
+      const c = this.clampPos(ev.clientX - dragging.dx, ev.clientY - dragging.dy, bar);
+      bar.style.left = c.x + 'px';
+      bar.style.top = c.y + 'px';
+    });
+    const endDrag = ev => {
+      if (!dragging || ev.pointerId !== dragging.id) return;
+      const rect = bar.getBoundingClientRect();
+      const c = this.clampPos(rect.left, rect.top, bar);
+      bar.style.left = c.x + 'px';
+      bar.style.top = c.y + 'px';
+      bar.classList.remove('dragging');
+      this.savePos(c.x, c.y);
+      try { handle.releasePointerCapture(ev.pointerId); } catch (_) {}
+      dragging = null;
+    };
+    handle.addEventListener('pointerup', endDrag);
+    handle.addEventListener('pointercancel', endDrag);
+  },
 
   /* The setup's own rules; `bal` adds the limits that depend on the balance. */
   problems(s) {
@@ -16767,16 +16955,31 @@ const QX = {
     return Object.keys(this.problems(out)).length ? null : out;
   },
 
-  /* Today's limits in money, from the percentages. One trade: the lower of
-     balance and equity now. The day: the equity at the start of today, as the
-     guided paper rule counts its 3%, so the cap does not move during the day. */
+  /* Today's limits in money, from the percentages. Works across Paper, MT5 & cTrader. */
   limits(s) {
     s = s || this.st.setup;
-    const bal = Number.isFinite(S.balance) ? S.balance : 0, acct = typeof otAccount === 'function' ? otAccount() : null;
-    const eq = acct && !acct.unpriced && Number.isFinite(acct.equity) ? acct.equity : bal;
-    const day0 = new Date(); day0.setHours(0, 0, 0, 0);
-    const net = (S.trades || []).filter(t => (t.closeTime || 0) >= day0.getTime()).reduce((a, t) => a + (t.pnl || 0), 0);
-    const base = Math.max(0, Math.min(bal, eq)), start = Math.max(0, bal - net);
+    const r = this.route();
+    let bal = Number.isFinite(S.balance) ? S.balance : 0;
+    let eq = bal;
+    let start = bal;
+    if (r.kind === 'mt5' && typeof LIVE !== 'undefined' && LIVE.acct) {
+      const a = LIVE.acct() || {};
+      if (Number.isFinite(+a.balance)) bal = +a.balance;
+      if (Number.isFinite(+a.equity)) eq = +a.equity; else eq = bal;
+      start = bal;
+    } else if (r.kind === 'ctr' && typeof CTR !== 'undefined' && CTR.state) {
+      if (Number.isFinite(+CTR.state.balance)) bal = +CTR.state.balance;
+      if (Number.isFinite(+CTR.state.equity)) eq = +CTR.state.equity; else eq = bal;
+      start = Number.isFinite(+CTR.state.startEquity) ? +CTR.state.startEquity : bal;
+    } else {
+      const acct = typeof otAccount === 'function' ? otAccount() : null;
+      eq = acct && !acct.unpriced && Number.isFinite(acct.equity) ? acct.equity : bal;
+      const day0 = new Date(); day0.setHours(0, 0, 0, 0);
+      const net = (S.trades || []).filter(t => (t.closeTime || 0) >= day0.getTime()).reduce((a, t) => a + (t.pnl || 0), 0);
+      start = Math.max(0, bal - net);
+    }
+    const base = Math.max(0, Math.min(bal, eq));
+    start = Math.max(0, start);
     return { base, start,
              maxLoss: s ? +(base * Math.min(s.maxLossPct, this.MAX_TRADE_PCT) / 100).toFixed(2) : 0,
              dailyCap: s ? +(start * Math.min(s.dailyCapPct, this.MAX_DAY_PCT) / 100).toFixed(2) : 0 };
@@ -16784,16 +16987,48 @@ const QX = {
   ready() { return !!(this.st.setup && this.st.ack); },
   active() { return this.ready() && this.st.on; },
   dayKey(t) { const d = new Date(t == null ? Date.now() : t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); },
-  route() { return typeof acctRoute === 'function' ? acctRoute() : { paper: true, label: 'Paper' }; },
+  route() { return typeof acctRoute === 'function' ? acctRoute() : { kind: 'paper', paper: true, real: false, label: 'Paper', short: 'PAPER' }; },
   routeBlock() {
     const r = this.route();
-    return r.paper ? null : `Quick Execution runs on the Paper (demo) account only. Orders now go to ${r.label}: switch the account to Paper to use the quick buttons.`;
+    if (r.paper) return null;
+    if (r.kind === 'mt5') {
+      if (typeof LIVE === 'undefined' || !LIVE.online || !LIVE.online()) return 'MT5 bridge is offline — reconnect MT5 to use Quick Execution.';
+      if (r.real && !this.st.ackLive) return 'Live MT5 needs one-time approval in Quick Settings.';
+      return null;
+    }
+    if (r.kind === 'ctr') {
+      if (typeof CTR === 'undefined' || !CTR.connected || !CTR.account || !CTR.account()) return 'cTrader is not connected — connect your account to use Quick Execution.';
+      if (r.real && !this.st.ackLive) return 'Live cTrader needs one-time approval in Quick Settings.';
+      return null;
+    }
+    return `Quick Execution runs on Paper, MT5, and connected cTrader accounts. Switch account from ${r.label}.`;
   },
 
-  /* Today on the paper account: net P&L, today's loss (closed and open, as the
-     paper rules count it), the worst case if every open trade hit its stop,
-     and the run of losing trades since the last cooldown. */
+  /* Today on the active account: net P&L, loss, worst-case stop risk, streak. */
   day() {
+    const r = this.route();
+    const cap = this.st.setup ? this.limits().dailyCap : 0;
+    if (r.kind === 'mt5' && typeof LIVE !== 'undefined') {
+      const a = LIVE.acct() || {};
+      const net = Number.isFinite(+a.dailyPnl) ? +a.dailyPnl : 0;
+      const upl = Number.isFinite(+a.equity) && Number.isFinite(+a.balance) ? (+a.equity - +a.balance) : 0;
+      const loss = Math.max(0, -(net + upl));
+      const worst = ((LIVE.snap() || {}).positions || []).reduce((acc, p) => {
+        const sp = otSpec(S.sym);
+        const v = (p.sl > 0) ? Math.abs(p.entry - p.sl) * (p.volume || 0) * (sp.contractSize || 1) : 0;
+        return acc + v;
+      }, 0);
+      return { net, loss, worst, room: cap - Math.max(0, worst - net), streak: 0, lastLoss: 0 };
+    }
+    if (r.kind === 'ctr' && typeof CTR !== 'undefined' && CTR.state) {
+      const st = CTR.state;
+      const net = Number.isFinite(+st.realizedToday) ? +st.realizedToday : 0;
+      const upl = Number.isFinite(+st.equity) && Number.isFinite(+st.balance) ? (+st.equity - +st.balance) : 0;
+      const loss = Math.max(0, -(net + upl));
+      const worst = Number.isFinite(+st.openRisk) ? +st.openRisk : 0;
+      const streak = Number.isFinite(+st.lossesToday) ? +st.lossesToday : 0;
+      return { net, loss, worst, room: cap - Math.max(0, worst - net), streak, lastLoss: 0 };
+    }
     const day0 = new Date(); day0.setHours(0, 0, 0, 0);
     const today = (S.trades || []).filter(t => (t.closeTime || 0) >= day0.getTime());
     const net = today.reduce((a, t) => a + (t.pnl || 0), 0);
@@ -16807,7 +17042,6 @@ const QX = {
       else { const q = otQuote(p.symbol); if (q.ok) v = otPnl(p.side, p.entry, p.side === 'buy' ? q.bid : q.ask, p.volume, p.symbol); }
       if (v != null && v < 0) worst += -v;
     });
-    const cap = this.st.setup ? this.limits().dailyCap : 0;
     const room = cap - Math.max(0, worst - net);
     const closed = paperPositions(today).filter(p => p.closeTime > this.st.streakFrom).sort((a, b) => a.closeTime - b.closeTime);
     let streak = 0, lastLoss = 0;
@@ -16882,6 +17116,7 @@ const QX = {
   /* Everything that must be true before a tap sends an order. */
   check(side) {
     if (!this.active()) return { err: 'Quick Execution is off.' };
+    const r = this.route();
     const rb = this.routeBlock(); if (rb) return { err: rb };
     const d = this.day(), lk = this.lock(d);
     if (lk) return { err: lk.text, lock: lk };
@@ -16894,21 +17129,68 @@ const QX = {
     if (pl.lossAtStop > d.room + 0.01) {
       return { err: `Only ${otMoney(Math.max(0, d.room))} of today's ${otMoney(this.limits().dailyCap)} cap is left once every open trade's stop is counted. This trade can lose ${otMoney(pl.lossAtStop)}. Close a trade, or stop for today.` };
     }
-    const need = otMarginFor(pl.id, pl.lots, pl.entry), acct = otAccount();
-    if (need == null) return { err: 'No conversion rate for this pair, so margin cannot be checked.' };
-    if (acct.unpriced > 0) return { err: 'An open trade has no live price, so free margin is unknown.' };
-    if (need > acct.free) return { err: `Not enough free margin: needs ${otMoney(need)}, free ${otMoney(acct.free)}.` };
+    const need = r.paper ? otMarginFor(pl.id, pl.lots, pl.entry) : null;
+    if (r.paper) {
+      const acct = otAccount();
+      if (need == null) return { err: 'No conversion rate for this pair, so margin cannot be checked.' };
+      if (acct.unpriced > 0) return { err: 'An open trade has no live price, so free margin is unknown.' };
+      if (need > acct.free) return { err: `Not enough free margin: needs ${otMoney(need)}, free ${otMoney(acct.free)}.` };
+    }
     return pl;
   },
 
   async trade(side) {
     if (this.busy || Date.now() - this._last < 600 || TR.busy) return;
+    const r = this.route();
+    const rb = this.routeBlock();
+    if (rb) {
+      showToast('⚡ ' + rb, 4200);
+      if (rb.includes('one-time approval')) this.openSetup();
+      this.render();
+      return;
+    }
     const pl = this.check(side);
     if (pl.err) { showToast('⚡ ' + pl.err, 4200); this.render(); return; }
     this.busy = true; this._last = Date.now(); this.render();
     try {
-      if (window.EVX && EVX.on) { const nw = EVX.ticket(S.sym, null); EVX.onOrder({ sym: pl.id, side, account: 'paper' }); if (nw && nw.inWindow) showToast('⚡ Inside your news pause: recorded as breaking your rule.', 3600); }
+      if (window.EVX && EVX.on) { const nw = EVX.ticket(S.sym, null); EVX.onOrder({ sym: pl.id, side, account: r.paper ? 'paper' : r.kind + (r.real ? '-real' : '-demo') }); if (nw && nw.inWindow) showToast('⚡ Inside your news pause: recorded as breaking your rule.', 3600); }
     } catch (_) {}
+    if (r.kind === 'mt5') {
+      try {
+        const res = await LIVE.send({
+          type: 'market', symbol: LIVE.mt5Symbol(pl.id), side, volume: pl.lots,
+          price: null, sl: pl.sl, tp: pl.tp,
+        });
+        if (res && res.ok) showToast(`✓ MT5 Quick ${side.toUpperCase()} ${pl.lots} ${pl.label}: ${res.msg || 'filled'}`, 4000);
+        else showToast(`✕ MT5 Quick ${side} rejected: ${(res && res.msg) || 'not filled'}`, 5200);
+      } catch (err) {
+        showToast(`✕ MT5 Quick ${side} failed: ${(err && err.message) || 'not sent'}`, 4500);
+      } finally {
+        this.busy = false;
+        if (LIVE.poll) LIVE.poll();
+        this.render();
+      }
+      return;
+    }
+    if (r.kind === 'ctr') {
+      try {
+        const res = await CTR.quickOrder({
+          symbol: pl.id, label: pl.label, side, sl: pl.sl, tp: pl.tp,
+          riskPct: Math.min(this.MAX_TRADE_PCT, this.st.setup.maxLossPct),
+          lots: this.st.setup.size === 'lots' ? pl.lots : null,
+          entryRef: pl.entry, tf: S.tf, confirmReal: !!r.real,
+        });
+        if (res && res.state === 'filled') showToast(`✓ cTrader Quick ${side.toUpperCase()} ${res.lots || pl.lots} ${res.symbol || pl.label} filled`, 4500);
+        else if (res && res.state === 'working') showToast(`✓ cTrader Quick order working (${res.symbol || pl.label})`, 4000);
+        else showToast(`✕ cTrader Quick ${side}: ${(res && (res.reason || res.error)) || 'not filled'}`, 5200);
+      } catch (err) {
+        showToast(`✕ cTrader Quick ${side} failed: ${(err && err.message) || 'not sent'}`, 5200);
+      } finally {
+        this.busy = false;
+        this.render();
+      }
+      return;
+    }
     const order = { symbol: pl.id, side, orderType: 'market', volume: pl.lots, price: null,
                     stopLoss: pl.sl, takeProfit: pl.tp, timeInForce: 'GTC', accountId: TR.acct.id,
                     decisionId: null, tf: S.tf, mode: 'quick', _dnaReason: 'Quick execution' };
@@ -16926,15 +17208,38 @@ const QX = {
       OT.renderBook(); OT.save(); this.render();
     }
   },
-  mine() { return TR.positions.filter(p => p.mode === 'quick' && p.symbol === S.sym); },
-  /* CLOSE: every quick trade on this chart, at the market, in one tap. */
+  mine() {
+    const r = this.route();
+    if (r.kind === 'mt5' && typeof LIVE !== 'undefined') {
+      const mSym = LIVE.mt5Symbol(S.sym);
+      return ((LIVE.snap() || {}).positions || []).filter(p => p.symbol === mSym);
+    }
+    if (r.kind === 'ctr' && typeof CTR !== 'undefined' && CTR.state) {
+      return (CTR.state.positions || []).filter(p => p.app === S.sym);
+    }
+    return TR.positions.filter(p => p.mode === 'quick' && p.symbol === S.sym);
+  },
+  /* CLOSE: every open quick/chart position on this chart, at market, in one tap. */
   async closeAll() {
     if (this._closing) return;
+    const r = this.route();
     const list = this.mine().filter(p => !p._closing);
     if (!list.length) { showToast('No quick trade open on this chart.', 2200); return; }
     this._closing = true; this.render();
-    try { await Promise.all(list.map(p => OT.closePosition(p.id, null, 'Quick close'))); }
-    finally { this._closing = false; this.render(); }
+    try {
+      if (r.kind === 'mt5') {
+        await Promise.all(list.map(p => LIVE.send({ type: 'close', ticket: p.ticket })));
+        showToast(`✓ MT5 Quick close sent (${list.length}).`, 3000);
+        if (LIVE.poll) LIVE.poll();
+      } else if (r.kind === 'ctr') {
+        await Promise.all(list.map(p => CTR.quickClose(p.id)));
+        showToast(`✓ cTrader Quick close sent (${list.length}).`, 3000);
+      } else {
+        await Promise.all(list.map(p => OT.closePosition(p.id, null, 'Quick close')));
+      }
+    } catch (err) {
+      showToast(`✕ Quick close failed: ${(err && err.message) || 'error'}`, 4200);
+    } finally { this._closing = false; this.render(); }
   },
 
   toolbar() {
@@ -16943,6 +17248,7 @@ const QX = {
   },
   setOn(v) {
     this.st.on = !!v && this.ready(); this.save(); this.render();
+    if (this.st.on) this.applyPos();
     showToast(this.st.on ? '⚡ Quick Execution on: one-tap Buy, Sell and Close are on the chart.' : 'Quick Execution off: back to the guided ARIA flow.', 2800);
   },
 
@@ -16960,14 +17266,22 @@ const QX = {
     }
     if (!bar) return;
     if (!active) { if (!bar.hidden) bar.hidden = true; return; }
+    const wasHidden = bar.hidden;
     bar.hidden = false;
+    if (wasHidden) this.applyPos();
+    const r = this.route();
     const s = this.st.setup, id = S.sym, q = otQuote(id), d = this.day(), L = this.limits();
     const rb = this.routeBlock(), lk = rb ? null : this.lock(d);
     const blocked = rb || lk;
     const set = (n, t) => { const x = el(n); if (x && x.textContent !== t) x.textContent = t; };
     set('qxBid', q.ok ? otFmtPx(id, q.bid) : '—');
     set('qxAsk', q.ok ? otFmtPx(id, q.ask) : '—');
-    const mine = this.mine(), upl = mine.reduce((a, p) => { const v = q.ok ? otPnl(p.side, p.entry, p.side === 'buy' ? q.bid : q.ask, p.volume, p.symbol) : null; return a + (v || 0); }, 0);
+    const mine = this.mine(), upl = mine.reduce((a, p) => {
+      if (r.kind === 'mt5') return a + (Number(p.profit) || 0);
+      if (r.kind === 'ctr') return a + (Number(p.pnl) || 0);
+      const v = q.ok ? otPnl(p.side, p.entry, p.side === 'buy' ? q.bid : q.ask, p.volume, p.symbol) : null;
+      return a + (v || 0);
+    }, 0);
     set('qxCloseSub', mine.length ? `${mine.length} open · ${upl >= 0 ? '+' : ''}${otMoney(upl)}` : 'no quick trade');
     const dis = (n, v) => { const x = el(n); if (x && x.disabled !== v) x.disabled = v; };
     dis('qxSell', !!blocked || this.busy || !q.ok || q.stale);
@@ -16977,9 +17291,11 @@ const QX = {
     // The strip under the buttons: mode, size, the emergency stop, today against the cap, the losing run.
     const pl = !blocked && q.ok ? this.plan('buy') : null;
     const size = pl && !pl.err ? `${pl.lots} lots` : s.size === 'risk' ? `${s.riskPct}% risk` : `${s.lots} lots`;
-    const chips = [`<span class="qx-chip mode">⚡ QUICK · ${rb ? this.route().short : 'PAPER'}</span>`];
-    if (rb) chips.push(`<span class="qx-chip lock" title="${checkEscape(rb)}">Paper only</span>`);
-    else if (lk) chips.push(`<span class="qx-chip lock" title="${checkEscape(lk.text)}">🔒 ${checkEscape(lk.short)}</span>`);
+    const chips = [`<span class="qx-chip mode${r.real ? ' live' : ''}">⚡ QUICK · ${checkEscape(r.short)}</span>`];
+    if (rb) {
+      if (rb.includes('one-time approval')) chips.push(`<button type="button" class="qx-chip lock" onclick="QX.openSetup()">Approve Live Quick</button>`);
+      else chips.push(`<span class="qx-chip lock" title="${checkEscape(rb)}">${r.kind === 'ctchart' ? 'Switch acct' : 'Offline'}</span>`);
+    } else if (lk) chips.push(`<span class="qx-chip lock" title="${checkEscape(lk.text)}">🔒 ${checkEscape(lk.short)}</span>`);
     chips.push(`<span class="qx-chip">${checkEscape(size)}</span>`);
     chips.push(`<span class="qx-chip${pl && pl.tight ? ' warn' : ''}" title="Emergency stop: placed where a trade loses your max loss. Protection against spikes, not a trading stop.">E-stop ${otMoney(pl && !pl.err ? pl.lossAtStop : L.maxLoss, 0)}${pl && !pl.err && pl.atr ? '<span class="qx-long"> · ' + (pl.dist / pl.atr).toFixed(1) + '× ATR</span>' : ''}</span>`);
     if (s.tpOn) chips.push(`<span class="qx-chip">TP +${otMoney(s.tpMoney, 0)}</span>`);
@@ -17013,7 +17329,7 @@ const QX = {
       <fieldset class="qx-sec" ${lk ? 'disabled' : ''} style="margin:0">
         <h3>1 · Trade size</h3>
         <div class="qx-row"><span class="qx-seg" role="group" aria-label="Size by"><button type="button" data-size="lots" aria-pressed="${s.size === 'lots'}">Fixed lot</button><button type="button" data-size="risk" aria-pressed="${s.size === 'risk'}">Risk %</button></span>
-          <label data-for="lots" ${s.size === 'lots' ? '' : 'hidden'}><input type="number" id="qxsLots" min="0.01" step="0.01" inputmode="decimal" value="${s.lots}"> lots every trade</label>
+          <label data-for="lots" ${s.size === 'lots' ? '' : 'hidden'}><input type="number" id="qxsLots" min="${otSpec(S.sym).minLot}" step="${otSpec(S.sym).lotStep}" inputmode="decimal" value="${s.lots}"> lots every trade <button type="button" class="ws-button" id="qxsLotMin" style="padding:2px 8px;min-height:26px;font-size:11px;margin-left:4px" title="Set lowest allowed lot">Min</button></label>
           <label data-for="risk" ${s.size === 'risk' ? '' : 'hidden'}><input type="number" id="qxsRisk" min="0.1" max="1" step="0.1" inputmode="decimal" value="${s.riskPct}"> % of balance a trade</label></div>
         <small data-for="risk" ${s.size === 'risk' ? '' : 'hidden'}>Risk % sizes each trade so the emergency stop sits about three ATRs away on the chart you are on.</small>
       </fieldset>
@@ -17032,13 +17348,17 @@ const QX = {
         <h3>4 · Take profit <span style="font-weight:400;color:var(--tx-3)">(optional)</span></h3>
         <div class="qx-row"><label><input type="checkbox" id="qxsTpOn" ${s.tpOn ? 'checked' : ''} style="width:18px;height:18px"> Close automatically at a profit of</label><label>$ <input type="number" id="qxsTp" min="1" step="1" inputmode="decimal" value="${s.tpMoney}" ${s.tpOn ? '' : 'disabled'}></label></div>
       </fieldset>
-      <div class="qx-sec"><h3>Account</h3>
-        <div class="qx-acct"><div class="on"><b>Paper (demo)</b><span>Quick trades go here${r.paper ? ' · selected' : ''}</span></div>
-        <div><b>Live accounts</b><span>Not in Quick mode yet: MT5 and cTrader keep their confirm step</span></div></div>
-        ${r.paper ? '' : `<p class="qx-preview bad">Orders now go to ${checkEscape(r.label)}. The quick buttons stay locked until you switch to Paper.</p>`}
+      <div class="qx-sec"><h3>Accounts</h3>
+        <div class="qx-acct">
+          <div class="${r.paper ? 'on' : ''}"><b>Paper (demo)</b><span>One-tap enabled${r.paper ? ' · selected' : ''}</span></div>
+          <div class="${r.kind === 'mt5' ? 'on' : ''}"><b>MT5 (Demo &amp; Live)</b><span>One-tap enabled${r.kind === 'mt5' ? ' · selected' : ''}</span></div>
+          <div class="${r.kind === 'ctr' ? 'on' : ''}"><b>cTrader (Demo &amp; Live)</b><span>One-tap enabled${r.kind === 'ctr' ? ' · selected' : ''}</span></div>
+        </div>
+        ${r.real && !this.st.ackLive ? `<p class="qx-preview bad">Live account selected (${checkEscape(r.label)}). Tick the live approval box below to trade with one tap.</p>` : ''}
       </div>
       <p class="qx-preview" id="qxsPreview" aria-live="polite"></p>
       <label class="qx-ack"><input type="checkbox" id="qxsAck" ${this.st.ack ? 'checked' : ''} ${lk ? 'disabled' : ''}><span>I understand Quick Execution <b>skips the guided checks</b>: no ARIA checklist, no planned stop and target, no per-trade risk rules. Only the limits above protect me.</span></label>
+      <label class="qx-ack"><input type="checkbox" id="qxsAckLive" ${this.st.ackLive ? 'checked' : ''} ${lk ? 'disabled' : ''}><span>Approve one-tap Quick Execution on <b>live real-money accounts</b> (MT5 &amp; cTrader — skips the confirmation modal).</span></label>
       <div class="qx-sec"><h3>Quick against guided · Paper</h3>
         <table class="qx-cmp"><thead><tr><th></th><th>Trades</th><th>Win rate</th><th>Net</th><th>Average</th></tr></thead><tbody>${cmpRow('⚡ Quick', cmp.quick)}${cmpRow('Guided', cmp.guided)}</tbody></table>
         <small>Every quick trade is tagged "quick" in the journal. Filter by it there to compare.</small></div>
@@ -17083,6 +17403,8 @@ const QX = {
       preview();
     }));
     $('#qxsTpOn').addEventListener('change', () => { $('#qxsTp').disabled = !$('#qxsTpOn').checked; preview(); });
+    const qxsMin = $('#qxsLotMin');
+    if (qxsMin) qxsMin.addEventListener('click', () => { $('#qxsLots').value = String(otSpec(S.sym).minLot); preview(); });
     dlg.querySelectorAll('input[type=number]').forEach(i => i.addEventListener('input', preview));
     preview();
     dlg.querySelector('[data-qx="cancel"]').onclick = () => dlg.close();
@@ -17101,7 +17423,7 @@ const QX = {
       const clean = this.clean(read());
       if (!clean) { err.textContent = 'Check the highlighted fields.'; return; }
       const turnOn = first || !this.st.on;
-      this.st.setup = clean; this.st.ack = true; this.save();
+      this.st.setup = clean; this.st.ack = true; this.st.ackLive = !!($('#qxsAckLive') && $('#qxsAckLive').checked); this.save();
       dlg.close();
       if (turnOn) this.setOn(true); else { this.render(); showToast('Quick Execution limits saved.', 2400); }
     };
@@ -18588,18 +18910,25 @@ const WS = {
 ════════════════════════════════════════════════════════════ */
 const NOTIFY = {
   KEY: 'protrader.notify.v1', st: { device: null, tg: null, prefs: {}, wanted: false, tgCode: null },
-  cfg: null, status: null, _syncT: 0, _lastSync: '', _pollT: 0,
+  cfg: null, status: null, _syncT: 0, _lastSync: '', _alertSyncT: 0, _lastAlertSync: '', _pollT: 0,
 
   init() {
     try { Object.assign(this.st, JSON.parse(localStorage.getItem(this.KEY) || '{}')); } catch (_) {}
     if (!this.st.device) { this.st.device = 'd' + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join(''); this.save(); }
     this.refreshConfig().then(() => this.register());
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) { this.syncPaper(true); this.register(); } });
-    this._pollT = setInterval(() => { if (!document.hidden) this.syncPaper(true); }, 20000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { this.syncPaper(true); this.syncAlerts(true); this.register(); } });
+    this._pollT = setInterval(() => { if (!document.hidden) { this.syncPaper(true); this.syncAlerts(); } }, 20000);
     if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', ev => {
       if (!ev.data) return;
       if (ev.data.type === 'push-resubscribe') this.enablePush(true);
-      if (ev.data.type === 'notification-open' && ev.data.url) { try { const u = new URL(ev.data.url, location.origin); const sym = u.searchParams.get('sym'); if (sym && PAIR_MAP[sym]) selectPair(sym); } catch (_) {} }
+      if (ev.data.type === 'notification-open' && ev.data.url) {
+        try {
+          const u = new URL(ev.data.url, location.origin);
+          const sym = u.searchParams.get('sym');
+          if (sym && PAIR_MAP[sym]) selectPair(sym);
+          if (u.searchParams.get('open') === 'events' && typeof EVX !== 'undefined' && typeof EVX.open === 'function') EVX.open('events');
+        } catch (_) {}
+      }
     });
   },
   save() { try { localStorage.setItem(this.KEY, JSON.stringify(this.st)); } catch (_) {} },
@@ -18613,12 +18942,11 @@ const NOTIFY = {
   /* ── registration: idempotent, runs on every load so a server restart heals ── */
   async register(extra) {
     if (!this.cfg) return;
-    // `tg` is only sent when this device knows its chat (or is explicitly clearing it): a
-    // pairing that just landed on the server must not be wiped by a routine re-register
-    // Signed in: notification choices and Telegram live on the account, so a
-    // routine register must not send this device's (possibly stale) copy.
     const signedIn = typeof ACCOUNT !== 'undefined' && ACCOUNT.user();
-    if (!signedIn && !this.st.wanted && !this.st.tg && !extra) return;
+    if (!signedIn && !this.st.wanted && !this.st.tg && !extra) {
+      if (typeof PALERT !== 'undefined' && PALERT.active().length) this.syncAlerts(true);
+      return;
+    }
     const body = Object.assign({ device: this.st.device, bridgeKey: (typeof LIVE !== 'undefined' && LIVE.key) || '' }, signedIn ? {} : { prefs: this.st.prefs }, !signedIn && this.st.tg ? { tg: this.st.tg } : {}, extra || {});
     if (!('push' in body)) {
       const sub = await this.currentSub();
@@ -18627,6 +18955,7 @@ const NOTIFY = {
     try { this.status = await this.api('/register', body); } catch (e) { console.info('[notify] register failed:', e.message); }
     if (this.status && this.status.account) { this.st.prefs = this.status.prefs || {}; this.save(); }
     this.syncPaper(true);
+    this.syncAlerts(true);
     return this.status;
   },
   permission() { return ('Notification' in window) ? Notification.permission : 'unsupported'; },
@@ -18750,17 +19079,66 @@ const NOTIFY = {
     if (rewatch) { this._lastSync = ''; this.syncPaper(true); }
   },
 
+  /* ── price + news alerts → server watcher ── */
+  alertSnapshot() {
+    const priceAlerts = typeof PALERT !== 'undefined'
+      ? PALERT.active().map(a => ({
+          id: a.id, sym: a.sym, derivSym: a.derivSym || (typeof derivSym === 'function' ? (derivSym(a.sym) || a.sym) : a.sym),
+          label: a.label, price: a.price, condition: a.condition, note: a.note, dp: a.dp ?? 2, startPrice: a.startPrice,
+        }))
+      : [];
+    let eventIds = [];
+    if (typeof EVX !== 'undefined' && typeof EVX.armedIds === 'function') eventIds = EVX.armedIds();
+    else { try { const raw = JSON.parse(localStorage.getItem('protrader.evx.alerts.v1') || '{}'); eventIds = Object.keys(raw).filter(k => raw[k]); } catch (_) {} }
+    const aeCfg = typeof window !== 'undefined' && window.ALERT_ENGINE && typeof window.ALERT_ENGINE.config === 'function'
+      ? window.ALERT_ENGINE.config()
+      : { news: { enabled: true, tone: 'chime', volume: 0.8, highImpactAuto: true, preReleaseMin: 5 }, price: { enabled: true, tone: 'bell', volume: 0.85 }, dnd: { enabled: false, quietHours: false, quietStart: '22:00', quietEnd: '07:00' } };
+    aeCfg.dnd = Object.assign({}, aeCfg.dnd || {}, { tzOffsetMin: -new Date().getTimezoneOffset() });
+    const ackAlertIds = typeof PALERT !== 'undefined'
+      ? PALERT.items.filter(a => a.triggeredAt).map(a => String(a.id))
+      : [];
+    return {
+      priceAlerts,
+      newsAlerts: { eventIds, highImpact: !!aeCfg.news.highImpactAuto, preMin: Number(aeCfg.news.preReleaseMin || 0) },
+      alertPrefs: aeCfg,
+      ackAlertIds,
+    };
+  },
+  syncAlerts(force) {
+    if (!this.cfg || !this.st.device) return;
+    const snap = this.alertSnapshot();
+    const hasChannels = !!(this.status && (this.status.push || this.status.tg));
+    if (!hasChannels && !snap.priceAlerts.length && !snap.newsAlerts.eventIds.length && !force) return;
+    const sig = JSON.stringify(snap);
+    if (!force && sig === this._lastAlertSync) return;
+    clearTimeout(this._alertSyncT);
+    this._alertSyncT = setTimeout(async () => {
+      try {
+        const r = await this.api('/alerts/sync', Object.assign({ device: this.st.device }, snap));
+        this._lastAlertSync = sig;
+        if (r && Array.isArray(r.triggeredAlerts) && r.triggeredAlerts.length && typeof PALERT !== 'undefined') {
+          const acked = PALERT.reconcileServer(r.triggeredAlerts);
+          if (acked.length) {
+            this.api('/alerts/sync', { device: this.st.device, ackAlertIds: acked }).catch(() => {});
+          }
+        }
+      } catch (_) {}
+    }, force ? 0 : 400);
+  },
+
   /* ── the sheet ── */
-  open() {
+  open(focusSection) {
+    if (typeof window !== 'undefined' && window.ALERT_ENGINE && typeof window.ALERT_ENGINE.unlock === 'function') window.ALERT_ENGINE.unlock();
     document.querySelectorAll('dialog.ws-dialog').forEach(d => d.remove());
     const d = document.createElement('dialog'); d.className = 'ws-dialog'; d.id = 'notifySheet';
-    d.innerHTML = `<header><h2>Notifications</h2><button type="button" class="ws-button" aria-label="Close">×</button></header><div class="ws-dialog-body" id="notifyBody"></div>`;
+    d.innerHTML = `<header><h2>Notifications &amp; Alerts</h2><button type="button" class="ws-button" aria-label="Close">×</button></header><div class="ws-dialog-body" id="notifyBody"></div>`;
     d.querySelector('header button').onclick = () => d.close();
     d.addEventListener('close', () => d.remove()); document.body.appendChild(d); d.showModal();
-    this.renderSheet();
-    this.refreshConfig().then(() => this.register()).then(() => this.renderSheet());
+    this._focusSec = focusSection || null;
+    this.renderSheet(focusSection);
+    this.refreshConfig().then(() => this.register()).then(() => this.renderSheet(this._focusSec));
   },
-  renderSheet() {
+  renderSheet(focusSection) {
     const body = document.getElementById('notifyBody'); if (!body) return;
     const cfg = this.cfg || {}, st = this.status || {}, perm = this.permission();
     const pushOn = !!st.push, tgOn = !!st.tg;
@@ -18769,37 +19147,178 @@ const NOTIFY = {
       : iosNeedsInstall ? 'On iPhone, notifications only work from the installed app: Share → Add to Home Screen, then open PROTrader from there.'
       : !this.pushSupported() ? 'This browser cannot receive push notifications.'
       : perm === 'denied' ? 'Blocked in your phone settings for this app.'
-      : pushOn ? 'This phone will be notified even when the app is closed.' : 'Fills, stops and targets as native notifications on this phone.';
+      : pushOn ? 'Works in foreground, background & lock screen.' : 'Allow native push notifications for price & news alerts.';
     const prefs = Object.assign({ executed: true, pending_filled: true, sl: true, tp: true, closed: true }, this.st.prefs || {});
+    const ae = typeof window !== 'undefined' && window.ALERT_ENGINE ? window.ALERT_ENGINE : null;
+    const ac = ae && typeof ae.config === 'function' ? ae.config() : {
+      news: { enabled: true, tone: 'chime', volume: 0.8, highImpactAuto: true, preReleaseMin: 5 },
+      price: { enabled: true, tone: 'bell', volume: 0.85 },
+      dnd: { enabled: false, quietHours: false, quietStart: '22:00', quietEnd: '07:00' },
+    };
+    const TONE_LABELS = { chime: 'Crystal Chime', bell: 'Trading Bell', pulse: 'Sonar Pulse', radar: 'Impact Radar', soft: 'Soft Bloom', none: 'Silent (visual only)' };
+    const toneOpts = sel => Object.entries(TONE_LABELS).map(([k, lbl]) => `<option value="${k}" ${sel === k ? 'selected' : ''}>${lbl}</option>`).join('');
     const row = (k, label, hint) => `<label class="ws-check"><input type="checkbox" data-pref="${k}" ${prefs[k] ? 'checked' : ''}><span>${label}<small>${hint}</small></span></label>`;
+    const curSym = typeof S !== 'undefined' && S ? S.sym : 'R_50';
+    const curSymLbl = (typeof S !== 'undefined' && S && S.symLabel) || curSym;
+    const curQ = typeof otQuote === 'function' ? otQuote(curSym) : null;
+    const curDp = typeof otSpec === 'function' ? otSpec(curSym).dp : 2;
+    const curPxStr = curQ && curQ.ok && Number.isFinite(curQ.last) ? curQ.last.toFixed(curDp) : '';
+    const escH = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const paList = typeof PALERT !== 'undefined' ? PALERT.items.slice().reverse().slice(0, 12) : [];
+    const paRows = paList.map(a => {
+      const lbl = (typeof PAIR_MAP !== 'undefined' && PAIR_MAP[a.sym] && PAIR_MAP[a.sym].label) || a.sym;
+      const dp = a.dp != null ? a.dp : 2;
+      const cond = a.condition === 'above' ? '≥' : a.condition === 'below' ? '≤' : '⇅';
+      const statusBadge = a.triggeredAt ? '<span class="nt-pill hit">Hit</span>' : '<span class="nt-pill live">Active</span>';
+      return `<div class="nt-pa-item"><div><strong>${escH(lbl)} ${cond} ${Number(a.price).toFixed(dp)} ${statusBadge}</strong><small>${escH(a.label || 'Price alert')}${a.triggeredAt && a.hitPrice != null ? ' · Hit @ ' + Number(a.hitPrice).toFixed(dp) : ''}</small></div><button type="button" class="ws-button" data-pa-del="${escH(a.id)}" data-pa-sym="${escH(a.sym)}" aria-label="Remove alert">×</button></div>`;
+    }).join('');
     body.innerHTML = `
       <div class="ws-fields">
         <div class="nt-channel ${pushOn ? 'on' : ''}">
-          <div><strong>Phone push</strong><small>${pushNote}</small></div>
+          <div><strong>Phone &amp; Desktop push</strong><small>${pushNote}</small></div>
           <button type="button" class="ws-button ${pushOn ? '' : 'ws-primary'}" data-push ${(!cfg.push || iosNeedsInstall || !this.pushSupported() || perm === 'denied') && !pushOn ? 'disabled' : ''}>${pushOn ? 'Turn off' : 'Turn on'}</button>
         </div>
         <div class="nt-channel ${tgOn ? 'on' : ''}">
           <div><strong>Telegram</strong><small>${!cfg.telegram ? 'Telegram is not configured on the server yet.' : st.account ? (tgOn ? `Linked to your account${st.tgUser ? ' (@' + String(st.tgUser).replace(/[&<>"']/g, '') + ')' : ''} — all your devices report here.` : 'Link Telegram to your account: one chat for all your devices.') : tgOn ? 'Connected — the bot messages this chat.' : this.st.tgCode ? 'Waiting for you to press Start in Telegram…' : 'Works on any phone, no install needed.'}</small></div>
           <button type="button" class="ws-button ${tgOn ? '' : 'ws-primary'}" data-tg ${cfg.telegram ? '' : 'disabled'}>${tgOn ? 'Disconnect' : 'Connect'}</button>
         </div>
-        <fieldset class="nt-events"><legend>Notify me about</legend>
+
+        <div class="nt-sec" data-nt-sec="price">
+          <div class="nt-sec-hd"><span>Price alerts</span><label class="ws-check" style="gap:6px"><input type="checkbox" data-ae="price.enabled" ${ac.price.enabled ? 'checked' : ''}><span>Enabled</span></label></div>
+          <div class="nt-tone-row">
+            <select data-ae="price.tone" aria-label="Price alert tone">${toneOpts(ac.price.tone)}</select>
+            <button type="button" class="ws-button" data-ae-test="price">▶ Test</button>
+          </div>
+          <div class="nt-vol-row">
+            <span>Volume</span>
+            <input type="range" min="0" max="100" step="5" value="${Math.round((ac.price.volume || 0) * 100)}" data-ae="price.volume" aria-label="Price alert volume">
+            <output data-ae-out="price.volume">${Math.round((ac.price.volume || 0) * 100)}%</output>
+          </div>
+        </div>
+
+        <div class="nt-sec" data-nt-sec="news">
+          <div class="nt-sec-hd"><span>News release alerts</span><label class="ws-check" style="gap:6px"><input type="checkbox" data-ae="news.enabled" ${ac.news.enabled ? 'checked' : ''}><span>Enabled</span></label></div>
+          <div class="nt-tone-row">
+            <select data-ae="news.tone" aria-label="News alert tone">${toneOpts(ac.news.tone)}</select>
+            <button type="button" class="ws-button" data-ae-test="news">▶ Test</button>
+          </div>
+          <div class="nt-vol-row">
+            <span>Volume</span>
+            <input type="range" min="0" max="100" step="5" value="${Math.round((ac.news.volume || 0) * 100)}" data-ae="news.volume" aria-label="News alert volume">
+            <output data-ae-out="news.volume">${Math.round((ac.news.volume || 0) * 100)}%</output>
+          </div>
+          <label class="ws-check"><input type="checkbox" data-ae="news.highImpactAuto" ${ac.news.highImpactAuto ? 'checked' : ''}><span>Auto-alert all High-Impact releases<small>Rings at the exact scheduled release time &amp; actual drop</small></span></label>
+          <label><span>Pre-release reminder</span><select data-ae="news.preReleaseMin"><option value="0" ${Number(ac.news.preReleaseMin) === 0 ? 'selected' : ''}>Off (exact release only)</option><option value="5" ${Number(ac.news.preReleaseMin) === 5 ? 'selected' : ''}>5 minutes before</option><option value="15" ${Number(ac.news.preReleaseMin) === 15 ? 'selected' : ''}>15 minutes before</option></select></label>
+        </div>
+
+        <div class="nt-sec" data-nt-sec="dnd">
+          <div class="nt-sec-hd"><span>Silent &amp; Do Not Disturb</span></div>
+          <label class="ws-check"><input type="checkbox" data-ae="dnd.enabled" ${ac.dnd.enabled ? 'checked' : ''}><span>Do Not Disturb (mute alert audio)<small>Still logs visual banners &amp; silent push</small></span></label>
+          <label class="ws-check"><input type="checkbox" data-ae="dnd.quietHours" ${ac.dnd.quietHours ? 'checked' : ''}><span>Quiet hours schedule<small>Device Focus / Silent switch is also respected automatically</small></span></label>
+          <div class="nt-dnd-times" ${ac.dnd.quietHours ? '' : 'hidden'}>
+            <label><span>From</span><input type="time" value="${ac.dnd.quietStart || '22:00'}" data-ae="dnd.quietStart"></label>
+            <label><span>To</span><input type="time" value="${ac.dnd.quietEnd || '07:00'}" data-ae="dnd.quietEnd"></label>
+          </div>
+        </div>
+
+        <div class="nt-sec" data-nt-sec="palerts">
+          <div class="nt-sec-hd"><span>Quick Price Alert (${escH(curSymLbl)})</span></div>
+          <div class="nt-pa-form">
+            <input type="number" step="any" id="ntPaPrice" value="${curPxStr}" placeholder="Target price">
+            <select id="ntPaCond" aria-label="Condition">
+              <option value="auto">Auto (Above / Below)</option>
+              <option value="cross">Crosses level</option>
+              <option value="above">Rises to (≥)</option>
+              <option value="below">Falls to (≤)</option>
+            </select>
+            <input type="text" id="ntPaLabel" class="nt-pa-full" placeholder="Optional label (e.g. Breakout target)" maxlength="32">
+            <button type="button" class="ws-button ws-primary nt-pa-full" data-pa-add>+ Set price alert on ${escH(curSymLbl)}</button>
+          </div>
+          <div class="nt-pa-list">${paRows || '<small style="color:var(--tx-3)">No price alerts yet. Set one above or right-click a horizontal drawing.</small>'}</div>
+        </div>
+
+        <fieldset class="nt-events"><legend>Trade execution push</legend>
           ${row('executed', 'Trade executed', 'Market order filled')}
           ${row('pending_filled', 'Pending order filled', 'Limit or stop order triggered')}
           ${row('sl', 'Stop loss hit', 'Closed at the stop, with the loss or locked-in profit')}
           ${row('tp', 'Take profit hit', 'Closed at the target, with the realised profit')}
           ${row('closed', 'Closed manually', 'Positions you close yourself, or the broker closes')}
         </fieldset>
-        <p class="ws-notice">Paper positions are watched on the server, so a stop or target fires the notification even when the app is closed. MT5 events come straight from your bridge: ${st.bridge ? 'connected.' : 'connect the bridge in Trade → Trade live to include them.'}</p>
+        <p class="ws-notice">Active price alerts, news releases, and paper stops run on both live chart ticks and the server watcher so alerts arrive in foreground, background, or lock screen. MT5 bridge: ${st.bridge ? 'connected.' : 'optional in Trade → Trade live.'}</p>
       </div>
-      <footer><button type="button" class="ws-button" data-test ${pushOn || tgOn ? '' : 'disabled'}>Send a test</button><span class="ws-spacer"></span><button type="button" class="ws-button ws-primary" data-done>Done</button></footer>`;
+      <footer><button type="button" class="ws-button" data-test ${pushOn || tgOn ? '' : 'disabled'}>Send push test</button><span class="ws-spacer"></span><button type="button" class="ws-button ws-primary" data-done>Done</button></footer>`;
+
     body.querySelector('[data-push]').onclick = async e => { e.target.disabled = true; if (pushOn) await this.disablePush(); else await this.enablePush(); this.renderSheet(); };
     body.querySelector('[data-tg]').onclick = () => tgOn ? this.disconnectTelegram() : this.connectTelegram();
     body.querySelector('[data-test]').onclick = () => this.sendTest();
-    body.querySelector('[data-done]').onclick = () => document.getElementById('notifySheet').close();
+    body.querySelector('[data-done]').onclick = () => document.getElementById('notifySheet')?.close();
     body.querySelectorAll('[data-pref]').forEach(i => i.onchange = () => { this.st.prefs = this.st.prefs || {}; this.st.prefs[i.dataset.pref] = i.checked; this.save(); this.register({ prefs: this.st.prefs }); });
+
+    const applyAe = (path, val) => {
+      if (!ae) return;
+      const [grp, key] = path.split('.');
+      ae.update({ [grp]: { [key]: val } });
+    };
+    body.querySelectorAll('[data-ae]').forEach(el => {
+      const path = el.dataset.ae;
+      const readVal = () => {
+        if (el.type === 'checkbox') return el.checked;
+        if (el.type === 'range') return Number(el.value) / 100;
+        if (path === 'news.preReleaseMin') return Number(el.value);
+        return el.value;
+      };
+      el.oninput = () => {
+        if (el.type === 'range') {
+          const out = body.querySelector(`[data-ae-out="${path}"]`);
+          if (out) out.textContent = el.value + '%';
+        }
+        applyAe(path, readVal());
+      };
+      el.onchange = () => {
+        applyAe(path, readVal());
+        if (path === 'dnd.quietHours') {
+          const qbox = body.querySelector('.nt-dnd-times');
+          if (qbox) qbox.hidden = !el.checked;
+        }
+        this.syncAlerts(true);
+      };
+    });
+    body.querySelectorAll('[data-ae-test]').forEach(btn => {
+      btn.onclick = () => {
+        if (!ae) return;
+        const cat = btn.dataset.aeTest;
+        const r = ae.preview(cat);
+        if (typeof showToast === 'function') showToast(r.played ? `Played ${cat} alert tone (${r.tone} @ ${Math.round(r.volume * 100)}%)` : 'Tone is muted or silent.', 2500);
+      };
+    });
+    const addBtn = body.querySelector('[data-pa-add]');
+    if (addBtn) addBtn.onclick = () => {
+      if (typeof PALERT === 'undefined') return;
+      const pxVal = parseFloat(document.getElementById('ntPaPrice')?.value);
+      if (!Number.isFinite(pxVal)) { if (typeof showToast === 'function') showToast('Enter a valid target price.', 2500); return; }
+      const condSel = document.getElementById('ntPaCond')?.value || 'auto';
+      const lblVal = document.getElementById('ntPaLabel')?.value || 'Price alert';
+      const a = PALERT.add({ sym: curSym, price: pxVal, condition: condSel === 'auto' ? undefined : condSel, label: lblVal });
+      if (a) {
+        if (typeof showToast === 'function') showToast(`🔔 Price alert set: ${curSymLbl} ${a.condition} ${a.price.toFixed(curDp)}`, 3000);
+        this.renderSheet('palerts');
+      }
+    };
+    body.querySelectorAll('[data-pa-del]').forEach(btn => {
+      btn.onclick = () => {
+        if (typeof PALERT === 'undefined') return;
+        PALERT.remove(btn.dataset.paSym, btn.dataset.paDel);
+        this.renderSheet('palerts');
+      };
+    });
+    if (focusSection) {
+      const targetSec = body.querySelector(`[data-nt-sec="${focusSection}"]`);
+      if (targetSec && typeof targetSec.scrollIntoView === 'function') targetSec.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
     const bell = document.getElementById('notifyBtn'); if (bell) bell.classList.toggle('on', pushOn || tgOn);
   },
 };
+window.NOTIFY = NOTIFY;
 
 const TRADE_DOCK = {
   height: null, tab: 'scanner', drag: null,
@@ -19034,11 +19553,45 @@ function setTF(tf, btn) {
   if (typeof MULTICHART !== 'undefined') MULTICHART.onPrimaryTF(tf);
 }
 
+const IND_PREFS = {
+  KEY: 'protrader.indicators.v1',
+  save() {
+    try {
+      localStorage.setItem(this.KEY, JSON.stringify({
+        ind: { ema: !!S.ind.ema, bb: !!S.ind.bb, vol: !!S.ind.vol, rsi: !!S.ind.rsi },
+        showPatterns: !!S.showPatterns,
+      }));
+    } catch (_) {}
+  },
+  restore() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(this.KEY) || 'null');
+      if (!raw || typeof raw !== 'object') return;
+      if (raw.ind && typeof raw.ind === 'object') {
+        ['ema', 'bb', 'vol', 'rsi'].forEach(k => {
+          if (typeof raw.ind[k] === 'boolean') S.ind[k] = raw.ind[k];
+          const el = document.getElementById('ind-' + k);
+          if (el) el.classList.toggle('active', !!S.ind[k]);
+        });
+      }
+      if (typeof raw.showPatterns === 'boolean') {
+        S.showPatterns = raw.showPatterns;
+        const pel = document.getElementById('ind-pat');
+        if (pel) pel.classList.toggle('active', !!S.showPatterns);
+      }
+      if (typeof CH !== 'undefined' && CH.ready && CH.applyIndicatorVisibility) CH.applyIndicatorVisibility();
+      if (typeof MOB !== 'undefined' && MOB.syncTf) MOB.syncTf();
+    } catch (_) {}
+  },
+};
+if (typeof window !== 'undefined') window.IND_PREFS = IND_PREFS;
+
 function togInd(ind, btn) {
   // Deriv's forex and synthetics report no volume: the button says so instead of lighting up over nothing
   if (ind === 'vol' && !S.ind.vol && typeof CH !== 'undefined' && CH.ready && !CH.hasVolume) { showToast('This market reports no volume (Deriv forex and synthetics never do).', 3200); return; }
   S.ind[ind] = !S.ind[ind];
   btn.classList.toggle('active', S.ind[ind]);
+  IND_PREFS.save();
   if (typeof CH !== 'undefined' && CH.ready) CH.applyIndicatorVisibility();
   if (typeof MULTICHART !== 'undefined') MULTICHART.syncIndicators();
   requestChartRedraw();
@@ -19046,6 +19599,7 @@ function togInd(ind, btn) {
 function togPatterns(btn) {
   S.showPatterns = !S.showPatterns;
   btn.classList.toggle('active', S.showPatterns);
+  IND_PREFS.save();
   if (typeof PATTERNS_V1 !== 'undefined') {
     PATTERNS_V1.applyTheme();
     const sp = document.getElementById('scannerPane');
@@ -19400,7 +19954,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v123-ctrader-parity';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v125-quick-alerts-oom';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -19771,6 +20325,7 @@ function init() {
   PAIRS.forEach(g => g.items.forEach(p => { if (!pairPrices[p.id]) pairPrices[p.id] = { price: null, chg: 0, live: false }; }));
 
   MOB.boot();          // a phone is in forest before the chart is built, so its first bar is drawn in the right palette
+  IND_PREFS.restore();
   CH.init();
   MOB.chartStyle();
   DT.init();
@@ -20005,7 +20560,7 @@ function clearDerivSubs(){if(!ws||ws.readyState!==WebSocket.OPEN)return;for(cons
 function sendWS(payload,priority=2,opts){const r=FEEDQ.send(payload,priority,opts);return r===true||r==='twin'}
 function subscribeTick(id){if(!isDerivStreamSymbol(id))return;sendWS({ticks:id,subscribe:1})}
 function subscribeHistory(id){if(!isDerivStreamSymbol(id))return;const tfSec=TF_SEC[S.tf]||900;sendWS({ticks_history:id,adjust_start_time:1,count:300,end:'latest',granularity:tfSec,style:'candles',subscribe:1})}
-connectWS=function(){try{if(ws&&(ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING))return;ws=new WebSocket(DERIV_WS_URL);ws.onopen=()=>{S.wsConnected=true;wsRetry=0;setWsBadge(true);updateFeedBadge();subscribeHistory(S.sym);if(typeof MULTICHART!=='undefined')MULTICHART.onWsOpen();/* quotes: the order ticket's open listener subscribes them (core first, the rest capped under Deriv's 50-sub limit) */clearInterval(NEXUS.wsHeartbeat);NEXUS.wsHeartbeat=setInterval(()=>sendWS({ping:1}),25000)};ws.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch(_){return}if(FEEDX.route(d))return;if(d.msg_type==='forget'||d.msg_type==='forget_all'){if(d.echo_req?.forget)_forgettingSubs.delete(d.echo_req.forget);if(d.req_id!=null)FEEDQ.ack(d.req_id);return}if(d.subscription?.id&&d.echo_req&&!_forgettingSubs.has(d.subscription.id)){const key=d.echo_req.ticks||d.echo_req.ticks_history;if(key)NEXUS.activeSubs.set(`${key}:${d.msg_type}:${d.echo_req.granularity||'tick'}`,d.subscription.id);if(d.echo_req.ticks&&typeof _recordTickSub==='function')_recordTickSub(d.echo_req.ticks,d.subscription.id)}if(d.error){if(d.echo_req?.forget)_forgettingSubs.delete(d.echo_req.forget);const key=d.echo_req?.ticks||d.echo_req?.ticks_history||'feed';const limited=d.error.code==='RateLimit'&&FEEDQ.refused(d);const subLimit=d.error.code==='SubscriptionLimitExceeded';const chartReq=d.echo_req?.ticks_history&&appSym(d.echo_req.ticks_history)===S.sym&&(!d.echo_req.granularity||d.echo_req.granularity===_histGran);if(subLimit&&d.echo_req?.ticks){if(typeof _onTickSubLimit==='function')_onTickSubLimit(d.echo_req.ticks);if(d.req_id!=null)FEEDQ.ack(d.req_id);updateFeedBadge();return}if(chartReq&&subLimit){if(typeof _onTickSubLimit==='function')_onTickSubLimit(null);if(!S.candles.length&&_chartAgain<2){_chartAgain++;if(typeof _evictTickSub==='function')_evictTickSub(5,0);_forgetAllCandleSubs();sendWS({forget_all:'candles'},0,{key:'forget:all-candles',group:'chart:forget',serial:true});if(d.req_id!=null)FEEDQ.ack(d.req_id);const el=safeEl('chartLoading');if(el){el.textContent='Freeing feed slots…';el.hidden=false}setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80);updateFeedBadge();return}if(!S.candles.length&&!_histOneShot){_histOneShot=true;if(d.req_id!=null)FEEDQ.ack(d.req_id);_loadChartOneShot(d.echo_req.ticks_history,_histGran,_histGeneration);updateFeedBadge();return}}if(!limited&&d.req_id!=null)FEEDQ.ack(d.req_id);NEXUS.errors.set(key,d.error.message||'Feed error');if(chartReq&&typeof OT!=='undefined'&&OT.flushDeferredQuotes)OT.flushDeferredQuotes();if(chartReq&&d.error.code==='AlreadySubscribed'){/* the stream we want is already running (a quick flip back); if its bars never came, clear every candle stream and ask once more */if(!S.candles.length&&_chartAgain<2){_chartAgain++;_forgetAllCandleSubs();sendWS({forget_all:'candles'},0,{key:'forget:all-candles',group:'chart:forget',serial:true});setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80)}}else if(chartReq&&d.error.code==='MarketIsClosed'&&!_histOneShot){_histOneShot=true;_loadChartOneShot(d.echo_req.ticks_history,_histGran,_histGeneration,{marketClosed:true});}else if(chartReq&&!S.candles.length){const msg=limited?feedLimitText():String(d.error.message||'No candles for this market').replace(/\s*Market will open at \.$/,'');if(typeof showChartLoadError==='function')showChartLoadError(msg,!limited);else{const el=safeEl('chartLoading');if(el){el.textContent=msg;el.hidden=false}}}else if(chartReq&&S.candles.length&&S.candleProvenance?.needsRefresh){if(typeof renderChartStatusBanner==='function')renderChartStatusBanner();}updateFeedBadge();return}if(d.msg_type==='tick'&&d.tick){putQuote(d.tick.symbol,+d.tick.quote,null,'Deriv',true)}const _wantGran=TF_SEC[tfBase(S.tf)]||900,_hs=d.echo_req&&d.echo_req.ticks_history,_hOk=_hs&&appSym(_hs)===S.sym&&(!d.echo_req.granularity||(d.echo_req.granularity===_histGran&&d.echo_req.granularity===_wantGran))&&(d.req_id===_histRequestId || (d.req_id==null && d.subscription?.id===_histSubId));if(_hs && d.subscription?.id){if(_hOk){_histSubId=d.subscription.id;_candleSubs.add(d.subscription.id);}else{_forgetCandleSub(d.subscription.id);}}if(d.req_id!=null)FEEDQ.ack(d.req_id);/* ack AFTER queueing any stale-sub forget so FEEDQ sends the forget BEFORE the next queued chart request *//* the chart's own request carries a budget id; a one-shot reply (daily bar, older page, another timeframe) never repaints the chart */if(d.msg_type==='ohlc'&&d.ohlc&&_hOk){const o=d.ohlc,bar={time:+o.open_time,open:+o.open,high:+o.high,low:+o.low,close:+o.close,vol:0};if(Array.isArray(_histRawCandles)&&_histRawCandles.length){const lastRaw=_histRawCandles[_histRawCandles.length-1];if(bar.time===lastRaw.time)_histRawCandles[_histRawCandles.length-1]=bar;else if(bar.time>lastRaw.time)_histRawCandles.push(bar);if(typeof _cacheTouchBar==='function')_cacheTouchBar(_histSym,_histGran,bar);}mergeLiveCandle(bar);const _xq=XQ.q[S.sym];if(!_xq||Date.now()-_xq.ts>3000){XQ.put(S.sym,+o.close,+o.close,'Deriv');subscribeTick(S.sym)}}if(d.msg_type==='candles'&&d.candles&&_hOk){_chartAgain=0;_histOneShot=false;_histTf=S.tf;const _cs=d.candles.map(c=>({time:+c.epoch,open:+c.open,high:+c.high,low:+c.low,close:+c.close,vol:0}));/* adjust_start_time can open the page with a fragment of a bar (an off-grid open time): drop it, it is not a candle of this timeframe */const _g=+d.echo_req.granularity||0;if(_g&&_cs.length>1&&_cs[0].time%_g!==0)_cs.shift();_histRawCandles=_cs.slice();if(typeof _cachePutCandles==='function')_cachePutCandles(_hs,_g||_histGran,_histRawCandles);S.candles=aggregateCandles(_cs,S.tf);S.candleProvenance={symbol:S.sym,timeframe:S.tf,source:'Deriv',observedAt:Date.now()/1000,baseTime:_cs.at(-1)?.time,needsRefresh:false};NEXUS.errors.delete(S.sym);NEXUS.errors.delete(_hs);drawChart();if(typeof OT!=='undefined'&&OT.flushDeferredQuotes)OT.flushDeferredQuotes();const last=S.candles[S.candles.length-1];if(last)putQuote(S.sym,last.close,null,'Deriv',true);renderARIA();renderMTF();runPatternScanner();updateTopbar()}};ws.onclose=()=>{S.wsConnected=false;_histSubId=null;_histRequestId=null;_histSym='';_histTf='';_histRawCandles=null;_candleSubs.clear();_forgettingSubs.clear();if(typeof _tickSubIds!=='undefined')_tickSubIds.clear();if(typeof OT!=='undefined'){if(typeof clearTimeout==='function')clearTimeout(OT._quoteDeferTimer);OT._quoteDeferTimer=null;OT._quotesDeferred=false;}if(S.candleProvenance)S.candleProvenance.needsRefresh=true;S.activePatterns=[];NEXUS.activeSubs.clear();FEEDQ.reset();FEEDX.reset();setWsBadge(false);updateFeedBadge();clearInterval(NEXUS.wsHeartbeat);wsRetry++;setTimeout(connectWS,Math.min(30000,1200*Math.pow(1.7,wsRetry)))};ws.onerror=()=>{try{ws.close()}catch(e){}}}catch(e){S.wsConnected=false;setWsBadge(false);setTimeout(connectWS,5000)}};
+connectWS=function(){try{if(ws&&(ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING))return;ws=new WebSocket(DERIV_WS_URL);ws.onopen=()=>{S.wsConnected=true;wsRetry=0;setWsBadge(true);updateFeedBadge();subscribeHistory(S.sym);if(typeof PALERT!=='undefined')PALERT.active().forEach(a=>subscribeTick(a.sym));if(typeof MULTICHART!=='undefined')MULTICHART.onWsOpen();/* quotes: the order ticket's open listener subscribes them (core first, the rest capped under Deriv's 50-sub limit) */clearInterval(NEXUS.wsHeartbeat);NEXUS.wsHeartbeat=setInterval(()=>sendWS({ping:1}),25000)};ws.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch(_){return}if(FEEDX.route(d))return;if(d.msg_type==='forget'||d.msg_type==='forget_all'){if(d.echo_req?.forget)_forgettingSubs.delete(d.echo_req.forget);if(d.req_id!=null)FEEDQ.ack(d.req_id);return}if(d.subscription?.id&&d.echo_req&&!_forgettingSubs.has(d.subscription.id)){const key=d.echo_req.ticks||d.echo_req.ticks_history;if(key)NEXUS.activeSubs.set(`${key}:${d.msg_type}:${d.echo_req.granularity||'tick'}`,d.subscription.id);if(d.echo_req.ticks&&typeof _recordTickSub==='function')_recordTickSub(d.echo_req.ticks,d.subscription.id)}if(d.error){if(d.echo_req?.forget)_forgettingSubs.delete(d.echo_req.forget);const key=d.echo_req?.ticks||d.echo_req?.ticks_history||'feed';const limited=d.error.code==='RateLimit'&&FEEDQ.refused(d);const subLimit=d.error.code==='SubscriptionLimitExceeded';const chartReq=d.echo_req?.ticks_history&&appSym(d.echo_req.ticks_history)===S.sym&&(!d.echo_req.granularity||d.echo_req.granularity===_histGran);if(subLimit&&d.echo_req?.ticks){if(typeof _onTickSubLimit==='function')_onTickSubLimit(d.echo_req.ticks);if(d.req_id!=null)FEEDQ.ack(d.req_id);updateFeedBadge();return}if(chartReq&&subLimit){if(typeof _onTickSubLimit==='function')_onTickSubLimit(null);if(!S.candles.length&&_chartAgain<2){_chartAgain++;if(typeof _evictTickSub==='function')_evictTickSub(5,0);_forgetAllCandleSubs();sendWS({forget_all:'candles'},0,{key:'forget:all-candles',group:'chart:forget',serial:true});if(d.req_id!=null)FEEDQ.ack(d.req_id);const el=safeEl('chartLoading');if(el){el.textContent='Freeing feed slots…';el.hidden=false}setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80);updateFeedBadge();return}if(!S.candles.length&&!_histOneShot){_histOneShot=true;if(d.req_id!=null)FEEDQ.ack(d.req_id);_loadChartOneShot(d.echo_req.ticks_history,_histGran,_histGeneration);updateFeedBadge();return}}if(!limited&&d.req_id!=null)FEEDQ.ack(d.req_id);NEXUS.errors.set(key,d.error.message||'Feed error');if(chartReq&&typeof OT!=='undefined'&&OT.flushDeferredQuotes)OT.flushDeferredQuotes();if(chartReq&&d.error.code==='AlreadySubscribed'){/* the stream we want is already running (a quick flip back); if its bars never came, clear every candle stream and ask once more */if(!S.candles.length&&_chartAgain<2){_chartAgain++;_forgetAllCandleSubs();sendWS({forget_all:'candles'},0,{key:'forget:all-candles',group:'chart:forget',serial:true});setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80)}}else if(chartReq&&d.error.code==='MarketIsClosed'&&!_histOneShot){_histOneShot=true;_loadChartOneShot(d.echo_req.ticks_history,_histGran,_histGeneration,{marketClosed:true});}else if(chartReq&&!S.candles.length){const msg=limited?feedLimitText():String(d.error.message||'No candles for this market').replace(/\s*Market will open at \.$/,'');if(typeof showChartLoadError==='function')showChartLoadError(msg,!limited);else{const el=safeEl('chartLoading');if(el){el.textContent=msg;el.hidden=false}}}else if(chartReq&&S.candles.length&&S.candleProvenance?.needsRefresh){if(typeof renderChartStatusBanner==='function')renderChartStatusBanner();}updateFeedBadge();return}if(d.msg_type==='tick'&&d.tick){putQuote(d.tick.symbol,+d.tick.quote,null,'Deriv',true)}const _wantGran=TF_SEC[tfBase(S.tf)]||900,_hs=d.echo_req&&d.echo_req.ticks_history,_hOk=_hs&&appSym(_hs)===S.sym&&(!d.echo_req.granularity||(d.echo_req.granularity===_histGran&&d.echo_req.granularity===_wantGran))&&(d.req_id===_histRequestId || (d.req_id==null && d.subscription?.id===_histSubId));if(_hs && d.subscription?.id){if(_hOk){_histSubId=d.subscription.id;_candleSubs.add(d.subscription.id);}else{_forgetCandleSub(d.subscription.id);}}if(d.req_id!=null)FEEDQ.ack(d.req_id);/* ack AFTER queueing any stale-sub forget so FEEDQ sends the forget BEFORE the next queued chart request *//* the chart's own request carries a budget id; a one-shot reply (daily bar, older page, another timeframe) never repaints the chart */if(d.msg_type==='ohlc'&&d.ohlc&&_hOk){const o=d.ohlc,bar={time:+o.open_time,open:+o.open,high:+o.high,low:+o.low,close:+o.close,vol:0};if(Array.isArray(_histRawCandles)&&_histRawCandles.length){const lastRaw=_histRawCandles[_histRawCandles.length-1];if(bar.time===lastRaw.time)_histRawCandles[_histRawCandles.length-1]=bar;else if(bar.time>lastRaw.time)_histRawCandles.push(bar);if(typeof _cacheTouchBar==='function')_cacheTouchBar(_histSym,_histGran,bar);}mergeLiveCandle(bar);const _xq=XQ.q[S.sym];if(!_xq||Date.now()-_xq.ts>3000){XQ.put(S.sym,+o.close,+o.close,'Deriv');subscribeTick(S.sym)}}if(d.msg_type==='candles'&&d.candles&&_hOk){_chartAgain=0;_histOneShot=false;_histTf=S.tf;const _cs=d.candles.map(c=>({time:+c.epoch,open:+c.open,high:+c.high,low:+c.low,close:+c.close,vol:0}));/* adjust_start_time can open the page with a fragment of a bar (an off-grid open time): drop it, it is not a candle of this timeframe */const _g=+d.echo_req.granularity||0;if(_g&&_cs.length>1&&_cs[0].time%_g!==0)_cs.shift();_histRawCandles=_cs.slice();if(typeof _cachePutCandles==='function')_cachePutCandles(_hs,_g||_histGran,_histRawCandles);S.candles=aggregateCandles(_cs,S.tf);S.candleProvenance={symbol:S.sym,timeframe:S.tf,source:'Deriv',observedAt:Date.now()/1000,baseTime:_cs.at(-1)?.time,needsRefresh:false};NEXUS.errors.delete(S.sym);NEXUS.errors.delete(_hs);drawChart();if(typeof OT!=='undefined'&&OT.flushDeferredQuotes)OT.flushDeferredQuotes();const last=S.candles[S.candles.length-1];if(last)putQuote(S.sym,last.close,null,'Deriv',true);renderARIA();renderMTF();runPatternScanner();updateTopbar()}};ws.onclose=()=>{S.wsConnected=false;_histSubId=null;_histRequestId=null;_histSym='';_histTf='';_histRawCandles=null;_candleSubs.clear();_forgettingSubs.clear();if(typeof _tickSubIds!=='undefined')_tickSubIds.clear();if(typeof OT!=='undefined'){if(typeof clearTimeout==='function')clearTimeout(OT._quoteDeferTimer);OT._quoteDeferTimer=null;OT._quotesDeferred=false;}if(S.candleProvenance)S.candleProvenance.needsRefresh=true;S.activePatterns=[];NEXUS.activeSubs.clear();FEEDQ.reset();FEEDX.reset();setWsBadge(false);updateFeedBadge();clearInterval(NEXUS.wsHeartbeat);wsRetry++;setTimeout(connectWS,Math.min(30000,1200*Math.pow(1.7,wsRetry)))};ws.onerror=()=>{try{ws.close()}catch(e){}}}catch(e){S.wsConnected=false;setWsBadge(false);setTimeout(connectWS,5000)}};
 subscribeWS=function(sym){if(!isDerivStreamSymbol(sym))return;clearDerivSubs();subscribeTick(sym);subscribeHistory(sym)};
 selectPair=function(id){const p=PAIR_MAP[id];if(!p)return;S.sym=id;S.symLabel=p.label;S.dp=p.dp;VIEW.save();if(typeof DT!=='undefined')DT.setSymbol(id);chartOffset=0;S.activePatterns=[];const chip=safeEl('symChip');if(chip){chip.innerHTML=symChipHTML(p);chip.style.borderColor='var(--blue)';setTimeout(()=>chip.style.borderColor='',700)}if(pairPrices[id]?.price)SEEDS[id]=pairPrices[id].price;const painted=_tryPaintCachedChart(id);if(!painted){S.candles=[];seedCandles(200);renderARIA();}buildPairList(safeEl('pairSearch')?.value||'');updateFeedBadge();if(isDerivStreamSymbol(id))_scheduleChartSub(()=>{if(isDerivStreamSymbol(S.sym))subscribeWS(S.sym);});if(typeof VOICE!=='undefined'&&VOICE.syncChartPrompt)VOICE.syncChartPrompt()};
 
@@ -20069,6 +20624,7 @@ function tickPriority(id) {
   if (id === S.sym) return 1;
   if (TICKER_IDS.includes(id) || (typeof FAV !== 'undefined' && FAV.has(id))) return 2;
   if (typeof TR !== 'undefined' && (TR.positions.some(p => p.symbol === id) || TR.orders.some(o => o.symbol === id))) return 2;
+  if (typeof PALERT !== 'undefined' && PALERT.items.some(a => !a.triggeredAt && a.sym === id)) return 2;
   return 3;
 }
 function _recordTickSub(dSym, subId) {

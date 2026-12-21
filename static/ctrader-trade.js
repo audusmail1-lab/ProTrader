@@ -418,12 +418,14 @@
         } catch (_) {}
       }
       const propCap = (typeof window !== 'undefined' && window.PROP && window.PROP.active && window.PROP.active() && window.PROP.maxRiskPct) ? window.PROP.maxRiskPct() : 1;
+      const manualLots = (typeof TK !== 'undefined' && !TK.auto && Number.isFinite(TK.volume) && TK.volume > 0) ? String(TK.volume) : '';
       const body = {
         symbol: S.sym, label: (otSpec(S.sym) || {}).label || S.symLabel || '', side: TK.side, type: TK.type,
         tf: (typeof S !== 'undefined' && S.tf) ? String(S.tf) : '',
         riskPct: String(Math.min(propCap, +S.riskPct || propCap)), sl: String(TK.sl),
         tp: TK.tpOn && Number.isFinite(TK.tp) ? String(TK.tp) : '',
         price: TK.type === 'market' ? '' : String(TK.price), entryRef: String(OT.entryRef()),
+        ...(manualLots ? { lots: manualLots } : {}),
         ...(decisionId ? { decisionId } : {}),
       };
       if (typeof OT !== 'undefined') OT.status('cTrader is checking the order…', 'pend');
@@ -1026,6 +1028,44 @@
       box.classList.toggle('current', this.routing());
       box.innerHTML = `<span class="acct-opt-h"><span>${head}</span><span class="acct-opt-tag">${esc(tag)}</span></span>
         <span class="acct-opt-b">${body}</span>${acts ? `<span class="ctr-opt-acts">${acts}</span>` : ''}`;
+    },
+
+    /* ── Quick Execution one-tap helpers (no confirmation sheet) ── */
+    symLimits(appSym) {
+      const pos = ((this.state && this.state.positions) || []).find(p => p.app === appSym);
+      if (!pos) return null;
+      const rawMin = Number(pos.minVolume), rawStep = Number(pos.stepVolume), rawVol = Number(pos.volume), rawLots = Number(pos.lots);
+      if (rawVol > 0 && rawLots > 0 && rawMin > 0) {
+        const lotUnits = rawVol / rawLots;
+        const minLot = +(rawMin / lotUnits).toFixed(4);
+        const lotStep = rawStep > 0 ? +(rawStep / lotUnits).toFixed(4) : minLot;
+        if (minLot > 0) return { minLot, lotStep: lotStep > 0 ? lotStep : minLot };
+      }
+      return null;
+    },
+    async quickOrder({ symbol, label, side, sl, tp, riskPct, lots, entryRef, tf, confirmReal }) {
+      const body = {
+        symbol, label: label || '', side, type: 'market',
+        tf: tf || '',
+        riskPct: String(Math.min(1, Number(riskPct) || 1)),
+        sl: String(sl),
+        tp: tp != null && Number.isFinite(Number(tp)) ? String(tp) : '',
+        price: '',
+        entryRef: String(entryRef),
+        ...(lots != null && Number(lots) > 0 ? { lots: String(lots) } : {}),
+      };
+      const rv = await this.api('/review', body);
+      const r = await this.api('/send', { review: rv.review, ...(confirmReal ? { confirmReal: true } : {}) });
+      this.refresh(true);
+      if (typeof window !== 'undefined' && window.PROP && typeof window.PROP.refresh === 'function') window.PROP.refresh();
+      return r;
+    },
+    async quickClose(posId) {
+      const clientActionId = 'qx_close_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+      const r = await this.api('/close', { position: String(posId), clientActionId });
+      this.refresh(true);
+      if (typeof window !== 'undefined' && window.PROP && typeof window.PROP.refresh === 'function') window.PROP.refresh();
+      return r;
     },
 
     /* what ARIA's voice answers say about this account */

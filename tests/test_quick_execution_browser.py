@@ -278,18 +278,153 @@ def check_cooldown_after_losses_in_a_row(page):
 
 
 def check_live_routes_stay_locked(page):
+    """MT5 & cTrader (demo + live) work with Quick Execution; live requires one-time approval."""
     fresh(page)
     turn_on(page)
-    run(page, "window.__route = acctRoute; acctRoute = () => ({ kind: 'mt5', paper: false, real: true, label: 'MT5 real', short: 'MT5 REAL' }); QX.render()")
+    # 1. Live MT5 without ackLive -> locked with Approve Live Quick chip
+    run(page, """(() => {
+      window.__route = acctRoute;
+      window.__liveOnline = LIVE.online;
+      window.__liveSend = LIVE.send;
+      window.__liveAcct = LIVE.acct;
+      window.__liveSnap = LIVE.snap;
+      window.__liveCalls = [];
+      LIVE.online = () => true;
+      LIVE.acct = () => ({ balance: 10000, equity: 10000, dailyPnl: 0 });
+      LIVE.snap = () => ({ positions: [] });
+      LIVE.send = async cmd => { window.__liveCalls.push(cmd); return { ok: true, msg: 'filled' }; };
+      acctRoute = () => ({ kind: 'mt5', paper: false, real: true, label: 'MT5 real', short: 'MT5 REAL' });
+      QX.st.ackLive = false;
+      QX.render();
+    })()""")
     page.wait_for_timeout(100)
     try:
-        r = run(page, "({ buy: document.getElementById('qxBuy').disabled, sell: document.getElementById('qxSell').disabled, meta: document.getElementById('qxMeta').textContent })")
-        assert r["buy"] and r["sell"] and "Paper only" in r["meta"], r
-        run(page, "QX.trade('buy')")
+        r = run(page, "({ buy: document.getElementById('qxBuy').disabled, meta: document.getElementById('qxMeta').textContent })")
+        assert r["buy"] and "Approve Live Quick" in r["meta"], r
+        # Grant one-time live approval via Quick setup checkbox
+        run(page, "QX.openSetup()")
+        page.wait_for_selector("dialog.qx-dialog[open]")
+        page.check("#qxsAckLive")
+        page.click('[data-qx="save"]')
+        page.wait_for_timeout(120)
+        assert run(page, "QX.st.ackLive === true && !document.getElementById('qxBuy').disabled")
+        page.click("#qxBuy")
+        page.wait_for_timeout(150)
+        calls = run(page, "window.__liveCalls")
+        assert len(calls) == 1 and calls[0]["type"] == "market" and calls[0]["side"] == "buy", calls
+
+        # 2. Live cTrader one-tap buy & close via CTR.quickOrder / CTR.quickClose
+        run(page, """(() => {
+          window.__ctrCalls = [];
+          window.__origCTR = window.CTR;
+          window.CTR = Object.assign({}, window.__origCTR, {
+            connected: true,
+            routing: () => true,
+            account: () => ({ id: '999', live: true }),
+            state: { balance: 10000, equity: 10000, startEquity: 10000, realizedToday: 0, openRisk: 0, lossesToday: 0,
+                     positions: [{ id: 'pos1', app: 'frxEURUSD', side: 'buy', pnl: 12.5, lots: 0.1, volume: 1000000 }],
+                     orders: [] },
+            symLimits: () => null,
+            validate: () => ({}),
+            isLive: () => true,
+            money: v => '$' + Number(v).toFixed(2),
+            label: () => 'cTrader REAL',
+            acctName: () => 'cTrader REAL',
+            quickOrder: async args => { window.__ctrCalls.push(['order', args]); return { state: 'filled', lots: '0.1', symbol: 'EURUSD' }; },
+            quickClose: async id => { window.__ctrCalls.push(['close', id]); return { closed: true }; },
+            refresh: () => {},
+          });
+          acctRoute = () => ({ kind: 'ctr', paper: false, real: true, label: 'cTrader real', short: 'cTrader REAL' });
+          QX._last = 0;
+          QX.render();
+        })()""")
         page.wait_for_timeout(100)
-        assert run(page, "TR.positions.length") == 0
+        assert not run(page, "document.getElementById('qxBuy').disabled")
+        assert not run(page, "document.getElementById('qxClose').disabled")
+        page.click("#qxBuy")
+        page.wait_for_timeout(150)
+        page.click("#qxClose")
+        page.wait_for_timeout(150)
+        ccalls = run(page, "window.__ctrCalls")
+        assert any(c[0] == "order" and c[1]["confirmReal"] is True for c in ccalls), ccalls
+        assert any(c[0] == "close" and c[1] == "pos1" for c in ccalls), ccalls
     finally:
-        run(page, "acctRoute = window.__route; QX.render()")
+        run(page, """(() => {
+          acctRoute = window.__route;
+          LIVE.online = window.__liveOnline;
+          LIVE.send = window.__liveSend;
+          LIVE.acct = window.__liveAcct;
+          LIVE.snap = window.__liveSnap;
+          window.CTR = window.__origCTR;
+          QX.st.ackLive = false;
+          QX.save();
+          QX.render();
+        })()""")
+
+
+def check_quick_label_drag_and_min_lot(page):
+    """Quick label is visible, bar drags freely & persists clamped position, and Min lot works."""
+    fresh(page)
+    turn_on(page)
+    # 1. Quick text label visible in the active header button
+    t_sel = toggle(page)
+    lbl_info = run(page, """(() => {
+      const btn = document.querySelector('%s');
+      const sp = btn && btn.querySelector('span');
+      const cs = sp && getComputedStyle(sp);
+      return { txt: sp ? sp.textContent.trim() : '', display: cs ? cs.display : 'none' };
+    })()""" % t_sel)
+    assert lbl_info["txt"] == "Quick" and lbl_info["display"] != "none", lbl_info
+
+    # 2. Drag #qxDragHandle and verify persistence + clamping
+    run(page, "localStorage.removeItem(QX.POS_KEY); QX.applyPos()")
+    hd = page.locator("#qxDragHandle").bounding_box()
+    assert hd and hd["width"] > 20, hd
+    page.mouse.move(hd["x"] + hd["width"] / 2, hd["y"] + hd["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(hd["x"] + 110, hd["y"] + 90, steps=5)
+    page.mouse.up()
+    page.wait_for_timeout(120)
+    pos = run(page, "JSON.parse(localStorage.getItem(QX.POS_KEY) || 'null')")
+    assert pos and pos["x"] >= 8 and pos["y"] >= 8, pos
+    # Out-of-bounds saved position clamps inside viewport
+    run(page, "localStorage.setItem(QX.POS_KEY, JSON.stringify({ x: 9999, y: 9999 })); QX.applyPos()")
+    br = run(page, "(() => { const r = document.getElementById('qxBar').getBoundingClientRect(); return { r: r.right, b: r.bottom, vw: window.innerWidth, vh: window.innerHeight }; })()")
+    assert br["r"] <= br["vw"] + 1 and br["b"] <= br["vh"] + 1, br
+
+    # 3. Lot Size Min button lowers to minLot (0.01) on OT
+    run(page, "selectPair('frxEURUSD'); OT.setLots(0.5); OT.render()")
+    assert run(page, "TK.volume") == 0.5
+    run(page, "OT.setMinVolume()")
+    assert run(page, "TK.volume === otSpec(S.sym).minLot && TK.volume === 0.01 && TK.auto === false")
+
+    # 4. QX setup Min button sets #qxsLots to minLot
+    run(page, "QX.openSetup()")
+    page.wait_for_selector("dialog.qx-dialog[open]")
+    page.fill("#qxsLots", "0.5")
+    page.click("#qxsLotMin")
+    assert run(page, "parseFloat(document.getElementById('qxsLots').value) === otSpec(S.sym).minLot")
+    run(page, "document.querySelectorAll('dialog').forEach(d => d.close())")
+
+
+def check_indicator_and_pattern_persistence(page):
+    """Turning Pattern scanner and EMA/BB off persists across reload."""
+    run(page, """(() => {
+      localStorage.removeItem(IND_PREFS.KEY);
+      S.ind.ema = true; S.ind.bb = true; S.showPatterns = true;
+      togInd('ema', document.getElementById('ind-ema'));
+      togInd('bb', document.getElementById('ind-bb'));
+      togPatterns(document.getElementById('ind-pat'));
+    })()""")
+    saved = run(page, "JSON.parse(localStorage.getItem(IND_PREFS.KEY))")
+    assert saved["ind"]["ema"] is False and saved["ind"]["bb"] is False and saved["showPatterns"] is False, saved
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_function("typeof IND_PREFS !== 'undefined' && typeof QX !== 'undefined' && CH.ready")
+    page.wait_for_timeout(400)
+    after = run(page, "({ ema: S.ind.ema, bb: S.ind.bb, pat: S.showPatterns, patActive: document.getElementById('ind-pat').classList.contains('active') })")
+    assert after == {"ema": False, "bb": False, "pat": False, "patActive": False}, after
+    # restore defaults for subsequent checks
+    run(page, "localStorage.removeItem(IND_PREFS.KEY); S.ind.ema = true; S.ind.bb = true; S.showPatterns = true;")
 
 
 def check_risk_percent_sizes_to_a_wide_stop(page):
@@ -349,11 +484,16 @@ def main():
                 ("close is one tap and trades are tagged quick", check_close_is_one_tap_and_tagged_quick),
                 ("daily cap: room check and lock for the day", check_daily_cap_room_and_lock),
                 ("cooldown after losses in a row", check_cooldown_after_losses_in_a_row),
-                ("broker routes stay locked", check_live_routes_stay_locked),
+                ("MT5 and cTrader live Quick approval + one-tap", check_live_routes_stay_locked),
+                ("Quick label, drag persistence, and Min lot", check_quick_label_drag_and_min_lot),
                 ("risk % sizes to a wide stop", check_risk_percent_sizes_to_a_wide_stop),
+                ("indicator and pattern scanner choices persist", check_indicator_and_pattern_persistence),
             ]
             if label == "phone":
-                checks = checks[:3] + [("close is one tap and trades are tagged quick", check_close_is_one_tap_and_tagged_quick)]
+                checks = checks[:3] + [
+                    ("close is one tap and trades are tagged quick", check_close_is_one_tap_and_tagged_quick),
+                    ("Quick label, drag persistence, and Min lot", check_quick_label_drag_and_min_lot),
+                ]
             for name, fn in checks:
                 try:
                     fn(page)

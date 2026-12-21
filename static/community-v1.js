@@ -589,6 +589,7 @@
           if (pel) pel.classList.toggle('active', S.showPatterns);
         }
         if (typeof CH !== 'undefined' && CH.ready && CH.applyIndicatorVisibility) CH.applyIndicatorVisibility();
+        if (typeof window !== 'undefined' && window.IND_PREFS && typeof window.IND_PREFS.save === 'function') window.IND_PREFS.save();
       }
       if (typeof PATTERNS_V1 !== 'undefined') PATTERNS_V1.applyTheme();
       toast(`Workspace snapshot restored (${ws.panes ? ws.panes.length : 1} chart${(ws.panes && ws.panes.length > 1) ? 's' : ''}, ${ws.markups_count || 0} markup${ws.markups_count === 1 ? '' : 's'})!`, 4500);
