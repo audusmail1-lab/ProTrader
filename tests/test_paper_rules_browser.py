@@ -276,6 +276,54 @@ def check_auto_size(page):
     run(page, "TR.positions = []; TR.orders = []; S.trades = []; OT.setType('market'); OT.toggleSl(false)")
 
 
+def check_ctrader_risk_and_manual_lot(page):
+    run(page, SETUP)
+    r = run(page, """(() => {
+        const origCTR = window.CTR;
+        // Exhaust Paper's daily cap with a big paper balance so any Paper leakage would freeze TK.volume at 0.68.
+        S.balance = 9705.18;
+        S.riskPct = 0.25;
+        S.trades = [{ symbol:'R_75', side:'buy', volume:1, entry:100, close:99, pnl:-400, openTime:Date.now()-60000, closeTime:Date.now()-1000, posId:991 }];
+        TK.volume = 0.68; TK.auto = true; OT._autoSig = '';
+        window.CTR = Object.assign({}, origCTR, {
+          enabled: true, mode: true,
+          status: { connected: true, selected: 'live1', accounts: [{ id: 'live1', live: true }] },
+          ready: () => true, routing: () => true, isLive: () => true,
+          account: () => ({ id: 'live1', live: true }),
+          state: { balance: 204.71, equity: 204.71, startBalance: 204.71, realizedToday: 0, openRisk: 0, lossesToday: 0, positions: [], orders: [] },
+          money: v => '$' + Number(v).toFixed(2),
+          label: () => 'cTrader REAL',
+          acctName: () => 'cTrader REAL',
+        });
+        OT.setSide('buy'); OT.setType('market'); OT.toggleSl(true); OT.onSlInput('43800');
+        OT.render();
+        const volEl = document.getElementById('otVol');
+        const detEl = document.getElementById('otDetails');
+        const inDetails = !!(detEl && volEl && detEl.contains(volEl));
+        const init = { pct: S.riskPct, usd: document.getElementById('otRiskUsd').textContent, lot: TK.volume, inp: volEl.value, summary: document.getElementById('otSummary').textContent };
+        OT.stepRisk(0.25);
+        const up = { pct: S.riskPct, usd: document.getElementById('otRiskUsd').textContent, lot: TK.volume, inp: volEl.value };
+        OT.stepRisk(-0.25);
+        OT.stepRisk(-0.25);
+        const dn = { pct: S.riskPct, usd: document.getElementById('otRiskUsd').textContent, lot: TK.volume, inp: volEl.value, downDis: document.getElementById('otRiskDown').disabled };
+        OT.onVolumeInput('0.03');
+        const manual = { auto: TK.auto, lot: TK.volume, autoBtnHidden: document.getElementById('otVolAuto').hidden };
+        OT.sizeToRisk(true);
+        const backAuto = { auto: TK.auto, autoBtnHidden: document.getElementById('otVolAuto').hidden, lot: TK.volume };
+        window.CTR = origCTR;
+        S.trades = []; S.riskPct = 1; OT.toggleSl(false);
+        return { inDetails, init, up, dn, manual, backAuto };
+    })()""")
+    assert r["inDetails"] is False, f"#otVol must live directly in Trade panel outside #otDetails: {r}"
+    assert r["init"]["usd"] == "$0.51", f"expected cTrader equity risk ($0.51), not Paper: {r}"
+    assert r["init"]["lot"] != 0.68 and r["init"]["lot"] <= 0.01 + 1e-9, f"stale Paper lot leaked: {r}"
+    assert "204" not in r["init"]["summary"] and ("0.25%" in r["init"]["summary"] or "Risk" in r["init"]["summary"])
+    assert r["up"]["pct"] == 0.5 and r["up"]["usd"] == "$1.02", r
+    assert r["dn"]["pct"] == 0.1 and r["dn"]["usd"] == "$0.20" and r["dn"]["downDis"] is True, r
+    assert r["manual"]["auto"] is False and r["manual"]["lot"] == 0.03 and r["manual"]["autoBtnHidden"] is False, r
+    assert r["backAuto"]["auto"] is True and r["backAuto"]["autoBtnHidden"] is True, r
+
+
 def main():
     httpd = serve()
     port = httpd.server_address[1]
@@ -290,7 +338,7 @@ def main():
         page.goto(f"http://127.0.0.1:{port}/protrader_mobile.html", wait_until="domcontentloaded")
         page.wait_for_function("typeof OT !== 'undefined' && typeof LEVELS !== 'undefined' && typeof AUTOP !== 'undefined'")
         page.wait_for_timeout(1500)
-        for name, fn in [("risk rules", check_rules), ("chart tags", check_tags), ("auto-protect", check_autoprotect), ("positions not fills", check_positions), ("modify SL/TP", check_modify), ("auto size from risk", check_auto_size)]:
+        for name, fn in [("risk rules", check_rules), ("chart tags", check_tags), ("auto-protect", check_autoprotect), ("positions not fills", check_positions), ("modify SL/TP", check_modify), ("auto size from risk", check_auto_size), ("cTrader risk & manual lot", check_ctrader_risk_and_manual_lot)]:
             fn(page)
             print(f"ok  {name}")
         assert not errs, errs
