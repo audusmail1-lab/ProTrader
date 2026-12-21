@@ -90,6 +90,7 @@
       if ((on || ret === 'connected') && this.ready() && !this.isLive()) this.on(true);
       this.renderOption();
     },
+    get connected() { return !!(this.status && this.status.connected); },
     ready() { return !!(this.enabled && this.status && this.status.connected && this.status.selected); },
     routing() { return !!(this.mode && this.ready()); },
     account() { const st = this.status || {}; return (st.accounts || []).find(x => x.id === st.selected) || null; },
@@ -203,6 +204,7 @@
         ? `REAL MONEY: orders now go to ${this.acctName()}. Every order is checked and needs your tick and Send tap.`
         : `Orders now go to ${this.acctName()}. Every order is checked by cTrader's numbers and needs your Send tap.`, 5500);
       this.renderAll();
+      if (typeof QX !== 'undefined' && QX.render) { try { QX.render(); } catch (_) {} }
       if (typeof window !== 'undefined' && window.PROP && typeof window.PROP.refresh === 'function') window.PROP.refresh();
       if (typeof window !== 'undefined' && typeof window.onAccountSwitched === 'function') { try { window.onAccountSwitched(); } catch (_) {} }
     },
@@ -217,6 +219,7 @@
       if (jBox) { jBox.innerHTML = ''; jBox.hidden = true; }
       this.closeSheet();
       this.renderAll();
+      if (typeof QX !== 'undefined' && QX.render) { try { QX.render(); } catch (_) {} }
       if (typeof window !== 'undefined' && window.PROP && typeof window.PROP.refresh === 'function') window.PROP.refresh();
       if (typeof window !== 'undefined' && typeof window.onAccountSwitched === 'function') { try { window.onAccountSwitched(); } catch (_) {} }
     },
@@ -248,6 +251,7 @@
         this.err = e.message;
       } finally { this.inflight = false; }
       this.renderAll();
+      if (typeof QX !== 'undefined' && QX.render) { try { QX.render(); } catch (_) {} }
       if (typeof window !== 'undefined' && window.PROP && typeof window.PROP.refresh === 'function') window.PROP.refresh();
       if (this._queuedRefresh && this.routing()) {
         const nextDay = this._queuedDay;

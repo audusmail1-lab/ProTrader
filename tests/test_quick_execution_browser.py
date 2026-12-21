@@ -318,10 +318,13 @@ def check_live_routes_stay_locked(page):
           window.__ctrCalls = [];
           window.__origCTR = window.CTR;
           window.CTR = Object.assign({}, window.__origCTR, {
-            connected: true,
+            enabled: true,
+            mode: true,
+            status: { connected: true, selected: '999', accounts: [{ id: '999', live: true }] },
+            ready: () => true,
             routing: () => true,
             account: () => ({ id: '999', live: true }),
-            state: { balance: 10000, equity: 10000, startEquity: 10000, realizedToday: 0, openRisk: 0, lossesToday: 0,
+            state: { balance: 10000, equity: 10000, startBalance: 10000, realizedToday: 0, openRisk: 0, lossesToday: 0,
                      positions: [{ id: 'pos1', app: 'frxEURUSD', side: 'buy', pnl: 12.5, lots: 0.1, volume: 1000000 }],
                      orders: [] },
             symLimits: () => null,

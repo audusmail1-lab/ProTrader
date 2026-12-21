@@ -2797,8 +2797,9 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v126-20261221" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v125-20261221"/>
-<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v125-20261221"/></noscript>
+<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v126-20261221"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v125-20261221"/></noscript>
 <script defer src="/static/lesson-practice.js?v=no-blank-save-20261207"></script>
 </head>
 <body>
@@ -2936,6 +2937,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
       <button class="ind-btn active" id="ind-vol" onclick="togInd('vol',this)">Vol</button>
       <button class="ind-btn" id="ind-rsi" onclick="togInd('rsi',this)">RSI</button>
       <button class="ind-btn active" id="ind-pat" onclick="togPatterns(this)" title="Pattern overlay on chart">Patterns</button>
+      <button class="ind-btn" id="ind-pro-studio" type="button" onclick="window.PRO_INDICATORS&&PRO_INDICATORS.openStudio()" title="Pro Indicator Suite (SMC, Nephew_Sam_, Order Flow, Oscillators, Trend)">✦ Pro Indicators…</button>
+      <button class="ind-btn" id="ind-fvg-screener" type="button" onclick="window.PRO_INDICATORS&&PRO_INDICATORS.openScreener()" title="Multi-Timeframe FVG Screener">⊞ FVG Screener</button>
       </div></details>
       <details class="ws-menu"><summary>View ▾</summary><div class="ws-menu-body">
       <button class="ind-btn" onclick="chartZoomBy(0.8)" title="Zoom out (or pinch / Ctrl+scroll)" style="font-weight:600" aria-label="Zoom out">−</button>
@@ -3496,7 +3499,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/oracle-evidence.js?v=v84-20261209"></script>
 <script defer src="/static/oracle-conversation.js?v=candle-cache-20261207"></script>
 <script defer src="/static/oracle-analyst.js?v=v84-20261209"></script>
-<script defer src="/static/ctrader-trade.js?v=v125-20261221"></script>
+<script defer src="/static/ctrader-trade.js?v=v126-20261221"></script>
 <script defer src="/static/decision-dna.js?v=v118-20261216"></script>
 <script defer src="/static/journal-v3.js?v=v119-20261216"></script>
 <script defer src="/static/events-v1.js?v=v124-20261216"></script>
@@ -3509,6 +3512,9 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/community-v1.js?v=v125-20261221"></script>
 <script defer src="/static/patterns-v1.js?v=v125-20261221"></script>
 <script defer src="/static/prop-mode-v1.js?v=v117-20261216"></script>
+<script defer src="/static/pro-indicators-schema.js?v=v126-20261221"></script>
+<script defer src="/static/pro-indicators-engine.js?v=v126-20261221"></script>
+<script defer src="/static/pro-indicators-ui.js?v=v126-20261221"></script>
 <script>
 /* ════════════════════════════════════════════════════════════════
    PROTrader v4 — Full State
@@ -3988,6 +3994,7 @@ function mergeLiveCandle(newCandle, source='Deriv') {
   }
   if(S.candles.length>MAX_HISTORY_BARS)S.candles.shift();
   if(typeof PATTERNS_V1!=='undefined'&&S.candles.length)PATTERNS_V1.onLiveTick(S.candles[S.candles.length-1]);
+  if(typeof PRO_INDICATORS!=='undefined'&&S.candles.length)PRO_INDICATORS.onCandles(S.candles);
   p.observedAt=now;requestChartRedraw();return true;
 }
 
@@ -5097,6 +5104,7 @@ const CH = {
     this.markers = LWC.createSeriesMarkers(this.candle, []);
     BADGES.attach(this.chart, this.candle);
     if (typeof PATTERNS_V1 !== 'undefined') PATTERNS_V1.attach(this.chart, this.candle);
+    if (typeof PRO_INDICATORS !== 'undefined') PRO_INDICATORS.attach(this.chart, this.candle);
 
     if (LWC.createTextWatermark) {
       this.watermark = LWC.createTextWatermark(this.chart.panes()[0], {
@@ -5362,6 +5370,7 @@ const CH = {
     const legend = document.getElementById('ohlcBar');
     if (legend && legend.dataset) legend.dataset.title = `${S.symLabel} · ${S.tf}`;
     this.applyIndicatorVisibility(true);
+    if (typeof PRO_INDICATORS !== 'undefined') PRO_INDICATORS.onCandles(cdles);
   },
 
   // The fast path: one bar changed, so touch one bar.
@@ -16970,7 +16979,7 @@ const QX = {
     } else if (r.kind === 'ctr' && typeof CTR !== 'undefined' && CTR.state) {
       if (Number.isFinite(+CTR.state.balance)) bal = +CTR.state.balance;
       if (Number.isFinite(+CTR.state.equity)) eq = +CTR.state.equity; else eq = bal;
-      start = Number.isFinite(+CTR.state.startEquity) ? +CTR.state.startEquity : bal;
+      start = Number.isFinite(+CTR.state.startBalance) ? +CTR.state.startBalance : (Number.isFinite(+CTR.state.startEquity) ? +CTR.state.startEquity : bal);
     } else {
       const acct = typeof otAccount === 'function' ? otAccount() : null;
       eq = acct && !acct.unpriced && Number.isFinite(acct.equity) ? acct.equity : bal;
@@ -16997,7 +17006,8 @@ const QX = {
       return null;
     }
     if (r.kind === 'ctr') {
-      if (typeof CTR === 'undefined' || !CTR.connected || !CTR.account || !CTR.account()) return 'cTrader is not connected — connect your account to use Quick Execution.';
+      const ctrReady = typeof CTR !== 'undefined' && (CTR.ready ? CTR.ready() : !!(CTR.status && CTR.status.connected));
+      if (!ctrReady || !CTR.account || !CTR.account()) return 'cTrader is not connected — connect your account to use Quick Execution.';
       if (r.real && !this.st.ackLive) return 'Live cTrader needs one-time approval in Quick Settings.';
       return null;
     }
@@ -19954,7 +19964,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v125-quick-alerts-oom';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v126-pro-indicators';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },

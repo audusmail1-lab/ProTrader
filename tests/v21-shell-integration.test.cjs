@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v125-quick-alerts-oom', () => {
-  assert.match(html, /const SHELL_BUILD = 'v125-quick-alerts-oom';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v125-quick-alerts-oom';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v126-pro-indicators', () => {
+  assert.match(html, /const SHELL_BUILD = 'v126-pro-indicators';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v126-pro-indicators';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -28,7 +28,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v125
     '/static/support-privacy.js?v=v84-20261209',
     '/static/oracle-evidence.js?v=v84-20261209',
     '/static/oracle-analyst.js?v=v84-20261209',
-    '/static/ctrader-trade.js?v=v125-20261221',
+    '/static/ctrader-trade.js?v=v126-20261221',
     '/static/journal-v3.js?v=v119-20261216',
     '/static/events-v1.js?v=v124-20261216',
     '/static/sessions-v1.js?v=v103-20261215',
@@ -40,6 +40,10 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v125
     '/static/patterns-v1.js?v=v125-20261221',
     '/static/prop-mode-v1.css?v=v119-20261216',
     '/static/prop-mode-v1.js?v=v117-20261216',
+    '/static/pro-indicators-v1.css?v=v126-20261221',
+    '/static/pro-indicators-schema.js?v=v126-20261221',
+    '/static/pro-indicators-engine.js?v=v126-20261221',
+    '/static/pro-indicators-ui.js?v=v126-20261221',
   ]) {
     assert.ok(html.includes(asset), `protrader_mobile.html missing ${asset}`);
     assert.ok(sw.includes(asset), `static/sw.js missing ${asset}`);
