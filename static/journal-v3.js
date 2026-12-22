@@ -5,10 +5,10 @@
   'use strict';
   if (window.JV3) return;
   const CSS = "#jv3{color-scheme:dark;--brand:#05443a;--deep:#03362e;--card:#ffffff;--ink:#15211e;--ink2:#5d6b67;--line:rgba(21,33,30,.12);--mint:#c9f2dc;--up:#089981;--down:#f23645;--paper:#fde7bb;--demo:#bfe3ff;--real:#ffd0cc;--wash:#f3f6f5;--t1:#ffffff;--t2:rgba(255,255,255,.78);--t3:rgba(255,255,255,.6)}#jv3 *{box-sizing:border-box;min-width:0}#jv3,#jv3{background:var(--brand)}#jv3{margin:0;color:var(--t1);font:15px/1.5 Inter,system-ui,-apple-system,\"Segoe UI\",sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}#jv3 button,#jv3 select,#jv3 textarea{font:inherit;color:inherit}#jv3 button{cursor:pointer}#jv3 .wrap{max-width:1240px;margin:0 auto;padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}#jv3 header.top{padding-block:18px 6px}#jv3 .titlerow{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px 18px}#jv3 h1{font-size:clamp(30px,5vw,40px);line-height:1.05;letter-spacing:-.02em;margin:0;font-weight:800}#jv3 .sample{font-size:13px;color:var(--t3);margin:6px 0 0}#jv3 .accts{display:flex;flex-wrap:wrap;gap:6px}#jv3 .acct{border:0;border-radius:999px;padding:7px 12px;font-size:13px;font-weight:700;background:rgba(255,255,255,.1);color:var(--t2);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16)}#jv3 .acct[aria-pressed=true].paper{background:var(--paper);color:#3b2a06;box-shadow:none}#jv3 .acct[aria-pressed=true].ctrader-demo{background:var(--demo);color:#0b2a4a;box-shadow:none}#jv3 .acct[aria-pressed=true].ctrader-live{background:var(--real);color:#5a0e0e;box-shadow:none}#jv3 .acct[aria-pressed=true].all{background:var(--mint);color:var(--brand);box-shadow:none}#jv3 .tabs{display:flex;flex-wrap:wrap;gap:4px;margin-top:14px;border-bottom:1px solid rgba(255,255,255,.12);overflow:visible}@media(max-width:480px){#jv3 .tab{padding:8px 9px;font-size:13px}#jv3 .monthbar{flex-wrap:wrap}}#jv3 .tab{border:0;background:none;color:var(--t2);font-weight:700;padding:10px 12px 11px;position:relative}#jv3 .tab[aria-selected=true]{color:#fff}#jv3 .tab[aria-selected=true]::after{content:\"\";position:absolute;left:10px;right:10px;bottom:-1px;height:3px;border-radius:3px;background:var(--mint)}#jv3 .tab b{font-size:11px;background:#fff;color:var(--brand);border-radius:999px;padding:1px 6px;margin-left:4px}#jv3 main{padding-block:14px 28px}#jv3 .grid{display:grid;gap:16px}@media(min-width:960px){#jv3 .grid{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);align-items:start}#jv3 .side{position:sticky;top:12px}}#jv3 .card{background:var(--card);color:var(--ink);border-radius:24px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.18)}#jv3 .monthbar{display:flex;align-items:center;justify-content:space-between;gap:8px}#jv3 .monthbar h2{font-size:19px;margin:0;letter-spacing:-.01em}#jv3 .nav{width:40px;height:40px;border-radius:12px;border:1px solid var(--line);background:#fff;font-size:18px;font-weight:700;color:var(--ink)}#jv3 .nav:disabled{opacity:.3;cursor:default}#jv3 .unit{display:flex;border:1px solid var(--line);border-radius:12px;overflow:hidden}#jv3 .unit button{border:0;background:#fff;padding:8px 11px;font-weight:700;font-size:13px;color:var(--ink2)}#jv3 .unit button[aria-pressed=true]{background:var(--brand);color:#fff}#jv3 .sum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 14px;margin:14px 0 12px;padding:12px 0;border-block:1px solid var(--line)}#jv3 .sum .big{grid-column:1/-1}@media(min-width:600px){#jv3 .sum{grid-template-columns:minmax(0,1.6fr) repeat(4,minmax(0,1fr))}#jv3 .sum .big{grid-column:auto}}#jv3 .sum div span{display:block;font-size:12px;color:var(--ink2)}#jv3 .sum div b{font-size:17px;white-space:nowrap}@media(max-width:420px){#jv3 .sum div b{font-size:15px}#jv3 .sum div span{font-size:11px}}#jv3 .sum .big b{font-size:24px;letter-spacing:-.02em}#jv3 .pos{color:var(--up)}#jv3 .neg{color:var(--down)}#jv3 .filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}#jv3 .filters select{appearance:none;border:1px solid var(--line);background:var(--wash) url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235d6b67' stroke-width='1.6'/%3E%3C/svg%3E\") no-repeat right 9px center;border-radius:999px;padding:7px 26px 7px 11px;font-size:13px;font-weight:600;color:var(--ink);max-width:100%}#jv3 .filters select.on{background-color:var(--mint);border-color:var(--mint);color:var(--brand)}#jv3 .clear{border:0;background:none;color:var(--up);font-weight:700;font-size:13px;padding:6px}#jv3 .cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}@media(min-width:960px){#jv3 .cal{grid-template-columns:repeat(7,minmax(0,1fr)) minmax(0,1.15fr);gap:6px}}#jv3 .dow{font-size:11px;font-weight:700;color:var(--ink2);text-align:center;padding-bottom:2px}#jv3 .dow.wk{display:none}@media(min-width:960px){#jv3 .dow.wk{display:block}}#jv3 .day{position:relative;border:0;border-radius:11px;background:var(--wash);color:var(--ink);min-height:58px;padding:4px 4px 5px;text-align:left;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden}@media(min-width:600px){#jv3 .day{aspect-ratio:auto;min-height:78px;padding:7px 8px 8px}}#jv3 .day .d{font-size:11px;font-weight:700;color:var(--ink2)}#jv3 .day .v{display:block;font-size:11px;font-weight:800;letter-spacing:-.03em;white-space:nowrap;line-height:1.1;overflow:hidden}@media(min-width:600px){#jv3 .day .v{font-size:15px}}#jv3 .day .n{display:none;font-size:11px;color:inherit;opacity:.8}@media(min-width:600px){#jv3 .day .n{display:block}}#jv3 .ticks{display:flex;gap:2px;height:4px;margin-top:3px}#jv3 .ticks i{flex:0 0 auto;width:5px;border-radius:2px;background:var(--up)}#jv3 .ticks i.l{background:var(--down)}#jv3 .ticks i.f{background:#9aa6a2}#jv3 .ticks em{font-style:normal;font-size:9px;line-height:4px;font-weight:800}#jv3 .day.out{background:transparent;color:transparent;pointer-events:none}#jv3 .day.out .d{color:rgba(21,33,30,.25)}#jv3 .day.p1{background:#e1f5ef}#jv3 .day.p2{background:#b4e8d7}#jv3 .day.p3{background:var(--up);color:#fff}#jv3 .day.l1{background:#fde5e7}#jv3 .day.l2{background:#f9bdc2}#jv3 .day.l3{background:var(--down);color:#fff}#jv3 .day.p3 .d,#jv3 .day.l3 .d{color:rgba(255,255,255,.85)}#jv3 .day.p3 .ticks i,#jv3 .day.l3 .ticks i{background:#fff}#jv3 .day.p3 .ticks i.l,#jv3 .day.l3 .ticks i.l{background:rgba(0,0,0,.35)}#jv3 .day.today{box-shadow:inset 0 0 0 2px var(--brand)}#jv3 .day.sel{outline:3px solid #0b2a4a;outline-offset:1px}#jv3 .day .mk{position:absolute;top:4px;right:4px;display:flex;gap:1px}#jv3 .mk svg{width:9px;height:9px}@media(min-width:600px){#jv3 .day .mk{top:6px;right:6px;gap:2px}#jv3 .mk svg{width:11px;height:11px}}#jv3 .week{display:none}@media(min-width:960px){#jv3 .week{display:flex;flex-direction:column;justify-content:center;border-radius:12px;border:1px solid var(--line);padding:6px 9px;background:#fff;text-align:left}#jv3 .week span{font-size:11px;color:var(--ink2)}#jv3 .week b{font-size:14px;white-space:nowrap}}#jv3 .legend{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;font-size:12px;color:var(--ink2);margin-top:12px}#jv3 .legend .sw{display:inline-flex;gap:2px;vertical-align:middle}#jv3 .legend .sw i{width:14px;height:10px;border-radius:3px}#jv3 .legend svg{width:12px;height:12px;vertical-align:-1px}#jv3 .weeks{margin-top:14px;display:grid;gap:6px}@media(min-width:960px){#jv3 .weeks{display:none}}#jv3 .wrow{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;border:0;background:var(--wash);border-radius:12px;padding:9px 12px;text-align:left;color:var(--ink)}#jv3 .wrow span{font-size:12px;color:var(--ink2)}#jv3 .wrow b{white-space:nowrap}#jv3 .panel h3{font-size:19px;margin:0 0 2px;letter-spacing:-.01em}#jv3 .panel .meta{font-size:13px;color:var(--ink2)}#jv3 .alert{display:flex;gap:8px;align-items:flex-start;background:#fff3e0;color:#6b3d00;border-radius:12px;padding:9px 11px;font-size:13px;margin:10px 0}#jv3 .alert svg{flex:none;width:15px;height:15px;margin-top:2px}#jv3 .tlist{display:grid;gap:8px;margin-top:10px}#jv3 .trow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--line);background:#fff;border-radius:14px;padding:8px;text-align:left;color:var(--ink)}#jv3 .trow:hover{border-color:rgba(21,33,30,.3)}#jv3 .thumb{width:76px;height:46px;border-radius:8px;background:var(--wash);overflow:hidden}#jv3 .thumb svg{display:block;width:100%;height:100%}#jv3 .trow .l1{font-weight:700;display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center}#jv3 .trow .l2{font-size:12px;color:var(--ink2)}#jv3 .trow .pl{text-align:right;font-weight:800;white-space:nowrap}#jv3 .trow .pl small{display:block;font-weight:600;font-size:12px;color:var(--ink2)}#jv3 .side-b{font-size:11px;font-weight:800;border-radius:6px;padding:1px 6px;text-transform:uppercase}#jv3 .side-b.buy{background:#dff5ee;color:#06705e}#jv3 .side-b.sell{background:#fde5e7;color:#a5161f}#jv3 .chip{font-size:11px;font-weight:700;border-radius:999px;padding:2px 8px;background:var(--wash);color:var(--ink2);white-space:nowrap}#jv3 .chip.paper{background:var(--paper);color:#3b2a06}#jv3 .chip.ctrader-demo{background:var(--demo);color:#0b2a4a}#jv3 .chip.ctrader-live{background:var(--real);color:#5a0e0e}#jv3 .chip.todo{background:#fff3e0;color:#6b3d00}#jv3 .chip.quick{background:#fde7bb;color:#3b2a06}#jv3 .note{width:100%;min-height:64px;border:1px solid var(--line);border-radius:12px;padding:9px 11px;font-size:16px;background:var(--wash);color:var(--ink);resize:vertical}#jv3 label.lb{display:block;font-size:12px;font-weight:700;color:var(--ink2);margin:12px 0 4px}#jv3 .empty{color:var(--ink2);font-size:14px;padding:18px 4px}#jv3 .back{border:0;background:none;color:var(--up);font-weight:700;padding:0 0 8px}#jv3 .big-pl{font-size:30px;font-weight:800;letter-spacing:-.02em;line-height:1.1}#jv3 .snaps{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}#jv3 .snap{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:#fff}#jv3 .snap .cap{font-size:12px;font-weight:700;color:var(--ink2);padding:6px 9px 0}#jv3 .snap svg{display:block;width:100%;height:132px}#jv3 .facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;font-size:13px;margin-top:4px}#jv3 .facts span{display:block;color:var(--ink2);font-size:12px}#jv3 .facts b{font-weight:700;overflow-wrap:anywhere}#jv3 .tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}#jv3 .tag{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 10px;font-size:13px;font-weight:600;color:var(--ink)}#jv3 .tag.on{background:var(--brand);border-color:var(--brand);color:#fff}#jv3 .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}#jv3 .btn{border:1px solid var(--line);background:#fff;border-radius:12px;padding:10px 14px;font-weight:700;font-size:14px;color:var(--ink)}#jv3 .btn.pri{background:var(--brand);border-color:var(--brand);color:#fff}#jv3 .stats{display:grid;gap:16px}#jv3 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(9em,1fr));gap:12px}#jv3 .kpis div span{display:block;font-size:12px;color:var(--ink2)}#jv3 .kpis div b{font-size:19px;letter-spacing:-.02em}#jv3 .kpis div small{display:block;font-size:12px;color:var(--ink2)}#jv3 .fig{position:relative;height:190px;margin-top:8px}#jv3 .fig svg{position:absolute;inset:0;width:100%;height:100%}#jv3 .fig text{font-size:12px;fill:var(--ink2);paint-order:stroke;stroke:#fff;stroke-width:4px}#jv3 .scroll{overflow-x:auto}#jv3 table{width:100%;border-collapse:collapse;font-size:14px}#jv3 th{font-size:12px;color:var(--ink2);font-weight:700;text-align:right;padding:6px 6px;border-bottom:1px solid var(--line);white-space:nowrap}#jv3 td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}#jv3 th:first-child,#jv3 td:first-child{text-align:left;white-space:normal}#jv3 .bar{display:inline-block;height:6px;border-radius:3px;vertical-align:middle;margin-left:6px}@media(max-width:600px){#jv3 .bar{display:none}#jv3 th,#jv3 td{padding:7px 4px;font-size:13px}}#jv3 h4{margin:0 0 4px;font-size:16px}#jv3 .hint{font-size:12px;color:var(--ink2);margin:4px 0 0}#jv3 .queue{display:grid;gap:8px}#jv3 .prog{height:8px;border-radius:4px;background:var(--wash);overflow:hidden;margin:8px 0 4px}#jv3 .prog i{display:block;height:100%;background:var(--up)}#jv3 .sheet-bg{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:20}#jv3 .sheet{position:fixed;left:0;right:0;bottom:0;z-index:21;max-height:88svh;overflow:auto;border-radius:24px 24px 0 0;padding:10px 16px calc(18px + env(safe-area-inset-bottom,0px))}#jv3 .sheet::before{content:\"\";display:block;width:44px;height:5px;border-radius:3px;background:rgba(21,33,30,.2);margin:0 auto 10px}#jv3 .toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:#0b2a24;color:#fff;border-radius:12px;padding:10px 14px;font-size:14px;z-index:30;max-width:min(92vw,460px);box-shadow:0 10px 30px rgba(0,0,0,.3)}#jv3 .notes{padding-block:6px 40px}#jv3 .notes .card{display:grid;gap:18px}@media(min-width:900px){#jv3 .notes .card{grid-template-columns:1fr 1fr}}#jv3 .notes h2{font-size:22px;margin:0 0 6px;letter-spacing:-.01em}#jv3 .notes ul{margin:0;padding-left:18px}#jv3 .notes li{margin:5px 0}#jv3 .notes .src{font-size:12px;color:var(--ink2)}#jv3 .tabs{overflow:visible}#jv3 .tabs::-webkit-scrollbar{display:none}#jv3 .tab{white-space:nowrap;flex:none}@media(max-width:420px){#jv3 .tab{padding:8px 8px 9px;font-size:13px}}#jv3 .btn.sm{padding:7px 11px;font-size:13px;border-radius:10px}#jv3 .rchip{border:0;border-radius:999px;padding:7px 11px;font-size:13px;font-weight:700;background:var(--mint);color:var(--brand)}#jv3 .rchip.pick{background:#0b2a4a;color:#fff}#jv3 .day.dim{opacity:.35}#jv3 .day.ra{outline:3px dashed #0b2a4a;outline-offset:1px}#jv3 .headline{background:var(--wash);border-radius:16px;padding:12px 14px;margin:4px 0 12px}#jv3 .headline>span,#jv3 .headline>small{display:block;font-size:12px;color:var(--ink2)}#jv3 .headline b{font-size:20px;letter-spacing:-.01em}#jv3 .hlist{display:grid;gap:10px}#jv3 .hcard{border:1px solid var(--line);border-radius:16px;padding:12px;display:grid;gap:4px}#jv3 .hrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center}#jv3 .hbig b{font-size:17px}#jv3 .chip.st-real{background:#fde5e7;color:#a5161f}#jv3 .chip.st-luck{background:#fff3e0;color:#6b3d00}#jv3 .chip.st-early{background:var(--wash);color:var(--ink2)}#jv3 .chip.st-ok{background:#dff5ee;color:#06705e}#jv3 .chip.new{background:#e6e6ff;color:#3a3aa8;vertical-align:1px}#jv3 .clist{margin:4px 0 0;padding-left:18px;font-size:14px}#jv3 .clist li{margin:4px 0}#jv3 .coach{border-top:1px solid var(--line);padding-top:14px;margin-top:14px}#jv3 .coach:first-of-type{border-top:0;margin-top:4px;padding-top:4px}#jv3 .ticket{border:1px solid var(--line);border-radius:16px;padding:12px;background:var(--wash)}#jv3 .tkrow{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}#jv3 .nw{white-space:nowrap}#jv3 .tkrow select{appearance:none;border:1px solid var(--line);background:#fff url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235d6b67' stroke-width='1.6'/%3E%3C/svg%3E\") no-repeat right 9px center;border-radius:10px;padding:7px 26px 7px 10px;font-size:13px;font-weight:600;color:var(--ink);max-width:100%}#jv3 .grid4{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}#jv3 .box{border-radius:14px;padding:10px 12px;background:var(--wash)}#jv3 .box span,#jv3 .box small{display:block;font-size:12px;color:var(--ink2)}#jv3 .box b{font-size:17px}#jv3 .dots{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}#jv3 .dots i{width:13px;height:13px;border-radius:50%;background:var(--up)}#jv3 .dots i.x{background:var(--down)}#jv3 .steps{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:6px}#jv3 .steps li{display:flex;gap:10px;align-items:flex-start;font-size:14px}#jv3 .steps li b{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:var(--wash);color:var(--ink2);font-size:13px}#jv3 .steps li.ok b{background:var(--up);color:#fff}#jv3 .steps small{display:block;font-size:12px;color:var(--ink2)}#jv3 .newdata{display:grid;grid-template-columns:repeat(auto-fit,minmax(14em,1fr));gap:8px}#jv3 .nd{border:1px dashed rgba(21,33,30,.3);border-radius:14px;padding:10px 12px;font-size:13px;display:grid;gap:3px}#jv3 .nd small{color:var(--ink2)}#jv3 .replay{border:1px solid var(--line);border-radius:14px;padding:8px 10px;margin:12px 0}#jv3 .replay svg{display:block;width:100%;height:150px}#jv3 .rp{display:flex;gap:8px;align-items:center}#jv3 .rp input{flex:1;accent-color:var(--brand)}#jv3 .tl{list-style:none;margin:6px 0 0;padding:0 0 0 12px;border-left:2px solid var(--line);font-size:13px}#jv3 .tl li{margin:0 0 6px;position:relative}#jv3 .tl li::before{content:\"\";position:absolute;left:-17px;top:6px;width:8px;height:8px;border-radius:50%;background:var(--brand)}#jv3 .tl li.w::before{background:#f5b63a}#jv3 .tl time{font-weight:700;color:var(--ink2);margin-right:4px}#jv3 .hist{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;height:150px;align-items:end;margin-top:8px}#jv3 .hb{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;font-size:11px;color:var(--ink2);text-align:center}#jv3 .hb i{display:block;width:70%;border-radius:4px 4px 0 0;min-height:2px}#jv3 .hb b{color:var(--ink);font-size:13px}#jv3 .csv{font:12px/1.4 ui-monospace,Menlo,monospace;min-height:120px;white-space:pre;overflow:auto}@media(prefers-reduced-motion:no-preference){#jv3 .sheet{animation:up .22s ease-out}@keyframes up{from{transform:translateY(30px);opacity:.6}}}\n#jv3{position:fixed;inset:0;z-index:9000;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;background:var(--brand);padding-top:env(safe-area-inset-top,0px)}#jv3 .jvclose{position:absolute;top:calc(12px + env(safe-area-inset-top,0px));right:max(4vw,16px);width:40px;height:40px;border-radius:12px;border:0;background:rgba(255,255,255,.14);color:#fff;font-size:18px;font-weight:700;z-index:2}#jv3 header.top{position:relative;padding-right:56px}#jv3 .lesson{background:var(--wash);border-radius:12px;padding:10px 12px;font-size:13px;margin-top:6px}#jv3 .lesson p{margin:4px 0 0;color:var(--ink2)}#jv3 .jvload{color:#fff;padding:40px 16px;text-align:center;font-size:15px}#jv3 .sheet{z-index:9002}#jv3 .sheet-bg{z-index:9001}#jv3 .toast{z-index:9003}#jv3 .jvback,#jv3 .tabdock,#jv3 .spk{display:none}#jv3 .nsave{font-size:12px;color:var(--ink2);margin-top:5px;min-height:18px}#jv3 .nsave.ok{color:var(--up);font-weight:600}#jv3 .nsave.bad{color:var(--down);font-weight:600}@media(min-width:1000px){#jv3{--card:rgba(12,16,24,.82);--ink:#EEF2F8;--ink2:#8E98AA;--line:rgba(255,255,255,.07);--wash:rgba(255,255,255,.035);--up:#2FBF9B;--down:#F0564F;--mint:#4F8CFF;--brand:#06080D;  background:radial-gradient(1200px 600px at 60% -10%,#121a2b 0%,#06080D 55%),#06080D;font-family:Geist,Inter,system-ui,-apple-system,\"Segoe UI\",sans-serif;font-feature-settings:'tnum' 1;font-size:14px}#jv3 .wrap{max-width:none;padding-left:12px;padding-right:12px}#jv3 header.top{display:flex;align-items:center;gap:14px;height:60px;padding:0 8px;padding-right:8px}#jv3 .titlerow,#jv3 .titlerow>div:first-child{display:contents}#jv3 .jvback{display:flex;align-items:center;gap:6px;order:0;border:0;border-radius:10px;padding:8px 12px 8px 10px;background:rgba(255,255,255,.05);color:#A7B0C0;font-size:14px;font-weight:500}#jv3 .jvback:hover{background:rgba(255,255,255,.09);color:#EEF2F8}#jv3 h1{order:1;font-size:22px;font-weight:600;letter-spacing:-.4px;padding-right:14px;border-right:1px solid rgba(255,255,255,.08)}#jv3 .accts{order:2;padding:3px;border-radius:999px;background:rgba(255,255,255,.05);gap:0}#jv3 .acct{background:none;box-shadow:none;color:#A7B0C0;font-weight:500;padding:5px 13px}#jv3 .acct[aria-pressed=true].paper{background:rgba(242,181,68,.14);color:#F2B544}#jv3 .acct[aria-pressed=true].ctrader-demo{background:rgba(79,140,255,.16);color:#8DB4FF}#jv3 .acct[aria-pressed=true].ctrader-live{background:rgba(240,86,79,.16);color:#FF9B95}#jv3 .acct[aria-pressed=true].all{background:rgba(255,255,255,.1);color:#EEF2F8}#jv3 .sample{order:3;margin:0;font-size:12px;color:#6E788A;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#jv3 .jvclose{order:4;position:static;margin-left:auto;width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,.05);color:#A7B0C0;font-size:15px;font-weight:500}#jv3 main{padding-block:0 12px}#jv3 .grid{grid-template-columns:minmax(0,1fr) 400px;gap:10px;align-items:start}#jv3 .mcol{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;backdrop-filter:blur(8px)}#jv3 .tabdock{display:block;padding:0 14px;border-bottom:1px solid var(--line)}#jv3 .tabdock .tabs{margin:0;border:0;gap:4px;height:48px}#jv3 .tab{color:#6E788A;font-weight:500;padding:0 10px;display:flex;align-items:center}#jv3 .tab[aria-selected=true]{color:#EEF2F8}#jv3 .tab[aria-selected=true]::after{left:0;right:0;height:2px;background:#4F8CFF}#jv3 .tab b{background:rgba(255,255,255,.08);color:#A7B0C0;font-weight:600}#jv3 .card{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;box-shadow:none;padding:18px}#jv3 .mcol>.card{background:none;border:0;border-radius:0}#jv3 .side{display:grid;gap:10px;top:12px}#jv3 .pos{color:#2FBF9B}#jv3 .neg{color:#F0564F}#jv3 .monthbar h2{font-size:15px;font-weight:600}#jv3 .nav{width:30px;height:30px;border-radius:8px;border:0;background:rgba(255,255,255,.05);color:#A7B0C0;font-size:15px}#jv3 .unit{border:0;border-radius:999px;padding:3px;background:rgba(255,255,255,.05)}#jv3 .unit button{background:none;border-radius:999px;padding:4px 11px;font-size:12px;color:#A7B0C0;font-weight:500}#jv3 .unit button[aria-pressed=true]{background:rgba(255,255,255,.1);color:#EEF2F8}#jv3 .sum{grid-template-columns:minmax(0,1.5fr) repeat(4,minmax(0,1fr)) minmax(0,2fr);gap:0;margin:14px -18px 0;padding:16px 18px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);align-items:center}#jv3 .sum>div{padding:0 16px;border-left:1px solid var(--line)}#jv3 .sum>div:first-child{padding-left:0;border-left:0}#jv3 .sum div span{font-size:12px;color:#6E788A}#jv3 .sum div b{font-size:20px;font-weight:500}#jv3 .sum .big b{font-size:32px;font-weight:300;letter-spacing:-.8px}#jv3 .spk{display:block}#jv3 .spk svg{display:block;width:100%;height:46px}#jv3 .filters{margin:14px 0}#jv3 .filters select{background-color:rgba(255,255,255,.04);border-color:var(--line);color:#A7B0C0;font-weight:500;font-size:12px;padding:6px 26px 6px 12px}#jv3 .filters select.on{background-color:rgba(79,140,255,.14);border-color:rgba(79,140,255,.35);color:#EEF2F8}#jv3 .filters select option{background:#0d121b;color:#EEF2F8}#jv3 .rchip{background:rgba(79,140,255,.14);color:#EEF2F8;box-shadow:inset 0 0 0 1px rgba(79,140,255,.35);font-weight:500;font-size:12px}#jv3 .rchip.pick{background:#4F8CFF;color:#fff}#jv3 .clear{color:#4F8CFF}#jv3 .cal{grid-template-columns:repeat(7,minmax(0,1fr)) 130px;gap:6px}#jv3 .dow{font-size:12px;font-weight:500;color:#6E788A}#jv3 .day{min-height:98px;border-radius:12px;background:rgba(255,255,255,.025);border:1px solid rgba(255,255,255,.04);padding:8px 10px;color:#EEF2F8}#jv3 .day .d{font-size:12px;font-weight:500;color:#6E788A}#jv3 .day .v{font-size:18px;font-weight:500;letter-spacing:-.2px}#jv3 .day .n{font-size:11px;color:#A7B0C0;opacity:1}#jv3 .ticks{gap:3px;height:5px;margin-top:5px}#jv3 .ticks i{width:5px;height:5px;border-radius:50%}#jv3 .day.out{background:transparent;border-color:transparent}#jv3 .day.p1{background:rgba(47,191,155,.08);border-color:rgba(47,191,155,.18)}#jv3 .day.p2{background:rgba(47,191,155,.14);border-color:rgba(47,191,155,.28)}#jv3 .day.p3{background:linear-gradient(160deg,rgba(47,191,155,.28),rgba(47,191,155,.12));border-color:rgba(47,191,155,.45);box-shadow:0 0 24px rgba(47,191,155,.12);color:#EEF2F8}#jv3 .day.l1{background:rgba(240,86,79,.08);border-color:rgba(240,86,79,.18)}#jv3 .day.l2{background:rgba(240,86,79,.14);border-color:rgba(240,86,79,.28)}#jv3 .day.l3{background:linear-gradient(160deg,rgba(240,86,79,.28),rgba(240,86,79,.12));border-color:rgba(240,86,79,.45);box-shadow:0 0 24px rgba(240,86,79,.12);color:#EEF2F8}#jv3 .day[class*=\" p\"] .v{color:#7FE3C6}#jv3 .day[class*=\" l\"] .v{color:#FF9B95}#jv3 .day.p3 .d,#jv3 .day.l3 .d{color:#A7B0C0}#jv3 .day.p3 .ticks i,#jv3 .day.l3 .ticks i{background:var(--up)}#jv3 .day.p3 .ticks i.l,#jv3 .day.l3 .ticks i.l{background:var(--down)}#jv3 .ticks i.f{background:#6E788A}#jv3 .day:not(.out):not(:disabled):hover{border-color:rgba(255,255,255,.16)}#jv3 .day.today{box-shadow:none;border-color:rgba(79,140,255,.5)}#jv3 .day.today .d{color:#4F8CFF}#jv3 .day.sel{outline:0;box-shadow:0 0 0 2px #4F8CFF,0 0 24px rgba(79,140,255,.25)}#jv3 .day.ra{outline:2px dashed #4F8CFF}#jv3 .mk{color:#FF9B95}#jv3 .week{background:rgba(255,255,255,.035);border:0;border-radius:12px;padding:8px 12px;color:#EEF2F8;gap:2px}#jv3 .week span{color:#6E788A}#jv3 .week b{font-size:16px;font-weight:500;color:#A7B0C0}#jv3 .week b.pos{color:#2FBF9B}#jv3 .week b.neg{color:#F0564F}#jv3 .legend .sw i:nth-child(1){background:rgba(240,86,79,.55)!important}#jv3 .legend .sw i:nth-child(2){background:rgba(240,86,79,.3)!important}#jv3 .legend .sw i:nth-child(3){background:rgba(240,86,79,.14)!important}#jv3 .legend .sw i:nth-child(4){background:rgba(47,191,155,.14)!important}#jv3 .legend .sw i:nth-child(5){background:rgba(47,191,155,.3)!important}#jv3 .legend .sw i:nth-child(6){background:rgba(47,191,155,.55)!important}#jv3 .legend .sw i[style*='width:5px']{background:#2FBF9B!important}#jv3 .legend .sw i[style*='width:5px']+i{background:#F0564F!important}#jv3 .legend,#jv3 .hint,#jv3 .meta,#jv3 .empty{color:#6E788A}#jv3 .panel h3{font-size:22px;font-weight:600;letter-spacing:-.3px}#jv3 .panel .meta{font-size:13px;color:#A7B0C0;margin-top:2px}#jv3 .tlist{gap:0;margin-top:12px}#jv3 .trow{background:none;border:0;border-top:1px solid var(--line);border-radius:0;padding:10px 0;color:#EEF2F8}#jv3 .trow:hover{border-color:var(--line);background:rgba(255,255,255,.02)}#jv3 .trow .l1{font-weight:500;font-size:15px}#jv3 .trow .l2{color:#6E788A}#jv3 .trow .pl{font-weight:500;font-size:15px}#jv3 .trow .pl small{color:#A7B0C0;font-weight:400}#jv3 .side-b{font-size:11px;font-weight:600;text-transform:none;border-radius:999px;padding:1px 8px}#jv3 .side-b.buy{background:rgba(47,191,155,.14);color:#2FBF9B}#jv3 .side-b.sell{background:rgba(240,86,79,.14);color:#F0564F}#jv3 .chip{background:rgba(255,255,255,.06);color:#A7B0C0}#jv3 .chip.paper{background:rgba(242,181,68,.14);color:#F2B544}#jv3 .chip.ctrader-demo{background:rgba(79,140,255,.16);color:#8DB4FF}#jv3 .chip.ctrader-live{background:rgba(240,86,79,.16);color:#FF9B95}#jv3 .chip.todo,#jv3 .chip.quick,#jv3 .chip.st-luck{background:rgba(242,181,68,.14);color:#F2B544}#jv3 .chip.st-real{background:rgba(240,86,79,.14);color:#F0564F}#jv3 .chip.st-ok{background:rgba(47,191,155,.14);color:#2FBF9B}#jv3 .chip.st-early{background:rgba(255,255,255,.06);color:#A7B0C0}#jv3 .chip.new{background:rgba(139,92,246,.18);color:#C4B5FD}#jv3 .note{background:rgba(255,255,255,.03);border-color:var(--line);color:#EEF2F8;font-size:14px}#jv3 .note::placeholder{color:#6E788A}#jv3 label.lb{color:#6E788A;font-weight:500;text-transform:uppercase;letter-spacing:.06em;font-size:11px}#jv3 .alert{background:rgba(242,181,68,.1);color:#F2D08A}#jv3 .back{color:#4F8CFF;font-weight:500}#jv3 .btn{background:rgba(255,255,255,.05);border-color:var(--line);color:#EEF2F8;font-weight:500}#jv3 .btn.pri{background:#4F8CFF;border-color:#4F8CFF;color:#fff}#jv3 .tag{background:rgba(255,255,255,.03);border-color:var(--line);color:#A7B0C0;font-weight:500}#jv3 .tag.on{background:rgba(79,140,255,.16);border-color:rgba(79,140,255,.4);color:#EEF2F8}#jv3 .snap,#jv3 .replay,#jv3 .hcard,#jv3 .ticket,#jv3 .nd{background:rgba(255,255,255,.025);border-color:var(--line)}#jv3 .headline,#jv3 .box,#jv3 .lesson{background:rgba(255,255,255,.035)}#jv3 .headline b{font-weight:500}#jv3 .kpis div b{font-weight:500}#jv3 .fig text{fill:#6E788A;stroke:#0c1018}#jv3 th{color:#6E788A;font-weight:500}#jv3 th,#jv3 td{border-color:var(--line)}#jv3 .prog{background:rgba(255,255,255,.06)}#jv3 .steps li b{background:rgba(255,255,255,.06);color:#A7B0C0}#jv3 .tkrow select{background-color:rgba(255,255,255,.04);border-color:var(--line);color:#EEF2F8}#jv3 .tl{border-color:var(--line)}#jv3 .tl li::before{background:#4F8CFF}#jv3 .tl time{color:#A7B0C0}#jv3 .hb b{color:#EEF2F8}#jv3 .facts span{color:#6E788A}#jv3 h4,#jv3 h2{font-weight:600}#jv3 .hmini{padding:18px}#jv3 .hm-h{display:flex;align-items:center;gap:8px;font-size:12px;color:#6E788A;letter-spacing:.06em;text-transform:uppercase;font-weight:500;margin-bottom:10px}#jv3 .hm-ai{width:20px;height:20px;border-radius:6px;display:grid;place-items:center;background:linear-gradient(135deg,#4F8CFF,#8B5CF6);font-size:11px;color:#fff;font-weight:700;letter-spacing:0}#jv3 .hm-big{font-size:20px;font-weight:500;letter-spacing:-.3px}#jv3 .hmini .meta{margin:2px 0 10px}#jv3 .hm-row{padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.03);border:1px solid var(--line);margin-top:6px}#jv3 .hm-t{display:flex;justify-content:space-between;align-items:center;gap:8px}#jv3 .hm-t b{font-weight:500}#jv3 .hm-row small{display:block;color:#A7B0C0;font-size:12px;margin-top:3px}#jv3 .hm-link{border:0;background:none;color:#4F8CFF;font-size:13px;padding:0;margin-top:12px}#jv3 .toast{background:#1a2333}}";
-  const MARKUP = "<header class=\"top wrap\"><button class=\"jvback\" type=\"button\" data-jvclose=\"1\" aria-label=\"Back to the chart\">\u2039 Chart</button><button class=\"jvclose\" type=\"button\" data-jvclose=\"1\" aria-label=\"Close the journal\">\u2715</button>\n  <div class=\"titlerow\">\n    <div>\n      <h1>Journal</h1>\n      <p class=\"sample\" id=\"jvsrc\"></p>\n    </div>\n    <div class=\"accts\" id=\"jvaccts\" role=\"group\" aria-label=\"Account\"></div>\n  </div>\n  <div class=\"tabs\" role=\"tablist\">\n    <button class=\"tab\" role=\"tab\" id=\"jvtabCal\" aria-selected=\"true\" data-tab=\"cal\">Calendar</button>\n    <button class=\"tab\" role=\"tab\" id=\"jvtabStats\" aria-selected=\"false\" data-tab=\"stats\">Stats</button>\n    <button class=\"tab\" role=\"tab\" id=\"jvtabHabits\" aria-selected=\"false\" data-tab=\"habits\">Habits</button>\n    <button class=\"tab\" role=\"tab\" id=\"jvtabCoach\" aria-selected=\"false\" data-tab=\"coach\">Coach</button>\n    <button class=\"tab\" role=\"tab\" id=\"jvtabReview\" aria-selected=\"false\" data-tab=\"review\">To review <b id=\"jvtodoN\">0</b></button>\n  </div>\n</header>\n\n";
+  const MARKUP = "<header class=\"top wrap\"><button class=\"jvback\" type=\"button\" data-jvclose=\"1\" aria-label=\"Back to the chart\">\u2039 Chart</button><button class=\"jvclose\" type=\"button\" data-jvclose=\"1\" aria-label=\"Close the journal\">\u2715</button>\n  <div class=\"titlerow\">\n    <div>\n      <h1>Journal</h1>\n      <p class=\"sample\" id=\"jvsrc\"></p>\n    </div>\n    <div class=\"jv-head-acts\"><div class=\"accts\" id=\"jvaccts\" role=\"group\" aria-label=\"Account\"></div><button type=\"button\" class=\"jpro-imp-btn\" id=\"jvimportBtn\" title=\"Import MT4, MT5, cTrader, or CSV statement\">+ Import</button></div>\n  </div>\n  <div class=\"tabs\" role=\"tablist\">\n    <button class=\"tab\" role=\"tab\" id=\"jvtabCal\" aria-selected=\"true\" data-tab=\"cal\">Calendar</button>\n    <button class=\"tab\" role=\"tab\" id=\"jvtabStats\" aria-selected=\"false\" data-tab=\"stats\">Stats</button>\n    <button class=\"tab\" role=\"tab\" id=\"jvtabPlaybooks\" aria-selected=\"false\" data-tab=\"playbooks\">Playbooks</button>\n    <button class=\"tab\" role=\"tab\" id=\"jvtabHabits\" aria-selected=\"false\" data-tab=\"habits\">Habits</button>\n    <button class=\"tab\" role=\"tab\" id=\"jvtabCoach\" aria-selected=\"false\" data-tab=\"coach\">Coach</button>\n    <button class=\"tab\" role=\"tab\" id=\"jvtabMentor\" aria-selected=\"false\" data-tab=\"mentor\">Mentor</button>\n    <button class=\"tab\" role=\"tab\" id=\"jvtabReview\" aria-selected=\"false\" data-tab=\"review\">To review <b id=\"jvtodoN\">0</b></button>\n  </div>\n</header>\n\n";
   const NOTE_LS = 'protrader.journal.notes.v1';
   const fkey = f => `${f.id}|${f.entry}|${f.closeTime}|${f.volume}`;
-  let signedIn = false, notes = {}, lastD = null, lastRoot = null;
+  let signedIn = false, notes = {}, lastD = null, lastRoot = null, inspectingStudent = null;
 
   function localNotes() { try { return JSON.parse(localStorage.getItem(NOTE_LS) || '{}') || {}; } catch (_) { return {}; } }
   /* Notes save as you type. done(state) reports 'saved', 'device' (kept on this device only) or 'failed'. */
@@ -124,7 +124,67 @@
       const got = await DNA.listDecisions({mode: 'all', limit: 200, days: 365}).catch(() => null);
       Object.assign(decisions, decMap(got && got.decisions));
     }
-    const D = {asOf: Date.now(), timeZone: tz, accounts, paperFills, ctraderDeals: ctr, decisions, notes,
+    const J = window.JPRO;
+    let playbooks = J ? J.getPlaybooksLocal() : [];
+    let missed = J ? J.getMissedLocal() : [];
+    let imports = J ? J.getImportsLocal() : {accounts: [], fillsByAccount: {}};
+    let feedback = [], shareEnabled = true, mentorStudents = [], isTeacher = false;
+    try { const u = typeof ACCOUNT !== 'undefined' && typeof ACCOUNT.user === 'function' ? ACCOUNT.user() : null; isTeacher = !!(u && String(u.role || '').toLowerCase() === 'teacher'); } catch (_) {}
+
+    if (inspectingStudent && !guestKnown) {
+      try {
+        const sr = await fetch('/api/journal/mentor/student/' + encodeURIComponent(inspectingStudent), {credentials: 'same-origin', cache: 'no-store'});
+        if (sr.ok) {
+          const sd = await sr.json();
+          const impAccts = (sd.imports && sd.imports.accounts) || [];
+          const impFills = (sd.imports && sd.imports.fillsByAccount) || {};
+          const accounts = [{id: 'paper', cls: 'paper', label: 'Paper', short: 'Paper', balanceNow: null}];
+          const extraFills = [];
+          impAccts.forEach(ia => {
+            const aid = 'import:' + ia.slug;
+            accounts.push({id: aid, cls: 'imported', label: ia.label, short: ia.label, balanceNow: null});
+            (impFills[ia.slug] || []).forEach(f => extraFills.push(Object.assign({}, f, {_acct: aid})));
+          });
+          const stuD = {
+            asOf: Date.now(), timeZone: tz, accounts,
+            paperFills: (sd.paper || []).map(f => Object.assign({pair: f.pair || f.sym}, f)),
+            importedFills: extraFills,
+            ctraderDeals: [], decisions: {}, notes: sd.notes || {},
+            playbooks: sd.playbooks || [], missed: sd.missed || [], imports: {accounts: impAccts, fillsByAccount: impFills},
+            feedback: sd.feedback || [], shareEnabled: true, mentorStudents: [],
+            isTeacher, inspecting: sd.student || {id: inspectingStudent, name: 'Student ' + inspectingStudent},
+            defaultAcct: 'paper', signedIn: true,
+          };
+          lastD = stuD;
+          return stuD;
+        }
+      } catch (_) {}
+    }
+
+    if (server && !guestKnown) {
+      const fetchJson = u => fetch(u, {credentials: 'same-origin', cache: 'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null);
+      const reqs = [
+        fetchJson('/api/journal/playbooks'),
+        fetchJson('/api/journal/missed'),
+        fetchJson('/api/journal/imports'),
+        fetchJson('/api/journal/mentor/feedback'),
+      ];
+      if (isTeacher) reqs.push(fetchJson('/api/journal/mentor/students'));
+      const [pbRes, msRes, impRes, fbRes, stRes] = await Promise.all(reqs);
+      if (pbRes && Array.isArray(pbRes.playbooks)) { playbooks = pbRes.playbooks; if (J) J.savePlaybooksLocal(playbooks); }
+      if (msRes && Array.isArray(msRes.missed)) { missed = msRes.missed; if (J) J.saveMissedLocal(missed); }
+      if (impRes && Array.isArray(impRes.accounts)) { imports = impRes; if (J) J.saveImportsLocal(imports); }
+      if (fbRes) { feedback = Array.isArray(fbRes.feedback) ? fbRes.feedback : []; shareEnabled = fbRes.shareEnabled !== false; }
+      if (stRes && Array.isArray(stRes.students)) { mentorStudents = stRes.students; }
+    }
+    const extraFills = [];
+    (imports.accounts || []).forEach(ia => {
+      const aid = 'import:' + ia.slug;
+      accounts.push({id: aid, cls: 'imported', label: ia.label, short: ia.label, balanceNow: null});
+      ((imports.fillsByAccount && imports.fillsByAccount[ia.slug]) || []).forEach(f => extraFills.push(Object.assign({}, f, {_acct: aid})));
+    });
+    const D = {asOf: Date.now(), timeZone: tz, accounts, paperFills, importedFills: extraFills, ctraderDeals: ctr, decisions, notes,
+      playbooks, missed, imports, feedback, shareEnabled, mentorStudents, isTeacher, inspecting: null,
       defaultAcct: defaultCtrId || 'paper', signedIn};
     lastD = D;
     return D;
@@ -143,10 +203,30 @@
       close,
       tick: (sym) => { try { return Math.pow(10, -(otSpec(sym).dp)); } catch (_) { return 0.00001; } },
       lesson: lessonOf,
-      saveTrade: (p, done) => saveNote('trade:' + p.key, (p.tags.length || p.noteTxt || p.follow || p.why) ? {tags: p.tags, note: p.noteTxt || '', follow: p.follow || undefined, why: p.why || undefined} : null, done),
+      saveTrade: (p, done) => {
+        const obj = {};
+        if (p.tags && p.tags.length) obj.tags = p.tags;
+        if (p.noteTxt) obj.note = p.noteTxt;
+        if (p.follow) obj.follow = p.follow;
+        if (p.why) obj.why = p.why;
+        if (p.playbookId) obj.playbookId = p.playbookId;
+        if (Array.isArray(p.checkedRules) && p.checkedRules.length) obj.checkedRules = p.checkedRules;
+        if (p.grade) obj.grade = p.grade;
+        saveNote('trade:' + p.key, Object.keys(obj).length ? obj : null, done);
+      },
       saveDay: (k, text, done) => saveNote('day:' + k, text ? {text} : null, done),
       saveRule: (week, id) => saveNote('rule:' + week, {rule: id}),
       chart: p => { close(); try { showTradeSnapshotOnChart({symbol: p.sym, timeframe: p.tf || '15m', side: p.side, entry: p.entry, sl0: p.sl0, tp0: p.tp0, exit: p.exit, decisionId: p.decisionId || ''}); } catch (_) {} },
+      replayTrade: p => {
+        close();
+        try {
+          if (typeof REPLAY !== 'undefined' && typeof REPLAY.openClosedTrade === 'function') {
+            REPLAY.openClosedTrade(p, p.candles || null);
+          } else {
+            showTradeSnapshotOnChart({symbol: p.sym, timeframe: p.tf || '15m', side: p.side, entry: p.entry, sl0: p.sl0, tp0: p.tp0, exit: p.exit, decisionId: p.decisionId || ''});
+          }
+        } catch (_) {}
+      },
       review: p => { if (p.decisionId && window.ProTraderDNA && window.ProTraderDNA.openReviewModal) window.ProTraderDNA.openReviewModal(p.decisionId); },
       events: async p => {
         try {
@@ -211,6 +291,15 @@
         if (p.bal0 == null && t.bal0) p.bal0 = t.bal0;
         p.fills.push({closeTime: t.closeTime, c: cents(t.pnl), volume: t.volume, exit: t.exit, reason: t.reason});
       });
+      (D.importedFills || []).forEach(t => {
+        const acct = t._acct || 'import:default';
+        const key = acct + '|' + (t.id || t.closeTime) + '@' + t.entry;
+        let p = g.get(key);
+        if (!p) g.set(key, p = {key, account: acct, sym: t.sym, pair: t.pair || t.sym, side: t.type, entry: t.entry, sl0: t.sl0 ?? null, tp0: t.tp0 ?? null, risk0: t.risk0 > 0 ? t.risk0 : null,
+          openTime: t.openTime || t.closeTime, closeTime: 0, decisionId: null, fromApp: false, fromImport: true, ref: '#' + (t.id || 'imp'), fills: [], tf: t.tf ? String(t.tf).trim().toLowerCase() : null,
+          gross: t.gross || 0, comm: t.commission || 0, swap: t.swap || 0, mode: 'guided'});
+        p.fills.push({closeTime: t.closeTime, c: cents(t.pnl), volume: t.volume, exit: t.exit, reason: t.reason || 'Manual'});
+      });
       D.ctraderDeals.filter(d => d.kind === 'close').forEach(d => {
         const key = d.account + '|' + d.position;
         let p = g.get(key);
@@ -245,12 +334,30 @@
         if (d0 && p.mx != null && p.mn != null) { const up = p.side === 'buy'; p.mfeR = (up ? p.mx - p.entry : p.entry - p.mn) / d0; p.maeR = (up ? p.mn - p.entry : p.entry - p.mx) / d0; p.mfeSrc = 'tracked while open'; }
         const ann = (D.notes || {})['trade:' + p.key] || {};
         if (ann.tags) p.tags = ann.tags.slice(); if (ann.note) p.noteTxt = ann.note; p.follow = ann.follow || null; p.why = ann.why || null;
+        p.playbookId = ann.playbookId || null;
+        p.checkedRules = Array.isArray(ann.checkedRules) ? ann.checkedRules.slice() : [];
+        p.grade = ann.grade || null;
         if (p.aria == null && ann.aria != null) p.aria = ann.aria;
         if (!p.pair || p.account === 'paper') p.pair = p.pair || p.sym;
         return p;
       }).sort((a, b) => a.closeTime - b.closeTime);
     }
     const POS = buildPositions();
+    if (window.JPRO && typeof window.JPRO.applyCachedExcursions === 'function') window.JPRO.applyCachedExcursions(POS);
+    const JPRO_STATE = {
+      playbooks: Array.isArray(D.playbooks) ? D.playbooks.slice() : (window.JPRO ? window.JPRO.getPlaybooksLocal() : []),
+      missed: Array.isArray(D.missed) ? D.missed.slice() : (window.JPRO ? window.JPRO.getMissedLocal() : []),
+      imports: D.imports || {accounts: [], fillsByAccount: {}},
+      feedback: Array.isArray(D.feedback) ? D.feedback.slice() : [],
+      shareEnabled: D.shareEnabled !== false,
+      mentorStudents: Array.isArray(D.mentorStudents) ? D.mentorStudents.slice() : [],
+      isTeacher: !!D.isTeacher,
+      inspecting: D.inspecting || null,
+      readOnly: !!D.inspecting,
+      wi: {maxLossR: null, maxDailyLosses: null, stripHabits: false, onlyAPlus: false, fixedTargetR: null},
+      hydratingTxt: '',
+      mentorQuery: '',
+    };
     const RAW_NOTES = D.notes || {};
     const dayNoteVal = (acct, dateKey) => {
       if (acct && acct !== 'all') {
@@ -498,7 +605,10 @@
       h += `<label class="lb" for="jvtradeNote">Notes</label><textarea class="note" id="jvtradeNote" data-tnote="${esc(p.key)}" placeholder="What did you see, and what would you do again?">${esc(p.noteTxt)}</textarea><div class="nsave" id="jvtradeSave" aria-live="polite">${p.noteTxt ? 'Saved automatically as you type' : 'Saves automatically as you type'}</div>`;
       h += followSeg(p);
       if (rev && rev.status === 'reviewed') h += `<p class="hint">Reviewed${rev.process_score != null ? `: process score ${Math.round(rev.process_score)} of 100` : ''}.</p>`;
-      h += `<div class="acts"><button class="btn pri" data-act="chart">Open on chart</button>${p.dec ? `<button class="btn" data-act="review">${p.reviewed ? 'Edit review' : 'Review this trade'}</button>` : ''}</div>`;
+      h += `<div class="acts"><button class="btn pri" data-act="chart">Open on chart</button><button class="btn" data-act="replay">▶ Replay trade</button>${p.dec ? `<button class="btn" data-act="review">${p.reviewed ? 'Edit review' : 'Review this trade'}</button>` : ''}</div>`;
+      if (window.JPRO && typeof window.JPRO.renderTradeExtras === 'function') {
+        h += window.JPRO.renderTradeExtras(p, JPRO_STATE.playbooks, JPRO_STATE.feedback, {isTeacher: JPRO_STATE.isTeacher, inspecting: !!JPRO_STATE.inspecting, readOnly: JPRO_STATE.readOnly});
+      }
       return h;
     }
 
@@ -535,6 +645,10 @@
       const feel = S.list.filter(p => p.dec && p.dec.pre && p.dec.pre.emotion);
       if (feel.length) h += group('By feeling before the trade', p => p.dec.pre.emotion, null, feel);
       h += statsExtra(S) + tradesTable(S);
+      if (window.JPRO && typeof window.JPRO.renderStatsSuite === 'function') {
+        window.JPRO.scorePlaybooks(JPRO_STATE.playbooks, POS, JPRO_STATE.missed);
+        h += window.JPRO.renderStatsSuite(S.list, habitsFor(list), JPRO_STATE.wi, JPRO_STATE.hydratingTxt);
+      }
       h += `<p class="hint">Win rate counts each trade once, with partial closes netted, and break-even trades count as trades, exactly as in Portfolio. Profit factor and averages use the same trades. Net is the money closed ${periodLabel()}.</p></div>`;
       $('jvmainCard').innerHTML = h;
       drawCurve(S);
@@ -583,8 +697,31 @@
       placeTabs();
       renderAccts();
       ROOT.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected', t.dataset.tab === ST.tab));
+      const mTab = $('jvtabMentor'); if (mTab) mTab.textContent = JPRO_STATE.isTeacher ? 'Mentor' : 'Coach Notes';
+      const impBtn = $('jvimportBtn'); if (impBtn) impBtn.hidden = !!JPRO_STATE.readOnly;
+      const oldBan = ROOT.querySelector('#jproInspectBanner'); if (oldBan) oldBan.remove();
+      if (JPRO_STATE.inspecting) {
+        const mainEl = ROOT.querySelector('main.wrap');
+        if (mainEl) {
+          const ban = document.createElement('div');
+          ban.id = 'jproInspectBanner';
+          ban.className = 'jpro-banner';
+          ban.innerHTML = `<span>Inspecting student journal: <b>${esc(JPRO_STATE.inspecting.name)}</b> (read-only notes · post feedback on any trade)</span><button type="button" class="btn" data-jpro="exit-inspect">← Back to My Journal</button>`;
+          mainEl.prepend(ban);
+        }
+      }
       $('jvtodoN').textContent = scoped().filter(p => p.dec && !p.reviewed).length;
-      if (ST.tab === 'cal') renderCal(); else if (ST.tab === 'stats') renderStats(); else if (ST.tab === 'habits') renderHabits(); else if (ST.tab === 'coach') renderCoach(); else renderReview();
+      if (ST.tab === 'cal') renderCal();
+      else if (ST.tab === 'stats') renderStats();
+      else if (ST.tab === 'playbooks') {
+        $('jvmainCard').innerHTML = window.JPRO ? window.JPRO.renderPlaybooksTab(JPRO_STATE.playbooks, scoped(), JPRO_STATE.missed, JPRO_STATE.readOnly) : '<p class="empty">Playbooks loading…</p>';
+      }
+      else if (ST.tab === 'habits') renderHabits();
+      else if (ST.tab === 'coach') renderCoach();
+      else if (ST.tab === 'mentor') {
+        $('jvmainCard').innerHTML = window.JPRO ? window.JPRO.renderMentorTab({isTeacher: JPRO_STATE.isTeacher, students: JPRO_STATE.mentorStudents, feedback: JPRO_STATE.feedback, shareEnabled: JPRO_STATE.shareEnabled, query: JPRO_STATE.mentorQuery}) : '<p class="empty">Mentor mode loading…</p>';
+      }
+      else renderReview();
       renderSide();
     }
 
@@ -976,14 +1113,185 @@
       if (t.dataset.act) {
         const p = POS.find(x => x.key === ST.trade);
         if (t.dataset.act === 'chart') HOOKS.chart(p);
+        if (t.dataset.act === 'replay') HOOKS.replayTrade(p);
         if (t.dataset.act === 'review') HOOKS.review(p);
+      }
+      const J = window.JPRO;
+      if (J) {
+        if (t.id === 'jvimportBtn') {
+          return J.openImportModal(ROOT, D.signedIn, (JPRO_STATE.imports && JPRO_STATE.imports.accounts) || [], {
+            onPreview: async payload => {
+              const r = await fetch('/api/journal/import/preview', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
+              const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Preview failed.'); return j;
+            },
+            onCommit: async payload => {
+              if (D.signedIn) {
+                const r = await fetch('/api/journal/import/commit', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
+                const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Import failed.');
+                toast(`Imported ${j.stored} trade${j.stored === 1 ? '' : 's'} into ${j.accountLabel}.`);
+              } else {
+                const loc = J.getImportsLocal();
+                const slug = (payload.accountLabel || 'imported').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'imported';
+                const prev = (loc.fillsByAccount && loc.fillsByAccount[slug]) || [];
+                const merged = prev.concat(payload.trades || []);
+                loc.fillsByAccount = Object.assign({}, loc.fillsByAccount, {[slug]: merged});
+                loc.accounts = (loc.accounts || []).filter(a => a.slug !== slug).concat([{slug, label: payload.accountLabel || 'Imported', count: merged.length}]);
+                J.saveImportsLocal(loc);
+                toast(`Imported ${(payload.trades || []).length} trades on this device.`);
+              }
+              return syncActiveAccount();
+            },
+            onDelete: async slug => {
+              if (D.signedIn) await fetch('/api/journal/imports/' + encodeURIComponent(slug), {method: 'DELETE', credentials: 'same-origin'});
+              else {
+                const loc = J.getImportsLocal();
+                loc.accounts = (loc.accounts || []).filter(a => a.slug !== slug);
+                if (loc.fillsByAccount) delete loc.fillsByAccount[slug];
+                J.saveImportsLocal(loc);
+              }
+              toast('Imported account removed.');
+              return syncActiveAccount();
+            },
+          });
+        }
+        const jproAct = t.dataset.jpro;
+        if (jproAct === 'wi-reset') { JPRO_STATE.wi = {maxLossR: null, maxDailyLosses: null, stripHabits: false, onlyAPlus: false, fixedTargetR: null}; return renderStats(); }
+        if (jproAct === 'hydrate') {
+          JPRO_STATE.hydratingTxt = 'Reconstructing…'; renderStats();
+          J.hydrateExcursions(scoped(), HOOKS.candles, (done, upd) => { JPRO_STATE.hydratingTxt = `${done} checked (${upd} updated)…`; }).then(res => {
+            JPRO_STATE.hydratingTxt = ''; toast(`MAE/MFE updated for ${res.updated} trade${res.updated === 1 ? '' : 's'}.`); render();
+          });
+          return;
+        }
+        if (jproAct === 'pb-new') {
+          return J.openPlaybookModal(ROOT, null, async pb => {
+            if (D.signedIn) {
+              const r = await fetch('/api/journal/playbooks', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(pb)});
+              const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Could not save.'); pb = j.playbook;
+            }
+            JPRO_STATE.playbooks = [pb].concat(JPRO_STATE.playbooks.filter(x => x.id !== pb.id));
+            J.savePlaybooksLocal(JPRO_STATE.playbooks);
+            if (typeof J.renderTicketPlaybook === 'function') J.renderTicketPlaybook();
+            toast('Playbook saved.'); render();
+          });
+        }
+        if (jproAct === 'missed-new') {
+          const defPair = typeof S !== 'undefined' && S.sym ? (typeof otSpec === 'function' ? otSpec(S.sym).label : S.sym) : 'XAU/USD';
+          const defTf = typeof S !== 'undefined' && S.tf ? String(S.tf).toUpperCase() : '15M';
+          return J.openMissedModal(ROOT, JPRO_STATE.playbooks, {pair: defPair, tf: defTf}, async ms => {
+            if (D.signedIn) {
+              const r = await fetch('/api/journal/missed', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(ms)});
+              const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Could not save.'); ms = j.missed;
+            }
+            JPRO_STATE.missed = [ms].concat(JPRO_STATE.missed.filter(x => x.id !== ms.id));
+            J.saveMissedLocal(JPRO_STATE.missed);
+            toast('Missed trade logged.'); render();
+          });
+        }
+        if (jproAct === 'toggle-share' && D.signedIn) {
+          const next = !JPRO_STATE.shareEnabled;
+          fetch('/api/journal/mentor/sharing', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({shareEnabled: next})})
+            .then(r => r.ok ? r.json() : null).then(j => { if (j) { JPRO_STATE.shareEnabled = j.shareEnabled; toast(next ? 'Academy sharing enabled.' : 'Journal set to private.'); render(); } });
+          return;
+        }
+        if (jproAct === 'exit-inspect') { inspectingStudent = null; return syncActiveAccount(); }
+        if (t.dataset.jproPbedit) {
+          const ex = JPRO_STATE.playbooks.find(x => x.id === t.dataset.jproPbedit);
+          if (ex) return J.openPlaybookModal(ROOT, ex, async pb => {
+            if (D.signedIn) {
+              const r = await fetch('/api/journal/playbooks', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(pb)});
+              const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Could not save.'); pb = j.playbook;
+            }
+            JPRO_STATE.playbooks = JPRO_STATE.playbooks.map(x => x.id === pb.id ? pb : x);
+            J.savePlaybooksLocal(JPRO_STATE.playbooks);
+            if (typeof J.renderTicketPlaybook === 'function') J.renderTicketPlaybook();
+            toast('Playbook updated.'); render();
+          });
+        }
+        if (t.dataset.jproPbdel) {
+          const id = t.dataset.jproPbdel;
+          if (D.signedIn) fetch('/api/journal/playbooks/' + encodeURIComponent(id), {method: 'DELETE', credentials: 'same-origin'}).catch(() => {});
+          JPRO_STATE.playbooks = JPRO_STATE.playbooks.filter(x => x.id !== id);
+          J.savePlaybooksLocal(JPRO_STATE.playbooks);
+          if (typeof J.renderTicketPlaybook === 'function') J.renderTicketPlaybook();
+          toast('Playbook removed.'); return render();
+        }
+        if (t.dataset.jproPbadopt) {
+          const tpl = J.TEMPLATES.find(x => x.id === t.dataset.jproPbadopt);
+          if (tpl) {
+            const pb = Object.assign({}, tpl, {id: tpl.id + '_' + Date.now().toString(36).slice(-4)});
+            const apply = saved => {
+              JPRO_STATE.playbooks = [saved].concat(JPRO_STATE.playbooks);
+              J.savePlaybooksLocal(JPRO_STATE.playbooks);
+              if (typeof J.renderTicketPlaybook === 'function') J.renderTicketPlaybook();
+              toast(`Adopted "${saved.name}".`); render();
+            };
+            if (D.signedIn) {
+              fetch('/api/journal/playbooks', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(pb)})
+                .then(r => r.json()).then(j => { if (j && j.playbook) apply(j.playbook); }).catch(() => apply(pb));
+            } else apply(pb);
+            return;
+          }
+        }
+        if (t.dataset.jproMsdel) {
+          const id = t.dataset.jproMsdel;
+          if (D.signedIn) fetch('/api/journal/missed/' + encodeURIComponent(id), {method: 'DELETE', credentials: 'same-origin'}).catch(() => {});
+          JPRO_STATE.missed = JPRO_STATE.missed.filter(x => x.id !== id);
+          J.saveMissedLocal(JPRO_STATE.missed);
+          return render();
+        }
+        if (t.dataset.jproWitog) {
+          const k = t.dataset.jproWitog;
+          JPRO_STATE.wi[k] = !JPRO_STATE.wi[k];
+          return renderStats();
+        }
+        if (t.dataset.jproTgrade && !JPRO_STATE.readOnly) {
+          const p = POS.find(x => x.key === ST.trade);
+          if (p) { p.grade = p.grade === t.dataset.jproTgrade ? null : t.dataset.jproTgrade; HOOKS.saveTrade(p); return renderSide(); }
+        }
+        if (t.dataset.jproInspect) { inspectingStudent = t.dataset.jproInspect; return syncActiveAccount(); }
       }
     });
     ROOT.addEventListener('change', e => { const ds = e.target.dataset || {}, f = ds.f; if (f) { ST.f[f] = e.target.value; ST.trade = null; render(); }
       if (ds.tk) { ST.tk[ds.tk] = e.target.value; render(); }
-      if (ds.sort) { ST.sort = e.target.value; render(); } });
+      if (ds.sort) { ST.sort = e.target.value; render(); }
+      if (ds.jproWi) { JPRO_STATE.wi[ds.jproWi] = e.target.value === '' ? null : parseFloat(e.target.value); renderStats(); }
+      if (ds.jproTpb && !JPRO_STATE.readOnly) {
+        const p = POS.find(x => x.key === ST.trade);
+        if (p) { p.playbookId = e.target.value || null; p.checkedRules = []; HOOKS.saveTrade(p); renderSide(); }
+      }
+      if (ds.jproTrule && !JPRO_STATE.readOnly) {
+        const p = POS.find(x => x.key === ST.trade);
+        if (p) {
+          const set = new Set(p.checkedRules || []);
+          if (e.target.checked) set.add(ds.jproTrule); else set.delete(ds.jproTrule);
+          p.checkedRules = [...set]; HOOKS.saveTrade(p); renderSide();
+        }
+      } });
+    ROOT.addEventListener('submit', e => {
+      const form = e.target.closest('[data-jpro-fbform]');
+      if (!form) return;
+      e.preventDefault();
+      const tradeKey = form.dataset.jproFbform;
+      const comment = (form.comment && form.comment.value || '').trim();
+      const rating = form.rating ? form.rating.value : '';
+      if (!comment || !D.signedIn) return;
+      const studentUid = JPRO_STATE.inspecting ? JPRO_STATE.inspecting.id : '';
+      fetch('/api/journal/mentor/feedback', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({studentUid, tradeKey, comment, rating})})
+        .then(r => r.json()).then(j => {
+          if (j && j.ok && j.item) { JPRO_STATE.feedback.push(j.item); toast('Feedback posted.'); renderSide(); }
+          else toast((j && j.error) || 'Could not post feedback.');
+        }).catch(() => toast('Could not post feedback.'));
+    });
     ROOT.addEventListener('input', e => { if (e.target.id === 'jvrpSlide') { const p = POS.find(x => x.key === ST.trade); if (!p || !p.candles) return; clearInterval(window.__rpT); ST.rp = {key: p.key, i: +e.target.value}; $('jvrpFig').innerHTML = replaySVG(p, ST.rp.i); } });
     ROOT.addEventListener('input', e => {
+      if (e.target.dataset && e.target.dataset.jproMsearch) {
+        JPRO_STATE.mentorQuery = e.target.value;
+        $('jvmainCard').innerHTML = window.JPRO ? window.JPRO.renderMentorTab({isTeacher: JPRO_STATE.isTeacher, students: JPRO_STATE.mentorStudents, feedback: JPRO_STATE.feedback, shareEnabled: JPRO_STATE.shareEnabled, query: JPRO_STATE.mentorQuery}) : '';
+        const inp = ROOT.querySelector('[data-jpro-msearch]');
+        if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+        return;
+      }
       const cue = id => { const el = e.target.parentNode && e.target.parentNode.querySelector('#' + id); if (!el) return () => {};
         el.className = 'nsave busy'; el.textContent = 'Saving…'; const v = e.target.value;
         return st => { if (!el.isConnected || e.target.value !== v) return; el.className = 'nsave ' + (st === 'failed' ? 'bad' : 'ok');
@@ -1088,5 +1396,14 @@
       return D;
     } catch (_) { return null; }
   }
-  window.JV3 = {open, close, load, onClose, ticketAdvice, syncActiveAccount, _last: () => lastD};
+  function inspectStudent(uid) {
+    inspectingStudent = uid ? String(uid) : null;
+    if (document.getElementById('jv3')) return syncActiveAccount();
+    return open();
+  }
+  function exitStudent() {
+    inspectingStudent = null;
+    return syncActiveAccount();
+  }
+  window.JV3 = {open, close, load, onClose, ticketAdvice, syncActiveAccount, inspectStudent, exitStudent, _last: () => lastD};
 })();

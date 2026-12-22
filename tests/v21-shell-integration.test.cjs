@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v129-direct-quick-mt5', () => {
-  assert.match(html, /const SHELL_BUILD = 'v129-direct-quick-mt5';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v129-direct-quick-mt5';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v130-journal-pro-suite', () => {
+  assert.match(html, /const SHELL_BUILD = 'v130-journal-pro-suite';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v130-journal-pro-suite';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -29,7 +29,9 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v129
     '/static/oracle-evidence.js?v=v84-20261209',
     '/static/oracle-analyst.js?v=v84-20261209',
     '/static/ctrader-trade.js?v=v129-20261222',
-    '/static/journal-v3.js?v=v119-20261216',
+    '/static/journal-pro-v1.css?v=v130-20261222',
+    '/static/journal-pro-v1.js?v=v130-20261222',
+    '/static/journal-v3.js?v=v130-20261222',
     '/static/events-v1.js?v=v124-20261216',
     '/static/sessions-v1.js?v=v103-20261215',
     '/static/multichart-v1.js?v=v120-20261216',

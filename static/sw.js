@@ -2,19 +2,19 @@
    Caches the app shell (page + chart library + icons) so the terminal opens
    instantly and even offline; market data always goes to the network.
    Bump CACHE_VERSION whenever the shell changes to evict the old copy. */
-const CACHE_VERSION = 'protrader-shell-v129-direct-quick-mt5';
+const CACHE_VERSION = 'protrader-shell-v130-journal-pro-suite';
 const VENDOR = '/vendor/lightweight-charts.standalone.production.js?v=5.0.9';
 const DRAWING = '/vendor/lightweight-charts-drawing.umd.js?v=0.2.5';
 const SCREENSHOT_LIB = '/vendor/modern-screenshot.umd.js?v=4.6.6';
 const REVIEW_ASSETS = [
-  '/static/lesson-practice.css?v=readiness-20261022-stylefix', '/static/oracle-workspace.css?v=readiness-20261022-stylefix', '/static/oracle-analyst.css?v=oracle-md-20261207', '/static/community-v1.css?v=v119-20261216', '/static/patterns-v1.css?v=v110-20261215', '/static/prop-mode-v1.css?v=v119-20261216', '/static/pro-indicators-v1.css?v=v126-20261221', '/static/mobile-parity-v1.css?v=v125-20261221',
+  '/static/lesson-practice.css?v=readiness-20261022-stylefix', '/static/oracle-workspace.css?v=readiness-20261022-stylefix', '/static/oracle-analyst.css?v=oracle-md-20261207', '/static/community-v1.css?v=v119-20261216', '/static/patterns-v1.css?v=v110-20261215', '/static/prop-mode-v1.css?v=v119-20261216', '/static/pro-indicators-v1.css?v=v126-20261221', '/static/mobile-parity-v1.css?v=v125-20261221', '/static/journal-pro-v1.css?v=v130-20261222',
   '/static/candle-store.js?v=v100-20261214', '/static/alert-engine.js?v=v124-20261216', '/static/decision-dna.js?v=v118-20261216', '/static/support-privacy.js?v=v84-20261209',
   '/static/academy-catalog.json',
   '/static/lesson-practice.js?v=no-blank-save-20261207', '/static/mtf-analysis.js?v=readiness-20261022-final',
   '/static/oracle-market.js?v=candle-cache-20261207', '/static/oracle-review.js?v=1',
   '/static/oracle-workspace.js?v=v118-20261216', '/static/oracle-evidence.js?v=v84-20261209',
   '/static/oracle-conversation.js?v=candle-cache-20261207', '/static/oracle-analyst.js?v=v84-20261209',
-  '/static/ctrader-trade.js?v=v129-20261222', '/static/journal-v3.js?v=v119-20261216', '/static/events-v1.js?v=v124-20261216', '/static/sessions-v1.js?v=v103-20261215', '/static/multichart-v1.js?v=v120-20261216', '/static/community-v1.js?v=v125-20261221', '/static/patterns-v1.js?v=v125-20261221', '/static/prop-mode-v1.js?v=v117-20261216', '/static/pro-indicators-schema.js?v=v126-20261221', '/static/pro-indicators-engine.js?v=v126-20261221', '/static/pro-indicators-ui.js?v=v126-20261221',
+  '/static/ctrader-trade.js?v=v129-20261222', '/static/journal-pro-v1.js?v=v130-20261222', '/static/journal-v3.js?v=v130-20261222', '/static/events-v1.js?v=v124-20261216', '/static/sessions-v1.js?v=v103-20261215', '/static/multichart-v1.js?v=v120-20261216', '/static/community-v1.js?v=v125-20261221', '/static/patterns-v1.js?v=v125-20261221', '/static/prop-mode-v1.js?v=v117-20261216', '/static/pro-indicators-schema.js?v=v126-20261221', '/static/pro-indicators-engine.js?v=v126-20261221', '/static/pro-indicators-ui.js?v=v126-20261221',
 ];
 const SHELL = ['/', '/mobile', '/app', VENDOR, DRAWING, SCREENSHOT_LIB, '/static/manifest.webmanifest', '/static/icon-192.png', '/static/icon-512.png', ...REVIEW_ASSETS];
 

@@ -291,6 +291,25 @@ def get_user_by_id(user_id: int) -> Optional[dict]:
     return u if allowed(u) else None
 
 
+def list_academy_students() -> list[dict]:
+    """Return accepted students (no tokens/secrets) ordered by recent activity."""
+    with _db() as db:
+        rows = db.execute(
+            "SELECT id, name, email, role, status, verified, last_seen FROM users "
+            "WHERE role != 'teacher' AND status = 'accepted' "
+            "ORDER BY COALESCE(last_seen, 0) DESC, LOWER(name) ASC"
+        ).fetchall()
+    return [{
+        "id": str(r["id"]),
+        "name": r["name"] or r["email"] or f"Student {r['id']}",
+        "email": r["email"] or "",
+        "role": r["role"] or "student",
+        "status": r["status"] or "accepted",
+        "verified": bool(r["verified"]),
+        "last_seen": float(r["last_seen"] or 0),
+    } for r in rows]
+
+
 # ── sessions ────────────────────────────────────────────────────────────────
 
 def _ensure_session_meta(db, tok_hash: str, created: float, ip_hint: str = "") -> sqlite3.Row:
