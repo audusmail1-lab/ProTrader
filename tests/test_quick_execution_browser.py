@@ -423,23 +423,40 @@ def check_quick_label_drag_and_min_lot(page):
 
 
 def check_indicator_and_pattern_persistence(page):
-    """Turning Pattern scanner and EMA/BB off persists across reload."""
-    run(page, """(() => {
-      localStorage.removeItem(IND_PREFS.KEY);
-      S.ind.ema = true; S.ind.bb = true; S.showPatterns = true;
-      togInd('ema', document.getElementById('ind-ema'));
-      togInd('bb', document.getElementById('ind-bb'));
-      togPatterns(document.getElementById('ind-pat'));
-    })()""")
-    saved = run(page, "JSON.parse(localStorage.getItem(IND_PREFS.KEY))")
-    assert saved["ind"]["ema"] is False and saved["ind"]["bb"] is False and saved["showPatterns"] is False, saved
+    """All indicators start OFF by default; turning them ON or OFF persists across reload."""
+    run(page, "localStorage.removeItem(IND_PREFS.KEY)")
     page.reload(wait_until="domcontentloaded")
     page.wait_for_function("typeof IND_PREFS !== 'undefined' && typeof QX !== 'undefined' && CH.ready")
     page.wait_for_timeout(400)
-    after = run(page, "({ ema: S.ind.ema, bb: S.ind.bb, pat: S.showPatterns, patActive: document.getElementById('ind-pat').classList.contains('active') })")
-    assert after == {"ema": False, "bb": False, "pat": False, "patActive": False}, after
-    # restore defaults for subsequent checks
-    run(page, "localStorage.removeItem(IND_PREFS.KEY); S.ind.ema = true; S.ind.bb = true; S.showPatterns = true;")
+    fresh_state = run(page, """({
+      ema: S.ind.ema, bb: S.ind.bb, vol: S.ind.vol, rsi: S.ind.rsi, pat: S.showPatterns,
+      emaVis: CH.ema20.options().visible, bbVis: CH.bbU.options().visible,
+      patActive: document.getElementById('ind-pat').classList.contains('active')
+    })""")
+    assert fresh_state == {"ema": False, "bb": False, "vol": False, "rsi": False, "pat": False, "emaVis": False, "bbVis": False, "patActive": False}, fresh_state
+    # Toggle EMA and Patterns ON -> must persist ON after reload
+    run(page, """(() => {
+      togInd('ema', document.getElementById('ind-ema'));
+      togPatterns(document.getElementById('ind-pat'));
+    })()""")
+    saved_on = run(page, "JSON.parse(localStorage.getItem(IND_PREFS.KEY))")
+    assert saved_on["ind"]["ema"] is True and saved_on["showPatterns"] is True, saved_on
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_function("typeof IND_PREFS !== 'undefined' && typeof QX !== 'undefined' && CH.ready")
+    page.wait_for_timeout(400)
+    after_on = run(page, "({ ema: S.ind.ema, bb: S.ind.bb, pat: S.showPatterns, emaVis: CH.ema20.options().visible, patActive: document.getElementById('ind-pat').classList.contains('active') })")
+    assert after_on == {"ema": True, "bb": False, "pat": True, "emaVis": True, "patActive": True}, after_on
+    # Toggle them back OFF -> must persist OFF after reload
+    run(page, """(() => {
+      togInd('ema', document.getElementById('ind-ema'));
+      togPatterns(document.getElementById('ind-pat'));
+    })()""")
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_function("typeof IND_PREFS !== 'undefined' && typeof QX !== 'undefined' && CH.ready")
+    page.wait_for_timeout(400)
+    after_off = run(page, "({ ema: S.ind.ema, pat: S.showPatterns, patActive: document.getElementById('ind-pat').classList.contains('active') })")
+    assert after_off == {"ema": False, "pat": False, "patActive": False}, after_off
+    run(page, "localStorage.removeItem(IND_PREFS.KEY)")
 
 
 def check_risk_percent_sizes_to_a_wide_stop(page):

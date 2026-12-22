@@ -149,17 +149,19 @@ def check_phone(page, port, shots):
     page.evaluate(SETUP); page.wait_for_timeout(400)
     ok("phone: the white chart card with a timeframe menu (1M … 1W) that changes the chart")
 
-    # rising candles are solid teal, the last-price line is the brand green, the EMA is grey, the markers are numbered
+    # rising candles are solid teal, the last-price line is the brand green; indicators start OFF until toggled on
     opts = page.evaluate("({ up: CH.candle.options().upColor, border: CH.candle.options().borderVisible, ema: CH.ema20.options().color, spacing: CH.chart.timeScale().options().barSpacing, line: CH.candle.options().priceLineColor })")
     assert opts == {"up": "#089981", "border": True, "ema": "#7c9193", "spacing": 4, "line": "rgba(5,68,58,.75)"}, opts
-    marks = page.evaluate("S.activePatterns.slice(0, 3).map((p, i) => String(i + 1))")
-    assert len(marks) >= 1 and page.evaluate("BADGES.items.map(b => b.label)") == marks
+    assert page.evaluate("!S.ind.ema && !S.ind.bb && !S.ind.vol && !S.showPatterns && !CH.ema20.options().visible && BADGES.items.length === 0")
     assert page.evaluate("!!document.querySelector('.ohlc-bar .m-eye')") and not visible(page, ".ohlc-bar .ohlc-item")
     page.tap(".ohlc-bar .m-eye"); page.wait_for_timeout(150)
-    assert page.evaluate("!S.ind.ema && !CH.ema20.options().visible")
-    page.tap(".ohlc-bar .m-eye"); page.wait_for_timeout(150)
     assert page.evaluate("S.ind.ema && CH.ema20.options().visible")
-    ok(f"phone: solid rising candles, a thin grey EMA with an eye toggle, {len(marks)} numbered badge(s) drawn in the chart")
+    page.tap(".ohlc-bar .m-eye"); page.wait_for_timeout(150)
+    assert page.evaluate("!S.ind.ema && !CH.ema20.options().visible")
+    page.evaluate("togPatterns(document.getElementById('ind-pat'))"); page.wait_for_timeout(150)
+    marks = page.evaluate("S.activePatterns.slice(0, 3).map((p, i) => String(i + 1))")
+    assert len(marks) >= 1 and page.evaluate("BADGES.items.map(b => b.label)") == marks
+    ok(f"phone: solid rising candles, clean default chart, grey EMA eye toggle, {len(marks)} numbered badge(s) when Patterns toggled on")
 
     # the sheet: Insights is the default tab, collapsed to one headline; the grip pulls it up
     assert page.evaluate("document.querySelector('.bstab.active').dataset.tab") == "insights"
@@ -259,8 +261,10 @@ def check_phone(page, port, shots):
 
     # the Indicators menu: styled like the card it opens from; Vol is refused on a market without volume
     page.tap(".chart-toolbar .ws-menu summary"); page.wait_for_timeout(300)
+    page.evaluate("if (!S.ind.ema) togInd('ema', document.getElementById('ind-ema'))"); page.wait_for_timeout(350)
     m = page.evaluate("(() => { const b = document.querySelector('.ws-menu-body.is-portal'); return b && { bg: getComputedStyle(b).backgroundColor, act: getComputedStyle(b.querySelector('.ind-btn.active')).backgroundColor }; })()")
     assert m and m["bg"] == "rgb(255, 255, 255)" and m["act"] == "rgb(5, 68, 58)", m
+    page.evaluate("if (S.ind.ema) togInd('ema', document.getElementById('ind-ema'))")
     page.evaluate("if (S.ind.vol) togInd('vol', document.getElementById('ind-vol')); togInd('vol', document.getElementById('ind-vol'));"); page.wait_for_timeout(100)
     assert not page.evaluate("S.ind.vol") and not page.evaluate("document.getElementById('ind-vol').classList.contains('active')")
     assert "no volume" in page.evaluate("document.getElementById('voiceText').textContent")

@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v130-journal-pro-suite', () => {
-  assert.match(html, /const SHELL_BUILD = 'v130-journal-pro-suite';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v130-journal-pro-suite';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v131-clean-chart-defaults', () => {
+  assert.match(html, /const SHELL_BUILD = 'v131-clean-chart-defaults';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v131-clean-chart-defaults';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -34,7 +34,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v130
     '/static/journal-v3.js?v=v130-20261222',
     '/static/events-v1.js?v=v124-20261216',
     '/static/sessions-v1.js?v=v103-20261215',
-    '/static/multichart-v1.js?v=v120-20261216',
+    '/static/multichart-v1.js?v=v131-20261222',
     '/static/mobile-parity-v1.css?v=v125-20261221',
     '/static/community-v1.css?v=v119-20261216',
     '/static/community-v1.js?v=v125-20261221',

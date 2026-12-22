@@ -39,7 +39,7 @@
 
   /* ── helpers reading host app globals safely ─────────────── */
   function g(name) { try { return typeof window !== 'undefined' ? window[name] : undefined; } catch (_) { return undefined; } }
-  function hostS() { return typeof S !== 'undefined' ? S : (g('S') || { sym: 'frxEURUSD', symLabel: 'EUR/USD', dp: 5, tf: '15m', ind: { ema: true, bb: true, vol: true, rsi: false }, candles: [], wsConnected: false }); }
+  function hostS() { return typeof S !== 'undefined' ? S : (g('S') || { sym: 'frxEURUSD', symLabel: 'EUR/USD', dp: 5, tf: '15m', ind: { ema: false, bb: false, vol: false, rsi: false }, candles: [], wsConnected: false }); }
   function hostPairs() { return typeof PAIRS !== 'undefined' ? PAIRS : (g('PAIRS') || []); }
   function hostPairMap() { return typeof PAIR_MAP !== 'undefined' ? PAIR_MAP : (g('PAIR_MAP') || {}); }
   function hostTfSec(tf) {
@@ -456,6 +456,7 @@
         priceLineVisible: false, lastValueVisible: false,
       });
       this.chart.priceScale('vol').applyOptions({ visible: false, scaleMargins: { top: 0.88, bottom: 0 } });
+      if (typeof this.applyIndicatorVisibility === 'function') this.applyIndicatorVisibility();
 
       this.chart.subscribeCrosshairMove(param => {
         const bar = param && param.seriesData ? param.seriesData.get(this.candle) : null;
