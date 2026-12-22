@@ -2811,8 +2811,9 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v126-20261221" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v125-20261221"/>
-<link rel="stylesheet" href="/static/journal-pro-v1.css?v=v130-20261222" media="print" onload="this.media='all'"/>
-<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v126-20261221"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v125-20261221"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v130-20261222"/></noscript>
+<link rel="stylesheet" href="/static/journal-pro-v1.css?v=v132-20261222" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/static/day-v1.css?v=v132-20261222"/>
+<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v126-20261221"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v125-20261221"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v132-20261222"/></noscript>
 <script defer src="/static/lesson-practice.js?v=no-blank-save-20261207"></script>
 </head>
 <body>
@@ -3288,6 +3289,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 
           <!-- the rules, as a coach: where the risk is and one-tap ways to fit -->
           <div class="ot-coach" id="otCoach" style="display:none"></div>
+          <!-- the trader's own daily limits, the cost to open and margin at the stop (static/day-v1.js) -->
+          <div id="otDay" style="display:none"></div>
           <!-- the trader's news-pause rule, checked against this order (static/events-v1.js) -->
           <div class="ot-coach ot-events" id="otEvents" style="display:none"></div>
           <!-- Prop Mode pre-trade guardrail check (static/prop-mode-v1.js) -->
@@ -3522,12 +3525,14 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/oracle-evidence.js?v=v84-20261209"></script>
 <script defer src="/static/oracle-conversation.js?v=candle-cache-20261207"></script>
 <script defer src="/static/oracle-analyst.js?v=v84-20261209"></script>
-<script defer src="/static/ctrader-trade.js?v=v129-20261222"></script>
+<script defer src="/static/ctrader-trade.js?v=v132-20261222"></script>
 <script defer src="/static/decision-dna.js?v=v118-20261216"></script>
-<script defer src="/static/journal-pro-v1.js?v=v130-20261222"></script>
-<script defer src="/static/journal-v3.js?v=v130-20261222"></script>
-<script defer src="/static/events-v1.js?v=v124-20261216"></script>
+<script defer src="/static/day-core.js?v=v132-20261222"></script>
+<script defer src="/static/journal-pro-v1.js?v=v132-20261222"></script>
+<script defer src="/static/journal-v3.js?v=v132-20261222"></script>
+<script defer src="/static/events-v1.js?v=v132-20261222"></script>
 <script defer src="/static/sessions-v1.js?v=v103-20261215"></script>
+<script defer src="/static/day-v1.js?v=v132-20261222"></script>
 <script defer src="/static/support-privacy.js?v=v84-20261209"></script>
 
 <script defer src="/vendor/lightweight-charts-drawing.umd.js?v=0.2.5"></script>
@@ -8982,7 +8987,7 @@ function renderLimits() {
       + meter('Open risk', `${CTR.money(openRisk)} of ${CTR.money(openCap)}${unprot ? ' · ' + unprot + ' without a stop' : ''}`, openCap > 0 ? openRisk / openCap * 100 : 0, unprot > 0 || (openCap > 0 && openRisk > openCap * .8))
       + meter('Daily loss', `${CTR.money(dayLoss)} of ${CTR.money(dayCap)}`, dayCap > 0 ? dayLoss / dayCap * 100 : 0, dayCap > 0 && dayLoss > dayCap * .66)
       + meter('Losing trades', `${lossesToday} of ${maxLosses}`, maxLosses > 0 ? lossesToday / maxLosses * 100 : 0, lossesToday >= maxLosses - 1);
-    box.innerHTML = `<div class="lim-hd">Your limits · ${CTR.label()} <span class="mut">enforced on server</span></div>${cRows}`;
+    box.innerHTML = `<div class="lim-hd">Your limits · ${CTR.label()} <span class="mut">order ticket and Quick Protected, checked on the server</span></div>${cRows}<div class="lim-hd" style="margin-top:6px"><span class="mut">Quick Direct is not held by these.</span></div>`;
     return;
   }
   const live = LIVE && LIVE.routing(), lim = live ? LIVE.limits() : null;
@@ -14689,6 +14694,7 @@ var LIVE = {
       price: order.orderType === 'market' ? null : order.price, sl: order.stopLoss, tp: order.takeProfit,
     });
     if (r.ok) {
+      try { window.TDAY?.onOrder(); } catch (_) {}
       ot.status('MT5: ' + r.msg, 'ok'); showToast('✓ MT5 · ' + r.msg, 4200); ot.consumeLevels && ot.consumeLevels();
       speak(`${order.side} order ${order.orderType === 'market' ? 'filled' : 'placed'} on M T 5.`);
     } else {
@@ -15575,6 +15581,9 @@ const OT = {
     try {
       if (window.EVX && EVX.on) { const g = EVX.ticket(S.sym, S.riskPct); if (g && g.block && !e.general) e.general = g.msg; }
     } catch (_) {}
+    try {   // the trader's own daily limits (static/day-v1.js): new ticket orders only
+      if (window.TDAY) { const dg = TDAY.gate(); if (dg.block && !e.general) e.general = dg.msg; }
+    } catch (_) {}
     try {
       if (window.PROP && PROP.active()) {
         const pg = PROP.validateTicket({ sym: S.sym, side: TK.side, type: TK.type, sl: TK.sl, slOn: TK.slOn, volume: TK.volume, riskPct: S.riskPct });
@@ -15786,6 +15795,7 @@ const OT = {
       if (window.EVX && EVX.on) { const rt = acctRoute(); EVX.onOrder({ sym: S.sym, side: TK.side, riskPct: S.riskPct, decisionId: dnaDecisionId,
         account: rt.kind === 'paper' ? 'paper' : rt.kind + (rt.real ? '-real' : '-demo') }); }
     } catch (_) {}
+    try { window.TDAY?.mark('ticket'); } catch (_) {}
     TR.busy = true; TR.lastSubmit = Date.now();
     this.render();
     this.status('Submitting…', 'pend');
@@ -15903,7 +15913,9 @@ const OT = {
     TR.positions.push(pos);
     // Carry pre-trade Playbook selection into the journal note for this position
     try {
-      const pbSel = window.JPRO && typeof window.JPRO.getTicketSelection === 'function' ? window.JPRO.getTicketSelection() : null;
+      // a pending order carries the checklist it was placed with; a quick trade is linked only to a playbook picked by hand
+      const pbSel = order._pending ? order.playbook || null
+        : window.JPRO && typeof window.JPRO.getTicketSelection === 'function' ? window.JPRO.getTicketSelection({ explicit: order.mode === 'quick' }) : null;
       if (pbSel && pbSel.playbookId) {
         const nk = 'trade:paper|id' + pos.id + '@' + pos.entry;
         const raw = JSON.parse(localStorage.getItem('protrader.journal.notes.v1') || '{}') || {};
@@ -15912,9 +15924,10 @@ const OT = {
         if (typeof ACCOUNT !== 'undefined' && typeof ACCOUNT.user === 'function' && ACCOUNT.user()) {
           fetch('/api/journal/note', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ k: nk, body: raw[nk] }) }).catch(() => {});
         }
-        window.JPRO.clearTicketSelection();
+        if (!order._pending) window.JPRO.clearTicketSelection();
       }
     } catch (_) {}
+    try { if (!order._pending) window.TDAY?.onOrder(); } catch (_) {}
     showToast(`${order.side === 'buy' ? '▲' : '▼'} ${order.side.toUpperCase()} ${order.volume} ${pos.label} @ ${otFmtPx(pos.symbol, fill)}`, 3200);
     if (typeof NOTIFY !== 'undefined') NOTIFY.paperEvent(order._pending ? 'pending_filled' : 'executed', pos, { price: fill, sl: pos.sl, tp: pos.tp });
     speak(`${order.side} ${order.volume} lots ${pos.label} filled at ${fill.toFixed(otSpec(pos.symbol).dp)}.`);
@@ -15929,7 +15942,9 @@ const OT = {
       side: order.side, orderType: order.orderType, volume: order.volume,
       price: order.price, sl: order.stopLoss, tp: order.takeProfit,
       state: 'working', placed: Date.now(), accountId: order.accountId,
+      playbook: (() => { try { const c = window.JPRO?.getTicketSelection?.(); window.JPRO?.clearTicketSelection?.(); return c || null; } catch (_) { return null; } })(),
     });
+    try { window.TDAY?.onOrder(); } catch (_) {}
     showToast(`⏳ ${order.side.toUpperCase()} ${order.orderType.toUpperCase()} ${order.volume} ${otSpec(order.symbol).label} @ ${otFmtPx(order.symbol, order.price)}`, 3200);
     if (typeof CH !== 'undefined' && CH.ready) CH.refreshLevels();
   },
@@ -15967,7 +15982,7 @@ const OT = {
       }
       this.openPosition({
         symbol: o.symbol, side: o.side, volume: o.volume,
-        stopLoss: o.sl, takeProfit: o.tp, accountId: o.accountId, _pending: true,
+        stopLoss: o.sl, takeProfit: o.tp, accountId: o.accountId, _pending: true, playbook: o.playbook || null,
       }, fill);
       this.save();
     });
@@ -16144,6 +16159,7 @@ const OT = {
                     r: p.risk0 > 0 ? +(pnl / p.risk0).toFixed(4) : null, final: fullClose, pnlEstimated: estimated,
                     mode: p.mode === 'quick' ? 'quick' : 'guided' });
     try { window.JV3?.onClose?.(); } catch (_) {}
+    try { if (fullClose) window.TDAY?.onPaperClose(p); } catch (_) {}
     // Task 3.4: emit typed Decision DNA close events
     try {
       if (p.decisionId && typeof window.ProTraderDNA?.addEvent === 'function') {
@@ -16686,6 +16702,7 @@ const OT = {
       evw.style.display = g && g.show ? '' : 'none';
       if (g && g.show && evw._h !== g.html) { evw.innerHTML = g.html; evw._h = g.html; }
     }
+    try { if (window.TDAY) TDAY.renderTicket(el('otDay')); } catch (_) {}
     const propw = el('otProp');
     if (propw) {
       try { if (window.PROP && PROP.renderTicket) PROP.renderTicket(propw); else propw.style.display = 'none'; } catch (_) {}
@@ -17078,7 +17095,7 @@ const QX = {
   // The owner's risk rules are the ceiling: at most 1% of the account lost on one
   // trade and 3% in a day. A trader may set tighter limits, never looser.
   MAX_TRADE_PCT: 1, MAX_DAY_PCT: 3,
-  DEF: { mode: 'protected', size: 'lots', lots: 0.1, riskPct: 0.5, maxLossPct: 1, dailyCapPct: 3, streak: 3, coolMin: 15, tpOn: false, tpMoney: 50, maxLots: 0.1, slOn: false, slMoney: 10, dayUsdOn: false, dayUsd: 25 },
+  DEF: { mode: 'protected', size: 'lots', lots: 0.1, riskPct: 0.5, maxLossPct: 1, dailyCapPct: 3, streak: 3, coolMin: 15, tpOn: false, tpMoney: 50, maxLots: 0.1, slOn: false, slMoney: 10, dayUsdOn: false, dayUsd: 25, safeOn: false, safePct: 10 },
   st: { setup: null, ack: false, ackLive: false, on: false, lockDay: null, streakFrom: 0 },
   busy: false, _last: 0, _closing: false, _dragBound: false,
   isDirect(s) { return !!((s || this.st.setup || {}).mode === 'direct'); },
@@ -17247,9 +17264,11 @@ const QX = {
     const out = { mode, size: mode === 'direct' ? 'lots' : (s.size === 'risk' ? 'risk' : s.size === 'lots' ? 'lots' : null),
                   lots: num(s.lots), riskPct: num(s.riskPct), maxLossPct: num(s.maxLossPct), dailyCapPct: num(s.dailyCapPct),
                   streak: Math.round(num(s.streak)), coolMin: Math.round(num(s.coolMin)), tpOn: s.tpOn === true, tpMoney: num(s.tpMoney),
-                  maxLots: num(s.maxLots), slOn: s.slOn === true, slMoney: num(s.slMoney), dayUsdOn: s.dayUsdOn === true, dayUsd: num(s.dayUsd) };
+                  maxLots: num(s.maxLots), slOn: s.slOn === true, slMoney: num(s.slMoney), dayUsdOn: s.dayUsdOn === true, dayUsd: num(s.dayUsd),
+                  safeOn: s.safeOn === true, safePct: num(s.safePct) };
     if (!Number.isFinite(out.maxLots)) out.maxLots = this.DEF.maxLots;
     if (!Number.isFinite(out.slMoney)) out.slMoney = this.DEF.slMoney;
+    if (!(out.safePct >= 1 && out.safePct <= 50)) out.safePct = this.DEF.safePct;
     if (!Number.isFinite(out.dayUsd)) out.dayUsd = this.DEF.dayUsd;
     if (mode === 'direct') {
       if (!Number.isFinite(out.maxLossPct)) out.maxLossPct = this.DEF.maxLossPct;
@@ -17407,6 +17426,12 @@ const QX = {
         sl = +(side === 'buy' ? Math.ceil((entry - dist) / tick - 1e-9) * tick : Math.floor((entry + dist) / tick + 1e-9) * tick).toFixed(sp.dp);
         lossAtStop = Math.abs(otPnl(side, entry, sl, dLots, id) || 0);
       }
+      // The optional wide safety stop. On paper it rides with the order; on cTrader the server adds it after the fill.
+      if (sl == null && s.safeOn && this.route().paper) {
+        const acct = otAccount(), money = acct && !acct.unpriced ? acct.equity * s.safePct / 100 : 0;
+        dist = money > 0 ? money / (dLots * per) : 0;
+        if (dist > minDist * 2 && dist < entry) sl = +(side === 'buy' ? entry - dist : entry + dist).toFixed(sp.dp);
+      }
       let tp = null;
       if (s.tpOn && Number.isFinite(+s.tpMoney) && +s.tpMoney > 0) {
         const td = Math.max(+s.tpMoney / (dLots * per), minDist);
@@ -17467,6 +17492,7 @@ const QX = {
       const nw = window.EVX && EVX.on ? EVX.ticket(S.sym, null) : null;
       if (nw && nw.inWindow && EVX.policy().action !== 'warn') return { err: EVX.policy().action === 'block' ? nw.msg : 'News pause: your rule asks you to confirm trades now, so use the order ticket.' };
     } catch (_) {}
+    try { const dg = window.TDAY ? TDAY.gate(true) : null; if (dg && dg.block) return { err: dg.msg }; } catch (_) {}   // own limits: Protected only, never Direct
     const pl = this.plan(side);
     if (pl.err) return pl;
     if (pl.lossAtStop > d.room + 0.01) {
@@ -17495,6 +17521,8 @@ const QX = {
     const pl = this.check(side);
     if (pl.err) { showToast('⚡ ' + pl.err, 4200); this.render(); return; }
     this.busy = true; this._last = Date.now(); this.render();
+    const dayNote = () => { try { window.TDAY?.onOrder(); } catch (_) {} };      // written down after the send, never before it
+    try { window.TDAY?.mark(this.isDirect() ? 'direct' : 'quick'); } catch (_) {}
     try {
       if (window.EVX && EVX.on) { const nw = EVX.ticket(S.sym, null); EVX.onOrder({ sym: pl.id, side, account: r.paper ? 'paper' : r.kind + (r.real ? '-real' : '-demo') }); if (nw && nw.inWindow) showToast('⚡ Inside your news pause: recorded as breaking your rule.', 3600); }
     } catch (_) {}
@@ -17504,7 +17532,7 @@ const QX = {
           type: 'market', symbol: LIVE.mt5Symbol(pl.id), side, volume: pl.lots,
           price: null, sl: pl.sl, tp: pl.tp,
         });
-        if (res && res.ok) showToast(`✓ MT5 Quick ${side.toUpperCase()} ${pl.lots} ${pl.label}: ${res.msg || 'filled'}`, 4000);
+        if (res && res.ok) { showToast(`✓ MT5 Quick ${side.toUpperCase()} ${pl.lots} ${pl.label}: ${res.msg || 'filled'}`, 4000); dayNote(); }
         else showToast(`✕ MT5 Quick ${side} rejected: ${(res && res.msg) || 'not filled'}`, 5200);
       } catch (err) {
         showToast(`✕ MT5 Quick ${side} failed: ${(err && err.message) || 'not sent'}`, 4500);
@@ -17523,8 +17551,11 @@ const QX = {
           riskPct: direct ? undefined : Math.min(this.MAX_TRADE_PCT, this.st.setup.maxLossPct),
           lots: direct || this.st.setup.size === 'lots' ? pl.lots : null,
           maxLots: direct ? this.st.setup.maxLots : null,
+          safetyPct: direct && !pl.sl && this.st.setup.safeOn ? this.st.setup.safePct : null,
           entryRef: pl.entry, tf: S.tf, confirmReal: !!r.real,
         });
+        if (res && (res.state === 'filled' || res.state === 'working')) dayNote();
+        if (res && res.safety === 'placing') this.watchSafety(res.position, pl.label);
         if (res && res.state === 'filled') showToast(`✓ cTrader ${direct ? 'Direct' : 'Quick'} ${side.toUpperCase()} ${res.lots || pl.lots} ${res.symbol || pl.label} filled`, 4000);
         else if (res && res.state === 'working') showToast(`✓ cTrader Quick order working (${res.symbol || pl.label})`, 4000);
         else showToast(`✕ cTrader Quick ${side}: ${(res && (res.reason || res.error)) || 'not filled'}`, 5200);
@@ -17556,6 +17587,17 @@ const QX = {
       this.busy = false;
       OT.renderBook(); OT.save(); this.render();
     }
+  },
+  /* Direct's safety stop goes on after the fill. If cTrader has not shown it soon, say so; nothing is retried or blocked. */
+  watchSafety(id, label) {
+    if (!id) return;
+    setTimeout(async () => {
+      try {
+        await CTR.refresh(false);
+        const p = ((CTR.state || {}).positions || []).find(x => x.id === String(id));
+        if (p && p.sl == null) showToast(`⚠ ${label}: the safety stop is not on yet. Set a stop yourself if you want one.`, 7000);
+      } catch (_) {}
+    }, 6000);
   },
   mine() {
     const r = this.route();
@@ -17723,6 +17765,8 @@ const QX = {
       <fieldset class="qx-sec" data-mfor="direct" ${isDir ? '' : 'hidden'} style="margin:0">
         <h3>2 · Optional safety (Direct mode)</h3>
         <div class="qx-row"><label><input type="checkbox" id="qxsSlOn" ${s.slOn ? 'checked' : ''} style="width:18px;height:18px"> Attach emergency stop loss</label><label>$ <input type="number" id="qxsSlUsd" min="1" step="1" inputmode="decimal" value="${s.slMoney}" ${s.slOn ? '' : 'disabled'}></label></div>
+        <div class="qx-row"><label><input type="checkbox" id="qxsSafeOn" ${s.safeOn ? 'checked' : ''} style="width:18px;height:18px"> Wide safety stop after the fill</label><label>at <input type="number" id="qxsSafePct" min="1" max="50" step="1" inputmode="decimal" value="${s.safePct}" ${s.safeOn ? '' : 'disabled'}> % of the account</label></div>
+        <p class="qx-note" style="margin:2px 0 8px;color:var(--tx-3);font-size:12.5px">It is added after your trade fills, so it can never slow down or refuse an order. It is only for the day the market runs away or your phone dies. Paper and cTrader.</p>
         <div class="qx-row"><label><input type="checkbox" id="qxsDayUsdOn" ${s.dayUsdOn ? 'checked' : ''} style="width:18px;height:18px"> Optional daily loss cap</label><label>$ <input type="number" id="qxsDayUsd" min="1" step="1" inputmode="decimal" value="${s.dayUsd}" ${s.dayUsdOn ? '' : 'disabled'}></label></div>
         <small>OFF by default for pure MT5-style fast entries. You can always drag SL/TP on the chart or tap CLOSE after entry.</small>
       </fieldset>
@@ -17772,7 +17816,8 @@ const QX = {
       tpOn: $('#qxsTpOn').checked, tpMoney: parseFloat($('#qxsTp').value),
       maxLots: parseFloat($('#qxsMaxLot').value),
       slOn: $('#qxsSlOn').checked, slMoney: parseFloat($('#qxsSlUsd').value),
-      dayUsdOn: $('#qxsDayUsdOn').checked, dayUsd: parseFloat($('#qxsDayUsd').value) });
+      dayUsdOn: $('#qxsDayUsdOn').checked, dayUsd: parseFloat($('#qxsDayUsd').value),
+      safeOn: $('#qxsSafeOn').checked, safePct: parseFloat($('#qxsSafePct').value) });
     const map = { lots: '#qxsLots', riskPct: '#qxsRisk', maxLossPct: '#qxsMax', dailyCapPct: '#qxsCap', streak: '#qxsStreak', coolMin: '#qxsCool', tpMoney: '#qxsTp', maxLots: '#qxsMaxLot', slMoney: '#qxsSlUsd', dayUsd: '#qxsDayUsd' };
     const syncMode = () => {
       const dm = qmode === 'direct';
@@ -17803,7 +17848,7 @@ const QX = {
       if (v.mode === 'direct') {
         pv.className = 'qx-preview';
         pv.innerHTML = `<b>MT5 Direct</b> on <b>${checkEscape(b.label)}</b>: <b>${b.lots} lots</b> (max ${v.maxLots} lot cap). `
-          + (v.slOn ? `Emergency SL at ~${otMoney(b.lossAtStop)}. ` : 'No automatic SL — manage or drag SL/TP on chart. ')
+          + (v.slOn ? `Emergency SL at ~${otMoney(b.lossAtStop)}. ` : v.safeOn ? `Safety stop at ${v.safePct}% of the account, added after the fill. ` : 'No automatic SL — manage or drag SL/TP on chart. ')
           + (v.dayUsdOn ? `Daily cap: ${otMoney(v.dayUsd)}. ` : 'No daily cap. ')
           + (v.tpOn ? `TP at +${otMoney(v.tpMoney)}.` : '');
         return e;
@@ -17827,6 +17872,7 @@ const QX = {
     }));
     $('#qxsTpOn').addEventListener('change', () => { $('#qxsTp').disabled = !$('#qxsTpOn').checked; preview(); });
     $('#qxsSlOn').addEventListener('change', () => { $('#qxsSlUsd').disabled = !$('#qxsSlOn').checked; preview(); });
+    $('#qxsSafeOn').addEventListener('change', () => { $('#qxsSafePct').disabled = !$('#qxsSafeOn').checked; preview(); });
     $('#qxsDayUsdOn').addEventListener('change', () => { $('#qxsDayUsd').disabled = !$('#qxsDayUsdOn').checked; preview(); });
     const qxsMin = $('#qxsLotMin');
     if (qxsMin) qxsMin.addEventListener('click', () => { $('#qxsLots').value = String(otSpec(S.sym).minLot); preview(); });
@@ -20381,7 +20427,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v131-clean-chart-defaults';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v132-trading-day';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -20534,6 +20580,7 @@ const MOB = {
         <button type="button" class="m-hub-tile" onclick="MOB.hubSheet(false);openMobilePanel('laws')"><div class="m-hub-tile-top"><span>🎓</span><span class="m-hub-tag">14 Laws</span></div><strong>Academy &amp; Rules</strong><small>Lessons, checklists &amp; principles</small></button>
       </div>
       <div class="m-hub-list">
+        <button type="button" class="m-hub-row" onclick="MOB.hubSheet(false);window.TDAY&&TDAY.open('today')"><span>✅ Your trading day</span><span>Open ›</span></button>
         <button type="button" class="m-hub-row" onclick="MOB.hubSheet(false);openMobilePanel('portfolio')"><span>📊 Portfolio &amp; Allocation</span><span>Open ›</span></button>
         <button type="button" class="m-hub-row" onclick="MOB.hubSheet(false);openDeposit()"><span>💳 Trading Accounts (Paper / cTrader)</span><span>Switch ›</span></button>
         <button type="button" class="m-hub-row" onclick="MOB.hubSheet(false);window.EVX&&EVX.open('events')"><span>📰 Economic News &amp; Calendar</span><span>Open ›</span></button>

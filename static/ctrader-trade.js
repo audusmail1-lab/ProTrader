@@ -242,10 +242,14 @@
       try {
         const st = await this.api('/state' + (day ? '?day=1' : ''));
         if (!this.routing() || seq !== this._refreshSeq) return;
-        if (!day && this.state) { st.lossesToday = this.state.lossesToday; st.realizedToday = this.state.realizedToday; st.startBalance = this.state.startBalance; st.limits = this.state.limits; }
+        if (!day && this.state) { st.lossesToday = this.state.lossesToday; st.realizedToday = this.state.realizedToday; st.startBalance = this.state.startBalance; st.limits = this.state.limits; st.openedToday = this.state.openedToday; }
         const before = this.state;
         this.state = st; this.err = ''; this.lastUpdatedAt = Date.now();
-        if (before) this.announce(before, st);
+        if (before) {
+          this.announce(before, st);
+          const left = new Set((st.positions || []).map(q => q.id)), gone = (before.positions || []).filter(q => !left.has(q.id));
+          if (gone.length && window.TDAY) try { TDAY.onCtrClose(gone, typeof QX !== 'undefined' && QX.active()); } catch (_) {}
+        }
       } catch (e) {
         if (e.reconnect) { this.inflight = false; this._queuedRefresh = false; this._queuedDay = false; return this.lost(e.message); }
         this.err = e.message;
@@ -431,7 +435,9 @@
         price: TK.type === 'market' ? '' : String(TK.price), entryRef: String(OT.entryRef()),
         ...(manualLots ? { lots: manualLots } : {}),
         ...(decisionId ? { decisionId } : {}),
+        ...(window.TDAY && TDAY.reason() ? { dayReason: TDAY.reason() } : {}),     // the trader's own limits: why this one anyway
       };
+      try { this.setup = window.JPRO && JPRO.getTicketSelection ? JPRO.getTicketSelection() : null; } catch (_) { this.setup = null; }
       if (typeof OT !== 'undefined') OT.status('cTrader is checking the order…', 'pend');
       let rv;
       try { rv = await this.api('/review', body); }
@@ -528,6 +534,10 @@
         toast(`✓ cTrader filled ${r.lots != null ? r.lots + ' lots of ' : ''}${r.symbol}${r.price ? ' at ' + this.px(app, r.price) : ''}.`, 5000);
         if (r.warning) setTimeout(() => toast('⚠ ' + r.warning, 7000), 5200);
         if (typeof OT !== 'undefined') { OT.status('Filled on cTrader.', 'ok'); OT.consumeLevels(); }
+        try {      // the playbook on the ticket goes with the trade into the journal
+          const acct = this.account && this.account();
+          if (this.setup && r.position && acct && window.JV3 && JV3.mergeNote) { JV3.mergeNote(`trade:ctrader:${acct.id}|${r.position}`, { playbookId: this.setup.playbookId, checkedRules: this.setup.checkedRules }); JPRO.clearTicketSelection(); }
+        } catch (_) {}
       } else if (st === 'working') {
         toast(`✓ Your order is working on cTrader (${r.symbol}).`, 5000);
         if (typeof OT !== 'undefined') { OT.status('Working on cTrader.', 'pend'); OT.consumeLevels(); }
@@ -538,6 +548,8 @@
         toast('✕ ' + (r.reason || 'cTrader did not accept the order.'), 6500);
         if (typeof OT !== 'undefined') OT.status(r.reason || 'Not filled.', 'bad');
       }
+      if (st === 'filled' || st === 'working') try { window.TDAY?.onOrder(); } catch (_) {}
+      this.setup = null;
       this.refresh(true);
       if (typeof window !== 'undefined' && window.PROP && typeof window.PROP.refresh === 'function') window.PROP.refresh();
     },
@@ -1047,7 +1059,7 @@
       }
       return null;
     },
-    async quickOrder({ symbol, label, side, sl, tp, riskPct, lots, maxLots, entryRef, tf, confirmReal }) {
+    async quickOrder({ symbol, label, side, sl, tp, riskPct, lots, maxLots, entryRef, tf, confirmReal, safetyPct }) {
       const body = {
         symbol, label: label || '', side,
         tf: tf || '',
@@ -1056,6 +1068,7 @@
         ...(sl != null && Number.isFinite(Number(sl)) ? { sl: String(sl) } : {}),
         ...(tp != null && Number.isFinite(Number(tp)) ? { tp: String(tp) } : {}),
         ...(confirmReal ? { confirmReal: true } : {}),
+        ...(safetyPct != null && Number(safetyPct) > 0 ? { safetyPct: String(safetyPct) } : {}),
       };
       const r = await this.api('/quick', body);
       this.refresh(true);

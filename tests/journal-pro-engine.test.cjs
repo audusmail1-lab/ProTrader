@@ -12,16 +12,21 @@ const sampleTrades = () => [
   { key: 't4', pair: 'XAU/USD', side: 'buy', c: 15000, r: 1.5, risk0: 100, mfeR: 3.0, maeR: -0.2, closeTime: Date.UTC(2026, 11, 2, 10, 0), flags: new Set(), playbookId: 'pb1', checkedRules: ['r1', 'r2'], grade: 'A' },
 ];
 
-test('JPRO: Edge Score returns 0-100 composite, 5 axes, radar SVG, and prescription', () => {
-  const empty = JPRO.computeEdgeScore([], []);
-  assert.equal(empty.score, 0);
-  const edge = JPRO.computeEdgeScore(sampleTrades(), []);
-  assert.ok(edge.score >= 0 && edge.score <= 100);
-  assert.equal(edge.axes.length, 5);
-  assert.ok(edge.weakest && edge.prescription.length > 10);
-  const svg = JPRO.radarSVG(edge);
-  assert.match(svg, /<svg viewBox="0 0 200 200"/);
-  assert.match(svg, /<polygon/);
+test('JPRO: no score from a handful of trades, and the card says how many are left', () => {
+  const few = JPRO.computeScores(sampleTrades());
+  assert.deepEqual([few.status, few.process, few.results, few.need], ['locked', null, null, 26]);
+  assert.match(JPRO.scoreFocus(few), /serious break/);
+  const card = JPRO.renderStatsSuite(sampleTrades(), [], {}, '', sampleTrades());
+  assert.match(card, /unlock at 30 closed trades\. You have 4\./);
+  assert.match(card, /data-k="process-score">—</);
+});
+
+test('JPRO: the scores use the whole account, not the month on screen', () => {
+  const all = Array.from({ length: 40 }, (_, i) => ({ key: 'a' + i, c: i % 2 ? 15000 : -10000, r: i % 2 ? 1.5 : -1, res: i % 2 ? 'win' : 'loss', closeTime: i + 1, flags: new Set(), follow: 'Yes' }));
+  const card = JPRO.renderStatsSuite(all.slice(-3), [], {}, '', all);
+  assert.match(card, /From your last 40 trades/);
+  assert.match(card, /data-k="process-score">100</);
+  assert.match(card, /could still be luck|passes the luck test/);
 });
 
 test('JPRO: Exit Efficiency computes MFE/MAE, capture %, giveback, and scatter SVG', () => {

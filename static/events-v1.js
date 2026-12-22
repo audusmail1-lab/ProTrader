@@ -1578,7 +1578,7 @@ a{color:#4F8CFF;font-weight:500}
       if (r.partial && lines.length) lines.push(c.text);
       if (!lines.length && !(r.cls === 'win' && P.action === 'tick')) return {show: false};
       const tick = r.cls === 'win' && P.action === 'tick' ? `<label class="evx-tick"><input type="checkbox" data-evx-tick="1" ${ST.ticked ? 'checked' : ''}> I know big news is inside my pause and want to trade anyway.</label>` : '';
-      return {show: true, block, msg, inWindow: r.cls === 'win', event: e ? e.id : null,
+      return {show: true, block, msg, cls: r.cls, inWindow: r.cls === 'win', event: e ? e.id : null,
         html: `<b class="t">${esc(title || 'News')}</b>${lines.map(x => `<div>${esc(x)}</div>`).join('')}${tick}<div class="hint"><button type="button" class="evx-more" onclick="window.EVX&&EVX.open('events')">Open news and events</button></div>`};
     },
     setTick(v) { ST.ticked = !!v; },

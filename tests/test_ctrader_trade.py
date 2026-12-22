@@ -647,3 +647,110 @@ class OwnerLiveTests(Base):
         self.assertEqual(demo_ok.status_code, 200, demo_ok.text)
         self.assertEqual(demo_ok.json()["state"], "filled")
         self.assertEqual(demo_ok.json()["live"], False)
+
+
+class OwnLimitsTests(Base):
+    """The trader's own limits (trading_day.py) on the ticket, and Direct's optional safety stop."""
+
+    def setUp(self):
+        super().setUp()
+        import trading_day
+        self.td = trading_day
+        p = patch.dict("os.environ", {"DAY_DB": str(self.data / "day.db")})
+        p.start()
+        self.addCleanup(p.stop)
+        ct.register_day_hooks(trading_day.gate, trading_day.note_override, app=self.app)
+
+    def limits(self, uid="student-a", **lim):
+        with self.td._db() as db:
+            p = self.td.load_prefs(db, uid)
+            p["limits"], p["tz"] = self.td.clean_limits(lim), "UTC"
+            self.td.save_prefs(db, uid, p)
+
+    def day(self, uid="student-a", account="1001"):
+        rows = self.td.export_user_data(uid)["days"]
+        return next((r for r in rows if r["account"] == "ctrader:" + account), {})
+
+    def test_the_last_allowed_trade_goes_and_the_next_is_held(self):
+        c = self.linked()
+        self.limits(maxTrades=1)
+        self.review_and_send(c, riskPct="0.2")
+        held = self.post(c, "/review", self.order(riskPct="0.2"))
+        self.assertEqual(held.status_code, 409)
+        self.assertIn("1 of 1 trades", held.json()["error"])
+        self.assertIn("still close and protect", held.json()["error"])
+        self.assertEqual(len(self.broker.new_orders), 1)
+        # closing is never held
+        pos = next(iter(self.acct(1001)["positions"]))
+        self.assertEqual(self.post(c, "/close", {"position": str(pos)}).status_code, 200)
+
+    def test_a_limit_reached_between_the_check_and_send_still_holds(self):
+        c = self.linked()
+        r = self.post(c, "/review", self.order(riskPct="0.2"))
+        self.limits(maxTrades=1)
+        self.review_and_send(c, riskPct="0.2")
+        s = self.post(c, "/send", {"review": r.json()["review"]})
+        self.assertNotEqual(s.json().get("state"), "filled")
+        self.assertEqual(len(self.broker.new_orders), 1)
+
+    def test_write_why_lets_it_through_and_records_it(self):
+        c = self.linked()
+        self.limits(maxTrades=1, action="reason")
+        self.review_and_send(c, riskPct="0.2")
+        self.assertEqual(self.post(c, "/review", self.order(riskPct="0.2")).status_code, 409)
+        self.review_and_send(c, riskPct="0.2", dayReason="A+ setup, half size")
+        (o,) = self.day()["overrides"]
+        self.assertEqual((o["ids"], o["why"], o["via"]), (["trades"], "A+ setup, half size", "ticket"))
+
+    def test_warn_never_holds_and_no_limits_means_no_question(self):
+        c = self.linked()
+        self.review_and_send(c, riskPct="0.2")
+        self.assertEqual(self.day(), {})
+        self.limits(maxTrades=1, action="warn")
+        self.review_and_send(c, riskPct="0.2")
+        self.assertEqual(self.day()["overrides"][0]["ids"], ["trades"])
+
+    def test_a_broken_limits_store_never_stops_a_trade(self):
+        c = self.linked()
+        with patch.object(self.td, "_db", side_effect=OSError("disk")):
+            self.review_and_send(c, riskPct="0.2")
+        self.assertEqual(len(self.broker.new_orders), 1)
+
+    def test_quick_direct_is_never_asked(self):
+        c = self.linked()
+        self.limits(maxTrades=1)
+        asked = []
+        ct.register_day_hooks(lambda *a: asked.append(a) or {"block": True, "message": "no"}, None, app=self.app)
+        for _ in range(3):
+            r = self.post(c, "/quick", {"symbol": "frxEURUSD", "label": "EUR/USD", "side": "buy", "lots": "0.01"})
+            self.assertEqual((r.status_code, r.json()["state"]), (200, "filled"))
+        self.assertEqual(asked, [])
+
+    def quick(self, c, **kw):
+        r = self.post(c, "/quick", {"symbol": "frxEURUSD", "label": "EUR/USD", "side": "buy", "lots": "1.00", **kw})
+        self.assertEqual(r.status_code, 200, r.text)
+        time.sleep(0.6)
+        return r.json(), self.acct(1001)["positions"][int(r.json()["position"])]
+
+    def test_safety_stop_goes_on_after_the_fill_at_the_chosen_loss(self):
+        c = self.linked()
+        c.__enter__()                                  # keep one event loop, as the live server does
+        self.addCleanup(c.__exit__, None, None, None)
+        r, pos = self.quick(c, safetyPct="10")
+        self.assertEqual((r["state"], r["safety"]), ("filled", "placing"))
+        loss = (pos["price"] - pos["sl"]) * D(pos["volume"]) / 100
+        self.assertAlmostEqual(float(loss), 1000.0, delta=15)        # 10% of the 10,000 account
+        r, pos = self.quick(c)
+        self.assertNotIn("safety", r)
+        self.assertIsNone(pos["sl"])                                 # off unless asked for
+
+    def test_safety_stop_leaves_the_traders_own_stop_and_ignores_nonsense(self):
+        c = self.linked()
+        c.__enter__()
+        self.addCleanup(c.__exit__, None, None, None)
+        r, pos = self.quick(c, safetyPct="10", sl="1.08310")
+        self.assertNotIn("safety", r)
+        self.assertLess(abs(float(pos["sl"]) - 1.0831), 0.0002)
+        for bad in ("", "abc", "-5", "80", "nan"):
+            r, pos = self.quick(c, safetyPct=bad)
+            self.assertEqual((r["state"], pos["sl"]), ("filled", None), bad)

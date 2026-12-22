@@ -54,3 +54,7 @@ remembered across reloads, a warning on choosing, REAL MONEY on the review, and
 `confirmReal: true` required by the server; live orders go only to the live host.
 Other users' live accounts stay locked until Spotware's on-behalf-of-others app is approved.
 Tests to keep green: `tests/test_ctrader_trade.py`, `tests/test_ctrader_trade_browser.py`.
+The one exception to rule 6 is Quick Direct (`/quick`): the owner chose no stop, no risk cap and nothing
+that can hold an order. Never add a check in front of it; add protection after the fill, as `safetyPct` does.
+The trader's own limits (`TRADING_DAY.md`) apply to `/review` and `/send` only.
+Also keep green: `tests/test_trading_day.py`, `tests/test_trading_day_browser.py`.

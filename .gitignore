@@ -31,6 +31,8 @@ aria_ai.db-*
 .preview-state/
 journal.db
 journal.db-*
+day.db
+day.db-*
 econ.db
 econ.db-*
 community.db

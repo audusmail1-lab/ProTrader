@@ -115,6 +115,16 @@ all-users live mode (`CTRADER_TRADE_ENV=live` is refused in code).
   the live account too. It then appears as "REAL MONEY" in Trading account.
   Start with the smallest position the broker allows.
 
+## The trader's own limits and Quick Direct
+
+- Each user can set tighter limits of their own (trades a day, daily loss, daily target, hours). The
+  server checks them before a ticket order is reviewed and again before it is sent. See `TRADING_DAY.md`.
+- Quick Direct skips them, and the 1%/2%/3% limits above, by the owner's choice. It keeps the lot cap,
+  the broker's own rules, the one-time real-money approval and Prop Mode's checks.
+- Direct can add one wide safety stop after the fill (`safetyPct`, off unless switched on in Quick
+  settings). It is a second request on an open position: if cTrader refuses it, the trade stays open
+  without a stop and the app says so.
+
 ## Not yet (deliberately)
 
 - **Other users' real-money accounts.** Unlocking them is a reviewed code

@@ -126,6 +126,10 @@ _install_ctrader_production(app, _accounts.user_from_request, os.environ)
 # Users trade their own cTrader demo accounts from the workspace (off unless CTRADER_TRADE=1).
 import ctrader_trade as _ctrader_trade
 _ctrader_store = _ctrader_trade.install(app, _accounts.user_from_request, os.environ)
+# The trading day (see trading_day.py): the trader's own limits, morning routine, day records.
+# It only answers "is this trader's own limit used up?" for ticket orders; it never places one.
+import trading_day as _trading_day
+_trading_day.mount(app, accounts_mod=_accounts, ctrader_mod=_ctrader_trade)
 
 # Prop Mode (prop_api.py): firm rules engine, isolated WAL DB (/var/data/prop_mode.db),
 # pre-trade safety buffer guardrails, and persistent disconnect/external-trade monitor.

@@ -1,4 +1,4 @@
-/* PROTrader Journal Pro Suite — Edge Score Radar, Exit Efficiency (MAE/MFE),
+/* PROTrader Journal Pro Suite — Process and Results scores, Exit Efficiency (MAE/MFE),
    What-If Simulator, Custom Playbooks, Missed Trades, Academy Mentor Mode,
    and Universal MT4/MT5/cTrader/CSV Statement Importer.
    Matches #jv3's deep emerald + crisp white card system across desktop & mobile. */
@@ -10,7 +10,7 @@
 #jv3 .chip.imported{background:#eee9ff;color:#281966}
 #jv3 .chip.pb-emerald{background:#e1f5ef;color:#05443a}
 #jv3 .chip.pb-blue{background:#e3f1ff;color:#0b2a4a}
-#jv3 .chip.pb-amber{background:#fff3d6;color:#5c3c00}
+#jv3 .chip.pb-amber{background:var(--tile,#fff)3d6;color:#5c3c00}
 #jv3 .chip.pb-violet{background:#efe9ff;color:#341c75}
 #jv3 .chip.pb-rose{background:#ffe5e7;color:#7a131c}
 #jv3 .chip.grade-a{background:#089981;color:#fff}
@@ -21,7 +21,7 @@
 /* Mentor Inspection Banner */
 #jv3 .jpro-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-radius:16px;background:rgba(201,242,220,.18);border:1px solid rgba(201,242,220,.45);color:#fff;margin-bottom:12px;font-size:13px}
 #jv3 .jpro-banner b{font-weight:800}
-#jv3 .jpro-banner .btn{background:#fff;color:var(--brand);border:0;padding:6px 12px;border-radius:999px;font-size:12px;font-weight:700}
+#jv3 .jpro-banner .btn{background:var(--tile,#fff);color:var(--accent,var(--brand));border:0;padding:6px 12px;border-radius:999px;font-size:12px;font-weight:700}
 
 /* Analytics Pro Section inside Stats */
 #jv3 .jpro-suite{display:grid;gap:16px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
@@ -31,45 +31,46 @@
 #jv3 .jpro-card-hd .sub{font-size:12px;color:var(--ink2)}
 #jv3 .jpro-edge-grid{display:grid;gap:14px;align-items:center}
 @media(min-width:680px){#jv3 .jpro-edge-grid{grid-template-columns:220px minmax(0,1fr)}}
-#jv3 .jpro-radar-wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:#fff;border:1px solid var(--line);border-radius:16px;padding:12px}
-#jv3 .jpro-radar-wrap svg{width:190px;height:190px;max-width:100%;overflow:visible}
-#jv3 .jpro-score-row{display:flex;align-items:baseline;gap:8px}
-#jv3 .jpro-score-big{font-size:32px;font-weight:900;letter-spacing:-.03em;line-height:1;color:var(--brand)}
-#jv3 .jpro-score-grade{font-size:13px;font-weight:800;padding:3px 9px;border-radius:999px;background:var(--mint);color:var(--brand)}
+#jv3 .jpro-scores{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media(min-width:680px){#jv3 .jpro-scores{grid-template-columns:1fr}}
+#jv3 .jpro-score span{display:block;font-weight:700;color:var(--ink2)}
+#jv3 .jpro-score b{display:block;font-size:40px;font-weight:800;letter-spacing:-.03em;line-height:1.1;color:var(--accent,var(--brand));font-variant-numeric:tabular-nums}
+#jv3 .jpro-score small,#jv3 .jpro-axis small{color:var(--ink2);font-size:12.5px}
+#jv3 .jpro-luck{margin:10px 0 0;font-size:13px;color:var(--ink)}
 #jv3 .jpro-axes{display:grid;gap:8px}
-#jv3 .jpro-axis{background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 10px}
+#jv3 .jpro-axis{background:var(--tile,#fff);border:1px solid var(--line);border-radius:12px;padding:8px 10px}
 #jv3 .jpro-axis-top{display:flex;justify-content:space-between;font-size:12px;font-weight:700;color:var(--ink);margin-bottom:5px}
 #jv3 .jpro-axis-bar{height:7px;border-radius:999px;background:rgba(21,33,30,.08);overflow:hidden}
 #jv3 .jpro-axis-bar i{display:block;height:100%;border-radius:999px;background:var(--up)}
 #jv3 .jpro-axis-bar i.mid{background:#d99a1e}
 #jv3 .jpro-axis-bar i.low{background:var(--down)}
-#jv3 .jpro-rx{margin-top:8px;padding:9px 11px;border-radius:12px;background:#fff;border-left:3px solid var(--brand);font-size:12.5px;color:var(--ink)}
+#jv3 .jpro-rx{margin-top:8px;padding:9px 11px;border-radius:12px;background:var(--tile,#fff);border-left:3px solid var(--accent,var(--brand));font-size:12.5px;color:var(--ink)}
 
 /* Exit Efficiency Scatter & KPIs */
 #jv3 .jpro-scatter-grid{display:grid;gap:12px}
 @media(min-width:720px){#jv3 .jpro-scatter-grid{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);align-items:center}}
-#jv3 .jpro-scatter{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px;min-height:190px}
+#jv3 .jpro-scatter{background:var(--tile,#fff);border:1px solid var(--line);border-radius:14px;padding:8px;min-height:190px}
 #jv3 .jpro-scatter svg{width:100%;height:185px;display:block}
 #jv3 .jpro-kpi-mini{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-#jv3 .jpro-kpi-mini div{background:#fff;border:1px solid var(--line);border-radius:12px;padding:9px 10px}
+#jv3 .jpro-kpi-mini div{background:var(--tile,#fff);border:1px solid var(--line);border-radius:12px;padding:9px 10px}
 #jv3 .jpro-kpi-mini span{display:block;font-size:11px;color:var(--ink2);font-weight:600}
 #jv3 .jpro-kpi-mini b{display:block;font-size:16px;font-weight:800;margin-top:2px;font-variant-numeric:tabular-nums}
 #jv3 .jpro-kpi-mini small{display:block;font-size:10.5px;color:var(--ink2);margin-top:1px}
-#jv3 .jpro-hydrate-btn{border:1px solid var(--brand);background:#fff;color:var(--brand);border-radius:999px;padding:6px 12px;font-size:12px;font-weight:700;white-space:nowrap}
+#jv3 .jpro-hydrate-btn{border:1px solid var(--accent,var(--brand));background:var(--tile,#fff);color:var(--accent,var(--brand));border-radius:999px;padding:6px 12px;font-size:12px;font-weight:700;white-space:nowrap}
 #jv3 .jpro-hydrate-btn:hover{background:var(--mint)}
 #jv3 .jpro-hydrate-btn:disabled{opacity:.55;cursor:wait}
 
 /* What-If Simulator */
 #jv3 .jpro-wi-controls{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
-#jv3 .jpro-wi-chip{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:6px 11px;font-size:12px;font-weight:700;display:inline-flex;align-items:center;gap:5px}
+#jv3 .jpro-wi-chip{border:1px solid var(--line);background:var(--tile,#fff);color:var(--ink);border-radius:999px;padding:6px 11px;font-size:12px;font-weight:700;display:inline-flex;align-items:center;gap:5px}
 #jv3 .jpro-wi-chip[aria-pressed=true]{background:var(--brand);border-color:var(--brand);color:#fff}
-#jv3 .jpro-wi-sel{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:5px 10px;font-size:12px;font-weight:700}
+#jv3 .jpro-wi-sel{border:1px solid var(--line);background:var(--tile,#fff);color:var(--ink);border-radius:999px;padding:5px 10px;font-size:12px;font-weight:700}
 #jv3 .jpro-wi-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:10px}
 @media(max-width:480px){#jv3 .jpro-wi-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
-#jv3 .jpro-wi-stats div{background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 10px}
+#jv3 .jpro-wi-stats div{background:var(--tile,#fff);border:1px solid var(--line);border-radius:12px;padding:8px 10px}
 #jv3 .jpro-wi-stats span{display:block;font-size:11px;color:var(--ink2);font-weight:600}
 #jv3 .jpro-wi-stats b{display:block;font-size:16px;font-weight:800;font-variant-numeric:tabular-nums}
-#jv3 .jpro-wi-chart{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px}
+#jv3 .jpro-wi-chart{background:var(--tile,#fff);border:1px solid var(--line);border-radius:14px;padding:8px}
 #jv3 .jpro-wi-chart svg{width:100%;height:175px;display:block}
 #jv3 .jpro-legend{display:flex;flex-wrap:wrap;gap:12px;font-size:11.5px;color:var(--ink2);margin-top:6px;font-weight:600}
 #jv3 .jpro-legend i{display:inline-block;width:12px;height:3px;border-radius:2px;margin-right:4px;vertical-align:middle}
@@ -83,17 +84,17 @@
 #jv3 .jpro-pb-desc{margin:0;font-size:12.5px;color:var(--ink2);line-height:1.4}
 #jv3 .jpro-pb-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 @media(max-width:440px){#jv3 .jpro-pb-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
-#jv3 .jpro-pb-kpis div{background:#fff;border:1px solid var(--line);border-radius:10px;padding:6px 7px;text-align:center}
+#jv3 .jpro-pb-kpis div{background:var(--tile,#fff);border:1px solid var(--line);border-radius:10px;padding:6px 7px;text-align:center}
 #jv3 .jpro-pb-kpis span{display:block;font-size:10px;color:var(--ink2);font-weight:600}
 #jv3 .jpro-pb-kpis b{font-size:13px;font-weight:800;font-variant-numeric:tabular-nums}
 #jv3 .jpro-pb-split{display:flex;flex-wrap:wrap;gap:6px;font-size:11.5px;color:var(--ink2)}
-#jv3 .jpro-pb-split span{background:#fff;border:1px solid var(--line);border-radius:999px;padding:3px 8px;font-weight:600}
+#jv3 .jpro-pb-split span{background:var(--tile,#fff);border:1px solid var(--line);border-radius:999px;padding:3px 8px;font-weight:600}
 #jv3 .jpro-pb-rules{margin:0;padding:0;list-style:none;display:grid;gap:3px;font-size:12px;color:var(--ink)}
 #jv3 .jpro-pb-rules li{display:flex;align-items:flex-start;gap:6px}
 #jv3 .jpro-pb-rules li::before{content:"✓";color:var(--up);font-weight:900;flex-shrink:0}
 #jv3 .jpro-tpl-row{display:grid;gap:8px;margin-top:8px}
 @media(min-width:680px){#jv3 .jpro-tpl-row{grid-template-columns:repeat(3,minmax(0,1fr))}}
-#jv3 .jpro-tpl{background:#fff;border:1px dashed rgba(5,68,58,.32);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:5px;justify-content:space-between}
+#jv3 .jpro-tpl{background:var(--tile,#fff);border:1px dashed rgba(5,68,58,.32);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:5px;justify-content:space-between}
 #jv3 .jpro-tpl b{font-size:13px;color:var(--ink)}
 #jv3 .jpro-tpl small{font-size:11.5px;color:var(--ink2);line-height:1.35}
 #jv3 .jpro-missed-sec{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
@@ -105,19 +106,19 @@
 /* Trade Detail Extras: Playbook Compliance + Mentor Thread */
 #jv3 .jpro-td-box{margin-top:12px;padding:11px;border-radius:14px;background:var(--wash);border:1px solid var(--line);display:grid;gap:8px}
 #jv3 .jpro-td-box h4{margin:0;font-size:12.5px;font-weight:800;color:var(--ink);display:flex;justify-content:space-between;align-items:center;gap:6px}
-#jv3 .jpro-td-sel{width:100%;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:10px;padding:7px 9px;font-size:13px;font-weight:600}
+#jv3 .jpro-td-sel{width:100%;border:1px solid var(--line);background:var(--tile,#fff);color:var(--ink);border-radius:10px;padding:7px 9px;font-size:13px;font-weight:600}
 #jv3 .jpro-chk-list{display:grid;gap:5px}
-#jv3 .jpro-chk{display:flex;align-items:flex-start;gap:7px;font-size:12.5px;color:var(--ink);cursor:pointer;background:#fff;border:1px solid var(--line);border-radius:9px;padding:6px 8px}
+#jv3 .jpro-chk{display:flex;align-items:flex-start;gap:7px;font-size:12.5px;color:var(--ink);cursor:pointer;background:var(--tile,#fff);border:1px solid var(--line);border-radius:9px;padding:6px 8px}
 #jv3 .jpro-chk input{margin-top:2px;accent-color:var(--brand);width:15px;height:15px;flex-shrink:0}
 #jv3 .jpro-grades{display:flex;flex-wrap:wrap;gap:5px}
-#jv3 .jpro-grades button{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:4px 10px;font-size:12px;font-weight:800}
+#jv3 .jpro-grades button{border:1px solid var(--line);background:var(--tile,#fff);color:var(--ink);border-radius:999px;padding:4px 10px;font-size:12px;font-weight:800}
 #jv3 .jpro-grades button[aria-pressed=true]{background:var(--brand);border-color:var(--brand);color:#fff}
 #jv3 .jpro-fb-list{display:grid;gap:6px}
-#jv3 .jpro-fb-item{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12.5px;color:var(--ink)}
-#jv3 .jpro-fb-item.teacher{border-left:3px solid var(--brand);background:#f3fbf7}
+#jv3 .jpro-fb-item{background:var(--tile,#fff);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12.5px;color:var(--ink)}
+#jv3 .jpro-fb-item.teacher{border-left:3px solid var(--accent,var(--brand));background:#f3fbf7}
 #jv3 .jpro-fb-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:11px;color:var(--ink2);margin-bottom:3px}
 #jv3 .jpro-fb-form{display:grid;gap:6px;margin-top:4px}
-#jv3 .jpro-fb-form textarea{width:100%;min-height:62px;border:1px solid var(--line);border-radius:10px;padding:7px 9px;font-size:12.5px;background:#fff;color:var(--ink);resize:vertical}
+#jv3 .jpro-fb-form textarea{width:100%;min-height:62px;border:1px solid var(--line);border-radius:10px;padding:7px 9px;font-size:12.5px;background:var(--tile,#fff);color:var(--ink);resize:vertical}
 
 /* Mentor Cohort Tab */
 #jv3 .jpro-mentor-hd{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
@@ -130,12 +131,12 @@
 
 /* Modals inside #jv3 (Playbook Editor, Missed Trade Logger, Statement Importer) */
 #jv3 .jpro-modal-bg{position:fixed;inset:0;background:rgba(3,20,16,.62);z-index:20500;display:flex;align-items:center;justify-content:center;padding:14px}
-#jv3 .jpro-modal{background:#fff;color:var(--ink);border-radius:22px;width:min(580px,100%);max-height:90vh;overflow-y:auto;padding:18px;box-shadow:0 20px 55px rgba(0,0,0,.32);display:grid;gap:12px}
+#jv3 .jpro-modal{background:var(--sheet,#fff);color:var(--ink);border-radius:22px;width:min(580px,100%);max-height:90vh;overflow-y:auto;padding:18px;box-shadow:0 20px 55px rgba(0,0,0,.32);display:grid;gap:12px}
 #jv3 .jpro-modal-hd{display:flex;justify-content:space-between;align-items:center;gap:8px}
 #jv3 .jpro-modal-hd h3{margin:0;font-size:18px;font-weight:800}
 #jv3 .jpro-field{display:grid;gap:4px}
 #jv3 .jpro-field label{font-size:12px;font-weight:700;color:var(--ink2)}
-#jv3 .jpro-field input,#jv3 .jpro-field select,#jv3 .jpro-field textarea{border:1px solid var(--line);border-radius:11px;padding:8px 10px;font-size:13.5px;background:#fff;color:var(--ink);width:100%}
+#jv3 .jpro-field input,#jv3 .jpro-field select,#jv3 .jpro-field textarea{border:1px solid var(--line);border-radius:11px;padding:8px 10px;font-size:13.5px;background:var(--tile,#fff);color:var(--ink);width:100%}
 #jv3 .jpro-field-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 @media(max-width:460px){#jv3 .jpro-field-row{grid-template-columns:1fr}}
 #jv3 .jpro-drop{border:2px dashed rgba(5,68,58,.32);border-radius:16px;padding:22px 14px;text-align:center;background:var(--wash);cursor:pointer;display:grid;gap:6px;justify-items:center;transition:border-color .15s,background .15s}
@@ -146,14 +147,18 @@
 #jv3 .jpro-err{color:var(--down);font-size:12.5px;font-weight:700}
 
 /* Order Ticket Playbook Box (inside protrader_mobile.html #otPlaybookBox) */
-.ot-pb-box{margin-top:8px;padding:8px 10px;border-radius:12px;background:var(--bg-glass,rgba(148,163,184,.08));border:1px solid var(--bd-2,rgba(148,163,184,.18));display:grid;gap:6px;font-size:12px}
-.ot-pb-hd{display:flex;align-items:center;justify-content:space-between;gap:6px}
-.ot-pb-hd b{font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--tx-2)}
-.ot-pb-pct{font-weight:800;font-size:11.5px;color:var(--green,var(--up,#089981))}
-.ot-pb-sel{width:100%;border-radius:8px;border:1px solid var(--bd-2,rgba(148,163,184,.25));background:var(--bg-1);color:var(--tx-1);padding:5px 8px;font-size:12px;font-weight:600}
-.ot-pb-rules{display:grid;gap:3px;max-height:110px;overflow-y:auto}
-.ot-pb-rules label{display:flex;align-items:flex-start;gap:6px;font-size:11.5px;color:var(--tx-2);cursor:pointer;line-height:1.25}
-.ot-pb-rules input{margin-top:1px;width:14px;height:14px;flex-shrink:0}
+.ot-pb-box{margin-top:8px;padding:10px;border-radius:var(--r-sm,8px);border:1px solid var(--bd-2,rgba(148,163,184,.18));font-size:13px}
+.ot-pb-box[hidden]{display:none}
+.ot-pb-hd{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:7px}
+.ot-pb-hd b{font-size:14px;font-weight:600;color:var(--tx-1)}
+.ot-pb-pct{color:var(--tx-2);font-variant-numeric:tabular-nums}
+.ot-pb-sel{width:100%;border-radius:var(--r-xs,6px);border:1px solid var(--bd-2,rgba(148,163,184,.25));background:var(--bg-3);color:var(--tx-1);padding:7px 8px;font:inherit;font-weight:600}
+.ot-pb-rules{margin-top:6px}
+.ot-pb-rules label{display:flex;align-items:flex-start;gap:9px;padding:6px 0;color:var(--tx-1);cursor:pointer;line-height:1.35}
+.ot-pb-rules small{display:block;color:var(--tx-3);font-size:12px}.ot-pb-rules small.ok{color:var(--green)}.ot-pb-rules small.no{color:var(--red)}
+.ot-pb-rules input{appearance:none;flex:none;width:18px;height:18px;margin:0;border:1.5px solid var(--tx-3);border-radius:5px;display:grid;place-items:center;cursor:pointer}
+.ot-pb-rules input:checked{background:var(--green);border-color:var(--green)}
+.ot-pb-rules input:checked::after{content:"✓";font-size:12px;font-weight:700;line-height:1;color:var(--bg-1)}
 
 /* Enhanced Closed-Trade Replay Bar inside #rpWrap */
 .rp-hud{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:12px;padding:6px 10px;border-bottom:1px solid var(--bd-2);background:var(--bg-2);color:var(--tx-1)}
@@ -161,3 +166,5 @@
 .rp-hud .pos{color:var(--green,#089981)}
 .rp-hud .neg{color:var(--red,#f23645)}
 .rp-scrub{flex:1;min-width:110px;accent-color:var(--blue,#2962ff);cursor:pointer}
+/* the desktop journal is dark: these tiles follow it instead of staying white */
+@media(min-width:1000px){#jv3{--tile:rgba(255,255,255,.045);--sheet:#0f1624;--accent:#8db4ff}#jv3 .jpro-axis-bar{background:rgba(255,255,255,.1)}#jv3 .jpro-wi-chip[aria-pressed=true],#jv3 .jpro-grades button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#06080d}#jv3 .jpro-scatter,#jv3 .jpro-wi-chart{color:var(--ink)}}

@@ -42,7 +42,8 @@ NUM_KEYS = ("volume", "entry", "exit", "pnl", "sl0", "tp0", "risk0", "r", "mx", 
 INT_KEYS = ("openTime", "closeTime")
 STR_KEYS = {"sym": 32, "pair": 32, "reason": 24, "tf": 8, "decisionId": 64}
 NOTE_KEY = re.compile(
-    r"^(trade:[A-Za-z0-9|@._:-]{1,120}|day:(?:[A-Za-z0-9._:-]{1,64}:)?\d{4}-\d{2}-\d{2}|rule:\d{4}-\d{2}-\d{2})$"
+    r"^(trade:[A-Za-z0-9|@._:-]{1,120}|day:(?:[A-Za-z0-9._:-]{1,64}:)?\d{4}-\d{2}-\d{2}|rule:\d{4}-\d{2}-\d{2}"
+    r"|review:[A-Za-z0-9._:-]{1,64}:[dwm]:\d{4}-\d{2}-\d{2})$"
 )
 SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
 ACCT_SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
@@ -167,6 +168,11 @@ def clean_note(k: str, raw: Any) -> Optional[dict]:
     if k.startswith("day:"):
         txt = raw.get("text") if isinstance(raw, dict) else None
         return {"text": txt.strip()[:1000]} if isinstance(txt, str) and txt.strip() else None
+    if k.startswith("review:"):          # the trader's words on a day, week or month; the numbers are never stored
+        if not isinstance(raw, dict):
+            return None
+        rv = {f: raw[f].strip()[:1000] for f in ("well", "fix", "rule") if isinstance(raw.get(f), str) and raw[f].strip()}
+        return rv or None
     if k.startswith("rule:"):
         rid = raw.get("rule") if isinstance(raw, dict) else None
         return {"rule": rid} if isinstance(rid, str) and re.fullmatch(r"[a-z]{2,12}", rid) else None
@@ -224,7 +230,10 @@ def clean_playbook(raw: Any) -> Optional[dict]:
             rid = str(r.get("id") or f"r{idx + 1}").strip()
             if not SAFE_ID.fullmatch(rid):
                 rid = f"r{idx + 1}"
-            rules.append({"id": rid, "text": text, "required": r.get("required") is not False})
+            row = {"id": rid, "text": text, "required": r.get("required") is not False}
+            if r.get("auto") is False:       # the trader wants to tick this one by hand
+                row["auto"] = False
+            rules.append(row)
     if not rules:
         return None
     markets_raw = raw.get("markets") if isinstance(raw.get("markets"), list) else []
@@ -232,7 +241,16 @@ def clean_playbook(raw: Any) -> Optional[dict]:
     sessions_raw = raw.get("sessions") if isinstance(raw.get("sessions"), list) else []
     sessions = [str(s).strip()[:20] for s in sessions_raw[:8] if isinstance(s, str) and s.strip()]
     rr = _num(raw.get("minRR"))
+
+    def lines(key: str, most: int, size: int) -> list[str]:
+        v = raw.get(key)
+        v = v.splitlines() if isinstance(v, str) else v if isinstance(v, list) else []
+        return [str(x).strip()[:size] for x in v if str(x).strip()][:most]
+
     return {
+        "process": lines("process", 8, 140),        # how to read the chart, in order
+        "manage": lines("manage", 8, 140),          # what to do once in the trade
+        "exit": lines("exit", 6, 140),              # when to get out
         "id": pid,
         "name": name,
         "description": str(raw.get("description") or "").strip()[:400],

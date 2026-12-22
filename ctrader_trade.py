@@ -88,6 +88,24 @@ def _get_prop_hooks(app=None) -> dict[str, Any]:
         return app.state.prop_hooks
     return _prop_hooks
 
+_day_hooks: dict[str, Any] = {"gate": None, "note": None}
+
+
+def register_day_hooks(gate=None, note=None, app=None) -> None:
+    """The trader's own limits (trading_day.py), asked before a ticket order. Never asked by /quick."""
+    hooks = {"gate": gate, "note": note}
+    if app is not None:
+        app.state.day_hooks = hooks
+    else:
+        _day_hooks.update(hooks)
+
+
+def _get_day_hooks(app=None) -> dict[str, Any]:
+    if app is not None and hasattr(getattr(app, "state", None), "day_hooks"):
+        return app.state.day_hooks
+    return _day_hooks
+
+
 NO_STORE = {"Cache-Control": "private, no-store", "Vary": "Cookie",
             "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin"}
 
@@ -1317,13 +1335,18 @@ async def today(s: Session, balance: Decimal, digits: int):
     """Today's closed trades (UTC), losses and start-of-day balance."""
     from ctrader_proto import OpenApiMessages_pb2 as p
     start, end = utc_day_start_ms(), now_ms()
-    deals = await s.request(p.ProtoOADealListReq(ctidTraderAccountId=s.account, fromTimestamp=start,
+    # 24 hours of deals, so a trades-a-day limit counts the trader's own day; the money below is the UTC day's only
+    deals = await s.request(p.ProtoOADealListReq(ctidTraderAccountId=s.account, fromTimestamp=min(start, end - 86400000),
                                                  toTimestamp=end, maxRows=1000), p.ProtoOADealListRes)
     if deals.hasMore:
         raise Blocked("Too much trading today to check the daily limits. Try again tomorrow.")
-    by_position, closed = {}, []
+    by_position, closed, opened = {}, [], {}
     for d in deals.deal:
         if not d.HasField("closePositionDetail"):
+            if d.dealStatus in (2, 3):          # filled or partly filled: this deal opened (or added to) a position
+                opened[d.positionId] = min(opened.get(d.positionId, d.executionTimestamp), d.executionTimestamp)
+            continue
+        if d.executionTimestamp < start:
             continue
         c = d.closePositionDetail
         md = c.moneyDigits if c.HasField("moneyDigits") else (d.moneyDigits if d.HasField("moneyDigits") else digits)
@@ -1338,7 +1361,8 @@ async def today(s: Session, balance: Decimal, digits: int):
     cash = sum((money(f.delta, f.moneyDigits if f.HasField("moneyDigits") else digits) for f in flows.depositWithdraw), D(0))
     realized = sum(by_position.values(), D(0))
     return {"realizedToday": float(realized), "lossesToday": sum(1 for v in by_position.values() if v < 0),
-            "startBalance": float(balance - realized - cash), "closedToday": closed}
+            "startBalance": float(balance - realized - cash), "closedToday": closed,
+            "openedToday": sorted(opened.values())}
 
 
 async def open_risk(gw: Gateway, s: Session, acct: dict, deposit_asset: int, cache: dict):
@@ -1788,7 +1812,20 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
         plan = plan_order(intent, snap, sym, bid, ask, rate)
         plan["broker_symbol"] = sym_row["name"]
         plan["_snap"] = snap
+        realized = float(acct.get("realizedToday") or 0)
+        plan["_day"] = {"opened": acct.get("openedToday") or [], "start": acct.get("startBalance"),
+                        "realized": realized, "net": realized + float(acct["equity"]) - float(acct["balance"])}
         return plan
+
+    def _ask_day(req: Request, uid: str, account: str, facts: dict | None, reason: str) -> dict | None:
+        """The trader's own limits for this ticket order. Raises Blocked when their lock holds."""
+        gate = _get_day_hooks(getattr(req, "app", None)).get("gate")
+        if gate is None or facts is None:
+            return None
+        hit = gate(uid, str(account), facts, reason)
+        if hit and hit.get("block"):
+            raise Blocked(hit["message"])
+        return hit
 
     def _run_prop_gate(req: Request, uid: str, account: str, intent: Intent, plan: dict, snap) -> dict | None:
         gate = _get_prop_hooks(getattr(req, "app", None)).get("gate")
@@ -1838,6 +1875,8 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             async with gw.open(access, account, live=live) as s:
                 plan = await size_intent(s, intent)
             snap = plan.pop("_snap", None)
+            day_reason = str(data.get("dayReason") or "").strip()[:200]
+            day_hit = _ask_day(req, uid, account, plan.pop("_day", None), day_reason)
             nw_broker_block = risk_policy.check_news_week_block(plan.get("broker_symbol", ""), intent.side)
             if nw_broker_block:
                 _dna_event(uid, "order_blocked_news_week", decision_id=decision_id,
@@ -1854,6 +1893,8 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                 fields_dict["decision_id"] = decision_id
             if tf:
                 fields_dict["tf"] = tf
+            if day_hit and day_reason:
+                fields_dict["day_reason"] = day_reason
             store.add_review(rid, uid, account, fields_dict, plan)
             store.audit(uid, account, "live_reviewed" if live else "reviewed",
                         f"{intent.side} {plan['broker_symbol']} vol {plan['volume']}")
@@ -1861,6 +1902,8 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                    if k not in ("relative_stop", "relative_target", "slippage_points")}}
             if prop_res:
                 out["prop"] = prop_res
+            if day_hit:
+                out["day"] = {"ids": day_hit.get("ids") or []}
             return reply(out)
         return await guarded(uid, run)
 
@@ -1912,6 +1955,11 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                     # Re-check against the account as it is now; never send more than was reviewed.
                     plan = await size_intent(s, intent)
                     snap = plan.pop("_snap", None)
+                    try:
+                        day_hit = _ask_day(req, uid, account, plan.pop("_day", None), str(fields.get("day_reason") or ""))
+                    except Blocked as e:
+                        store.mark(rid, "refused", result={"state": "refused", "reason": str(e)})
+                        raise
                     if plan["symbol_id"] != reviewed["symbol_id"] or plan["volume"] < reviewed["volume"]:
                         store.mark(rid, "refused", result={"state": "refused"})
                         raise Blocked("The account or price changed since the check. Check the order again.")
@@ -1972,6 +2020,10 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                               reason="cTrader has not confirmed yet. It is being looked up; the order is not sent again.")
                 store.mark(rid, "checking", result=result)
             store.audit(uid, account, "result", result["state"])
+            if day_hit and result["state"] in ("filled", "working"):
+                note = _get_day_hooks(getattr(req, "app", None)).get("note")
+                if note is not None:
+                    note(uid, str(account), day_hit)
             send_ev = (
                 "order_filled" if result["state"] == "filled"
                 else "order_rejected" if result["state"] == "rejected"
@@ -2023,6 +2075,12 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             tp_in = number(data.get("tp"), "take profit") if data.get("tp") not in (None, "") else None
             tf = _clean_tf(data.get("tf") or data.get("timeframe"))
             decision_id = _clean_decision_id(data.get("decisionId") or data.get("decision_id"))
+            # A wide safety stop, added by the server after the fill. A bad value only means no safety stop.
+            try:
+                safety = D(str(data.get("safetyPct") or 0))
+                safety = safety if safety.is_finite() and 0 < safety <= 50 else D(0)
+            except (InvalidOperation, ValueError):
+                safety = D(0)
 
             access, account, live = await access_for(uid, req)
             mode_str = "live" if live else "demo"
@@ -2155,8 +2213,59 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                        account_mode=mode_str)
             if result["state"] in ("filled", "working"):
                 _fire_prop_exec(req, uid, account, result)
+            if result["state"] == "filled" and safety > 0 and result.get("position") and not result.get("sl"):
+                # Runs on its own after this answer: a safety stop never delays, blocks or repeats an order.
+                result["safety"] = "placing"
+                task = asyncio.create_task(place_safety_stop(uid, access, account, live, result["position"], safety))
+                safety_tasks.add(task)
+                task.add_done_callback(safety_tasks.discard)
             return reply(result)
         return await guarded(uid, run)
+
+    safety_tasks: set = set()
+
+    async def place_safety_stop(uid, access, account, live, pid, pct):
+        """Put one wide stop on a Direct position that has none: where it would lose `pct`% of equity.
+
+        One attempt, on a position that still has no stop. It never touches a stop the trader set,
+        never closes anything, and a failure is only written down: the position stays as it is.
+        """
+        from ctrader_proto import OpenApiMessages_pb2 as p, OpenApiModelMessages_pb2 as m
+        try:
+            async with gw.open(access, account, live=live) as s:
+                pos, _ = await find_position(s, pid)
+                if pos.HasField("stopLoss") and pos.stopLoss:
+                    return "kept"
+                table = await gw.symbols(s)
+                sid = pos.tradeData.symbolId
+                sym = (await gw.details(s, [sid]))[sid]
+                tick = D(1).scaleb(-sym.digits)
+                acct = await read_account(gw, s, with_history=False, with_quotes=False)
+                rate = await conversion_rate(gw, s, table[sid]["quote"], acct["_raw"][0].depositAssetId, {})
+                bid, ask = (await s.quotes([sid]))[sid]
+                entry, buy = D(str(pos.price)), pos.tradeData.tradeSide == m.BUY
+                distance = D(str(acct["equity"])) * pct / 100 / (D(pos.tradeData.volume) / 100 * rate)
+                stop = round_to(entry - distance if buy else entry + distance, tick)
+                gap = max(_min_stop_distance(sym, ask, tick), (ask - bid) * 2, tick)
+                near = round_to(bid - gap if buy else ask + gap, tick)       # never tighter than the broker allows
+                stop = min(stop, near) if buy else max(stop, near)
+                if stop <= 0:                                                # the loss could never reach pct%
+                    store.audit(uid, account, "safety_stop", "not needed: price cannot fall that far")
+                    return "not needed"
+                pos, _ = await find_position(s, pid)                         # the trader may have set one meanwhile
+                if pos.HasField("stopLoss") and pos.stopLoss:
+                    return "kept"
+                kw = {"takeProfit": pos.takeProfit} if pos.HasField("takeProfit") and pos.takeProfit else {}
+                req_ = p.ProtoOAAmendPositionSLTPReq(ctidTraderAccountId=s.account, positionId=pos.positionId,
+                                                     stopLoss=float(stop), **kw)
+                store.audit(uid, account, "safety_stop_sent", f"{pid} sl={stop}")
+                outcome, _e = await s.execute(
+                    req_, lambda ev: ev.HasField("position") and ev.position.positionId == pos.positionId)
+                store.audit(uid, account, "safety_stop", str(outcome))
+                return outcome
+        except Exception as e:                       # noqa: BLE001 - nothing here may reach the trader's order flow
+            store.audit(uid, account, "safety_stop", "failed: " + type(e).__name__)
+            return "failed"
 
     async def find_position(s, pid):
         from ctrader_proto import OpenApiMessages_pb2 as p

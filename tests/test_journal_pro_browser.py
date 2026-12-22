@@ -1,4 +1,4 @@
-"""Browser E2E tests for Journal Pro Suite (Edge Score Radar, Exit Efficiency MAE/MFE,
+"""Browser E2E tests for Journal Pro Suite (Process and Results scores, Exit Efficiency MAE/MFE,
 What-If Simulator, Playbooks + Missed Trades, Statement Importer, 1-Click Trade Replay).
 Run: LANG=en_US.UTF-8 python3 tests/test_journal_pro_browser.py"""
 import json
@@ -38,11 +38,13 @@ def main():
             pg.wait_for_selector("#jv3 #jvtabPlaybooks", timeout=15000)
             pg.wait_for_timeout(300)
 
-            # 1. Stats tab: Edge Score Radar + Exit Efficiency + What-If Simulator
+            # 1. Stats tab: Process and Results + Exit Efficiency + What-If Simulator
             pg.click("#jvtabStats")
             pg.wait_for_selector("#jproEdgeCard", timeout=5000)
-            score = int(pg.inner_text("[data-k='edge-score']"))
-            check(0 <= score <= 100, f"{name}: Edge Score renders 0–100", score)
+            for k in ("process-score", "results-score"):
+                score = pg.inner_text(f"[data-k='{k}']")
+                enough = pg.evaluate("JV3._last() && new Set(S.trades.map(t => t.id + '@' + t.entry)).size >= 30")
+                check((score.isdigit() and 0 <= int(score) <= 100) if enough else score == "—", f"{name}: {k} is 0–100, or a dash before 30 trades", score)
             check(pg.query_selector("#jproExitCard svg") is not None, f"{name}: Exit Efficiency scatter renders")
             pg.click("[data-jpro-witog='stripHabits']")
             pg.wait_for_timeout(120)

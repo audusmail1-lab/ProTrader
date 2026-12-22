@@ -1,5 +1,5 @@
 /* PROTrader Journal Pro Engine & UI (window.JPRO)
-   - Edge Score (0–100, 5-axis SVG Radar + weakest-pillar prescription)
+   - Two scores, Process and Results (day-core.js), locked until 30 trades
    - True Candle-Reconstructed MAE / MFE + Exit Efficiency Scatter + Giveback
    - Interactive What-If Equity Simulator
    - Custom Playbooks (templates, scorecards, A+ vs Off-Plan split) + Missed Trades
@@ -7,10 +7,11 @@
    - Universal MT4 / MT5 / cTrader / CSV Statement Importer (server + guest fallback)
    Security: zero inline onclick handlers; every interpolated string is escaped. */
 (function (root, factory) {
-  const api = factory();
-  if (typeof module === 'object' && module.exports) module.exports = api;
+  const node = typeof module === 'object' && module.exports;
+  const api = factory(node ? require('./day-core.js') : root.DAYCORE);
+  if (node) module.exports = api;
   root.JPRO = api;
-}(typeof globalThis !== 'undefined' ? globalThis : window, function () {
+}(typeof globalThis !== 'undefined' ? globalThis : window, function (CORE) {
   'use strict';
 
   const PB_KEY = 'protrader.jpro.playbooks.v1';
@@ -92,110 +93,21 @@
   const GRADES = ['A+', 'A', 'B', 'C', 'F'];
   const RATINGS = ['Excellent', 'Good', 'Needs work', 'Rule breach', 'Note'];
 
-  /* ── 1. Edge Score (0–100) + 5-Axis Radar ───────────────────────────────── */
-  function computeEdgeScore(list, habits) {
-    const arr = Array.isArray(list) ? list : [];
-    const n = arr.length;
-    if (!n) {
-      return {
-        score: 0, grade: '—', n: 0,
-        axes: [
-          { key: 'winRate', label: 'Win Rate', value: 0, detail: 'No trades yet' },
-          { key: 'pf', label: 'Profit Factor', value: 0, detail: 'No trades yet' },
-          { key: 'expectancy', label: 'Expectancy', value: 0, detail: 'No trades yet' },
-          { key: 'discipline', label: 'Rule Discipline', value: 0, detail: 'No trades yet' },
-          { key: 'efficiency', label: 'Exit Efficiency', value: 0, detail: 'No trades yet' },
-        ],
-        weakest: null,
-        prescription: 'Close at least 5 trades (or import a broker statement) to unlock your Edge Score.',
-      };
-    }
-    const wins = arr.filter(p => p.c > 0);
-    const losses = arr.filter(p => p.c < 0);
-    const winPct = (wins.length / n) * 100;
-    const winScore = Math.round(clamp((winPct / 65) * 100, 0, 100));
-
-    const grossW = wins.reduce((s, p) => s + p.c, 0);
-    const grossL = Math.abs(losses.reduce((s, p) => s + p.c, 0));
-    const pf = grossL > 0 ? grossW / grossL : (grossW > 0 ? 3.5 : 0);
-    const pfScore = Math.round(clamp((pf / 2.5) * 100, 0, 100));
-
-    const withR = arr.filter(p => p.r != null && Number.isFinite(p.r));
-    const avgR = withR.length ? withR.reduce((s, p) => s + p.r, 0) / withR.length : (grossW - grossL) / Math.max(100, n * 100);
-    const expScore = Math.round(clamp(((avgR + 0.5) / 1.3) * 100, 0, 100));
-
-    const RULE_IDS = ['revenge', 'sizeup', 'repeat', 'overcap', 'outside', 'nostop', 'widen'];
-    const cleanTrades = arr.filter(p => !p.flags || !RULE_IDS.some(id => p.flags.has ? p.flags.has(id) : (Array.isArray(p.flags) && p.flags.includes(id))));
-    const discPct = (cleanTrades.length / n) * 100;
-    const discScore = Math.round(clamp(discPct, 0, 100));
-
-    const eff = computeExitEfficiency(arr);
-    let effScore = 50;
-    if (eff.covered > 0 && eff.avgCapturePct != null) {
-      effScore = Math.round(clamp(eff.avgCapturePct, 0, 100));
-    } else if (withR.length) {
-      const wR = withR.filter(p => p.r > 0);
-      const lR = withR.filter(p => p.r < 0);
-      const avgWR = wR.length ? wR.reduce((s, p) => s + p.r, 0) / wR.length : 0;
-      const avgLR = lR.length ? Math.abs(lR.reduce((s, p) => s + p.r, 0) / lR.length) : 1;
-      effScore = Math.round(clamp((avgWR / Math.max(0.5, avgLR)) * 45, 0, 100));
-    }
-
-    const total = Math.round(
-      winScore * 0.18 +
-      pfScore * 0.24 +
-      expScore * 0.22 +
-      discScore * 0.22 +
-      effScore * 0.14
-    );
-    const grade = total >= 88 ? 'A+' : total >= 78 ? 'A' : total >= 65 ? 'B' : total >= 50 ? 'C' : 'D';
-    const axes = [
-      { key: 'winRate', label: 'Win Rate', value: winScore, detail: `${Math.round(winPct)}% (${wins.length}/${n})` },
-      { key: 'pf', label: 'Profit Factor', value: pfScore, detail: grossL > 0 ? pf.toFixed(2) : (grossW > 0 ? '∞' : '0.00') },
-      { key: 'expectancy', label: 'Expectancy', value: expScore, detail: withR.length ? rTxt(avgR, 2) + ' / trade' : money((grossW - grossL) / n) + ' / trade' },
-      { key: 'discipline', label: 'Rule Discipline', value: discScore, detail: `${cleanTrades.length}/${n} clean` },
-      { key: 'efficiency', label: 'Exit Efficiency', value: effScore, detail: eff.avgCapturePct != null ? `${eff.avgCapturePct}% captured` : 'Hydrate candles for MAE/MFE' },
-    ];
-    const weakest = axes.slice().sort((a, b) => a.value - b.value)[0];
-    const RX = {
-      winRate: 'Tighten entry selectivity — take only setups hitting ≥80% of your Playbook rules.',
-      pf: 'Cut losers strictly at 1R and stop closing winners before 1.5R.',
-      expectancy: 'Check your worst 2-hour block & pairs in Stats and drop negative-expectancy setups.',
-      discipline: 'Focus on eliminating your #1 flagged habit in Habits (revenge re-entry, no-stop, or over-risk).',
-      efficiency: 'Run "Reconstruct MAE/MFE" below to see whether early exits or wide stops are leaking R.',
-    };
-    const costlyHabit = Array.isArray(habits) ? habits.find(h => h && h.status === 'Likely real' && h.rNet < 0) : null;
-    const prescription = costlyHabit && weakest.key === 'discipline'
-      ? `Your #1 leak is "${costlyHabit.id}" (${rTxt(costlyHabit.rNet, 1)}). Fixing it lifts your Edge Score fastest.`
-      : RX[weakest.key];
-    return { score: total, grade, n, axes, weakest, prescription, pf: grossL > 0 ? +pf.toFixed(2) : null, avgR: withR.length ? +avgR.toFixed(2) : null };
+  /* ── 1. Process and Results scores ──────────────────────────────────────── */
+  const RULE_IDS = ['revenge', 'sizeup', 'repeat', 'overcap', 'outside', 'nostop', 'widen'];
+  const SERIOUS = ['revenge', 'overcap', 'nostop', 'widen'];
+  const flagged = ids => p => ids.some(id => p.flags && (p.flags.has ? p.flags.has(id) : p.flags.includes(id)));
+  /* Process is what the trader controls (rules kept, losses held, trades reviewed); Results is what the
+     market paid. Neither shows before 30 trades: a score from one lucky win teaches the wrong thing. */
+  function computeScores(list) {
+    return CORE.scores((Array.isArray(list) ? list : []).filter(p => p && p.closeTime), flagged(RULE_IDS), flagged(SERIOUS));
   }
-
-  function radarSVG(edge) {
-    const cx = 100, cy = 100, R = 68, axes = edge.axes;
-    const pt = (i, frac) => {
-      const a = -Math.PI / 2 + (i * 2 * Math.PI) / axes.length;
-      return [cx + Math.cos(a) * R * frac, cy + Math.sin(a) * R * frac];
-    };
-    const poly = frac => axes.map((_, i) => pt(i, frac).map(n => n.toFixed(1)).join(',')).join(' ');
-    const dataPoly = axes.map((ax, i) => pt(i, clamp(ax.value / 100, 0.06, 1)).map(n => n.toFixed(1)).join(',')).join(' ');
-    let s = '<svg viewBox="0 0 200 200" role="img" aria-label="Edge Score 5-axis radar">';
-    [0.25, 0.5, 0.75, 1].forEach(f => {
-      s += `<polygon points="${poly(f)}" fill="none" stroke="rgba(21,33,30,.12)" stroke-width="1"/>`;
-    });
-    axes.forEach((ax, i) => {
-      const [x, y] = pt(i, 1);
-      const [lx, ly] = pt(i, 1.24);
-      const anchor = Math.abs(lx - cx) < 10 ? 'middle' : lx > cx ? 'start' : 'end';
-      s += `<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="rgba(21,33,30,.12)" stroke-width="1"/>`;
-      s += `<text x="${lx.toFixed(1)}" y="${(ly + 3).toFixed(1)}" text-anchor="${anchor}" font-size="9.5" font-weight="700" fill="#15211e">${esc(ax.label.split(' ')[0])}</text>`;
-    });
-    s += `<polygon points="${dataPoly}" fill="rgba(8,153,129,.22)" stroke="#089981" stroke-width="2.2"/>`;
-    axes.forEach((ax, i) => {
-      const [dx, dy] = pt(i, clamp(ax.value / 100, 0.06, 1));
-      s += `<circle cx="${dx.toFixed(1)}" cy="${dy.toFixed(1)}" r="3.4" fill="#05443a"/>`;
-    });
-    return s + '</svg>';
+  function scoreFocus(sc) {
+    const known = sc.parts.filter(p => p.v != null).sort((a, b) => a.v - b.v)[0];
+    if (!known) return 'Close your first trades with a stop, then answer the two quick questions after each.';
+    if (sc.last20) return `${sc.last20} serious break${sc.last20 === 1 ? '' : 's'} in your last 20 trades (revenge, over-risk, no stop or a widened stop). Clear those first: nothing else moves your results as much.`;
+    if (known.v >= 0.95) return 'Your process is steady. Keep the size the same and let the number of trades grow.';
+    return {rules: 'Pick the one rule you break most in Habits and keep only that one this week.', losses: 'Let the stop do its job: no loss should cost much more than 1R.', review: 'Answer the two questions after each trade. It takes ten seconds.'}[known.id];
   }
 
   /* ── 2. MAE / MFE & Exit Efficiency ─────────────────────────────────────── */
@@ -246,7 +158,7 @@
   function scatterSVG(eff) {
     const W = 320, H = 180, L = 34, R = 12, T = 12, B = 24;
     if (!eff.points.length) {
-      return `<svg viewBox="0 0 ${W} ${H}"><text x="${W / 2}" y="${H / 2}" text-anchor="middle" font-size="11.5" fill="#5d6b67">No MAE/MFE data yet — tap Reconstruct</text></svg>`;
+      return `<svg viewBox="0 0 ${W} ${H}"><text x="${W / 2}" y="${H / 2}" text-anchor="middle" font-size="11.5" fill="currentColor" fill-opacity=".72">No MAE/MFE data yet — tap Reconstruct</text></svg>`;
     }
     const maxMae = Math.max(1.2, ...eff.points.map(p => Math.abs(Math.min(0, p.maeR))));
     const maxMfe = Math.max(2.0, ...eff.points.map(p => Math.max(0, p.mfeR)));
@@ -256,17 +168,17 @@
     // 1R vertical heat line
     const x1 = x(-1);
     s += `<line x1="${x1.toFixed(1)}" x2="${x1.toFixed(1)}" y1="${T}" y2="${H - B}" stroke="rgba(242,54,69,.35)" stroke-dasharray="3 3"/>`;
-    s += `<line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" stroke="rgba(21,33,30,.22)"/>`;
-    s += `<line x1="${L}" x2="${L}" y1="${T}" y2="${H - B}" stroke="rgba(21,33,30,.22)"/>`;
+    s += `<line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" stroke="currentColor" stroke-opacity=".22"/>`;
+    s += `<line x1="${L}" x2="${L}" y1="${T}" y2="${H - B}" stroke="currentColor" stroke-opacity=".22"/>`;
     // 1R/2R reference lines
     [1, 2].forEach(rv => {
       if (rv <= maxMfe) {
         const yv = y(rv);
         s += `<line x1="${L}" x2="${W - R}" y1="${yv.toFixed(1)}" y2="${yv.toFixed(1)}" stroke="rgba(8,153,129,.18)" stroke-dasharray="3 3"/>`;
-        s += `<text x="${L - 5}" y="${(yv + 3).toFixed(1)}" text-anchor="end" font-size="9" fill="#5d6b67">+${rv}R</text>`;
+        s += `<text x="${L - 5}" y="${(yv + 3).toFixed(1)}" text-anchor="end" font-size="9" fill="currentColor" fill-opacity=".72">+${rv}R</text>`;
       }
     });
-    s += `<text x="${W / 2}" y="${H - 5}" text-anchor="middle" font-size="9.5" fill="#5d6b67">MAE (Heat against position, −R)</text>`;
+    s += `<text x="${W / 2}" y="${H - 5}" text-anchor="middle" font-size="9.5" fill="currentColor" fill-opacity=".72">MAE (Heat against position, −R)</text>`;
     s += `<text x="${x1.toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="8.5" fill="#f23645">−1R</text>`;
     eff.points.forEach(p => {
       const col = p.win ? '#089981' : '#f23645';
@@ -349,9 +261,9 @@
     const y = c => T + ((hi - c) / span) * (H - T - B);
     const path = arr => arr.map((v, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
     let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="What-If equity comparison">`;
-    s += `<line x1="${L}" x2="${W - R}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="rgba(21,33,30,.2)" stroke-dasharray="3 3"/>`;
+    s += `<line x1="${L}" x2="${W - R}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="currentColor" stroke-opacity=".2" stroke-dasharray="3 3"/>`;
     [hi, 0, lo].forEach(v => {
-      s += `<text x="${L - 6}" y="${(y(v) + 3).toFixed(1)}" text-anchor="end" font-size="9.5" fill="#5d6b67">${money(v).replace('+', '').replace(/\.00$/, '')}</text>`;
+      s += `<text x="${L - 6}" y="${(y(v) + 3).toFixed(1)}" text-anchor="end" font-size="9.5" fill="currentColor" fill-opacity=".72">${money(v).replace('+', '').replace(/\.00$/, '')}</text>`;
     });
     s += `<path d="${path(sim.actualCurve)}" fill="none" stroke="#8fa09b" stroke-width="2" stroke-dasharray="4 3"/>`;
     s += `<path d="${path(sim.simCurve)}" fill="none" stroke="${sim.deltaC >= 0 ? '#089981' : '#f23645'}" stroke-width="2.6"/>`;
@@ -532,33 +444,34 @@
   }
 
   /* ── 7. Render Helpers for journal-v3.js ────────────────────────────────── */
-  function renderStatsSuite(list, habits, wiOpts, hydratingTxt) {
-    const edge = computeEdgeScore(list, habits);
+  function scoreCard(all) {
+    const sc = computeScores(all), bar = v => v >= 0.9 ? '' : v >= 0.7 ? 'mid' : 'low', locked = sc.status === 'locked', L = sc.results && sc.results.luck;
+    const tile = (k, name, x, sub) => `<div class="jpro-score"><span>${name}</span><b data-k="${k}">${x ? x.score : '—'}</b><small>${x ? `Grade ${x.grade}${sc.status === 'provisional' ? ', provisional' : ''}` : sub}</small></div>`;
+    const wait = `after ${sc.need} more trade${sc.need === 1 ? '' : 's'}`;
+    return `<div class="jpro-card" id="jproEdgeCard">
+        <div class="jpro-card-hd"><div><h4>Process and Results</h4><span class="sub">${locked ? `They unlock at 30 closed trades. You have ${sc.n}.` : sc.status === 'provisional' ? `From your last ${sc.n} trades. Settled at 100.` : 'From your last 100 trades.'}</span></div></div>
+        <div class="jpro-edge-grid">
+          <div class="jpro-scores">${tile('process-score', 'Process', sc.process, wait)}${tile('results-score', 'Results', sc.results, locked ? wait : 'needs trades with a stop')}</div>
+          <div>
+            <div class="jpro-axes">${sc.parts.map(p => `<div class="jpro-axis">
+              <div class="jpro-axis-top"><span>${esc(p.name)}</span><span>${p.v == null ? '—' : Math.round(p.v * 100) + '%'}</span></div>
+              <div class="jpro-axis-bar"><i class="${bar(p.v || 0)}" style="width:${Math.round((p.v || 0) * 100)}%"></i></div><small>${esc(p.text)}</small>
+            </div>`).join('')}</div>
+            ${sc.results ? `<p class="jpro-luck">Results: ${sc.results.exp == null ? '' : `${rTxt(sc.results.exp, 2)} a trade on average`}${sc.results.pf == null ? '' : `, profit factor ${sc.results.pf.toFixed(2)}`}. ${!L ? 'Not enough trades with a stop for the luck test yet.' : L.proven ? `It passes the luck test: the true average is likely between ${rTxt(L.lo, 2)} and ${rTxt(L.hi, 2)}.` : `It could still be luck: the true average may be anywhere from ${rTxt(L.lo, 2)} to ${rTxt(L.hi, 2)}.`}</p>` : ''}
+            <div class="jpro-rx"><b>Work on this:</b> ${esc(scoreFocus(sc))}</div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  /* `all` is every trade on the chosen account: the scores never change with the month on screen. */
+  function renderStatsSuite(list, habits, wiOpts, hydratingTxt, all) {
     const eff = computeExitEfficiency(list);
     const sim = simulateWhatIf(list, wiOpts);
     const barCls = v => v >= 70 ? '' : v >= 45 ? 'mid' : 'low';
     const o = Object.assign({ maxLossR: null, maxDailyLosses: null, stripHabits: false, onlyAPlus: false, fixedTargetR: null }, wiOpts || {});
     return `<div class="jpro-suite" id="jproStatsSuite">
-      <div class="jpro-card" id="jproEdgeCard">
-        <div class="jpro-card-hd">
-          <div><h4>PROTrader Edge Score</h4><span class="sub">Composite health across 5 trading pillars (0–100)</span></div>
-          <span class="jpro-score-grade">Grade ${esc(edge.grade)}</span>
-        </div>
-        <div class="jpro-edge-grid">
-          <div class="jpro-radar-wrap">
-            ${radarSVG(edge)}
-            <div class="jpro-score-row"><span class="jpro-score-big" data-k="edge-score">${edge.score}</span><span style="font-size:12px;color:#5d6b67;font-weight:700">/ 100</span></div>
-          </div>
-          <div>
-            <div class="jpro-axes">${edge.axes.map(ax => `<div class="jpro-axis">
-              <div class="jpro-axis-top"><span>${esc(ax.label)} · <span style="font-weight:600;color:#5d6b67">${esc(ax.detail)}</span></span><span>${ax.value}</span></div>
-              <div class="jpro-axis-bar"><i class="${barCls(ax.value)}" style="width:${ax.value}%"></i></div>
-            </div>`).join('')}</div>
-            <div class="jpro-rx"><b>#1 Focus:</b> ${esc(edge.prescription)}</div>
-          </div>
-        </div>
-      </div>
-
+      ${scoreCard(all || list)}
       <div class="jpro-card" id="jproExitCard">
         <div class="jpro-card-hd">
           <div><h4>Exit Efficiency · MAE / MFE</h4><span class="sub">${eff.covered} of ${eff.total} trades covered</span></div>
@@ -784,15 +697,16 @@
       const err = bg.querySelector('#jpbErr');
       if (!name) { err.textContent = 'Enter a playbook name.'; return; }
       if (!lines.length) { err.textContent = 'Add at least one checklist rule.'; return; }
-      const payload = {
+      const lineRule = (t, i) => { const was = (pb.rules || []).find(r => r.text === t); return was ? Object.assign({}, was) : { id: 'r' + Date.now().toString(36).slice(-5) + i, text: t, required: true }; };
+      const payload = Object.assign({}, existing || {}, {      // markets, sessions, process and exit lines are edited in Today; keep them
         id: existing ? existing.id : 'pb_' + Date.now().toString(36),
         name,
         description: bg.querySelector('#jpbDesc').value.trim(),
         timeframe: bg.querySelector('#jpbTf').value,
         minRR: parseFloat(bg.querySelector('#jpbRr').value) || 2,
         color: bg.querySelector('#jpbColor').value,
-        rules: lines.slice(0, 20).map((t, i) => ({ id: 'r' + (i + 1), text: t, required: true })),
-      };
+        rules: lines.slice(0, 20).map(lineRule),
+      });
       bg.querySelector('#jpbSaveBtn').disabled = true;
       try {
         await onSave(payload);
@@ -938,9 +852,23 @@
   function getImportsLocal() { return lsGet(IMP_KEY, { accounts: [], fillsByAccount: {} }); }
   function saveImportsLocal(d) { lsSet(IMP_KEY, d || { accounts: [], fillsByAccount: {} }); }
 
-  function getTicketSelection() {
-    const sel = lsGet(TK_KEY, null);
-    return sel && sel.playbookId ? sel : null;
+  /* The ticket's checklist. The active playbook (chosen in Today) is ready on every ticket; rules the
+     app can measure tick themselves; a tick made by hand always wins. */
+  const day = () => (typeof window !== 'undefined' && window.TDAY) || null;
+  function ticketHand(pbId) {
+    const raw = lsGet(TK_KEY, null);
+    if (!raw || raw.playbookId !== pbId) return {};
+    return raw.hand || Object.fromEntries((raw.checkedRules || []).map(id => [id, true]));
+  }
+  function ticketState() {
+    const raw = lsGet(TK_KEY, null) || {}, T = day(), id = raw.playbookId || (raw.none ? '' : (T && T.activePlaybook()) || '');
+    const pb = id ? getPlaybooksLocal().find(x => x.id === id) || null : null;
+    return { pb, list: pb && CORE ? CORE.checklist(pb, ticketHand(id), T ? T.ticketCtx() : {}) : { rows: [], met: 0, total: 0 } };
+  }
+  function getTicketSelection(opts) {
+    if (opts && opts.explicit && !(lsGet(TK_KEY, null) || {}).playbookId) return null;
+    const s = ticketState();
+    return s.pb ? { playbookId: s.pb.id, checkedRules: s.list.rows.filter(r => r.on).map(r => r.id) } : null;
   }
   function clearTicketSelection() { lsSet(TK_KEY, null); }
   function setTicketSelection(sel) { lsSet(TK_KEY, sel || null); }
@@ -949,33 +877,27 @@
     const box = container || (typeof document !== 'undefined' ? document.getElementById('otPlaybookBox') : null);
     if (!box) return;
     const pbs = getPlaybooksLocal();
-    if (!pbs.length) { box.hidden = true; box.innerHTML = ''; return; }
+    if (!pbs.length) { box.hidden = true; box.innerHTML = ''; box._h = ''; return; }
     box.hidden = false;
-    const cur = getTicketSelection() || { playbookId: '', checkedRules: [] };
-    const pb = cur.playbookId ? pbs.find(x => x.id === cur.playbookId) : null;
-    const checked = new Set(Array.isArray(cur.checkedRules) ? cur.checkedRules : []);
-    const req = pb ? (pb.rules || []).filter(r => r.required !== false) : [];
-    const hit = req.filter(r => checked.has(r.id)).length;
-    const pct = req.length ? Math.round((hit / req.length) * 100) : null;
-    box.innerHTML = `<div class="ot-pb-hd"><b>Playbook</b>${pct != null ? `<span class="ot-pb-pct">${pct}% (${hit}/${req.length})</span>` : ''}</div>
+    const { pb, list } = ticketState();
+    const html = `<div class="ot-pb-hd"><b>Playbook</b>${pb ? `<span class="ot-pb-pct">${list.met} of ${list.total} rules</span>` : ''}</div>
       <select class="ot-pb-sel" data-otpb-sel="1" aria-label="Select trading playbook">
         <option value="">None selected</option>
-        ${pbs.map(x => `<option value="${esc(x.id)}" ${cur.playbookId === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}
+        ${pbs.map(x => `<option value="${esc(x.id)}" ${pb && pb.id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}
       </select>
-      ${pb ? `<div class="ot-pb-rules">${(pb.rules || []).map(r => `<label><input type="checkbox" data-otpb-rule="${esc(r.id)}" ${checked.has(r.id) ? 'checked' : ''}><span>${esc(r.text)}</span></label>`).join('')}</div>` : ''}`;
+      ${pb ? `<div class="ot-pb-rules">${list.rows.map(r => `<label><input type="checkbox" data-otpb-rule="${esc(r.id)}" ${r.on ? 'checked' : ''}><span>${esc(r.text)}${r.measured ? `<small class="${r.measured.ok === false ? 'no' : r.measured.ok ? 'ok' : ''}">${esc(r.measured.why)}${r.byHand ? ' (your tick)' : ''}</small>` : ''}</span></label>`).join('')}</div>` : ''}`;
+    if (box._h !== html) { box.innerHTML = html; box._h = html; }
     if (!box._jproBound) {
       box._jproBound = true;
       box.addEventListener('change', e => {
         if (e.target.matches('[data-otpb-sel]')) {
-          setTicketSelection(e.target.value ? { playbookId: e.target.value, checkedRules: [] } : null);
-          renderTicketPlaybook(box);
+          setTicketSelection(e.target.value ? { playbookId: e.target.value, hand: {} } : { none: true });
         } else if (e.target.matches('[data-otpb-rule]')) {
-          const prev = getTicketSelection() || { playbookId: '', checkedRules: [] };
-          const set = new Set(prev.checkedRules || []);
-          if (e.target.checked) set.add(e.target.dataset.otpbRule); else set.delete(e.target.dataset.otpbRule);
-          setTicketSelection({ playbookId: prev.playbookId, checkedRules: [...set] });
-          renderTicketPlaybook(box);
-        }
+          const cur = ticketState(); if (!cur.pb) return;
+          setTicketSelection({ playbookId: cur.pb.id, hand: Object.assign({}, ticketHand(cur.pb.id), { [e.target.dataset.otpbRule]: e.target.checked }) });
+        } else return;
+        box._h = '';
+        renderTicketPlaybook(box);
       });
     }
   }
@@ -983,7 +905,7 @@
   return {
     TEMPLATES, MISSED_REASONS, GRADES, RATINGS,
     PB_KEY, MS_KEY, IMP_KEY, EXC_KEY, TK_KEY,
-    computeEdgeScore, radarSVG,
+    computeScores, scoreFocus,
     computeExitEfficiency, scatterSVG,
     simulateWhatIf, whatIfSVG,
     excursionFromCandles, applyCachedExcursions, hydrateExcursions,
@@ -994,6 +916,6 @@
     getPlaybooksLocal, savePlaybooksLocal,
     getMissedLocal, saveMissedLocal,
     getImportsLocal, saveImportsLocal,
-    getTicketSelection, setTicketSelection, clearTicketSelection, renderTicketPlaybook,
+    ticketHand, getTicketSelection, setTicketSelection, clearTicketSelection, renderTicketPlaybook,
   };
 }));

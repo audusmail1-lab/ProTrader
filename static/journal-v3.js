@@ -9,10 +9,12 @@
   const NOTE_LS = 'protrader.journal.notes.v1';
   const fkey = f => `${f.id}|${f.entry}|${f.closeTime}|${f.volume}`;
   let signedIn = false, notes = {}, lastD = null, lastRoot = null, inspectingStudent = null;
+  let noteV = 0, notesIn = false;                  // noteV counts note changes; notesIn: this device has the account's notes
 
   function localNotes() { try { return JSON.parse(localStorage.getItem(NOTE_LS) || '{}') || {}; } catch (_) { return {}; } }
   /* Notes save as you type. done(state) reports 'saved', 'device' (kept on this device only) or 'failed'. */
   function saveNote(k, body, done) {
+    noteV++;
     if (body == null) delete notes[k]; else notes[k] = body;
     const tell = st => { try { if (done) done(st); } catch (_) {} };
     if (signedIn) {
@@ -80,6 +82,8 @@
     }
     signedIn = !!server;
     notes = server ? Object.assign({}, server.notes || {}) : localNotes();
+    notesIn = !!server || guestKnown; noteV++;
+    if (server) dayPaper = server.paper || [];
     const merged = new Map();
     (server ? server.paper || [] : []).forEach(f => merged.set(fkey(f), f));
     local.forEach(f => merged.set(fkey(f), Object.assign({}, merged.get(fkey(f)) || {}, f)));
@@ -564,6 +568,8 @@
       if (!d) return h + `<p class="empty">No trades closed this day${Object.values(ST.f).some(Boolean) ? ' that match the filters' : ''}.</p>` + noteBox(key);
       const n = d.trades.length;
       h += `<div class="meta"><b class="${d.c > 0 ? 'pos' : d.c < 0 ? 'neg' : ''}" data-k="daynet">${money(d.c)}</b> · ${n} trade${n === 1 ? '' : 's'} closed · ${pct(d.wins, n)} won${d.rN ? ' · ' + rTxt(d.r, 2) : ''}</div>`;
+      { const ans = d.trades.filter(p => p.follow), yes = ans.filter(p => p.follow === 'Yes').length, br = d.trades.filter(brokeRules).length, v = window.TDAY && !JPRO_STATE.inspecting && !headless ? (() => { try { return TDAY.view(key); } catch (_) { return null; } })() : null;
+        h += `<div class="meta" data-k="daycare">${[br ? `${br} rule break${br === 1 ? '' : 's'}` : 'No rule broken', ans.length ? `plan followed on ${yes} of ${ans.length}` : 'not reviewed yet', v && v.ready ? 'prepared' : '', v && v.result === 'kept' ? 'day kept' : ''].filter(Boolean).join(' · ')}</div>`; }
       if (stops.has(key)) h += `<div class="alert">${WARN}<span>Daily stop: three losing trades on this account, so new trades were blocked until the next day.</span></div>`;
       const partOnly = list.filter(p => p.fills.slice(0, -1).some(f => dayKey(f.closeTime) === key) && dayKey(p.closeTime) !== key);
       h += `<div class="tlist">${d.trades.slice().sort((a, b) => a.closeTime - b.closeTime).map(tradeRow).join('')}</div>`;
@@ -647,7 +653,7 @@
       h += statsExtra(S) + tradesTable(S);
       if (window.JPRO && typeof window.JPRO.renderStatsSuite === 'function') {
         window.JPRO.scorePlaybooks(JPRO_STATE.playbooks, POS, JPRO_STATE.missed);
-        h += window.JPRO.renderStatsSuite(S.list, habitsFor(list), JPRO_STATE.wi, JPRO_STATE.hydratingTxt);
+        h += window.JPRO.renderStatsSuite(S.list, habitsFor(list), JPRO_STATE.wi, JPRO_STATE.hydratingTxt, list);
       }
       h += `<p class="hint">Win rate counts each trade once, with partial closes netted, and break-even trades count as trades, exactly as in Portfolio. Profit factor and averages use the same trades. Net is the money closed ${periodLabel()}.</p></div>`;
       $('jvmainCard').innerHTML = h;
@@ -1316,7 +1322,7 @@
     ST.y = +lastM.slice(0, 4); ST.m = +lastM.slice(5, 7) - 1;
     ST.acct = D.defaultAcct || 'paper';
     if (!headless && !isPhone()) { const bk = buckets(scoped()), t = dayKey(D.asOf); ST.day = bk.has(t) ? t : ([...bk.keys()].filter(k => k.startsWith(lastM)).sort().pop() || null); }
-    ROOT.__journal = {POS, buckets, summarize, scoped, ST, money, moneyCell, dayKey, habitsFor, render, acctList, BUSY, CK, ticketWarnings};
+    ROOT.__journal = {POS, buckets, summarize, scoped, ST, money, moneyCell, dayKey, habitsFor, render, acctList, BUSY, CK, RULE_IDS, SERIOUS, ticketWarnings};
     if (!headless) render();
 
   }
@@ -1381,6 +1387,60 @@
       return E.ticketWarnings(A, engH).out.slice(0, 2);
     } catch (_) { return []; }
   }
+  /* ── the trading day (static/day-v1.js) reads the same trades, checks and answers as the journal ── */
+  let dayPaper = [], dayCtr = {key: null, acct: null, deals: [], at: 0}, dayBusy = null, dEng = null, dSig = '';
+  const user = () => { try { return typeof ACCOUNT !== 'undefined' && typeof ACCOUNT.user === 'function' ? ACCOUNT.user() : null; } catch (_) { return null; } };
+  /* Loads what the journal overlay would, but only the notes, paper trades and the active cTrader account. */
+  function dayLoad(force) {
+    if (dayBusy) return dayBusy;
+    dayBusy = (async () => {
+      if (!notesIn) {
+        const guest = typeof ACCOUNT !== 'undefined' && typeof ACCOUNT.booted === 'function' && ACCOUNT.booted() && !user();
+        let got = null;
+        if (!guest) try { const r = await fetch('/api/journal/data', {credentials: 'same-origin', cache: 'no-store'}); if (r.ok) got = await r.json(); } catch (_) {}
+        if (!notesIn) {                             // the journal itself may have loaded meanwhile
+          signedIn = !!got || !!user();
+          notes = Object.assign(got ? Object.assign({}, got.notes || {}) : localNotes(), notes);
+          if (got) dayPaper = got.paper || [];
+          notesIn = !!got || guest; noteV++;
+        }
+      }
+      const C = typeof CTR !== 'undefined' ? CTR : null, a = C && C.routing && C.routing() && C.account ? C.account() : null;
+      if (a && (force || dayCtr.key !== 'ctrader:' + a.id || Date.now() - dayCtr.at > 900000)) {
+        const key = 'ctrader:' + a.id, live = !!(C.isLive && C.isLive()), lbl = (C.acctName && C.acctName()) || (live ? 'cTrader REAL' : 'cTrader demo');
+        try {
+          const deals = ctrDeals(await C.api('/journal?account=' + encodeURIComponent(a.id)), key);
+          dayCtr = {key, deals, at: Date.now(), acct: {id: key, cls: live ? 'ctrader-live' : 'ctrader-demo', label: lbl, short: lbl, balanceNow: C.state && Number.isFinite(+C.state.balance) ? +C.state.balance : null}};
+        } catch (_) { dayCtr.at = Date.now(); }
+      }
+    })().finally(() => { dayBusy = null; });
+    return dayBusy;
+  }
+  function dayEngine() {
+    const fills = typeof S !== 'undefined' && Array.isArray(S.trades) ? S.trades.filter(f => f && f.closeTime) : [];
+    const sig = [fills.length, fills.length ? fills[fills.length - 1].closeTime : 0, dayPaper.length, dayCtr.key, dayCtr.at, noteV].join(':');
+    if (dEng && dSig === sig) return dEng;
+    const m = new Map(); dayPaper.forEach(f => m.set(fkey(f), f)); fills.forEach(f => m.set(fkey(f), Object.assign({}, m.get(fkey(f)) || {}, f)));
+    const D = {asOf: Date.now(), timeZone: (Intl.DateTimeFormat().resolvedOptions().timeZone) || 'UTC', ctraderDeals: dayCtr.deals, decisions: {}, notes: Object.assign({}, localNotes(), notes), defaultAcct: 'paper',
+      accounts: [{id: 'paper', cls: 'paper', label: 'Paper', short: 'Paper', balanceNow: typeof S !== 'undefined' && Number.isFinite(+S.balance) ? +S.balance : null}].concat(dayCtr.acct ? [dayCtr.acct] : []),
+      paperFills: [...m.values()].map(f => Object.assign({pair: f.pair || f.sym}, f))};
+    const root = document.createElement('div');
+    run(D, root, hooks(() => {}), {headless: true});
+    dEng = root.__journal; dSig = sig;
+    return dEng;
+  }
+  const noteOf = k => notes[k] || localNotes()[k] || null;
+  /* Adds to a note without losing what is already on it (setup, rules ticked, tags, text). */
+  async function mergeNote(k, patch, done) {
+    await dayLoad();
+    const next = Object.assign({}, localNotes()[k], notes[k], patch);
+    Object.keys(next).forEach(f => { if (next[f] == null || next[f] === '' || (Array.isArray(next[f]) && !next[f].length)) delete next[f]; });
+    try { const l = localNotes(); if (l[k]) { l[k] = next; localStorage.setItem(NOTE_LS, JSON.stringify(l)); } } catch (_) {}
+    saveNote(k, Object.keys(next).length ? next : null, done);
+    if (window.JV3.onNote) window.JV3.onNote(k);
+    return next;
+  }
+  function forgetDay() { notesIn = false; notes = {}; dayPaper = []; dayCtr = {key: null, acct: null, deals: [], at: 0}; signedIn = false; dSig = ''; engSig = ''; }
   async function syncActiveAccount() {
     engSig = '';
     const root = document.getElementById('jv3');
@@ -1405,5 +1465,5 @@
     inspectingStudent = null;
     return syncActiveAccount();
   }
-  window.JV3 = {open, close, load, onClose, ticketAdvice, syncActiveAccount, inspectStudent, exitStudent, _last: () => lastD};
+  window.JV3 = {open, close, load, onClose, ticketAdvice, syncActiveAccount, inspectStudent, exitStudent, dayLoad, dayEngine, dayDeals: k => dayCtr.key === k ? dayCtr.deals : [], noteOf, mergeNote, forgetDay, _last: () => lastD};
 })();

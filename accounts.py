@@ -1176,6 +1176,12 @@ def account_export(request: Request):
         news_export = econ_events.export_user_data(uid)
     except Exception:
         news_export = None
+    day_export: Any = None
+    try:
+        import trading_day
+        day_export = trading_day.export_user_data(uid)
+    except Exception:
+        day_export = None
 
     payload = {
         "exportedAt": time.time(),
@@ -1198,6 +1204,7 @@ def account_export(request: Request):
         "decisionDna": dna_export,
         "journal": journal_export,
         "news": news_export,
+        "tradingDay": day_export,
     }
     return JSONResponse(payload, headers={"Cache-Control": "private, no-store"})
 
@@ -1261,6 +1268,11 @@ async def account_delete_data(request: Request):
         _econ.delete_user_data(uid)
     except Exception as e:
         log.warning("econ_events.delete_user_data failed for %s: %s", uid, e)
+    try:
+        import trading_day as _day
+        _day.delete_user_data(uid)
+    except Exception as e:
+        log.warning("trading_day.delete_user_data failed for %s: %s", uid, e)
     try:
         import prop_store as _prop_store
         _prop_store.delete_user_data(uid)
