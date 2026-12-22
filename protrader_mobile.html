@@ -20054,7 +20054,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v128-ctrader-quick-reserve';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v129-hub-sheet-escape';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -20120,7 +20120,7 @@ const MOB = {
     this.syncTf();
     this.syncTelemetry();
     document.addEventListener('click', e => { if (this._tfMenu && !this._tfMenu.hidden && !e.target.closest('#mTfMenu,#mTf')) this.tfMenu(false); });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') { this.toolsSheet(false); } });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') { this.toolsSheet(false); this.hubSheet(false); } });
     window.addEventListener('resize', () => { if (this._tfMenu && !this._tfMenu.hidden) this.tfMenu(false); this.safeBottom(); });
     window.addEventListener('orientationchange', () => setTimeout(() => this.safeBottom(), 150));
     setInterval(() => {
