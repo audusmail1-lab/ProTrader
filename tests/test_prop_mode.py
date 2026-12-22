@@ -634,6 +634,48 @@ def test_ctrader_prop_hooks_integration():
     events = store.list_audit_events("u99", acct["id"])
     assert any(e["event_type"] == "ORDER_EXECUTION" for e in events)
 
+    # Different cTrader account (personal $204.71 live) must NOT hijack or breach the $100k Prop profile
+    other_snap = ct.Account(D("204.71"), D("204.71"), D("204.71"), 0, D("0"), (), "USD")
+    res_other = hooks["gate"]("u99", "9998887", {
+        "symbol": "BTCUSD",
+        "side": "buy",
+        "order_type": "market",
+        "lots": 0.01,
+        "entry_price": 45000.0,
+        "stop_loss": None,
+        "digits": 2,
+    }, snap=other_snap)
+    assert res_other is None
+    assert hooks["on_execution"]("u99", "9998887", {"state": "filled", "symbol": "BTCUSD"}) is None
+    still_acct = store.get_account("u99", acct["id"])
+    assert still_acct["balance"] == 100_000.0
+    assert still_acct["status"] != "breached"
+    assert not any(e.get("payload", {}).get("symbol") == "BTCUSD" for e in store.list_audit_events("u99", acct["id"]))
+
+
+def test_sync_from_ctrader_state_skips_auto_bind_on_balance_mismatch():
+    store = PropStore(os.path.join(_TMPDIR, "sync_mismatch.db"))
+    worker = PropWorker(store)
+    acct = store.create_account("u10k_m", {
+        "preset_id": "FTMO_2STEP_STANDARD",
+        "broker_type": "ctrader_live",
+        "broker_account_id": "",
+        "initial_balance": 10_000.0,
+    })
+    # A personal $204.71 live account must NOT auto-bind onto an unlinked $10,000 Prop profile
+    res = worker.sync_from_ctrader_state(
+        uid="u10k_m",
+        broker_account_id="8880204",
+        live=True,
+        state={"balance": 204.71, "equity": 204.71, "positions": []},
+        now_ts=1770000000.0,
+    )
+    assert res == []
+    untouched = store.get_account("u10k_m", acct["id"])
+    assert untouched["broker_account_id"] == ""
+    assert untouched["balance"] == 10_000.0
+    assert untouched["status"] == "safe"
+
 
 def test_sync_from_ctrader_state_10k_and_external_order():
     store = PropStore(os.path.join(_TMPDIR, "sync10k.db"))

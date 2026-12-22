@@ -386,10 +386,21 @@ class PropWorker:
             and a.get("broker_type") in ("ctrader_live", "ctrader_demo")
         ]
         if not matches:
+            bal_raw = state.get("balance")
+            bal_num = float(bal_raw) if bal_raw is not None else None
             matches = [
                 a for a in enabled
                 if not str(a.get("broker_account_id") or "")
                 and a.get("broker_type") == want_type
+                and (
+                    bal_num is None
+                    or float(a.get("initial_balance") or 0) <= 0
+                    or (
+                        0.5 * float(a["initial_balance"])
+                        <= bal_num
+                        <= 2.0 * float(a["initial_balance"])
+                    )
+                )
             ]
         if not matches:
             return []

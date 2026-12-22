@@ -1962,7 +1962,16 @@ svg.ico{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.7;st
 .qx-grip{letter-spacing:-1px;color:var(--tx-3);font-size:12px;line-height:1}
 .qx-hd-x{border:0;background:transparent;color:var(--tx-3);font:700 14px/1 var(--font-display);padding:0 2px;cursor:pointer}
 .qx-hd-x:hover{color:var(--tx-1)}
+.qx-top-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;pointer-events:auto}
+.qx-lot-row{display:inline-flex;align-items:center;gap:2px;background:var(--bg-2);border:1px solid var(--bd-2);border-radius:999px;padding:2px 4px;box-shadow:var(--sh-card);pointer-events:auto}
+.qx-lot-btn{border:0;background:transparent;color:var(--tx-2);font:700 11px/1 var(--font-display);padding:3px 6px;border-radius:999px;cursor:pointer;min-width:22px}
+.qx-lot-btn:hover:not(:disabled){background:var(--bg-3);color:var(--tx-1)}
+.qx-lot-btn:disabled{opacity:.35;cursor:not-allowed}
+.qx-lot-inp{width:48px;border:0;background:var(--bg-3);color:var(--tx-1);border-radius:6px;padding:2px 4px;font:700 11.5px/1.2 var(--font-mono);text-align:center;font-variant-numeric:tabular-nums;-moz-appearance:textfield}
+.qx-lot-inp::-webkit-outer-spin-button,.qx-lot-inp::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .qx-chip.live{background:var(--red-dk);color:var(--tx-1);border-color:var(--red)}
+.qx-chip.direct{background:var(--blue);border-color:var(--blue);color:var(--bg-0,var(--bg-1))}
+.qx-chip.direct.live{background:var(--red-dk);border-color:var(--red);color:var(--tx-1)}
 .qx-btns{display:flex;gap:6px;pointer-events:auto}
 .qx-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:96px;height:52px;padding:0 12px;border-radius:10px;border:1px solid transparent;cursor:pointer;color:#fff;font:600 14px/1.1 var(--font-display);letter-spacing:.05em;box-shadow:0 6px 18px rgba(0,0,0,.35);touch-action:manipulation;user-select:none;-webkit-user-select:none}
 .qx-btn small{font:600 12px/1.2 var(--font-mono);opacity:.92;margin-top:4px;letter-spacing:0;white-space:nowrap}
@@ -2993,7 +3002,15 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
       <div class="chart-status-banner" id="chartStatusBanner" role="status" aria-live="polite" hidden></div>
       <div class="chart-loading" id="chartLoading">Connecting to the market feed…</div>
       <div class="qx-bar" id="qxBar" hidden role="group" aria-label="Quick Execution">
-        <div class="qx-drag-hd" id="qxDragHandle" title="Drag Quick Execution anywhere on screen"><span class="qx-grip" aria-hidden="true">⋮⋮</span><span>Quick</span><button type="button" class="qx-hd-x" onclick="QX.setOn(false)" aria-label="Hide Quick Execution">×</button></div>
+        <div class="qx-top-row">
+          <div class="qx-drag-hd" id="qxDragHandle" title="Drag Quick Execution anywhere on screen"><span class="qx-grip" aria-hidden="true">⋮⋮</span><span>Quick</span><button type="button" class="qx-hd-x" onclick="QX.setOn(false)" aria-label="Hide Quick Execution">×</button></div>
+          <div class="qx-lot-row" role="group" aria-label="Quick lot size">
+            <button type="button" class="qx-lot-btn" id="qxLotMin" onclick="QX.minInlineLot()" title="Set minimum lot">Min</button>
+            <button type="button" class="qx-lot-btn" id="qxLotDown" onclick="QX.stepInlineLot(-1)" aria-label="Decrease quick lot">−</button>
+            <input type="number" class="qx-lot-inp" id="qxLotInp" inputmode="decimal" step="0.01" min="0.01" value="0.01" aria-label="Quick lot size" oninput="QX.setInlineLot(this.value,true)" onchange="QX.setInlineLot(this.value,false)"/>
+            <button type="button" class="qx-lot-btn" id="qxLotUp" onclick="QX.stepInlineLot(1)" aria-label="Increase quick lot">+</button>
+          </div>
+        </div>
         <div class="qx-btns">
           <button type="button" class="qx-btn qx-sell" id="qxSell" onclick="QX.trade('sell')"><span>SELL</span><small id="qxBid">—</small></button>
           <button type="button" class="qx-btn qx-close" id="qxClose" onclick="QX.closeAll()"><span>CLOSE</span><small id="qxCloseSub">no quick trade</small></button>
@@ -3502,7 +3519,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/oracle-evidence.js?v=v84-20261209"></script>
 <script defer src="/static/oracle-conversation.js?v=candle-cache-20261207"></script>
 <script defer src="/static/oracle-analyst.js?v=v84-20261209"></script>
-<script defer src="/static/ctrader-trade.js?v=v128-20261222"></script>
+<script defer src="/static/ctrader-trade.js?v=v129-20261222"></script>
 <script defer src="/static/decision-dna.js?v=v118-20261216"></script>
 <script defer src="/static/journal-v3.js?v=v119-20261216"></script>
 <script defer src="/static/events-v1.js?v=v124-20261216"></script>
@@ -16929,9 +16946,50 @@ const QX = {
   // The owner's risk rules are the ceiling: at most 1% of the account lost on one
   // trade and 3% in a day. A trader may set tighter limits, never looser.
   MAX_TRADE_PCT: 1, MAX_DAY_PCT: 3,
-  DEF: { size: 'lots', lots: 0.1, riskPct: 0.5, maxLossPct: 1, dailyCapPct: 3, streak: 3, coolMin: 15, tpOn: false, tpMoney: 50 },
+  DEF: { mode: 'protected', size: 'lots', lots: 0.1, riskPct: 0.5, maxLossPct: 1, dailyCapPct: 3, streak: 3, coolMin: 15, tpOn: false, tpMoney: 50, maxLots: 0.1, slOn: false, slMoney: 10, dayUsdOn: false, dayUsd: 25 },
   st: { setup: null, ack: false, ackLive: false, on: false, lockDay: null, streakFrom: 0 },
   busy: false, _last: 0, _closing: false, _dragBound: false,
+  isDirect(s) { return !!((s || this.st.setup || {}).mode === 'direct'); },
+  setInlineLot(raw, liveInput) {
+    if (!this.st.setup) return;
+    const sp = otSpec(S.sym), step = sp.lotStep || 0.01;
+    let v = parseFloat(raw);
+    if (!Number.isFinite(v)) return;
+    if (!liveInput) {
+      const cap = this.isDirect() ? Math.min(sp.maxLot, +this.st.setup.maxLots || sp.maxLot) : sp.maxLot;
+      v = Math.max(sp.minLot, Math.min(cap, Math.round(v / step) * step));
+      v = +v.toFixed(6);
+      const inp = document.getElementById('qxLotInp');
+      if (inp) inp.value = String(v);
+    }
+    this.st.setup.size = 'lots';
+    this.st.setup.lots = v;
+    this.save();
+    this.render();
+  },
+  stepInlineLot(dir) {
+    if (!this.st.setup) return;
+    const sp = otSpec(S.sym), step = sp.lotStep || 0.01;
+    const cur = Number.isFinite(+this.st.setup.lots) ? +this.st.setup.lots : sp.minLot;
+    const cap = this.isDirect() ? Math.min(sp.maxLot, +this.st.setup.maxLots || sp.maxLot) : sp.maxLot;
+    const next = +Math.max(sp.minLot, Math.min(cap, Math.round((cur + dir * step) / step) * step)).toFixed(6);
+    this.st.setup.size = 'lots';
+    this.st.setup.lots = next;
+    const inp = document.getElementById('qxLotInp');
+    if (inp) inp.value = String(next);
+    this.save();
+    this.render();
+  },
+  minInlineLot() {
+    if (!this.st.setup) return;
+    const sp = otSpec(S.sym);
+    this.st.setup.size = 'lots';
+    this.st.setup.lots = sp.minLot;
+    const inp = document.getElementById('qxLotInp');
+    if (inp) inp.value = String(sp.minLot);
+    this.save();
+    this.render();
+  },
 
   init() {
     this.load();
@@ -17029,6 +17087,15 @@ const QX = {
   problems(s) {
     const e = {}, n = v => Number.isFinite(v);
     if (!s || typeof s !== 'object') return { general: 'No setup.' };
+    if (s.mode === 'direct') {
+      if (!(n(s.lots) && s.lots > 0 && s.lots <= 100)) e.lots = 'Enter a lot size above 0.';
+      if (!(n(s.maxLots) && s.maxLots > 0 && s.maxLots <= 100)) e.maxLots = 'Max lot cap must be between 0.01 and 100.';
+      else if (n(s.lots) && s.lots > s.maxLots + 1e-9) e.lots = `Lot size (${s.lots}) exceeds your max-lot cap (${s.maxLots}).`;
+      if (s.slOn && !(n(s.slMoney) && s.slMoney > 0)) e.slMoney = 'Enter an emergency stop loss in $, or turn it off.';
+      if (s.dayUsdOn && !(n(s.dayUsd) && s.dayUsd > 0)) e.dayUsd = 'Enter a daily loss cap in $, or turn it off.';
+      if (s.tpOn && !(n(s.tpMoney) && s.tpMoney > 0)) e.tpMoney = 'Enter a take-profit amount, or switch it off.';
+      return e;
+    }
     if (s.size !== 'lots' && s.size !== 'risk') e.size = 'Choose fixed lot or risk %.';
     if (s.size === 'lots' && !(n(s.lots) && s.lots > 0 && s.lots <= 100)) e.lots = 'Enter a lot size above 0.';
     const T = this.MAX_TRADE_PCT, D = this.MAX_DAY_PCT;
@@ -17044,9 +17111,20 @@ const QX = {
   clean(s) {
     if (!s || typeof s !== 'object') return null;
     const num = v => (v === '' || v == null) ? NaN : +v;
-    const out = { size: s.size === 'risk' ? 'risk' : s.size === 'lots' ? 'lots' : null,
+    const mode = s.mode === 'direct' ? 'direct' : 'protected';
+    const out = { mode, size: mode === 'direct' ? 'lots' : (s.size === 'risk' ? 'risk' : s.size === 'lots' ? 'lots' : null),
                   lots: num(s.lots), riskPct: num(s.riskPct), maxLossPct: num(s.maxLossPct), dailyCapPct: num(s.dailyCapPct),
-                  streak: Math.round(num(s.streak)), coolMin: Math.round(num(s.coolMin)), tpOn: s.tpOn === true, tpMoney: num(s.tpMoney) };
+                  streak: Math.round(num(s.streak)), coolMin: Math.round(num(s.coolMin)), tpOn: s.tpOn === true, tpMoney: num(s.tpMoney),
+                  maxLots: num(s.maxLots), slOn: s.slOn === true, slMoney: num(s.slMoney), dayUsdOn: s.dayUsdOn === true, dayUsd: num(s.dayUsd) };
+    if (!Number.isFinite(out.maxLots)) out.maxLots = this.DEF.maxLots;
+    if (!Number.isFinite(out.slMoney)) out.slMoney = this.DEF.slMoney;
+    if (!Number.isFinite(out.dayUsd)) out.dayUsd = this.DEF.dayUsd;
+    if (mode === 'direct') {
+      if (!Number.isFinite(out.maxLossPct)) out.maxLossPct = this.DEF.maxLossPct;
+      if (!Number.isFinite(out.dailyCapPct)) out.dailyCapPct = this.DEF.dailyCapPct;
+      if (!Number.isFinite(out.streak)) out.streak = this.DEF.streak;
+      if (!Number.isFinite(out.coolMin)) out.coolMin = this.DEF.coolMin;
+    }
     if (!out.tpOn && !Number.isFinite(out.tpMoney)) out.tpMoney = this.DEF.tpMoney;
     if (out.size === 'lots' && !Number.isFinite(out.riskPct)) out.riskPct = this.DEF.riskPct;
     if (out.size === 'risk' && !Number.isFinite(out.lots)) out.lots = this.DEF.lots;
@@ -17184,13 +17262,33 @@ const QX = {
     const entry = Number.isFinite(entryOverride) ? entryOverride : side === 'buy' ? q.ask : q.bid;
     const minDist = otMinDist(id), step = sp.lotStep || 0.01, atr = this.atr(id);
     const ctrBuf = this.route().kind === 'ctr' ? 0.88 : 1; // stay inside cTrader server's 0.95 fee/slippage reserve + quote drift
+    if (s.mode === 'direct') {
+      const capLot = Math.min(sp.maxLot, Number.isFinite(+s.maxLots) && +s.maxLots > 0 ? +s.maxLots : sp.maxLot);
+      let dLots = Math.floor(s.lots / step + 1e-9) * step;
+      if (dLots < sp.minLot - 1e-9) return { err: `The smallest ${sp.label} trade is ${sp.minLot} lots.` };
+      if (dLots > capLot + 1e-9) return { err: `${dLots} lots exceeds your max-lot cap (${capLot} lots).` };
+      dLots = +Math.min(capLot, dLots).toFixed(6);
+      const tick = sp.tick;
+      let sl = null, dist = 0, lossAtStop = 0;
+      if (s.slOn && Number.isFinite(+s.slMoney) && +s.slMoney > 0) {
+        dist = Math.max(minDist * 2, +s.slMoney / (dLots * per));
+        sl = +(side === 'buy' ? Math.ceil((entry - dist) / tick - 1e-9) * tick : Math.floor((entry + dist) / tick + 1e-9) * tick).toFixed(sp.dp);
+        lossAtStop = Math.abs(otPnl(side, entry, sl, dLots, id) || 0);
+      }
+      let tp = null;
+      if (s.tpOn && Number.isFinite(+s.tpMoney) && +s.tpMoney > 0) {
+        const td = Math.max(+s.tpMoney / (dLots * per), minDist);
+        tp = +(side === 'buy' ? Math.ceil((entry + td) / tick - 1e-9) * tick : Math.floor((entry - td) / tick + 1e-9) * tick).toFixed(sp.dp);
+      }
+      return { id, side, lots: dLots, budget: s.slOn ? +s.slMoney : 0, entry, dist, sl, tp, atr, lossAtStop, label: sp.label, tight: false, direct: true };
+    }
     let lots, budget;
     if (s.size === 'risk') {
       const L = this.limits(s); budget = Math.max(0.01, +(Math.min(L.maxLoss, L.base * s.riskPct / 100) * ctrBuf).toFixed(2));
       const dist0 = Math.max(3 * (atr || 0), 10 * minDist);   // a wide stop: three ATRs on this chart
       if (!(dist0 > 0)) return { err: 'Not enough chart history yet to size by risk %.' };
       lots = Math.floor(budget / (dist0 * per) / step + 1e-9) * step;
-      if (lots < sp.minLot - 1e-9) return { err: `${otMoney(budget)} is too little risk for the smallest ${sp.label} trade (${sp.minLot} lots) with a wide stop. Raise risk % or max loss.` };
+      if (lots < sp.minLot - 1e-9) return { err: `${otMoney(budget)} at ${s.maxLossPct}% is too little for ${sp.minLot} ${sp.label} lots with a wide stop. Switch to MT5 Direct mode above or Fixed lot (${sp.minLot}).` };
     } else {
       budget = Math.max(0.01, +(this.limits(s).maxLoss * ctrBuf).toFixed(2));
       lots = Math.floor(s.lots / step + 1e-9) * step;
@@ -17218,6 +17316,19 @@ const QX = {
     if (!this.active()) return { err: 'Quick Execution is off.' };
     const r = this.route();
     const rb = this.routeBlock(); if (rb) return { err: rb };
+    if (this.isDirect()) {
+      const s = this.st.setup, d = this.day();
+      if (s.dayUsdOn && d.loss >= +s.dayUsd - 0.005) {
+        return { err: `Daily loss cap (${otMoney(+s.dayUsd)}) reached for today. Close open trades or adjust in Quick Settings.` };
+      }
+      const pl = this.plan(side);
+      if (pl.err) return pl;
+      if (r.paper) {
+        const need = otMarginFor(pl.id, pl.lots, pl.entry), acct = otAccount();
+        if (need != null && acct && !acct.unpriced && need > acct.free) return { err: `Not enough free margin: needs ${otMoney(need)}, free ${otMoney(acct.free)}.` };
+      }
+      return pl;
+    }
     const d = this.day(), lk = this.lock(d);
     if (lk) return { err: lk.text, lock: lk };
     try {
@@ -17274,17 +17385,23 @@ const QX = {
     }
     if (r.kind === 'ctr') {
       try {
+        const direct = this.isDirect();
         const res = await CTR.quickOrder({
           symbol: pl.id, label: pl.label, side, sl: pl.sl, tp: pl.tp,
-          riskPct: Math.min(this.MAX_TRADE_PCT, this.st.setup.maxLossPct),
-          lots: this.st.setup.size === 'lots' ? pl.lots : null,
+          riskPct: direct ? undefined : Math.min(this.MAX_TRADE_PCT, this.st.setup.maxLossPct),
+          lots: direct || this.st.setup.size === 'lots' ? pl.lots : null,
+          maxLots: direct ? this.st.setup.maxLots : null,
           entryRef: pl.entry, tf: S.tf, confirmReal: !!r.real,
         });
-        if (res && res.state === 'filled') showToast(`✓ cTrader Quick ${side.toUpperCase()} ${res.lots || pl.lots} ${res.symbol || pl.label} filled`, 4500);
+        if (res && res.state === 'filled') showToast(`✓ cTrader ${direct ? 'Direct' : 'Quick'} ${side.toUpperCase()} ${res.lots || pl.lots} ${res.symbol || pl.label} filled`, 4000);
         else if (res && res.state === 'working') showToast(`✓ cTrader Quick order working (${res.symbol || pl.label})`, 4000);
         else showToast(`✕ cTrader Quick ${side}: ${(res && (res.reason || res.error)) || 'not filled'}`, 5200);
       } catch (err) {
-        showToast(`✕ cTrader Quick ${side} failed: ${(err && err.message) || 'not sent'}`, 5200);
+        const em = (err && err.message) || 'not sent';
+        showToast(`✕ cTrader Quick ${side} failed: ${em}`, 6200);
+        if (/prop account|balance mismatch/i.test(em) && window.PROP && typeof PROP.open === 'function') {
+          try { PROP.open('setup'); } catch (_) {}
+        }
       } finally {
         this.busy = false;
         this.render();
@@ -17370,10 +17487,29 @@ const QX = {
     bar.hidden = false;
     if (wasHidden) this.applyPos();
     const r = this.route();
-    const s = this.st.setup, id = S.sym, q = otQuote(id), d = this.day(), L = this.limits();
-    const rb = this.routeBlock(), lk = rb ? null : this.lock(d);
-    const blocked = rb || lk;
+    const s = this.st.setup, id = S.sym, sp = otSpec(id), q = otQuote(id), d = this.day(), L = this.limits();
+    const direct = this.isDirect(s);
+    const rb = this.routeBlock(), lk = (rb || direct) ? null : this.lock(d);
+    const dayUsdHit = direct && s.dayUsdOn && d.loss >= +s.dayUsd - 0.005;
+    const blocked = rb || lk || (dayUsdHit ? `Daily loss cap (${otMoney(+s.dayUsd)}) reached.` : null);
     const set = (n, t) => { const x = el(n); if (x && x.textContent !== t) x.textContent = t; };
+    const lotInp = el('qxLotInp');
+    if (lotInp) {
+      lotInp.min = String(sp.minLot);
+      lotInp.step = String(sp.lotStep || 0.01);
+      if (document.activeElement !== lotInp && Number.isFinite(+s.lots)) {
+        const want = String(s.lots);
+        if (lotInp.value !== want) lotInp.value = want;
+      }
+      const capLot = direct ? Math.min(sp.maxLot, +s.maxLots || sp.maxLot) : sp.maxLot;
+      dis_lot: {
+        const dMin = el('qxLotMin'), dDn = el('qxLotDown'), dUp = el('qxLotUp');
+        if (dMin) dMin.disabled = +s.lots <= sp.minLot + 1e-9;
+        if (dDn) dDn.disabled = +s.lots <= sp.minLot + 1e-9;
+        if (dUp) dUp.disabled = +s.lots >= capLot - 1e-9;
+        break dis_lot;
+      }
+    }
     set('qxBid', q.ok ? otFmtPx(id, q.bid) : '—');
     set('qxAsk', q.ok ? otFmtPx(id, q.ask) : '—');
     const mine = this.mine(), upl = mine.reduce((a, p) => {
@@ -17388,19 +17524,28 @@ const QX = {
     dis('qxBuy', !!blocked || this.busy || !q.ok || q.stale);
     dis('qxClose', !mine.length || this._closing);
     ['qxSell', 'qxBuy'].forEach(n => el(n) && el(n).classList.toggle('busy', this.busy));
-    // The strip under the buttons: mode, size, the emergency stop, today against the cap, the losing run.
+    // The strip under the buttons: mode, size, protection, today against cap.
     const pl = !blocked && q.ok ? this.plan('buy') : null;
     const size = pl && !pl.err ? `${pl.lots} lots` : s.size === 'risk' ? `${s.riskPct}% risk` : `${s.lots} lots`;
-    const chips = [`<span class="qx-chip mode${r.real ? ' live' : ''}">⚡ QUICK · ${checkEscape(r.short)}</span>`];
+    const chips = [direct
+      ? `<span class="qx-chip mode direct${r.real ? ' live' : ''}">⚡ DIRECT · ${checkEscape(r.short)}</span>`
+      : `<span class="qx-chip mode${r.real ? ' live' : ''}">⚡ QUICK · ${checkEscape(r.short)}</span>`];
     if (rb) {
       if (rb.includes('one-time approval')) chips.push(`<button type="button" class="qx-chip lock" onclick="QX.openSetup()">Approve Live Quick</button>`);
       else chips.push(`<span class="qx-chip lock" title="${checkEscape(rb)}">${r.kind === 'ctchart' ? 'Switch acct' : 'Offline'}</span>`);
     } else if (lk) chips.push(`<span class="qx-chip lock" title="${checkEscape(lk.text)}">🔒 ${checkEscape(lk.short)}</span>`);
+    else if (dayUsdHit) chips.push(`<span class="qx-chip lock">Daily cap hit</span>`);
     chips.push(`<span class="qx-chip">${checkEscape(size)}</span>`);
-    chips.push(`<span class="qx-chip${pl && pl.tight ? ' warn' : ''}" title="Emergency stop: placed where a trade loses your max loss. Protection against spikes, not a trading stop.">E-stop ${otMoney(pl && !pl.err ? pl.lossAtStop : L.maxLoss, 0)}${pl && !pl.err && pl.atr ? '<span class="qx-long"> · ' + (pl.dist / pl.atr).toFixed(1) + '× ATR</span>' : ''}</span>`);
+    if (direct) {
+      chips.push(`<span class="qx-chip">${s.slOn ? `SL ${otMoney(+s.slMoney, 0)}` : 'No SL · manual exit'}</span>`);
+      chips.push(`<span class="qx-chip">Max ${s.maxLots} lot</span>`);
+      if (s.dayUsdOn) chips.push(`<span class="qx-chip${d.loss >= +s.dayUsd * 0.75 ? ' warn' : ''}">Today ${d.loss >= 0.5 ? '−' : ''}${otMoney(d.loss, 0)} / ${otMoney(+s.dayUsd, 0)}</span>`);
+    } else {
+      chips.push(`<span class="qx-chip${pl && pl.tight ? ' warn' : ''}" title="Emergency stop: placed where a trade loses your max loss. Protection against spikes, not a trading stop.">E-stop ${otMoney(pl && !pl.err ? pl.lossAtStop : L.maxLoss, 0)}${pl && !pl.err && pl.atr ? '<span class="qx-long"> · ' + (pl.dist / pl.atr).toFixed(1) + '× ATR</span>' : ''}</span>`);
+      chips.push(`<span class="qx-chip${d.loss >= L.dailyCap * 0.75 ? ' warn' : ''}" title="Today's loss, closed and open, against your daily cap">Today ${d.loss >= 0.5 ? '−' : ''}${otMoney(d.loss, 0)} / ${otMoney(L.dailyCap, 0)}<span class="qx-long"> cap</span></span>`);
+      chips.push(`<span class="qx-chip${d.streak && d.streak >= s.streak - 1 ? ' warn' : ''}" title="Losing trades in a row. At ${s.streak} the buttons lock for ${s.coolMin} minutes."><span class="qx-long">Losses in a row </span><span class="qx-short">Losses </span>${d.streak}/${s.streak}</span>`);
+    }
     if (s.tpOn) chips.push(`<span class="qx-chip">TP +${otMoney(s.tpMoney, 0)}</span>`);
-    chips.push(`<span class="qx-chip${d.loss >= L.dailyCap * 0.75 ? ' warn' : ''}" title="Today's loss, closed and open, against your daily cap">Today ${d.loss >= 0.5 ? '−' : ''}${otMoney(d.loss, 0)} / ${otMoney(L.dailyCap, 0)}<span class="qx-long"> cap</span></span>`);
-    chips.push(`<span class="qx-chip${d.streak && d.streak >= s.streak - 1 ? ' warn' : ''}" title="Losing trades in a row. At ${s.streak} the buttons lock for ${s.coolMin} minutes."><span class="qx-long">Losses in a row </span><span class="qx-short">Losses </span>${d.streak}/${s.streak}</span>`);
     chips.push(`<button type="button" class="qx-chip" onclick="QX.openSetup()" aria-label="Quick Execution settings">⚙<span class="qx-long"> Settings</span></button>`);
     const html = chips.join('');
     const meta = el('qxMeta'); if (meta && meta.innerHTML !== html) meta.innerHTML = html;
@@ -17417,35 +17562,51 @@ const QX = {
   },
 
   openSetup() {
-    const first = !this.ready(), d0 = this.day(), lk = this.ready() ? this.lock(d0) : null;
-    const s = Object.assign({}, this.DEF, this.st.setup || {});
+    const first = !this.ready(), d0 = this.day(), s = Object.assign({}, this.DEF, this.st.setup || {});
+    const lk = (this.ready() && s.mode !== 'direct') ? this.lock(d0) : null;
     const cmp = this.compare(), money = v => v == null ? '—' : (v > 0 ? '+' : '') + otMoney(v);
     const cmpRow = (name, r) => `<tr><td>${name}</td><td>${r.n}</td><td>${r.win == null ? '—' : r.win + '%'}</td><td>${money(r.n ? r.net : null)}</td><td>${money(r.avg)}</td></tr>`;
     const r = this.route();
+    const isDir = s.mode === 'direct';
     const body = document.createElement('div');
     body.innerHTML = `<div class="qx-body">
-      <p class="qx-lead">One-tap <b>Buy</b>, <b>Sell</b> and <b>Close</b> on the chart, for fast entries such as 1-minute scalps. The guided ARIA flow stays the default and does not change.</p>
+      <p class="qx-lead">One-tap <b>Buy</b>, <b>Sell</b> and <b>Close</b> on the chart. Choose <b>Protected (1%/3%)</b> for Academy limits, or <b>MT5 Direct (Fast)</b> for instant personal execution with an inline lot picker and optional SL. Linked Prop Mode accounts always stay strictly protected.</p>
       ${lk ? `<p class="qx-preview bad" data-qx-locked>${checkEscape(lk.text)} Your limits cannot be changed until the lock ends.</p>` : ''}
+      <div class="qx-sec"><h3>Mode</h3>
+        <div class="qx-row"><span class="qx-seg" role="group" aria-label="Quick mode">
+          <button type="button" data-qmode="protected" aria-pressed="${!isDir}">Protected (1%/3%)</button>
+          <button type="button" data-qmode="direct" aria-pressed="${isDir}">MT5 Direct (Fast)</button>
+        </span></div>
+        <small data-mfor="direct" ${isDir ? '' : 'hidden'}>Direct mode skips the 1%/3%/cooldown wall on personal accounts. Use the lot picker on the chart bar (e.g. 0.01), get in &amp; out fast, and manage SL/TP on chart.</small>
+        <small data-mfor="protected" ${isDir ? 'hidden' : ''}>Protected mode enforces a 1% per-trade emergency stop, 3% daily cap, and losing-streak cooldown.</small>
+      </div>
       <fieldset class="qx-sec" ${lk ? 'disabled' : ''} style="margin:0">
         <h3>1 · Trade size</h3>
-        <div class="qx-row"><span class="qx-seg" role="group" aria-label="Size by"><button type="button" data-size="lots" aria-pressed="${s.size === 'lots'}">Fixed lot</button><button type="button" data-size="risk" aria-pressed="${s.size === 'risk'}">Risk %</button></span>
-          <label data-for="lots" ${s.size === 'lots' ? '' : 'hidden'}><input type="number" id="qxsLots" min="${otSpec(S.sym).minLot}" step="${otSpec(S.sym).lotStep}" inputmode="decimal" value="${s.lots}"> lots every trade <button type="button" class="ws-button" id="qxsLotMin" style="padding:2px 8px;min-height:26px;font-size:11px;margin-left:4px" title="Set lowest allowed lot">Min</button></label>
-          <label data-for="risk" ${s.size === 'risk' ? '' : 'hidden'}><input type="number" id="qxsRisk" min="0.1" max="1" step="0.1" inputmode="decimal" value="${s.riskPct}"> % of balance a trade</label></div>
-        <small data-for="risk" ${s.size === 'risk' ? '' : 'hidden'}>Risk % sizes each trade so the emergency stop sits about three ATRs away on the chart you are on.</small>
+        <div class="qx-row"><span class="qx-seg" data-mfor="protected" ${isDir ? 'hidden' : ''} role="group" aria-label="Size by"><button type="button" data-size="lots" aria-pressed="${s.size === 'lots'}">Fixed lot</button><button type="button" data-size="risk" aria-pressed="${s.size === 'risk'}">Risk %</button></span>
+          <label data-for="lots" ${isDir || s.size === 'lots' ? '' : 'hidden'}><input type="number" id="qxsLots" min="${otSpec(S.sym).minLot}" step="${otSpec(S.sym).lotStep}" inputmode="decimal" value="${s.lots}"> lots every trade <button type="button" class="ws-button" id="qxsLotMin" style="padding:2px 8px;min-height:26px;font-size:11px;margin-left:4px" title="Set lowest allowed lot">Min</button></label>
+          <label data-for="risk" ${!isDir && s.size === 'risk' ? '' : 'hidden'}><input type="number" id="qxsRisk" min="0.1" max="1" step="0.1" inputmode="decimal" value="${s.riskPct}"> % of balance a trade</label></div>
+        <div class="qx-row" data-mfor="direct" ${isDir ? '' : 'hidden'}><label>Fat-finger max lot <input type="number" id="qxsMaxLot" min="0.01" max="100" step="0.01" inputmode="decimal" value="${s.maxLots}"></label></div>
+        <small data-for="risk" ${!isDir && s.size === 'risk' ? '' : 'hidden'}>Risk % sizes each trade so the emergency stop sits about three ATRs away on the chart you are on.</small>
       </fieldset>
-      <fieldset class="qx-sec" ${lk ? 'disabled' : ''} style="margin:0">
+      <fieldset class="qx-sec" data-mfor="direct" ${isDir ? '' : 'hidden'} style="margin:0">
+        <h3>2 · Optional safety (Direct mode)</h3>
+        <div class="qx-row"><label><input type="checkbox" id="qxsSlOn" ${s.slOn ? 'checked' : ''} style="width:18px;height:18px"> Attach emergency stop loss</label><label>$ <input type="number" id="qxsSlUsd" min="1" step="1" inputmode="decimal" value="${s.slMoney}" ${s.slOn ? '' : 'disabled'}></label></div>
+        <div class="qx-row"><label><input type="checkbox" id="qxsDayUsdOn" ${s.dayUsdOn ? 'checked' : ''} style="width:18px;height:18px"> Optional daily loss cap</label><label>$ <input type="number" id="qxsDayUsd" min="1" step="1" inputmode="decimal" value="${s.dayUsd}" ${s.dayUsdOn ? '' : 'disabled'}></label></div>
+        <small>OFF by default for pure MT5-style fast entries. You can always drag SL/TP on the chart or tap CLOSE after entry.</small>
+      </fieldset>
+      <fieldset class="qx-sec" data-mfor="protected" ${isDir ? 'hidden' : ''} ${lk ? 'disabled' : ''} style="margin:0">
         <h3>2 · Max loss per trade</h3>
         <div class="qx-row"><label><input type="number" id="qxsMax" min="0.1" max="1" step="0.1" inputmode="decimal" value="${s.maxLossPct}"> % of the account</label><span data-qx-money="trade"></span></div>
         <small>Sets the <b>emergency stop</b>. Your risk rules allow at most 1% of the account (the lower of balance and equity). It sits in the background where a trade would lose this much. It is wide on purpose: it only protects you from a spike or a dropped connection. You exit with CLOSE.</small>
       </fieldset>
-      <fieldset class="qx-sec" ${lk ? 'disabled' : ''} style="margin:0">
+      <fieldset class="qx-sec" data-mfor="protected" ${isDir ? 'hidden' : ''} ${lk ? 'disabled' : ''} style="margin:0">
         <h3>3 · Daily loss cap and cooldown</h3>
         <div class="qx-row"><label>Stop for the day at a loss of <input type="number" id="qxsCap" min="0.1" max="3" step="0.1" inputmode="decimal" value="${s.dailyCapPct}"> %</label><span data-qx-money="day"></span></div>
         <div class="qx-row"><label>Lock for <input type="number" id="qxsCool" min="1" max="240" step="1" inputmode="numeric" value="${s.coolMin}"> min</label><label>after <input type="number" id="qxsStreak" min="1" max="10" step="1" inputmode="numeric" value="${s.streak}"> losses in a row</label></div>
         <small>At most 3% of the account at the start of today. The cap counts today's closed and open loss on this account. A new trade is refused if it could take you past the cap; at the cap, Quick Execution locks until tomorrow. The cooldown stops revenge trading.</small>
       </fieldset>
       <fieldset class="qx-sec" ${lk ? 'disabled' : ''} style="margin:0">
-        <h3>4 · Take profit <span style="font-weight:400;color:var(--tx-3)">(optional)</span></h3>
+        <h3>Take profit <span style="font-weight:400;color:var(--tx-3)">(optional)</span></h3>
         <div class="qx-row"><label><input type="checkbox" id="qxsTpOn" ${s.tpOn ? 'checked' : ''} style="width:18px;height:18px"> Close automatically at a profit of</label><label>$ <input type="number" id="qxsTp" min="1" step="1" inputmode="decimal" value="${s.tpMoney}" ${s.tpOn ? '' : 'disabled'}></label></div>
       </fieldset>
       <div class="qx-sec"><h3>Accounts</h3>
@@ -17471,17 +17632,35 @@ const QX = {
     const dlg = WS.dialog(first ? 'Set up Quick Execution' : 'Quick Execution', body);
     dlg.classList.add('qx-dialog');
     const $ = sel => dlg.querySelector(sel);
-    let size = s.size;
-    const read = () => ({ size, lots: parseFloat($('#qxsLots').value), riskPct: parseFloat($('#qxsRisk').value),
+    let qmode = s.mode || 'protected', size = s.size;
+    const read = () => ({ mode: qmode, size: qmode === 'direct' ? 'lots' : size,
+      lots: parseFloat($('#qxsLots').value), riskPct: parseFloat($('#qxsRisk').value),
       maxLossPct: parseFloat($('#qxsMax').value), dailyCapPct: parseFloat($('#qxsCap').value),
       streak: Number($('#qxsStreak').value), coolMin: Number($('#qxsCool').value),
-      tpOn: $('#qxsTpOn').checked, tpMoney: parseFloat($('#qxsTp').value) });
-    const map = { lots: '#qxsLots', riskPct: '#qxsRisk', maxLossPct: '#qxsMax', dailyCapPct: '#qxsCap', streak: '#qxsStreak', coolMin: '#qxsCool', tpMoney: '#qxsTp' };
+      tpOn: $('#qxsTpOn').checked, tpMoney: parseFloat($('#qxsTp').value),
+      maxLots: parseFloat($('#qxsMaxLot').value),
+      slOn: $('#qxsSlOn').checked, slMoney: parseFloat($('#qxsSlUsd').value),
+      dayUsdOn: $('#qxsDayUsdOn').checked, dayUsd: parseFloat($('#qxsDayUsd').value) });
+    const map = { lots: '#qxsLots', riskPct: '#qxsRisk', maxLossPct: '#qxsMax', dailyCapPct: '#qxsCap', streak: '#qxsStreak', coolMin: '#qxsCool', tpMoney: '#qxsTp', maxLots: '#qxsMaxLot', slMoney: '#qxsSlUsd', dayUsd: '#qxsDayUsd' };
+    const syncMode = () => {
+      const dm = qmode === 'direct';
+      dlg.querySelectorAll('[data-qmode]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.qmode === qmode)));
+      dlg.querySelectorAll('[data-mfor]').forEach(x => { x.hidden = x.dataset.mfor !== qmode; });
+      dlg.querySelectorAll('[data-for="lots"]').forEach(x => { x.hidden = !(dm || size === 'lots'); });
+      dlg.querySelectorAll('[data-for="risk"]').forEach(x => { x.hidden = dm || size !== 'risk'; });
+      // Allow switching a personal broker account to MT5 Direct even if Protected 1%/3% was locked
+      const allowUnlock = dm && !r.paper;
+      dlg.querySelectorAll('fieldset.qx-sec').forEach(fs => { fs.disabled = allowUnlock ? false : !!lk; });
+      const ackEl = $('#qxsAck'), ackLiveEl = $('#qxsAckLive'), saveBtn = dlg.querySelector('[data-qx="save"]');
+      if (ackEl) ackEl.disabled = allowUnlock ? false : !!lk;
+      if (ackLiveEl) ackLiveEl.disabled = allowUnlock ? false : !!lk;
+      if (saveBtn) saveBtn.disabled = allowUnlock ? false : !!lk;
+    };
     const preview = () => {
       const v = read(), e = this.problems(v), Lm = this.limits(v);
       dlg.querySelector('[data-qx-money="trade"]').textContent = Number.isFinite(v.maxLossPct) ? `= ${otMoney(Lm.maxLoss)} now` : '';
       dlg.querySelector('[data-qx-money="day"]').textContent = Number.isFinite(v.dailyCapPct) ? `= ${otMoney(Lm.dailyCap)} today` : '';
-      Object.entries(map).forEach(([k, sel]) => $(sel).setAttribute('aria-invalid', String(!!e[k])));
+      Object.entries(map).forEach(([k, sel]) => { const node = $(sel); if (node) node.setAttribute('aria-invalid', String(!!e[k])); });
       const pv = $('#qxsPreview');
       const firstErr = Object.values(e)[0];
       if (firstErr) { pv.className = 'qx-preview bad'; pv.textContent = firstErr; return e; }
@@ -17489,6 +17668,14 @@ const QX = {
       const b = this.plan('buy');
       this.st.setup = keep;
       if (b.err) { pv.className = 'qx-preview bad'; pv.textContent = `On ${otSpec(S.sym).label} now: ${b.err}`; return e; }
+      if (v.mode === 'direct') {
+        pv.className = 'qx-preview';
+        pv.innerHTML = `<b>MT5 Direct</b> on <b>${checkEscape(b.label)}</b>: <b>${b.lots} lots</b> (max ${v.maxLots} lot cap). `
+          + (v.slOn ? `Emergency SL at ~${otMoney(b.lossAtStop)}. ` : 'No automatic SL — manage or drag SL/TP on chart. ')
+          + (v.dayUsdOn ? `Daily cap: ${otMoney(v.dayUsd)}. ` : 'No daily cap. ')
+          + (v.tpOn ? `TP at +${otMoney(v.tpMoney)}.` : '');
+        return e;
+      }
       const atrTxt = b.atr ? ` (${(b.dist / b.atr).toFixed(1)}× the chart's ATR)` : '';
       pv.className = 'qx-preview';
       pv.innerHTML = `On <b>${checkEscape(b.label)}</b> now: <b>${b.lots} lots</b>. Emergency stop ${otFmtPx(S.sym, b.dist)} away${atrTxt}, losing at most <b>${otMoney(b.lossAtStop)}</b>. `
@@ -17496,16 +17683,23 @@ const QX = {
         + (b.tight ? ' <span style="color:var(--amber-lt)">This stop is close for the chart: a smaller lot gives it more room.</span>' : '');
       return e;
     };
+    dlg.querySelectorAll('[data-qmode]').forEach(btn => btn.addEventListener('click', () => {
+      qmode = btn.dataset.qmode;
+      syncMode();
+      preview();
+    }));
     dlg.querySelectorAll('[data-size]').forEach(btn => btn.addEventListener('click', () => {
       size = btn.dataset.size;
-      dlg.querySelectorAll('[data-size]').forEach(x => x.setAttribute('aria-pressed', String(x === btn)));
-      dlg.querySelectorAll('[data-for]').forEach(x => { x.hidden = x.dataset.for !== size; });
+      syncMode();
       preview();
     }));
     $('#qxsTpOn').addEventListener('change', () => { $('#qxsTp').disabled = !$('#qxsTpOn').checked; preview(); });
+    $('#qxsSlOn').addEventListener('change', () => { $('#qxsSlUsd').disabled = !$('#qxsSlOn').checked; preview(); });
+    $('#qxsDayUsdOn').addEventListener('change', () => { $('#qxsDayUsd').disabled = !$('#qxsDayUsdOn').checked; preview(); });
     const qxsMin = $('#qxsLotMin');
     if (qxsMin) qxsMin.addEventListener('click', () => { $('#qxsLots').value = String(otSpec(S.sym).minLot); preview(); });
     dlg.querySelectorAll('input[type=number]').forEach(i => i.addEventListener('input', preview));
+    syncMode();
     preview();
     dlg.querySelector('[data-qx="cancel"]').onclick = () => dlg.close();
     const off = dlg.querySelector('[data-qx="off"]'); if (off) off.onclick = () => { dlg.close(); this.setOn(false); };
@@ -17516,7 +17710,7 @@ const QX = {
       showToast('Quick Execution reset. It stays off until you set it up again.', 3000);
     };
     dlg.querySelector('[data-qx="save"]').onclick = () => {
-      if (this.ready() && this.lock()) return;          // limits are not loosened while locked
+      if (this.ready() && !(qmode === 'direct' && !r.paper) && this.lock()) return;          // limits are not loosened while locked on Protected mode
       const e = preview(), err = $('#qxsErr');
       if (Object.keys(e).length) { err.textContent = Object.values(e)[0]; return; }
       if (!$('#qxsAck').checked) { err.textContent = 'Tick the box to confirm you understand this mode skips the guided checks.'; $('#qxsAck').focus(); return; }
@@ -17525,7 +17719,7 @@ const QX = {
       const turnOn = first || !this.st.on;
       this.st.setup = clean; this.st.ack = true; this.st.ackLive = !!($('#qxsAckLive') && $('#qxsAckLive').checked); this.save();
       dlg.close();
-      if (turnOn) this.setOn(true); else { this.render(); showToast('Quick Execution limits saved.', 2400); }
+      if (turnOn) this.setOn(true); else { this.render(); showToast('Quick Execution settings saved.', 2400); }
     };
     return dlg;
   },
@@ -20054,7 +20248,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v128-ctrader-quick-reserve';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v129-direct-quick-mt5';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },

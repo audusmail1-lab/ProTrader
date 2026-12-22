@@ -60,11 +60,13 @@ def _build_ctrader_hooks(
         enabled = [a for a in accts if a.get("is_enabled")]
         if not enabled:
             return None
-        # Match linked broker_account_id first, else user's active enabled Prop account
+        # Strictly match ONLY the exact linked broker_account_id — never fall back to another account's Prop profile.
         acct = next(
             (a for a in enabled if str(a.get("broker_account_id") or "") == str(broker_account_id)),
             None,
-        ) or next((a for a in enabled if a.get("is_active")), enabled[0])
+        )
+        if acct is None:
+            return None
 
         now_ts = time.time()
         rules = prop_presets.resolve_account_rules(
@@ -102,13 +104,25 @@ def _build_ctrader_hooks(
                 ),
             },
         )
+        msg = check["message"]
+        if check["reason_code"] == "ACCOUNT_BREACHED" and snap is not None:
+            try:
+                init_b = float(acct_eval.get("initial_balance") or 0)
+                live_b = float(snap.balance)
+                if init_b >= 1000.0 and live_b < init_b * 0.25:
+                    msg += (
+                        f" (Balance mismatch: Prop profile is ${init_b:,.2f} vs broker ${live_b:,.2f} — "
+                        f"open Prop Mode to unlink or disable it for this account.)"
+                    )
+            except Exception:
+                pass
         return {
             "account_id": acct_eval["id"],
             "firm": acct_eval["firm"],
             "phase": acct_eval["phase"],
             "decision": check["decision"],
             "reason_code": check["reason_code"],
-            "message": check["message"],
+            "message": msg,
             "worst_case_loss": check["worst_case_loss"],
             "remaining_buffer_after_loss": check["remaining_buffer_after_loss"],
             "suggested_lots": check["suggested_lots"],
@@ -126,7 +140,9 @@ def _build_ctrader_hooks(
         acct = next(
             (a for a in enabled if str(a.get("broker_account_id") or "") == str(broker_account_id)),
             None,
-        ) or next((a for a in enabled if a.get("is_active")), enabled[0])
+        )
+        if acct is None:
+            return
         store.record_audit_event(
             acct["id"],
             uid,

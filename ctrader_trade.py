@@ -33,7 +33,7 @@ import weakref
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_FLOOR, ROUND_HALF_EVEN, InvalidOperation
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -1989,6 +1989,172 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                         on_exec(uid, str(account), result)
                     except Exception:
                         pass
+            return reply(result)
+        return await guarded(uid, run)
+
+    @app.post(API + "/quick", include_in_schema=False)
+    async def quick(req: Request):
+        """Fast single-round-trip MT5-style Quick market order for personal accounts.
+        Still respects live confirmReal, fat-finger maxLots, broker min/max/step & stop rules,
+        and strictly enforces any Prop Mode profile linked to this exact account."""
+        uid, bad = who(req, write=True)
+        if bad:
+            return bad
+        if limited(uid, "send", 20):
+            return reply({"error": "Too many orders. Wait a moment."}, 429)
+
+        async def run():
+            from ctrader_proto import OpenApiMessages_pb2 as p, OpenApiModelMessages_pb2 as m
+            data = await body(req)
+            sym_app = str(data.get("symbol") or "")
+            label = str(data.get("label") or "")[:40]
+            if not re.fullmatch(r"[A-Za-z0-9_]{2,32}", sym_app):
+                raise Blocked("Choose a market first.")
+            side_str = str(data.get("side") or "")
+            if side_str not in ("buy", "sell"):
+                raise Blocked("Choose Buy or Sell.")
+            lots_req = number(data.get("lots"), "lot size")
+            if lots_req <= 0:
+                raise Blocked("Enter a lot size above 0.")
+            max_lots = number(data.get("maxLots"), "max lot cap") if data.get("maxLots") not in (None, "") else None
+            if max_lots is not None and lots_req > max_lots:
+                raise Blocked(f"Order size {lots_req.normalize()} lots exceeds your max-lot cap ({max_lots.normalize()} lots).")
+            sl_in = number(data.get("sl"), "stop loss") if data.get("sl") not in (None, "") else None
+            tp_in = number(data.get("tp"), "take profit") if data.get("tp") not in (None, "") else None
+            tf = _clean_tf(data.get("tf") or data.get("timeframe"))
+            decision_id = _clean_decision_id(data.get("decisionId") or data.get("decision_id"))
+
+            access, account, live = await access_for(uid, req)
+            mode_str = "live" if live else "demo"
+            if live and data.get("confirmReal") is not True:
+                raise Blocked("This is your real-money account: approve Live Quick in Quick Settings first.")
+
+            async with gw.open(access, account, live=live, check_scope=True) as s:
+                table = await gw.symbols(s)
+                sym_row = resolve_symbol(sym_app, label, table)
+                sym = (await gw.details(s, [sym_row["id"]]))[sym_row["id"]]
+                prices = await s.quotes([sym_row["id"]])
+                bid, ask = prices[sym_row["id"]]
+                if sym.tradingMode != 0:
+                    raise Blocked("cTrader has not enabled new orders on this market.")
+                if side_str == "sell" and sym.HasField("enableShortSelling") and not sym.enableShortSelling:
+                    raise Blocked("cTrader does not allow selling short on this market.")
+                if not 0 <= sym.digits <= 5:
+                    raise Blocked("This market's price precision is not supported yet.")
+                if not 0 < sym.minVolume <= sym.maxVolume or sym.stepVolume <= 0:
+                    raise Blocked("cTrader did not report valid sizes for this market.")
+                lot_q = D(sym.lotSize) if sym.HasField("lotSize") and sym.lotSize > 0 else None
+                if lot_q is None:
+                    raise Blocked("cTrader did not report the lot size for this market.")
+                req_vol = int((lots_req * lot_q).to_integral_value(rounding=ROUND_FLOOR))
+                if req_vol < sym.minVolume:
+                    min_lots = (D(sym.minVolume) / lot_q).normalize()
+                    raise Blocked(f"Minimum lot on this market is {min_lots}.")
+                volume = min(sym.maxVolume, sym.minVolume + (req_vol - sym.minVolume) // sym.stepVolume * sym.stepVolume)
+                lots_actual = (D(volume) / lot_q).normalize()
+                if max_lots is not None and lots_actual > max_lots:
+                    raise Blocked(f"Order size {lots_actual} lots exceeds your max-lot cap ({max_lots.normalize()} lots).")
+
+                tick = D(1).scaleb(-sym.digits)
+                live_entry = ask if side_str == "buy" else bid
+                sl_min = D(0)
+                if sym.HasField("slDistance") and sym.slDistance:
+                    sl_min = (ask * D(sym.slDistance) / 10000) if sym.distanceSetIn == 2 else (D(sym.slDistance) * tick)
+
+                rel_stop = None
+                sl_price = None
+                if sl_in is not None:
+                    sl_price = round_to(sl_in, tick)
+                    dist = (live_entry - sl_price) if side_str == "buy" else (sl_price - live_entry)
+                    if dist <= ask - bid:
+                        raise Blocked("The stop is inside the spread. Move it further from the price.")
+                    if sl_min > 0 and dist < sl_min:
+                        raise Blocked(f"cTrader needs the stop at least {sl_min.normalize()} away on this market.")
+                    rel_stop = int((dist * 100_000).to_integral_value(rounding=ROUND_HALF_EVEN))
+
+                rel_tp = None
+                tp_price = None
+                if tp_in is not None:
+                    tp_price = round_to(tp_in, tick)
+                    rew = (tp_price - live_entry) if side_str == "buy" else (live_entry - tp_price)
+                    if rew <= 0:
+                        raise Blocked("The take profit must be on the profit side of the entry.")
+                    rel_tp = int((rew * 100_000).to_integral_value(rounding=ROUND_HALF_EVEN))
+
+                # Strictly check Prop Mode ONLY if this exact broker_account_id is linked to an enabled Prop profile.
+                gate = _get_prop_hooks(getattr(req, "app", None)).get("gate")
+                if gate is not None:
+                    acct_view = await read_account(gw, s, with_history=False, with_quotes=False)
+                    snap = Account(D(str(acct_view["equity"])), D(str(acct_view["balance"])),
+                                   D(str(acct_view["balance"])), 0, D(str(acct_view.get("openRisk") or 0)), (), acct_view["currency"])
+                    prop_res = gate(uid, str(account), {
+                        "symbol": sym_row["name"],
+                        "side": side_str,
+                        "order_type": "market",
+                        "lots": float(lots_actual),
+                        "entry_price": float(live_entry),
+                        "stop_loss": float(sl_price) if sl_price is not None else None,
+                        "take_profit": float(tp_price) if tp_price is not None else None,
+                        "digits": sym.digits,
+                        "min_lot_size": float(D(sym.minVolume) / lot_q),
+                        "lot_step": float(D(sym.stepVolume) / lot_q),
+                    }, snap=snap)
+                    if prop_res and prop_res.get("decision") == "BLOCK":
+                        raise Blocked(prop_res.get("message") or "Order blocked by Prop Mode rules.")
+
+                cid = "ptq" + secrets.token_hex(10)
+                side_enum = m.BUY if side_str == "buy" else m.SELL
+                slip_pts = max(50, int((((ask - bid) * 2 + 5 * tick) / tick).to_integral_value(rounding=ROUND_CEILING)))
+                extra = {}
+                if rel_stop:
+                    extra["relativeStopLoss"] = rel_stop
+                if rel_tp:
+                    extra["relativeTakeProfit"] = rel_tp
+                order = p.ProtoOANewOrderReq(
+                    ctidTraderAccountId=s.account,
+                    symbolId=sym_row["id"],
+                    tradeSide=side_enum,
+                    volume=volume,
+                    label=cid,
+                    clientOrderId=cid,
+                    comment=COMMENT + " quick",
+                    orderType=m.MARKET_RANGE,
+                    timeInForce=m.IMMEDIATE_OR_CANCEL,
+                    baseSlippagePrice=float(live_entry),
+                    slippageInPoints=slip_pts,
+                    **extra,
+                )
+
+                def ours(e):
+                    return cid in (e.order.clientOrderId, e.order.tradeData.label) and not e.order.closingOrder
+
+                store.audit(uid, account, "live_quick" if live else "quick",
+                            f"{side_str} {sym_row['name']} vol {volume} lots {lots_actual} sl={sl_price}")
+                outcome, e = await s.execute(order, ours)
+
+            result = {"state": outcome, "symbol": sym_row["name"], "volume": volume, "lots": str(lots_actual),
+                      "live": live, "quick": True}
+            if outcome == "filled" and e is not None and e.HasField("position"):
+                pos = e.position
+                result.update(
+                    position=str(pos.positionId),
+                    price=float(pos.price) if pos.HasField("price") else None,
+                    sl=float(pos.stopLoss) if pos.HasField("stopLoss") and pos.stopLoss else None,
+                    tp=float(pos.takeProfit) if pos.HasField("takeProfit") and pos.takeProfit else None,
+                )
+            elif outcome in ("rejected", "done"):
+                reason = (str(e) if isinstance(e, Blocked) else
+                          str(broker_error(e.errorCode)) if e is not None and e.HasField("errorCode") else
+                          "cTrader did not fill the order.")
+                result.update(state="rejected", reason=reason)
+            _dna_event(uid, "order_filled" if result["state"] == "filled" else "order_rejected",
+                       decision_id=decision_id, symbol=sym_row["name"], side=side_str,
+                       payload={"state": result["state"], "quick": True, "tf": tf, "volume": volume,
+                                "lots": str(lots_actual), "position": result.get("position"),
+                                "price": result.get("price"), "sl": result.get("sl"), "tp": result.get("tp")},
+                       account_mode=mode_str)
+            if result["state"] in ("filled", "working"):
+                _fire_prop_exec(req, uid, account, result)
             return reply(result)
         return await guarded(uid, run)
 

@@ -473,6 +473,86 @@ def check_survives_a_reload(page, port):
     run(page, "TR.positions = []; OT.save(); localStorage.removeItem(QX.KEY)")
 
 
+def check_mt5_direct_quick_mode(page):
+    """MT5 Direct mode: inline lot picker, optional SL OFF, maxLots cap, 1-tap $204.71 live cTrader order."""
+    fresh(page)
+    turn_on(page)
+    # Mock a personal $204.71 live cTrader account (where Protected 1% Catch-22 used to block BTC/USD 0.01 lots)
+    run(page, """(() => {
+      window.__routeD = acctRoute;
+      window.__origCTRD = window.CTR;
+      window.__ctrDirect = [];
+      window.CTR = Object.assign({}, window.__origCTRD, {
+        enabled: true, mode: true,
+        status: { connected: true, selected: '204', accounts: [{ id: '204', live: true }] },
+        ready: () => true, routing: () => true,
+        account: () => ({ id: '204', live: true }),
+        state: { balance: 204.71, equity: 204.71, startBalance: 204.71, realizedToday: -10, openRisk: 0, lossesToday: 5, positions: [], orders: [] },
+        symLimits: () => null, validate: () => ({}), isLive: () => true,
+        money: v => '$' + Number(v).toFixed(2),
+        label: () => 'cTrader REAL', acctName: () => 'cTrader REAL',
+        quickOrder: async args => { window.__ctrDirect.push(args); return { state: 'filled', lots: String(args.lots), symbol: 'BTCUSD', live: true, quick: true }; },
+        quickClose: async id => ({ closed: true }),
+        refresh: () => {},
+      });
+      acctRoute = () => ({ kind: 'ctr', paper: false, real: true, label: 'cTrader real', short: 'cTrader REAL' });
+      QX.st.ackLive = true;
+      QX._last = 0;
+      QX.render();
+    })()""")
+    try:
+        # Open Quick Settings and switch to MT5 Direct (Fast)
+        run(page, "QX.openSetup()")
+        page.wait_for_selector("dialog.qx-dialog[open]")
+        page.click('[data-qmode="direct"]')
+        page.fill("#qxsLots", "0.02")
+        page.fill("#qxsMaxLot", "0.10")
+        assert not run(page, "document.getElementById('qxsSlOn').checked"), "SL starts OFF in Direct mode"
+        assert not run(page, "document.getElementById('qxsDayUsdOn').checked"), "daily cap starts OFF in Direct mode"
+        page.check("#qxsAckLive")
+        page.click('[data-qx="save"]')
+        page.wait_for_timeout(120)
+
+        # Inline lot row on #qxBar: check value, step down, click Min, verify BUY stays enabled despite lossesToday=5
+        assert run(page, "QX.isDirect()") is True
+        assert run(page, "document.getElementById('qxLotInp').value") == "0.02"
+        page.click("#qxLotDown")
+        page.wait_for_timeout(60)
+        assert run(page, "parseFloat(document.getElementById('qxLotInp').value)") == 0.01
+        page.click("#qxLotUp")
+        page.wait_for_timeout(60)
+        assert run(page, "parseFloat(document.getElementById('qxLotInp').value)") == 0.02
+        page.click("#qxLotMin")
+        page.wait_for_timeout(60)
+        assert run(page, "parseFloat(document.getElementById('qxLotInp').value)") == 0.01
+        assert not run(page, "document.getElementById('qxBuy').disabled")
+        assert "DIRECT" in run(page, "document.getElementById('qxMeta').textContent")
+
+        # 1-tap BUY executes immediately with sl=null, lots=0.01, maxLots=0.1, confirmReal=true
+        page.click("#qxBuy")
+        page.wait_for_timeout(160)
+        calls = run(page, "window.__ctrDirect")
+        assert len(calls) == 1, calls
+        c = calls[0]
+        assert c["lots"] == 0.01 and c["maxLots"] == 0.1 and c["sl"] is None and c["confirmReal"] is True, c
+
+        # Fat-finger maxLots cap rejects > 0.10 directly from inline lot picker
+        page.fill("#qxLotInp", "0.50")
+        page.wait_for_timeout(60)
+        page.click("#qxBuy")
+        page.wait_for_timeout(120)
+        assert len(run(page, "window.__ctrDirect")) == 1, "maxLots cap must block oversized order"
+    finally:
+        run(page, """(() => {
+          acctRoute = window.__routeD;
+          window.CTR = window.__origCTRD;
+          QX.st.ackLive = false;
+          localStorage.removeItem(QX.KEY);
+          QX.load();
+          QX.render();
+        })()""")
+
+
 def main():
     httpd = serve()
     port = httpd.server_address[1]
@@ -500,6 +580,7 @@ def main():
                 ("daily cap: room check and lock for the day", check_daily_cap_room_and_lock),
                 ("cooldown after losses in a row", check_cooldown_after_losses_in_a_row),
                 ("MT5 and cTrader live Quick approval + one-tap", check_live_routes_stay_locked),
+                ("MT5 Direct Quick mode: inline lots, SL off, maxLots cap", check_mt5_direct_quick_mode),
                 ("Quick label, drag persistence, and Min lot", check_quick_label_drag_and_min_lot),
                 ("risk % sizes to a wide stop", check_risk_percent_sizes_to_a_wide_stop),
                 ("indicator and pattern scanner choices persist", check_indicator_and_pattern_persistence),

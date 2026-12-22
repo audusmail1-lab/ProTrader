@@ -592,3 +592,58 @@ class OwnerLiveTests(Base):
         self.assertIn("5% fee/slippage reserve", msg)
         self.assertIn("0.95%", msg)
         self.assertNotIn("more than the 1% allowed", msg)
+
+    def test_quick_endpoint_mt5_direct_single_hop_and_safety_checks(self):
+        # Owner selects live account 9009
+        o = self.owner_on_live()
+        # 1. Live without confirmReal is refused
+        no_ack = self.post(o, "/quick", {"symbol": "frxEURUSD", "label": "EUR/USD", "side": "buy", "lots": "0.01"})
+        self.assertEqual(no_ack.status_code, 409)
+        self.assertIn("approve Live Quick", no_ack.json()["error"])
+        self.assertEqual(self.live.new_orders, [])
+
+        # 2. Fat-finger maxLots cap blocks oversized accidental lot entry
+        too_big = self.post(o, "/quick", {
+            "symbol": "frxEURUSD", "label": "EUR/USD", "side": "buy",
+            "lots": "1.00", "maxLots": "0.10", "confirmReal": True,
+        })
+        self.assertEqual(too_big.status_code, 409)
+        self.assertIn("max-lot cap", too_big.json()["error"])
+        self.assertEqual(self.live.new_orders, [])
+
+        # 3. Single-hop 0.01 lot live buy with NO stop loss fills cleanly
+        ok = self.post(o, "/quick", {
+            "symbol": "frxEURUSD", "label": "EUR/USD", "side": "buy",
+            "lots": "0.01", "maxLots": "0.10", "sl": "", "tf": "1h", "confirmReal": True,
+        })
+        self.assertEqual(ok.status_code, 200, ok.text)
+        data = ok.json()
+        self.assertEqual((data["state"], data["quick"], data["live"], data["lots"]), ("filled", True, True, "0.01"))
+        (acct_id, req_msg), = self.live.new_orders
+        self.assertEqual(acct_id, 9009)
+        self.assertEqual(req_msg.relativeStopLoss, 0)
+
+        # 4. Linked Prop Mode profile on exact account 9009 STILL blocks orders without SL
+        def strict_prop_gate(uid, broker_acct_id, order, snap=None):
+            if str(broker_acct_id) == "9009" and order.get("stop_loss") is None:
+                return {"decision": "BLOCK", "message": "Prop Mode requires a stop loss on this account."}
+            return None
+
+        ct.register_prop_hooks(strict_prop_gate, None, app=self.app)
+        blocked = self.post(o, "/quick", {
+            "symbol": "frxEURUSD", "label": "EUR/USD", "side": "buy",
+            "lots": "0.01", "maxLots": "0.10", "confirmReal": True,
+        })
+        self.assertEqual(blocked.status_code, 409)
+        self.assertIn("Prop Mode requires a stop loss", blocked.json()["error"])
+        self.assertEqual(len(self.live.new_orders), 1)
+
+        # Personal demo account 5005 is NOT affected by 9009's Prop gate
+        self.post(o, "/select", {"account": "5005"})
+        demo_ok = self.post(o, "/quick", {
+            "symbol": "frxEURUSD", "label": "EUR/USD", "side": "sell",
+            "lots": "0.01", "maxLots": "0.10",
+        })
+        self.assertEqual(demo_ok.status_code, 200, demo_ok.text)
+        self.assertEqual(demo_ok.json()["state"], "filled")
+        self.assertEqual(demo_ok.json()["live"], False)

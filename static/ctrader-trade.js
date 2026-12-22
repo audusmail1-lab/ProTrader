@@ -1047,20 +1047,17 @@
       }
       return null;
     },
-    async quickOrder({ symbol, label, side, sl, tp, riskPct, lots, entryRef, tf, confirmReal }) {
+    async quickOrder({ symbol, label, side, sl, tp, riskPct, lots, maxLots, entryRef, tf, confirmReal }) {
       const body = {
-        symbol, label: label || '', side, type: 'market',
+        symbol, label: label || '', side,
         tf: tf || '',
-        riskPct: String(Math.min(1, Number(riskPct) || 1)),
-        sl: String(sl),
-        tp: tp != null && Number.isFinite(Number(tp)) ? String(tp) : '',
-        price: '',
-        entryRef: String(entryRef),
-        quick: true,
-        ...(lots != null && Number(lots) > 0 ? { lots: String(lots) } : {}),
+        lots: lots != null && Number(lots) > 0 ? String(lots) : '0.01',
+        ...(maxLots != null && Number(maxLots) > 0 ? { maxLots: String(maxLots) } : {}),
+        ...(sl != null && Number.isFinite(Number(sl)) ? { sl: String(sl) } : {}),
+        ...(tp != null && Number.isFinite(Number(tp)) ? { tp: String(tp) } : {}),
+        ...(confirmReal ? { confirmReal: true } : {}),
       };
-      const rv = await this.api('/review', body);
-      const r = await this.api('/send', { review: rv.review, ...(confirmReal ? { confirmReal: true } : {}) });
+      const r = await this.api('/quick', body);
       this.refresh(true);
       if (typeof window !== 'undefined' && window.PROP && typeof window.PROP.refresh === 'function') window.PROP.refresh();
       return r;
