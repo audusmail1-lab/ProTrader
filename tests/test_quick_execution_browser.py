@@ -351,6 +351,18 @@ def check_live_routes_stay_locked(page):
         ccalls = run(page, "window.__ctrCalls")
         assert any(c[0] == "order" and c[1]["confirmReal"] is True for c in ccalls), ccalls
         assert any(c[0] == "close" and c[1] == "pos1" for c in ccalls), ccalls
+        # Verify cTrader Quick emergency stop applies the 0.88 cushion inside server's 0.95 reserve
+        buf_check = run(page, """(() => {
+          window.CTR.state.balance = 204.71;
+          window.CTR.state.equity = 204.71;
+          window.CTR.state.startBalance = 204.71;
+          const keep = QX.st.setup;
+          QX.st.setup = Object.assign({}, keep, { size: 'lots', lots: 0.01, maxLossPct: 1, dailyCapPct: 3 });
+          const pl = QX.plan('buy');
+          QX.st.setup = keep;
+          return { err: pl.err || null, lossAtStop: pl.lossAtStop, budget: pl.budget };
+        })()""")
+        assert buf_check["err"] is None and buf_check["lossAtStop"] <= 204.71 * 0.0092, buf_check
     finally:
         run(page, """(() => {
           acctRoute = window.__route;

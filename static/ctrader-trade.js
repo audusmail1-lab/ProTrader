@@ -1056,6 +1056,7 @@
         tp: tp != null && Number.isFinite(Number(tp)) ? String(tp) : '',
         price: '',
         entryRef: String(entryRef),
+        quick: true,
         ...(lots != null && Number(lots) > 0 ? { lots: String(lots) } : {}),
       };
       const rv = await this.api('/review', body);

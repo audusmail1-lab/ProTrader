@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v127-ticket-risk-lots', () => {
-  assert.match(html, /const SHELL_BUILD = 'v127-ticket-risk-lots';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v127-ticket-risk-lots';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v128-ctrader-quick-reserve', () => {
+  assert.match(html, /const SHELL_BUILD = 'v128-ctrader-quick-reserve';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v128-ctrader-quick-reserve';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -28,7 +28,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v127
     '/static/support-privacy.js?v=v84-20261209',
     '/static/oracle-evidence.js?v=v84-20261209',
     '/static/oracle-analyst.js?v=v84-20261209',
-    '/static/ctrader-trade.js?v=v126-20261221',
+    '/static/ctrader-trade.js?v=v128-20261222',
     '/static/journal-v3.js?v=v119-20261216',
     '/static/events-v1.js?v=v124-20261216',
     '/static/sessions-v1.js?v=v103-20261215',

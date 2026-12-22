@@ -879,6 +879,7 @@ class Intent:
     target: Decimal | None
     risk_pct: Decimal
     lots: Decimal | None = None
+    quick: bool = False
 
     @classmethod
     def parse(cls, body):
@@ -900,13 +901,14 @@ class Intent:
         if risk > MAX_RISK_PCT:
             raise Blocked("Risk per trade is capped at 1% of equity.")
         lots = number(body.get("lots"), "lot size") if body.get("lots") not in (None, "") else None
+        quick = bool(body.get("quick")) and kind == "market"
         if side == "buy" and not stop < entry:
             raise Blocked("For a Buy, the stop loss must be below the entry.")
         if side == "sell" and not stop > entry:
             raise Blocked("For a Sell, the stop loss must be above the entry.")
         if target is not None and ((side == "buy" and not target > entry) or (side == "sell" and not target < entry)):
             raise Blocked("The take profit must be on the profit side of the entry.")
-        return cls(sym, label, side, kind, entry, stop, target, risk, lots)
+        return cls(sym, label, side, kind, entry, stop, target, risk, lots, quick)
 
     def as_dict(self):
         return {k: (str(v) if isinstance(v, Decimal) else v) for k, v in self.__dict__.items()}
@@ -955,10 +957,18 @@ def plan_order(intent: Intent, acct: Account, sym, bid: Decimal, ask: Decimal, r
         live = ask if intent.side == "buy" else bid
         distance = abs(entry - stop)
         reward = abs(target - entry) if target is not None else None
-        if distance <= ask - bid:
-            raise Blocked("The stop is inside the spread. Move it further from the price.")
-        if abs(live - entry) > distance / 2:
-            raise Blocked("cTrader's price is far from the chart's price for this market. Check the chart and try again.")
+        if intent.quick:
+            # Quick market trades fill at cTrader's live quote; anchor entry to live
+            # so chart-vs-broker quote gaps do not block fast 1-tap entries.
+            entry = live
+            stop = (entry - distance) if intent.side == "buy" else (entry + distance)
+            if reward is not None:
+                target = (entry + reward) if intent.side == "buy" else (entry - reward)
+        else:
+            if distance <= ask - bid:
+                raise Blocked("The stop is inside the spread. Move it further from the price.")
+            if abs(live - entry) > distance / 2:
+                raise Blocked("cTrader's price is far from the chart's price for this market. Check the chart and try again.")
     else:
         distance = abs(entry - stop)
         reward = abs(target - entry) if target is not None else None
@@ -969,13 +979,14 @@ def plan_order(intent: Intent, acct: Account, sym, bid: Decimal, ask: Decimal, r
             raise Blocked("A Buy Stop sits above the price (a Sell Stop below). Use Limit or Market instead.")
     if distance < tick:
         raise Blocked("The stop is too close to the entry.")
+    sl_min = D(0)
     if sym.HasField("slDistance") and sym.slDistance:
         if sym.distanceSetIn == 2:      # percentage, in 0.01% units
-            minimum = (ask * D(sym.slDistance) / 10000)
+            sl_min = (ask * D(sym.slDistance) / 10000)
         else:
-            minimum = D(sym.slDistance) * tick
-        if distance < minimum:
-            raise Blocked(f"cTrader needs the stop at least {minimum.normalize()} away on this market.")
+            sl_min = D(sym.slDistance) * tick
+        if not intent.quick and distance < sl_min:
+            raise Blocked(f"cTrader needs the stop at least {sl_min.normalize()} away on this market.")
     if rate <= 0:
         raise Blocked("The account currency conversion for this market could not be priced.")
     trade_cap = acct.equity * intent.risk_pct / 100
@@ -984,13 +995,42 @@ def plan_order(intent: Intent, acct: Account, sym, bid: Decimal, ask: Decimal, r
     budget = min(trade_cap, open_left, day_left)
     if open_left <= 0:
         raise Blocked("Open risk is already at 2% of equity. Close or tighten a trade first.")
+    if intent.quick and intent.kind == "market":
+        # Auto-fit Quick's emergency stop inside budget * SIZE_RESERVE for the chosen lot
+        # so broker contract size, quote drift, or the 5% fee reserve never rejects a valid 0.01-lot tap.
+        lot_q = D(sym.lotSize) if sym.HasField("lotSize") and sym.lotSize > 0 else None
+        if intent.lots is not None and lot_q is not None:
+            req_vol = int((intent.lots * lot_q).to_integral_value(rounding=ROUND_FLOOR))
+            if req_vol < sym.minVolume:
+                min_lots = (D(sym.minVolume) / lot_q).normalize()
+                raise Blocked(f"Minimum lot on this market is {min_lots}.")
+            target_vol = min(sym.maxVolume, sym.minVolume + (req_vol - sym.minVolume) // sym.stepVolume * sym.stepVolume)
+        else:
+            target_vol = sym.minVolume
+        min_broker_dist = max(tick, (ask - bid) + tick, sl_min)
+        unit_loss_per_price = D(target_vol) * rate / 100
+        if unit_loss_per_price > 0 and budget > 0:
+            raw_safe = (budget * SIZE_RESERVE) / unit_loss_per_price
+            max_safe_dist = (raw_safe / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
+            if distance > max_safe_dist and max_safe_dist >= min_broker_dist:
+                distance = max_safe_dist
+                stop = round_to((entry - distance) if intent.side == "buy" else (entry + distance), tick)
+        if distance <= ask - bid:
+            raise Blocked("The stop is inside the spread. Move it further from the price.")
+        if sl_min > 0 and distance < sl_min:
+            raise Blocked(f"cTrader needs the stop at least {sl_min.normalize()} away on this market.")
     loss_per_volume = distance * rate / 100          # volume is in 0.01 of a unit
     max_volume = int((budget * SIZE_RESERVE / loss_per_volume).to_integral_value(rounding=ROUND_FLOOR))
     max_volume = min(max_volume, sym.maxVolume)
     if max_volume < sym.minVolume:
         smallest = (D(sym.minVolume) * loss_per_volume / acct.equity * 100).quantize(D("0.01"))
-        raise Blocked(f"The smallest size on this market would risk {smallest}% of equity, "
-                      f"more than the {min(intent.risk_pct, OPEN_RISK_PCT).normalize()}% allowed here. Move the stop closer.")
+        eff_pct = (budget * SIZE_RESERVE / acct.equity * 100).quantize(D("0.01"))
+        eff_usd = (budget * SIZE_RESERVE).quantize(D("0.01"))
+        raise Blocked(
+            f"The smallest size on this market would risk {smallest}% of equity; "
+            f"after the 5% fee/slippage reserve, max stop risk is {eff_pct}% ({acct.currency} {eff_usd}). "
+            f"Move the stop closer."
+        )
     max_volume = sym.minVolume + (max_volume - sym.minVolume) // sym.stepVolume * sym.stepVolume
     lot = D(sym.lotSize) if sym.HasField("lotSize") and sym.lotSize > 0 else None
     volume = max_volume
@@ -1855,7 +1895,8 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                                        "side": fields["side"], "type": fields["kind"],
                                        "price": fields["entry"], "entryRef": fields["entry"], "sl": fields["stop"],
                                        "tp": fields["target"], "riskPct": fields["risk_pct"],
-                                       "lots": fields.get("lots")})
+                                       "lots": fields.get("lots"),
+                                       "quick": bool(fields.get("quick"))})
                 nw_block = (
                     risk_policy.check_news_week_block(intent.app_symbol, intent.side)
                     or risk_policy.check_news_week_block(intent.label, intent.side)

@@ -557,3 +557,38 @@ class OwnerLiveTests(Base):
             j = o.get(API + "/journal?account=9009")
             self.assertEqual(j.status_code, 200)
             mock_ref.assert_called_once()
+
+    def test_quick_order_auto_fits_emergency_stop_for_min_lot_on_small_account(self):
+        from ctrader_proto import OpenApiModelMessages_pb2 as m
+        sym = m.ProtoOASymbol(
+            symbolId=99, digits=2, minVolume=1, maxVolume=10000, stepVolume=1,
+            lotSize=100, tradingMode=0, enableShortSelling=True,
+        )
+        acct = ct.Account(D("204.71"), D("204.71"), D("204.71"), 0, D("0"), [], "USD")
+        # Quick order sends unbuffered 1.00% ($205) stop AND a $60 chart-vs-broker quote gap
+        intent = ct.Intent.parse({
+            "symbol": "cryBTCUSD", "label": "BTC/USD", "side": "buy", "type": "market",
+            "entryRef": "45022.86", "sl": "44817.86", "riskPct": "1", "lots": "0.01", "quick": True,
+        })
+        plan = ct.plan_order(intent, acct, sym, D("45082.00"), D("45083.00"), D("1"))
+        self.assertEqual(plan["lots"], "0.01")
+        self.assertLessEqual(D(plan["risk"]), D("204.71") * D("0.0095"))
+        self.assertEqual(plan["entry"], "45083.00")
+
+    def test_regular_order_min_size_rejection_explains_5pct_reserve(self):
+        from ctrader_proto import OpenApiModelMessages_pb2 as m
+        sym = m.ProtoOASymbol(
+            symbolId=99, digits=2, minVolume=1, maxVolume=10000, stepVolume=1,
+            lotSize=100, tradingMode=0, enableShortSelling=True,
+        )
+        acct = ct.Account(D("204.71"), D("204.71"), D("204.71"), 0, D("0"), [], "USD")
+        intent = ct.Intent.parse({
+            "symbol": "cryBTCUSD", "label": "BTC/USD", "side": "buy", "type": "market",
+            "entryRef": "45022.86", "sl": "44817.86", "riskPct": "1", "lots": "0.01", "quick": False,
+        })
+        with self.assertRaises(ct.Blocked) as cm:
+            ct.plan_order(intent, acct, sym, D("45022.00"), D("45022.86"), D("1"))
+        msg = str(cm.exception)
+        self.assertIn("5% fee/slippage reserve", msg)
+        self.assertIn("0.95%", msg)
+        self.assertNotIn("more than the 1% allowed", msg)
