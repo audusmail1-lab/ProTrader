@@ -2,7 +2,7 @@
    Caches the app shell (page + chart library + icons) so the terminal opens
    instantly and even offline; market data always goes to the network.
    Bump CACHE_VERSION whenever the shell changes to evict the old copy. */
-const CACHE_VERSION = 'protrader-shell-v140-apex-dock';
+const CACHE_VERSION = 'protrader-shell-v142-apex-status';
 const VENDOR = '/vendor/lightweight-charts.standalone.production.js?v=5.0.9';
 const DRAWING = '/vendor/lightweight-charts-drawing.umd.js?v=0.2.5';
 const SCREENSHOT_LIB = '/vendor/modern-screenshot.umd.js?v=4.6.6';

@@ -3022,8 +3022,13 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
         if(!b) return;
         if(d && d.online){
           b.hidden = false;
-          b.textContent = d.openPositions > 0 ? String(d.openPositions) : 'ON';
-          b.style.background = 'var(--green)';
+          const active = d.mode && d.mode !== 'SHADOW';
+          b.textContent = d.openPositions > 0 ? String(d.openPositions) : (active ? 'ON' : 'OFF');
+          b.style.background = active ? 'var(--green)' : 'var(--tx-3)';
+          const btn = document.getElementById('wsGoApex');
+          if (btn) btn.title = active
+            ? ('APEX Actively Managing (' + d.mode + (d.ctraderArmed ? ' · cTrader Armed' : ' · Paper') + ') — Click to open')
+            : 'PROTrader APEX (Paused / Shadow) — Click to open';
         } else {
           b.hidden = true;
         }
