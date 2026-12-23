@@ -13,6 +13,7 @@ import { MacroNewsShield } from './newsShield.js';
 import { MultiAgentTradingDesk } from '../agents/tradingDesk.js';
 import { generateMultiSymbolUniverse, generateScenarioSeries, SCENARIO_PRESETS, } from './replayEngine.js';
 import { ALL_SYMBOLS, DerivLiveFeed } from './derivFeed.js';
+import { CTraderBridgeClient } from './ctraderBridge.js';
 export class ApexCoordinator extends EventEmitter {
     journal;
     brain;
@@ -20,6 +21,8 @@ export class ApexCoordinator extends EventEmitter {
     execution;
     desk;
     derivFeed;
+    ctrader = new CTraderBridgeClient();
+    reconcileTimer = null;
     activeSymbol = 'XAU/USD';
     activeScenario = 'xau-bos-ob-continuation';
     feedSource = 'REPLAY';
@@ -132,6 +135,7 @@ export class ApexCoordinator extends EventEmitter {
                 const liveAtr = computeAtr14(list);
                 const techSnap = closedSnapshot ? analyzeSmc(sym, closedSnapshot) : undefined;
                 const closedTrades = this.execution.processMarketCandle(sym, candle, liveAtr, techSnap, Boolean(closedSnapshot));
+                void this.flushBrokerSyncActions();
                 const nextPos = this.execution.getPositions().find((p) => p.symbol === sym);
                 if (prevPos &&
                     nextPos &&
@@ -370,10 +374,16 @@ export class ApexCoordinator extends EventEmitter {
                 : 'Shadow dry-run mode — logging setups without execution.');
         this.broadcastUpdate();
     }
-    setKillSwitch(engaged, reason) {
+    async setKillSwitch(engaged, reason) {
         this.execution.setKillSwitch(engaged, reason ?? null);
         if (engaged) {
             this.pendingApprovals = [];
+            const activeAcc = this.execution.getActiveAccount();
+            if (activeAcc?.brokerAuthorized && activeAcc.kind !== 'paper') {
+                const res = await this.ctrader.closeAll();
+                this.pushActivity(this.activeSymbol, 'FIREWALL_BLOCK', res.ok ? 'CTRADER KILL SWITCH FLATTENED ALL POSITIONS' : 'cTrader Kill Switch Flatten Warning', res.ok ? 'Emergency close-all confirmed by cTrader.' : (res.error || 'Check cTrader positions.'));
+                await this.reconcileCtraderNow();
+            }
         }
         this.pushActivity(this.activeSymbol, 'FIREWALL_BLOCK', engaged ? 'GLOBAL KILL SWITCH ENGAGED' : 'Global Kill Switch Disarmed', engaged ? reason ?? 'All multi-symbol execution halted immediately.' : 'Execution rails restored.');
         this.broadcastUpdate();
@@ -398,11 +408,23 @@ export class ApexCoordinator extends EventEmitter {
         this.pendingApprovals = [];
         this.broadcastUpdate();
     }
-    closePosition(positionId) {
+    async closePosition(positionId) {
+        const pos = this.execution.getPositions().find((p) => p.id === positionId);
+        if (pos?.brokerPositionId) {
+            const res = await this.ctrader.closePosition({
+                brokerPositionId: pos.brokerPositionId,
+                actionId: `man-${pos.brokerPositionId}-${Date.now().toString(36)}`,
+            });
+            if (!res.ok) {
+                this.pushActivity(pos.symbol, 'FIREWALL_BLOCK', `cTrader Close Rejected (#${pos.brokerPositionId})`, res.reason || 'Broker did not confirm close.');
+                this.broadcastUpdate();
+                return;
+            }
+        }
         const entry = this.execution.closePositionManual(positionId);
         if (entry) {
             this.brain.learnFromClosedTrade(entry, this.journal.getEntries());
-            this.pushActivity(entry.symbol, 'TRADE_CLOSED', `Manually closed ${entry.symbol} (${(entry.pnlDollars ?? 0) >= 0 ? '+' : ''}$${(entry.pnlDollars ?? 0).toFixed(2)}) · Brain Learned`, entry.notes);
+            this.pushActivity(entry.symbol, 'TRADE_CLOSED', `Manually closed ${entry.symbol}${pos?.brokerPositionId ? ` (cTrader #${pos.brokerPositionId})` : ''} (${(entry.pnlDollars ?? 0) >= 0 ? '+' : ''}$${(entry.pnlDollars ?? 0).toFixed(2)}) · Brain Learned`, entry.notes);
             this.runAutoOptimizeIfEnabled();
         }
         this.persistRuntimeState();
@@ -642,7 +664,7 @@ export class ApexCoordinator extends EventEmitter {
                 decision.plan &&
                 decision.firewallResult?.approved) {
                 if (mode === 'AUTOPILOT') {
-                    if (decision.plan.entryType === 'LIMIT') {
+                    if (decision.plan.entryType === 'LIMIT' && this.execution.getPortfolio().activeAccountKind === 'paper') {
                         const ord = this.execution.placeLimitOrder({
                             plan: decision.plan,
                             decision,
@@ -654,17 +676,16 @@ export class ApexCoordinator extends EventEmitter {
                         this.pushActivity(symbol, 'EXECUTED', `LIMIT ORDER SET ${ord.direction} ${symbol} @ ${ord.limitPrice} (FVG 50% EQ)`, `Expires in ${ord.expiresInBars} bars · SL ${ord.stopLoss} · TP2 ${ord.takeProfit2}`);
                     }
                     else {
-                        const pos = this.execution.executeApprovedPlan({
+                        await this.dispatchPlanExecution({
                             plan: decision.plan,
                             decision,
                             ariaScore: aria.scorePct,
                             session: technical.session,
                             oracleAgreed: oracle.agreesWithAria,
                             candleTime: technical.latestCandle.time,
+                            sourceLabel: 'AUTOPILOT',
+                            playbookLabel: `${playbook.name} (${playbook.fractal.alignedCount}/4 TF)`,
                         });
-                        this.pendingApprovals = this.pendingApprovals.filter((p) => p.symbol !== symbol);
-                        this.persistRuntimeState();
-                        this.pushActivity(symbol, 'EXECUTED', `AUTOPILOT ${pos.direction} ${symbol} @ ${pos.entryPrice} (${pos.lotSize} lots)`, `${playbook.name} (${playbook.fractal.alignedCount}/4 TF) · ARIA ${aria.scorePct}% · SL ${pos.stopLoss} · TP2 ${pos.takeProfit2}`);
                     }
                 }
                 else if (mode === 'COPILOT') {
@@ -727,7 +748,153 @@ export class ApexCoordinator extends EventEmitter {
             this.activeEvaluations.delete(symbol);
         }
     }
-    approvePendingCoPilot(decisionId) {
+    async dispatchPlanExecution(params) {
+        const activeAcc = this.execution.getActiveAccount();
+        const isCtrader = Boolean(activeAcc && activeAcc.kind !== 'paper');
+        if (isCtrader) {
+            if (!activeAcc?.brokerAuthorized) {
+                this.pushActivity(params.plan.symbol, 'FIREWALL_BLOCK', `cTrader Bridge Not Armed (${params.plan.symbol})`, 'Open Accts → Arm APEX on your connected cTrader Demo/Live account first.');
+                return false;
+            }
+            if (!this.ctrader.isSymbolSupported(params.plan.symbol)) {
+                this.pushActivity(params.plan.symbol, 'SCAN', `Skipped ${params.plan.symbol} on cTrader`, 'R_100 is a Deriv-only synthetic index; cTrader trades XAU/USD, EUR/USD, GBP/USD, USD/JPY & BTC/USD.');
+                return false;
+            }
+            const fill = await this.ctrader.placeOrder({
+                symbol: params.plan.symbol,
+                direction: params.plan.direction,
+                lots: params.plan.lotSize,
+                sl: params.plan.stopLoss,
+                tp: params.plan.takeProfit2,
+                live: activeAcc.kind === 'ctrader_live',
+                maxLots: activeAcc.maxLots ?? 0.5,
+                decisionId: params.decision.id,
+            });
+            if (!fill.filled || !fill.brokerPositionId) {
+                this.pushActivity(params.plan.symbol, 'FIREWALL_BLOCK', `cTrader Order Rejected (${params.plan.direction} ${params.plan.symbol})`, fill.reason || 'Broker did not fill the order.');
+                this.broadcastUpdate();
+                return false;
+            }
+            const pos = this.execution.executeApprovedPlan({
+                plan: params.plan,
+                decision: params.decision,
+                ariaScore: params.ariaScore,
+                session: params.session,
+                oracleAgreed: params.oracleAgreed,
+                candleTime: params.candleTime,
+                brokerFill: {
+                    brokerPositionId: fill.brokerPositionId,
+                    entryPrice: fill.entryPrice,
+                    stopLoss: fill.stopLoss,
+                    takeProfit: fill.takeProfit,
+                    lots: fill.lots,
+                    live: fill.live,
+                    accountNumber: activeAcc.ctraderAccountNumber,
+                },
+            });
+            this.pendingApprovals = this.pendingApprovals.filter((p) => p.symbol !== params.plan.symbol);
+            this.persistRuntimeState();
+            this.pushActivity(params.plan.symbol, 'EXECUTED', `CTRADER ${fill.live ? 'LIVE' : 'DEMO'} FILL #${fill.brokerPositionId}: ${pos.direction} ${params.plan.symbol} @ ${pos.entryPrice} (${pos.lotSize} lots)`, `${params.sourceLabel} · ${params.playbookLabel} · SL ${pos.stopLoss} · TP2 ${pos.takeProfit2}`);
+            this.broadcastUpdate();
+            return true;
+        }
+        // Local Paper Ledger execution
+        const pos = this.execution.executeApprovedPlan({
+            plan: params.plan,
+            decision: params.decision,
+            ariaScore: params.ariaScore,
+            session: params.session,
+            oracleAgreed: params.oracleAgreed,
+            candleTime: params.candleTime,
+        });
+        this.pendingApprovals = this.pendingApprovals.filter((p) => p.symbol !== params.plan.symbol);
+        this.persistRuntimeState();
+        this.pushActivity(params.plan.symbol, 'EXECUTED', `${params.sourceLabel} ${pos.direction} ${params.plan.symbol} @ ${pos.entryPrice} (${pos.lotSize} lots)`, `${params.playbookLabel} · ARIA ${params.ariaScore}% · SL ${pos.stopLoss} · TP2 ${pos.takeProfit2}`);
+        this.broadcastUpdate();
+        return true;
+    }
+    async flushBrokerSyncActions() {
+        const actions = this.execution.drainBrokerActions();
+        for (const act of actions) {
+            if (act.kind === 'AMEND_SL' && act.sl !== undefined) {
+                const res = await this.ctrader.amendStopLoss({
+                    brokerPositionId: act.brokerPositionId,
+                    sl: act.sl,
+                    tp: act.tp,
+                    actionId: act.actionId,
+                });
+                this.pushActivity(act.symbol, res.ok ? 'SCAN' : 'FIREWALL_BLOCK', res.ok ? `cTrader SL Synced #${act.brokerPositionId} → ${act.sl}` : `cTrader SL Amend Failed #${act.brokerPositionId}`, res.ok ? act.reason : (res.reason || 'Broker rejected SL update'));
+            }
+            else if (act.kind === 'PARTIAL_CLOSE') {
+                const res = await this.ctrader.closePosition({
+                    brokerPositionId: act.brokerPositionId,
+                    fraction: act.fraction ?? 0.5,
+                    actionId: act.actionId,
+                });
+                this.pushActivity(act.symbol, res.ok ? 'EXECUTED' : 'FIREWALL_BLOCK', res.ok ? `cTrader TP1 50% Partial Banked #${act.brokerPositionId}` : `cTrader Partial Close Warning #${act.brokerPositionId}`, res.ok ? act.reason : (res.reason || 'Broker rejected partial close'));
+            }
+            else if (act.kind === 'FULL_CLOSE') {
+                const res = await this.ctrader.closePosition({
+                    brokerPositionId: act.brokerPositionId,
+                    actionId: act.actionId,
+                });
+                this.pushActivity(act.symbol, res.ok ? 'TRADE_CLOSED' : 'FIREWALL_BLOCK', res.ok ? `cTrader Position Closed #${act.brokerPositionId}` : `cTrader Close Warning #${act.brokerPositionId}`, res.ok ? act.reason : (res.reason || 'Broker rejected close'));
+            }
+        }
+        if (actions.length > 0)
+            this.broadcastUpdate();
+    }
+    linkCtraderAccount(params) {
+        const acc = this.execution.linkCtraderAccount(params);
+        this.decisionsBySymbol.clear();
+        this.lastAnalysisCandleKeyBySymbol.clear();
+        this.startCtraderReconcileLoop();
+        this.pushActivity(this.activeSymbol, 'FEED', `CTRADER ${params.live ? 'LIVE' : 'DEMO'} ARMED → #${params.accountNumber} (${acc.rights.executionMode})`, `${params.brokerName} · Equity $${acc.equity.toFixed(2)} ${params.currency} · Max Lots ${params.maxLots} · Real broker dispatch active!`);
+        this.broadcastUpdate();
+    }
+    revokeCtraderAccounts() {
+        this.stopCtraderReconcileLoop();
+        this.execution.revokeCtraderAccounts();
+        this.decisionsBySymbol.clear();
+        this.lastAnalysisCandleKeyBySymbol.clear();
+        this.pushActivity(this.activeSymbol, 'FIREWALL_BLOCK', 'cTrader Broker Execution REVOKED', 'cTrader accounts returned to Read-Only SHADOW mode.');
+        this.broadcastUpdate();
+    }
+    startCtraderReconcileLoop() {
+        this.stopCtraderReconcileLoop();
+        this.reconcileTimer = setInterval(() => {
+            void this.reconcileCtraderNow();
+        }, 15_000);
+    }
+    stopCtraderReconcileLoop() {
+        if (this.reconcileTimer) {
+            clearInterval(this.reconcileTimer);
+            this.reconcileTimer = null;
+        }
+    }
+    async reconcileCtraderNow() {
+        const activeAcc = this.execution.getActiveAccount();
+        if (!activeAcc || activeAcc.kind === 'paper' || !activeAcc.brokerAuthorized)
+            return;
+        const state = await this.ctrader.fetchBrokerState();
+        if (!state.ok) {
+            this.execution.reconcileBrokerState({ error: state.error });
+            return;
+        }
+        const closed = this.execution.reconcileBrokerState({
+            balance: state.balance,
+            equity: state.equity,
+            live: state.live,
+            positions: state.positions,
+        });
+        for (const ct of closed) {
+            this.brain.learnFromClosedTrade(ct, this.journal.getEntries());
+            this.pushActivity(ct.symbol, 'TRADE_CLOSED', `cTrader Settled ${ct.symbol} ${ct.outcome} (${(ct.pnlDollars ?? 0) >= 0 ? '+' : ''}$${(ct.pnlDollars ?? 0).toFixed(2)}) · Brain Learned`, ct.notes);
+            this.runAutoOptimizeIfEnabled();
+        }
+        this.broadcastUpdate();
+    }
+    async approvePendingCoPilot(decisionId) {
         const idx = decisionId
             ? this.pendingApprovals.findIndex((p) => p.id === decisionId)
             : 0;
@@ -736,18 +903,21 @@ export class ApexCoordinator extends EventEmitter {
             return false;
         }
         const { technical, aria, oracle } = this.analyzeSymbol(target.symbol);
-        const pos = this.execution.executeApprovedPlan({
+        const ok = await this.dispatchPlanExecution({
             plan: target.plan,
             decision: target,
             ariaScore: aria.scorePct,
             session: technical.session,
             oracleAgreed: oracle.agreesWithAria,
             candleTime: technical.latestCandle.time,
+            sourceLabel: 'CO-PILOT APPROVED',
+            playbookLabel: target.plan.setupName,
         });
-        this.pendingApprovals.splice(idx, 1);
-        this.pushActivity(target.symbol, 'EXECUTED', `CO-PILOT APPROVED ${pos.direction} ${target.symbol} @ ${pos.entryPrice}`, `${pos.lotSize} lots · SL ${pos.stopLoss} · TP2 ${pos.takeProfit2}`);
-        this.broadcastUpdate();
-        return true;
+        if (ok) {
+            this.pendingApprovals = this.pendingApprovals.filter((p) => p.id !== target.id);
+            this.broadcastUpdate();
+        }
+        return ok;
     }
     rejectPendingCoPilot(decisionId) {
         const idx = decisionId

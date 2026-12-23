@@ -15,8 +15,15 @@ if [ "$(id -u)" = "0" ]; then
   fi
   exec su -s /bin/sh app -c 'exec "$0" "$@"' -- "$0" "$@"
 fi
+# Generate shared per-boot loopback secret for APEX <-> ProTrader cTrader execution bridge
+if [ -z "${APEX_INTERNAL_TOKEN:-}" ]; then
+  APEX_INTERNAL_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(24))' 2>/dev/null || echo apex-loopback-secret)"
+  export APEX_INTERNAL_TOKEN
+fi
+export PROTRADER_INTERNAL_URL="http://127.0.0.1:${PORT:-8000}"
+
 # Start bundled PROTrader APEX engine on private loopback 127.0.0.1:4177 (persisting to /var/data)
 if [ -f /app/apex/server/dist/index.js ] && command -v node >/dev/null 2>&1; then
-  PORT=4177 APEX_DATA_DIR=/var/data node /app/apex/server/dist/index.js &
+  PORT=4177 APEX_DATA_DIR=/var/data PROTRADER_INTERNAL_URL="$PROTRADER_INTERNAL_URL" APEX_INTERNAL_TOKEN="$APEX_INTERNAL_TOKEN" node /app/apex/server/dist/index.js &
 fi
 exec "$@"

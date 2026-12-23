@@ -86,6 +86,30 @@ async function bootstrap() {
         });
         res.json(coordinator.getSnapshot());
     });
+    app.post('/api/accounts/link-ctrader', (req, res) => {
+        const body = req.body;
+        coordinator.linkCtraderAccount({
+            ctraderAccountId: String(body.ctraderAccountId || ''),
+            accountNumber: String(body.accountNumber || ''),
+            brokerName: String(body.brokerName || 'cTrader'),
+            currency: String(body.currency || 'USD'),
+            live: Boolean(body.live),
+            maxLots: Number(body.maxLots || 0.5),
+            executionMode: body.executionMode || (body.live ? 'COPILOT' : 'AUTOPILOT'),
+            balance: Number(body.balance || 0),
+            equity: Number(body.equity || body.balance || 0),
+            positions: Array.isArray(body.positions) ? body.positions : [],
+        });
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/accounts/revoke-ctrader', (_req, res) => {
+        coordinator.revokeCtraderAccounts();
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/accounts/reconcile-ctrader', async (_req, res) => {
+        await coordinator.reconcileCtraderNow();
+        res.json(coordinator.getSnapshot());
+    });
     app.post('/api/mode', (req, res) => {
         const { mode } = req.body;
         if (!['AUTOPILOT', 'COPILOT', 'SHADOW'].includes(mode)) {
@@ -94,9 +118,9 @@ async function bootstrap() {
         coordinator.setExecutionMode(mode);
         res.json(coordinator.getSnapshot());
     });
-    app.post('/api/killswitch', (req, res) => {
+    app.post('/api/killswitch', async (req, res) => {
         const { engaged, reason } = req.body;
-        coordinator.setKillSwitch(Boolean(engaged), reason);
+        await coordinator.setKillSwitch(Boolean(engaged), reason);
         res.json(coordinator.getSnapshot());
     });
     app.post('/api/risk', (req, res) => {
@@ -108,8 +132,8 @@ async function bootstrap() {
         coordinator.resetSession();
         res.json(coordinator.getSnapshot());
     });
-    app.post('/api/positions/:id/close', (req, res) => {
-        coordinator.closePosition(req.params.id);
+    app.post('/api/positions/:id/close', async (req, res) => {
+        await coordinator.closePosition(req.params.id);
         res.json(coordinator.getSnapshot());
     });
     app.post('/api/orders/:id/cancel', (req, res) => {
@@ -140,9 +164,9 @@ async function bootstrap() {
         const decisions = await coordinator.sweepAllSymbols(allowAutoExecute !== false, forceLlm !== false);
         res.json({ decisions, snapshot: coordinator.getSnapshot() });
     });
-    app.post('/api/copilot/approve', (req, res) => {
+    app.post('/api/copilot/approve', async (req, res) => {
         const { decisionId } = (req.body || {});
-        const ok = coordinator.approvePendingCoPilot(decisionId);
+        const ok = await coordinator.approvePendingCoPilot(decisionId);
         res.json({ ok, snapshot: coordinator.getSnapshot() });
     });
     app.post('/api/copilot/reject', (req, res) => {

@@ -4,6 +4,7 @@ import { DEFAULT_RISK_CONFIG, getContractMultiplier, RISK_PROFILES, } from './ri
 import { JournalLearner } from './journalLearner.js';
 import { MultiAgentTradingDesk } from '../agents/tradingDesk.js';
 import { generateScenarioSeries, SCENARIO_PRESETS } from './replayEngine.js';
+import { mapCtraderSymbolToApex } from './ctraderBridge.js';
 export class ExecutionEngine {
     riskConfig;
     portfolio;
@@ -11,6 +12,7 @@ export class ExecutionEngine {
     activeAccountId = 'paper-primary';
     positions = [];
     pendingOrders = [];
+    pendingBrokerActions = [];
     journal;
     constructor(journal, initialConfig) {
         this.journal = journal;
@@ -164,9 +166,26 @@ export class ExecutionEngine {
                 openPositionsCount: a.positions.length,
                 rights: { ...a.rights },
                 syncedFromProTrader: a.syncedFromProTrader,
-                bridgeConnected: a.kind === 'paper' ? true : Boolean(a.syncedFromProTrader),
+                bridgeConnected: a.kind === 'paper' ? true : Boolean(a.brokerAuthorized || a.syncedFromProTrader),
+                ctraderAccountId: a.ctraderAccountId,
+                ctraderAccountNumber: a.ctraderAccountNumber,
+                ctraderBrokerName: a.ctraderBrokerName,
+                brokerAuthorized: Boolean(a.brokerAuthorized),
+                maxLots: a.maxLots,
+                lastBrokerSyncAt: a.lastBrokerSyncAt,
+                lastBrokerError: a.lastBrokerError ?? null,
             };
         });
+    }
+    getActiveAccount() {
+        return this.getAccounts().find((a) => a.id === this.activeAccountId);
+    }
+    drainBrokerActions() {
+        if (this.pendingBrokerActions.length === 0)
+            return [];
+        const copy = [...this.pendingBrokerActions];
+        this.pendingBrokerActions = [];
+        return copy;
     }
     selectAccount(accountId) {
         const next = this.accounts.get(accountId);
@@ -180,6 +199,9 @@ export class ExecutionEngine {
         this.portfolio.activeAccountLabel = next.label;
         this.portfolio.activeAccountKind = next.kind;
         this.portfolio.managementAuthorized = next.rights.managementAuthorized;
+        this.portfolio.brokerAuthorized = Boolean(next.brokerAuthorized);
+        this.portfolio.brokerAccountNumber = next.ctraderAccountNumber;
+        this.portfolio.maxLots = next.maxLots;
         this.portfolio.balance = next.balance;
         this.portfolio.todayPnl = next.todayPnl;
         this.portfolio.todayTrades = next.todayTrades;
@@ -233,6 +255,186 @@ export class ExecutionEngine {
         target.syncedFromProTrader = true;
         this.selectAccount(id);
         return this.getAccounts().find((a) => a.id === id);
+    }
+    /**
+     * Links a live authenticated cTrader account (Demo or Live) via ProTrader's ctrader_trade.py bridge,
+     * hydrates its real broker balance & open positions, and arms APEX execution on that account.
+     */
+    linkCtraderAccount(params) {
+        this.saveCurrentToLedger();
+        const id = params.live ? 'ctrader-live' : 'ctrader-demo';
+        const target = this.accounts.get(id);
+        target.label = `${params.brokerName} ${params.live ? 'Live' : 'Demo'} #${params.accountNumber}`;
+        target.brokerLabel = `cTrader ${params.live ? 'LIVE' : 'DEMO'} · ${params.currency}`;
+        target.ctraderAccountId = params.ctraderAccountId;
+        target.ctraderAccountNumber = params.accountNumber;
+        target.ctraderBrokerName = params.brokerName;
+        target.brokerAuthorized = true;
+        target.maxLots = params.maxLots;
+        target.syncedFromProTrader = true;
+        target.lastBrokerSyncAt = Date.now();
+        target.lastBrokerError = null;
+        if (Number.isFinite(params.balance) && params.balance > 0) {
+            target.balance = Number(params.balance.toFixed(2));
+        }
+        target.rights = {
+            ...target.rights,
+            managementAuthorized: true,
+            executionMode: params.executionMode,
+            brokerRoute: 'PROTRADER_CTRADER_BRIDGE',
+        };
+        this.selectAccount(id);
+        this.reconcileBrokerState({
+            balance: params.balance,
+            equity: params.equity,
+            live: params.live,
+            positions: params.positions,
+        });
+        return this.getAccounts().find((a) => a.id === id);
+    }
+    revokeCtraderAccounts() {
+        this.saveCurrentToLedger();
+        for (const id of ['ctrader-demo', 'ctrader-live']) {
+            const target = this.accounts.get(id);
+            if (target) {
+                target.brokerAuthorized = false;
+                target.rights.managementAuthorized = false;
+                target.rights.executionMode = 'SHADOW';
+            }
+        }
+        if (this.activeAccountId === 'ctrader-demo' || this.activeAccountId === 'ctrader-live') {
+            this.portfolio.brokerAuthorized = false;
+            this.portfolio.managementAuthorized = false;
+            this.portfolio.executionMode = 'SHADOW';
+        }
+    }
+    /**
+     * Reconciles APEX's cTrader ledger against live broker state from ProTrader (/api/brokers/ctrader/trade/state):
+     * - Keeps balance & equity synced to the penny
+     * - Imports any externally opened broker positions
+     * - Detects positions closed on cTrader's servers (SL/TP fill) and logs them to Journal for APEX CORTEX learning!
+     */
+    reconcileBrokerState(params) {
+        const ledger = this.accounts.get(this.activeAccountId);
+        if (!ledger || ledger.kind === 'paper')
+            return [];
+        if (params.error) {
+            ledger.lastBrokerError = params.error;
+            return [];
+        }
+        ledger.lastBrokerSyncAt = Date.now();
+        ledger.lastBrokerError = null;
+        if (typeof params.balance === 'number' && Number.isFinite(params.balance)) {
+            this.portfolio.balance = Number(params.balance.toFixed(2));
+            ledger.balance = this.portfolio.balance;
+        }
+        const remoteList = Array.isArray(params.positions) ? params.positions : [];
+        const remoteById = new Map(remoteList.map((r) => [String(r.id), r]));
+        const closedEntries = [];
+        const kept = [];
+        for (const pos of this.positions) {
+            if (!pos.brokerPositionId) {
+                kept.push(pos);
+                continue;
+            }
+            const remote = remoteById.get(pos.brokerPositionId);
+            if (remote) {
+                // Sync live PnL, lot size, and broker SL/TP
+                if (remote.lots > 0)
+                    pos.remainingSize = remote.lots;
+                if (typeof remote.pnl === 'number' && Number.isFinite(remote.pnl)) {
+                    pos.unrealizedPnl = Number(remote.pnl.toFixed(2));
+                    pos.rMultiple = Number(((pos.realizedPnl + pos.unrealizedPnl) / Math.max(pos.riskDollars, 1)).toFixed(2));
+                }
+                if (typeof remote.sl === 'number' && remote.sl > 0) {
+                    pos.lastSyncedSl = remote.sl;
+                }
+                kept.push(pos);
+                remoteById.delete(pos.brokerPositionId);
+            }
+            else {
+                // Position closed on cTrader servers (SL, TP, or manual broker close)!
+                const totalPnl = Number((pos.realizedPnl + pos.unrealizedPnl).toFixed(2));
+                const rMult = Number((totalPnl / Math.max(pos.riskDollars, 1)).toFixed(2));
+                const outcome = Math.abs(rMult) <= 0.1 ? 'BREAKEVEN' : totalPnl > 0 ? 'WIN' : 'LOSS';
+                const entry = {
+                    id: `jrn-ct-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                    timestamp: pos.openedAt,
+                    closedAt: Math.floor(Date.now() / 1000),
+                    symbol: pos.symbol,
+                    action: 'EXECUTED',
+                    direction: pos.direction,
+                    setupName: pos.setupName,
+                    session: pos.sessionAtEntry,
+                    ariaScore: pos.ariaScoreAtEntry,
+                    oracleAgreed: pos.oracleAgreedAtEntry,
+                    sentinelRegime: 'PULLBACK_IN_TREND',
+                    entryPrice: pos.entryPrice,
+                    exitPrice: pos.currentPrice,
+                    stopLoss: pos.originalStopLoss,
+                    takeProfit: pos.takeProfit2,
+                    pnlDollars: totalPnl,
+                    rMultiple: rMult,
+                    mae: pos.mae,
+                    mfe: pos.mfe,
+                    outcome,
+                    notes: `cTrader broker position #${pos.brokerPositionId} settled (${rMult >= 0 ? '+' : ''}${rMult}R / $${totalPnl}). Reconciled from live broker state.`,
+                    lessons: ['Real cTrader broker outcome recorded for APEX CORTEX post-mortem learning.'],
+                };
+                this.journal.addEntry(entry);
+                closedEntries.push(entry);
+            }
+        }
+        // Import any external cTrader positions not yet tracked by APEX
+        for (const remote of remoteById.values()) {
+            const sym = mapCtraderSymbolToApex(remote.symbol);
+            if (!sym)
+                continue;
+            const isSell = remote.side === 'sell';
+            const sl = remote.sl && remote.sl > 0 ? remote.sl : isSell ? remote.entry * 1.005 : remote.entry * 0.995;
+            const dist = Math.max(Math.abs(remote.entry - sl), 1e-4);
+            const tp1 = isSell ? remote.entry - dist * 1.4 : remote.entry + dist * 1.4;
+            const tp2 = remote.tp && remote.tp > 0 ? remote.tp : isSell ? remote.entry - dist * 2.4 : remote.entry + dist * 2.4;
+            kept.push({
+                id: `pos-ct-${remote.id}`,
+                symbol: sym,
+                direction: isSell ? 'SELL' : 'BUY',
+                status: 'OPEN',
+                entryPrice: remote.entry,
+                currentPrice: remote.entry,
+                stopLoss: sl,
+                originalStopLoss: sl,
+                takeProfit1: tp1,
+                takeProfit2: tp2,
+                tp1Hit: false,
+                lotSize: remote.lots,
+                remainingSize: remote.lots,
+                riskDollars: Math.max(10, Number((this.portfolio.balance * 0.0075).toFixed(2))),
+                unrealizedPnl: Number((remote.pnl ?? 0).toFixed(2)),
+                realizedPnl: 0,
+                rMultiple: 0,
+                mae: 0,
+                mfe: 0,
+                openedAt: Math.floor(Date.now() / 1000),
+                setupName: `cTrader #${remote.id}`,
+                ariaScoreAtEntry: 80,
+                sessionAtEntry: 'LDN',
+                oracleAgreedAtEntry: true,
+                decisionId: `external-${remote.id}`,
+                brokerPositionId: String(remote.id),
+                brokerLive: Boolean(params.live),
+                brokerAccountNumber: ledger.ctraderAccountNumber,
+                lastSyncedSl: sl,
+            });
+        }
+        this.positions = kept;
+        this.saveCurrentToLedger();
+        this.recomputePortfolio();
+        if (typeof params.equity === 'number' && Number.isFinite(params.equity) && params.equity > 0) {
+            this.portfolio.equity = Number(params.equity.toFixed(2));
+            this.portfolio.floatingPnl = Number((this.portfolio.equity - this.portfolio.balance).toFixed(2));
+        }
+        return closedEntries;
     }
     getPortfolio() {
         return { ...this.portfolio };
@@ -342,21 +544,25 @@ export class ExecutionEngine {
         this.recomputePortfolio();
     }
     executeApprovedPlan(params) {
-        const { plan, decision, ariaScore, session, oracleAgreed, candleTime } = params;
+        const { plan, decision, ariaScore, session, oracleAgreed, candleTime, brokerFill } = params;
+        const actualEntry = brokerFill?.entryPrice ?? plan.entryPrice;
+        const actualSl = brokerFill?.stopLoss ?? plan.stopLoss;
+        const actualTp2 = brokerFill?.takeProfit ?? plan.takeProfit2;
+        const actualLots = brokerFill?.lots ?? plan.lotSize;
         const pos = {
-            id: `pos-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            id: brokerFill ? `pos-ct-${brokerFill.brokerPositionId}` : `pos-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             symbol: plan.symbol,
             direction: plan.direction,
             status: 'OPEN',
-            entryPrice: plan.entryPrice,
-            currentPrice: plan.entryPrice,
-            stopLoss: plan.stopLoss,
-            originalStopLoss: plan.stopLoss,
+            entryPrice: actualEntry,
+            currentPrice: actualEntry,
+            stopLoss: actualSl,
+            originalStopLoss: actualSl,
             takeProfit1: plan.takeProfit1,
-            takeProfit2: plan.takeProfit2,
+            takeProfit2: actualTp2,
             tp1Hit: false,
-            lotSize: plan.lotSize,
-            remainingSize: plan.lotSize,
+            lotSize: actualLots,
+            remainingSize: actualLots,
             riskDollars: plan.riskDollars,
             unrealizedPnl: 0,
             realizedPnl: 0,
@@ -369,30 +575,11 @@ export class ExecutionEngine {
             sessionAtEntry: session,
             oracleAgreedAtEntry: oracleAgreed,
             decisionId: decision.id,
+            brokerPositionId: brokerFill?.brokerPositionId,
+            brokerLive: brokerFill?.live,
+            brokerAccountNumber: brokerFill?.accountNumber,
+            lastSyncedSl: brokerFill ? actualSl : undefined,
         };
-        const activeLedger = this.accounts.get(this.activeAccountId);
-        // If this account is wired to ProTrader's cTrader bridge, dispatch an audited order review request
-        if (activeLedger?.rights.brokerRoute === 'PROTRADER_CTRADER_BRIDGE') {
-            const ptBase = (process.env.PROTRADER_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
-            void fetch(`${ptBase}/api/apex/route-order`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    accountId: activeLedger.id,
-                    accountKind: activeLedger.kind,
-                    symbol: plan.symbol,
-                    direction: plan.direction,
-                    lotSize: plan.lotSize,
-                    entryPrice: plan.entryPrice,
-                    stopLoss: plan.stopLoss,
-                    takeProfit1: plan.takeProfit1,
-                    takeProfit2: plan.takeProfit2,
-                    decisionId: decision.id,
-                }),
-            }).catch(() => {
-                // Non-fatal if ProTrader bridge is offline; tracked in paper shadow ledger
-            });
-        }
         this.positions.push(pos);
         this.portfolio.todayTrades += 1;
         this.saveCurrentToLedger();
@@ -487,10 +674,11 @@ export class ExecutionEngine {
                 : (bestPrice - pos.entryPrice) / initialRiskDist;
             pos.mae = Number(Math.min(pos.mae, adverseR).toFixed(2));
             pos.mfe = Number(Math.max(pos.mfe, favorableR).toFixed(2));
-            // Check SL first (conservative institutional assumption)
-            const hitSl = isSell ? candle.high >= pos.stopLoss : candle.low <= pos.stopLoss;
+            // Check SL first (for real cTrader positions, broker servers settle SL/TP and reconcileBrokerState records exact fill!)
+            const isBrokerPos = Boolean(pos.brokerPositionId);
+            const hitSl = !isBrokerPos && (isSell ? candle.high >= pos.stopLoss : candle.low <= pos.stopLoss);
             const hitTp1 = !pos.tp1Hit && (isSell ? candle.low <= pos.takeProfit1 : candle.high >= pos.takeProfit1);
-            const hitTp2 = isSell ? candle.low <= pos.takeProfit2 : candle.high >= pos.takeProfit2;
+            const hitTp2 = !isBrokerPos && (isSell ? candle.low <= pos.takeProfit2 : candle.high >= pos.takeProfit2);
             if (hitSl) {
                 const exitPrice = pos.stopLoss;
                 const move = isSell ? pos.entryPrice - exitPrice : exitPrice - pos.entryPrice;
@@ -551,6 +739,30 @@ export class ExecutionEngine {
                 if (this.riskConfig.autoBreakevenAtTp1) {
                     pos.stopLoss = pos.entryPrice;
                 }
+                if (pos.brokerPositionId) {
+                    this.pendingBrokerActions.push({
+                        kind: 'PARTIAL_CLOSE',
+                        symbol: pos.symbol,
+                        positionId: pos.id,
+                        brokerPositionId: pos.brokerPositionId,
+                        fraction: 0.5,
+                        reason: `TP1 hit @ ${pos.takeProfit1} — banking 50% real broker profit`,
+                        actionId: `tp1-${pos.brokerPositionId}`,
+                    });
+                    if (this.riskConfig.autoBreakevenAtTp1) {
+                        pos.lastSyncedSl = pos.entryPrice;
+                        this.pendingBrokerActions.push({
+                            kind: 'AMEND_SL',
+                            symbol: pos.symbol,
+                            positionId: pos.id,
+                            brokerPositionId: pos.brokerPositionId,
+                            sl: pos.entryPrice,
+                            tp: pos.takeProfit2,
+                            reason: `TP1 Breakeven Shield → moving cTrader SL to ${pos.entryPrice}`,
+                            actionId: `tp1be-${pos.brokerPositionId}`,
+                        });
+                    }
+                }
             }
             if (hitTp2 || pos.remainingSize <= 0) {
                 const exitPrice = pos.takeProfit2;
@@ -591,6 +803,7 @@ export class ExecutionEngine {
                 continue;
             }
             // Step 1: Early 1.0R Breakeven Profit-Shield
+            const prevSlBeforeShield = pos.stopLoss;
             if (this.riskConfig.earlyBreakevenAt1R && pos.mfe >= 1.0) {
                 const alreadyProtected = isSell
                     ? pos.stopLoss <= pos.entryPrice
@@ -627,6 +840,27 @@ export class ExecutionEngine {
                     pos.lockedProfitR = Number(Math.max(0, lockedDist / initialRiskDist).toFixed(2));
                 }
             }
+            // Sync real cTrader SL whenever Early 1R BE or Monotonic ATR Trail tightens SL meaningfully
+            if (pos.brokerPositionId && pos.stopLoss !== prevSlBeforeShield) {
+                const prevSynced = pos.lastSyncedSl ?? pos.originalStopLoss;
+                const minStep = atr14 && atr14 > 0 ? atr14 * 0.12 : initialRiskDist * 0.08;
+                const improved = isSell ? pos.stopLoss < prevSynced : pos.stopLoss > prevSynced;
+                if (improved && Math.abs(pos.stopLoss - prevSynced) >= minStep) {
+                    pos.lastSyncedSl = pos.stopLoss;
+                    this.pendingBrokerActions.push({
+                        kind: 'AMEND_SL',
+                        symbol: pos.symbol,
+                        positionId: pos.id,
+                        brokerPositionId: pos.brokerPositionId,
+                        sl: pos.stopLoss,
+                        tp: pos.takeProfit2,
+                        reason: pos.trailingActive
+                            ? `Monotonic ATR Trail → cTrader SL ${pos.stopLoss} (+${pos.lockedProfitR ?? 0}R locked)`
+                            : `Early 1.0R Breakeven Shield → cTrader SL ${pos.stopLoss}`,
+                        actionId: `sl-${pos.brokerPositionId}-${Math.round(pos.stopLoss * 100000)}`,
+                    });
+                }
+            }
             // Still open -> update mark-to-market & Active In-Trade AI Management
             pos.currentPrice = candle.close;
             if (isBarClose) {
@@ -654,6 +888,16 @@ export class ExecutionEngine {
                         latestStruct.direction === 'BEARISH' &&
                         latestStruct.time >= pos.openedAt;
                 if (opposingFlip) {
+                    if (pos.brokerPositionId) {
+                        this.pendingBrokerActions.push({
+                            kind: 'FULL_CLOSE',
+                            symbol: pos.symbol,
+                            positionId: pos.id,
+                            brokerPositionId: pos.brokerPositionId,
+                            reason: `Structure-Invalidation Early Cut on cTrader #${pos.brokerPositionId}`,
+                            actionId: `cut-${pos.brokerPositionId}`,
+                        });
+                    }
                     const totalPnl = Number((pos.realizedPnl + pos.unrealizedPnl).toFixed(2));
                     this.portfolio.balance = Number((this.portfolio.balance + pos.unrealizedPnl).toFixed(2));
                     this.portfolio.todayPnl = Number((this.portfolio.todayPnl + pos.unrealizedPnl).toFixed(2));
@@ -692,6 +936,16 @@ export class ExecutionEngine {
                 (pos.barsHeld ?? 0) >= this.riskConfig.deadTradeTimeStopBars &&
                 Math.abs(pos.rMultiple) < 0.25 &&
                 !pos.tp1Hit) {
+                if (pos.brokerPositionId) {
+                    this.pendingBrokerActions.push({
+                        kind: 'FULL_CLOSE',
+                        symbol: pos.symbol,
+                        positionId: pos.id,
+                        brokerPositionId: pos.brokerPositionId,
+                        reason: `Dead-Trade Time Stop exit on cTrader #${pos.brokerPositionId}`,
+                        actionId: `time-${pos.brokerPositionId}`,
+                    });
+                }
                 const totalPnl = Number((pos.realizedPnl + pos.unrealizedPnl).toFixed(2));
                 this.portfolio.balance = Number((this.portfolio.balance + pos.unrealizedPnl).toFixed(2));
                 this.portfolio.todayPnl = Number((this.portfolio.todayPnl + pos.unrealizedPnl).toFixed(2));
