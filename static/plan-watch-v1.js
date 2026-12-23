@@ -1,0 +1,252 @@
+/* PLAN WATCH on the page (window.PLANW): feeds closed candles to plan-watch.js for the active playbook, on its own
+   timeframe and in every market it names; hands the ticks to the Plan tab, the Today card and the ticket; draws what it
+   found on the chart; speaks up when a setup is one check away and when it is complete.
+   It never places, changes or blocks an order. "Put it on my ticket" fills in a stop and a target for the trader to read. */
+(function () {
+  'use strict';
+  const W = window.PLAN_WATCH, C = window.DAYCORE;
+  if (window.PLANW || !W || !C) return;
+  const KEY = 'protrader.planwatch.v1', TOLD = 'protrader.planwatch.told.v1', BARS = 1000, MAXM = 6;
+  const safe = (f, d) => { try { const v = f(); return v === undefined ? d : v; } catch (_) { return d; } };
+  const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  const load = (k, d) => safe(() => JSON.parse(localStorage.getItem(k)), null) || d;
+  let P = Object.assign({on: true, marks: true, tf: {}, hand: {}}, load(KEY, {}));
+  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(P)); } catch (_) {} };
+  const DB = new Map(), RES = new Map(), SPEC = new Map(), LINE = new Map();
+  const st = {flash: null, redraw: null, attached: false, sig: ''};
+  const book = () => safe(() => window.TDAY.activeBook(), null);
+  const px = (sym, v) => safe(() => otFmtPx(sym, v), null) || String(+(+v).toFixed(5));
+  const label = sym => safe(() => PAIR_MAP[sym].label, sym) || sym;
+  const day = ms => new Intl.DateTimeFormat('en-CA', {year: 'numeric', month: '2-digit', day: '2-digit'}).format(ms);
+  const clock = s => { const ms = s * 1000, hm = new Date(ms).toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'}); return day(ms) === day(Date.now()) ? hm : `${new Date(ms).toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short'})}, ${hm}`; };
+
+  /* ── what to watch ── */
+  const planTf = pb => { const t = String((pb && pb.timeframe) || '').toLowerCase().replace(/\s/g, ''); return W.TF[t] ? t : null; };
+  const chartTf = () => { const t = safe(() => S.tf, '15m'); return W.TF[t] ? t : '15m'; };
+  const tfFor = pb => { const own = P.tf[pb.id]; return own === 'chart' ? chartTf() : W.TF[own] ? own : planTf(pb) || chartTf(); };
+  function spec(pb) {
+    const sig = JSON.stringify([pb.rules, pb.minRR, pb.sessions]), hit = SPEC.get(pb.id);
+    if (hit && hit.sig === sig) return hit.v;
+    const v = W.compile(pb, r => C.measure(r, pb, {}) !== null); v.sig = sig; SPEC.set(pb.id, {sig, v}); return v;
+  }
+  const watchable = pb => !!pb && spec(pb).market.length > 0;
+  let byLabel = null;
+  function markets(pb) {
+    if (!byLabel) byLabel = new Map(safe(() => PAIRS.flatMap(g => g.items), []).map(p => [p.label.toLowerCase(), p.id]));
+    const ids = (pb.markets || []).map(m => byLabel.get(String(m).toLowerCase())).filter(Boolean), here = safe(() => S.sym, null);
+    return [...new Set([here, ...ids].filter(Boolean))].slice(0, MAXM);
+  }
+  const inPlan = (pb, sym) => !(pb.markets || []).length || (pb.markets || []).some(m => String(m).toLowerCase() === label(sym).toLowerCase());
+
+  /* ── closed candles: the chart's own when it shows the same thing, otherwise a quiet request ── */
+  function closed(list, sec) { const now = Date.now() / 1000; let n = list.length; while (n && list[n - 1].time + sec > now) n--; return list.slice(Math.max(0, n - BARS), n); }
+  function feed(sym, tf) {
+    const k = sym + '|' + tf, sec = W.TF[tf], now = Date.now() / 1000; let d = DB.get(k); if (!d) DB.set(k, d = {bars: null, busy: false, next: 0, err: ''});
+    const replay = safe(() => REPLAY.active, false);
+    if (!replay && sym === safe(() => S.sym) && tf === safe(() => S.tf) && safe(() => ariaHistoryStatus().available, false) && S.candles.length > 80) {
+      const L = S.candles, a = L[L.length - 1], z = a.time + sec > now ? L[L.length - 2] : a, was = d.bars && d.bars[d.bars.length - 1];
+      if (!was || was.time !== z.time || was.close !== z.close) d.bars = closed(L, sec);
+      d.err = ''; return d;
+    }
+    const last = d.bars && d.bars.length ? d.bars[d.bars.length - 1].time : 0;
+    if ((last && now < last + 2 * sec + 2) || d.busy || now < d.next || !safe(() => S.wsConnected, false)) return d;
+    const t = safe(() => derivSym(sym), null); if (!t || !safe(() => typeof FEEDX !== 'undefined')) return d;
+    d.busy = true;
+    FEEDX.request({ticks_history: t, count: tf === '4h' ? 600 : tf === '1d' ? 400 : BARS, end: 'latest', granularity: sec, style: 'candles', adjust_start_time: 1}, 20000, 3, {key: `plan:${t}:${tf}`}).then(m => {
+      const L = closed((m.candles || []).map(c => ({time: +c.epoch, open: +c.open, high: +c.high, low: +c.low, close: +c.close})), sec);
+      if (!L.length) throw new Error('no candles');
+      const fresh = L[L.length - 1].time > last; d.bars = L; d.err = ''; d.next = fresh ? 0 : Date.now() / 1000 + Math.min(300, sec / 3);     // a closed market answers with the same candle
+    }).catch(() => { d.err = 'Prices did not load. Trying again.'; d.next = Date.now() / 1000 + 20; }).finally(() => { d.busy = false; setTimeout(tick, 50); });
+    return d;
+  }
+  function trend(sym, tf) {
+    const d = feed(sym, tf); if (!d.bars) return null;
+    const k = sym + '|' + tf, at = d.bars[d.bars.length - 1].time, hit = LINE.get(k); if (hit && hit.at === at) return hit.v;
+    const v = W.trendLine(d.bars, W.TF[tf]); LINE.set(k, {at, v}); return v;
+  }
+  /* The plan as it stands in one market. */
+  function read(pb, sym) {
+    const tf = tfFor(pb), s = spec(pb), d = feed(sym, tf), k = `${pb.id}|${sym}|${tf}`;
+    if (!d.bars || d.bars.length < 60) return {sym, tf, loading: !d.err, err: d.err || (d.bars ? 'Not enough candles yet.' : ''), checks: {}, met: 0, total: s.market.filter(r => r.required).length, log: [], done: [], setup: null, spec: s};
+    const htf = {}; s.htf.forEach(t => { const v = trend(sym, t); if (v) htf[t] = v; });
+    const dir = safe(() => TK.side, 'buy') === 'sell' ? -1 : 1, last = d.bars[d.bars.length - 1], sig = [s.sig, last.time, last.close, d.bars.length, s.htf.map(t => (LINE.get(sym + '|' + t) || {}).at).join(), s.anchor ? '' : dir].join('|'), hit = RES.get(k);
+    if (hit && hit.sig === sig) return hit;
+    const v = W.follow(s, d.bars, {tfSec: W.TF[tf], htf, fmt: x => px(sym, x), dir}); Object.assign(v, {sig, sym, tf, bars: d.bars}); RES.set(k, v); return v;
+  }
+
+  const side = () => safe(() => TK.side, 'buy') === 'sell' ? -1 : 1, ticketStop = () => safe(() => TK.slOn && Number.isFinite(TK.sl) ? TK.sl : null, null);
+  /* ── ticks for the checklist (day-core.js checklist reads ctx.watch) ── */
+  function ctx(pb, sym) {
+    if (!P.on || !watchable(pb)) return null;
+    const v = read(pb, sym), out = {};
+    // still to come is not the same as wrong: only a trend against the setup, or a stop in the wrong place, reads as a no
+    v.spec.market.forEach(r => { const c = v.checks[r.id]; out[r.id] = c ? {ok: c.ok ? true : c.ok === false && v.setup && (r.kind === 'htf' || r.kind === 'ema') ? false : null, why: c.ok ? c.why : c.wait || c.why || '', at: c.ok && c.at ? clock(c.at) : null, watch: true, mark: !!c.mark && !!v.setup} : {ok: null, why: v.err || 'Reading the candles', watch: true}; });
+    if (v.spec.stop) { const sl = ticketStop(), q = W.stopCheck(v.loading ? null : v.setup, side(), sl, x => px(sym, x)); out[v.spec.stop.id] = {ok: q.ok ? true : v.setup && sl != null ? false : null, why: q.why || q.wait, watch: true, mark: !!v.setup}; }
+    return out;
+  }
+  /* A tick changed by hand belongs to the setup it was made on: the next setup starts clean. */
+  function noteHand(pb, id) { const v = read(pb, S.sym); P.hand = {pb: pb.id, key: `${S.sym}|${v.setup ? v.setup.key : ''}`, ids: [...new Set((P.hand.pb === pb.id && P.hand.ids || []).concat(id))]}; keep(); }
+  function freshHand(pb) {
+    if (P.hand.pb !== pb.id || !(P.hand.ids || []).length) return;
+    const v = read(pb, S.sym); if (v.loading || v.err || P.hand.key === `${S.sym}|${v.setup ? v.setup.key : ''}`) return;
+    const hand = Object.assign({}, window.JPRO.ticketHand(pb.id)); P.hand.ids.forEach(i => delete hand[i]); P.hand = {}; keep();
+    window.JPRO.setTicketSelection({playbookId: pb.id, hand}); safe(() => window.JPRO.renderTicketPlaybook());
+  }
+
+  /* ── words ── */
+  const way = d => d > 0 ? 'buy' : 'sell';
+  const EYE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/></svg>';
+  function headline(v, p) {
+    if (v.err) return ['Watching', v.err];
+    if (v.loading) return ['Reading the chart', `Loading ${label(v.sym)} ${v.tf.toUpperCase()} candles`];
+    if (!v.spec.anchor) return p.all ? ['Matches your plan', 'Read your plan, then it is your decision.'] : ['Not yet', p.now];
+    if (!v.setup) return [v.ended && v.at - v.ended.at < 3 * W.TF[v.tf] ? 'Setup is off' : 'Nothing yet', v.ended && v.at - v.ended.at < 3 * W.TF[v.tf] ? `${v.ended.why} at ${clock(v.ended.at)}. ${v.wait || ''}` : v.wait || 'Waiting for the first check'];
+    if (p.all) return ['Matches your plan', 'Read your plan, then it is your decision.'];
+    if (v.setup.complete) return ['Your setup is here', `The chart part is complete for a ${way(v.setup.dir)}.${p.left ? ` Left: ${p.left}` : ''}`];
+    const w = v.spec.market.find(r => r.required && !(v.checks[r.id] || {}).ok), c = w && v.checks[w.id]; return [`A ${way(v.setup.dir)} setup is forming`, c && c.wait || p.now];
+  }
+  function short(v, n) { return v.loading ? '…' : v.err ? '!' : v.setup && v.setup.complete ? 'Ready' : `${v.met}/${n}`; }
+  function headHtml(pb) {
+    if (!watchable(pb)) return '';
+    const tf = tfFor(pb), own = planTf(pb), ct = chartTf(), opts = [...new Set([own, ct, W.TF[P.tf[pb.id]] ? P.tf[pb.id] : null].filter(Boolean))], M = markets(pb), here = S.sym;
+    const n = (pb.rules || []).filter(r => r.required !== false).length, chips = P.on && M.length > 1 ? `<div class="pw-mk" role="group" aria-label="Markets in this plan">${M.map(m => { const v = read(pb, m), c = v.setup && v.setup.complete ? 'ok' : v.setup ? 'go' : ''; return `<button type="button" class="${c} ${m === here ? 'here' : ''}" data-dx="pwgo" data-v="${esc(m)}" aria-pressed="${m === here}"><i aria-hidden="true"></i>${esc(label(m))}<b>${short(v, n)}</b></button>`; }).join('')}</div>` : '';
+    return `<div class="pw-bar ${P.on ? '' : 'off'}"><span class="pw-live"><i aria-hidden="true"></i>${P.on ? 'Watching' : 'Not watching'}</span>${P.on ? `${opts.length > 1 ? `<select data-dxc="pwtf" aria-label="Timeframe to watch">${opts.map(t => `<option value="${t}" ${t === tf ? 'selected' : ''}>${t.toUpperCase()}${t === tf ? '' : t === own ? ', the plan’s' : t === ct ? ', like the chart' : ''}</option>`).join('')}</select>` : `<b class="pw-tf">${tf.toUpperCase()}</b>`}
+      <button type="button" class="pw-t ico" data-dx="pwmarks" aria-pressed="${P.marks}" aria-label="Marks on the chart" title="${P.marks ? 'Hide' : 'Show'} the marks on the chart">${EYE}</button>` : ''}<button type="button" class="pw-t" data-dx="pwon" aria-pressed="${P.on}">${P.on ? 'Stop' : 'Watch my plan'}</button></div>${chips}${P.on && !inPlan(pb, here) ? `<p class="pw-out">${esc(label(here))} is not one of this plan’s markets.</p>` : ''}`;
+  }
+  function fillHtml(pb, p) {
+    if (!P.on || p.inIt || !watchable(pb)) return '';
+    const v = read(pb, S.sym); if (!v.setup || !v.setup.complete) return '';
+    const L = levels(v); if (!L) return `<p class="pw-note">Price has already passed the level that proves this setup wrong. Wait for the next one.</p>`;
+    const sl = ticketStop(), rr = safe(() => TK.tpOn && Number.isFinite(TK.tp) && sl != null ? Math.abs(TK.tp - L.at) / Math.abs(L.at - sl) : 0, 0), on = W.stopCheck(v.setup, side(), sl, String).ok && rr >= v.spec.need - .05;
+    if (on) return p.all ? '' : '<p class="pw-note">Your stop and target are on the ticket. Nothing has been sent.</p>';
+    return `<div class="pw-fill"><button type="button" class="dx-btn pri" data-dx="pwfill">Put the stop and target on my ticket</button>
+      <small>${v.setup.dir > 0 ? 'Buy' : 'Sell'}, stop ${px(v.sym, L.sl)}, target ${px(v.sym, L.tp)} (${L.r.toFixed(1)}R).${v.setup.room < v.spec.need ? ` The last ${v.setup.dir > 0 ? 'high' : 'low'} is ${v.setup.room.toFixed(1)}R away, so this target needs a new ${v.setup.dir > 0 ? 'high' : 'low'}.` : ''} It fills the boxes and sends nothing.</small></div>`;
+  }
+  /* What each check means, for someone still learning it. */
+  const TERM = {
+    bos: 'A break of structure. Price closed past its last clear high (or low) in the direction it was already going. It says the move is still alive.',
+    choch: 'A change of character. The first close past a clear high or low against the old direction. It is the first sign the move may be turning.',
+    sweep: 'A sweep. Price pokes past an obvious high or low, where many traders keep their stops, then closes back inside. The poke set those stops off.',
+    block: 'An order block. The last candle against the move before the strong push began. Price often comes back to test it. Your plan treats it as good until a candle closes through it.',
+    zone: 'The entry zone. How far price has come back into the last move. Waiting for the pullback gives a closer stop than buying the high.',
+    gap: 'A fair value gap. Three candles where the middle one was so strong that the first and the third do not touch. The space between them is the gap.',
+    gapback: 'The retest. Price comes back to the gap it left behind, so you enter there and not at the end of the push.',
+    blockback: 'The retest. Price comes back to the order block, so you enter there and not at the end of the push.',
+    htf: 'The bigger picture. Which way the last clear break went on the higher timeframe. A setup with it has the larger move behind it.',
+    chase: 'Chasing is entering after price has already run. The stop is then far away and the pullback often comes first.',
+    ema: 'A moving average. The average of recent prices, with the newest counting most. Above it, buyers have been stronger lately. Below it, sellers have.',
+    stop: 'The stop goes just past the level that proves the idea wrong. If price gets there the setup has failed, so there is no reason to stay.'};
+  const ruleOf = (pb, id) => { const s = spec(pb); return s.market.find(r => r.id === id) || (s.stop && s.stop.id === id ? s.stop : null); };
+  function rowHtml(pb, row) {
+    const r = ruleOf(pb, row.id), m = row.measured; if (!r) return '';
+    return `<span class="pw-acts">${row.byHand ? `<button type="button" data-dx="pwauto" data-v="${esc(row.id)}">Let the app check it</button>` : m && m.mark ? `<button type="button" data-dx="pwshow" data-v="${esc(row.id)}">Show on chart</button>` : ''}<button type="button" data-dx="pwterm" data-v="${esc(row.id)}" aria-expanded="${st.term === row.id}">What is this?</button></span>`;
+  }
+  const termHtml = (pb, id) => { const r = st.term === id && ruleOf(pb, id); return r ? `<p class="pw-term">${esc(TERM[r.kind] || '')}</p>` : ''; };
+  const sameDay = t => day(t * 1000) === day(Date.now());
+  function moreHtml(pb, part) {
+    if (!P.on || !watchable(pb)) return '';
+    const v = read(pb, S.sym); if (v.loading || v.err) return '';
+    const L = v.log.slice(-7).reverse(), logs = L.length ? part('seen', 'What it has seen', sameDay(L[0].t) ? clock(L[0].t) : '', `<ul class="pw-log">${L.map(x => `<li class="${x.on ? 'on' : 'off'}"><i aria-hidden="true">${x.on ? '✓' : '✕'}</i><span>${esc(x.text)}</span><time>${esc(clock(x.t))}</time></li>`).join('')}</ul>`, true) : '';
+    return logs + (v.spec.anchor ? part('past', 'How this plan did here', '', pastHtml(pb, v), false) : '');
+  }
+  function pastHtml(pb, v) {
+    const q = safe(() => otQuote(v.sym), null), sp = q && q.ok && q.ask > q.bid ? q.ask - q.bid : 0, o = v.past && v.past.sp === sp ? v.past : (v.past = Object.assign(W.outcomes(v.done, v.bars, v.spec.need, sp), {sp})), days = Math.max(1, Math.round((v.bars[v.bars.length - 1].time - v.bars[0].time) / 86400));
+    const span = `${label(v.sym)} ${v.tf.toUpperCase()}, last ${days} day${days === 1 ? '' : 's'}`;
+    const me = safe(() => window.TDAY.bookScore(pb), null), mine = me && me.count ? `<p class="dxp-hint"><b>Your own trades with this plan:</b> ${me.count}, ${me.winRate}% won${me.avgR == null ? '' : `, ${me.avgR >= 0 ? '+' : '−'}${Math.abs(me.avgR).toFixed(2)}R on average`}.${me.count < 30 ? ` ${30 - me.count} more before that means much.` : ''}</p>` : '';
+    if (!o.n) return `<p class="dxp-hint">${esc(span)}: it never completed and finished, so there is nothing to measure yet.</p>${mine}`;
+    return `<div class="pw-dots" role="img" aria-label="${o.won} reached the target, ${o.n - o.won} hit the stop">${o.list.filter(x => x.r != null).slice(-40).map(x => `<i class="${x.r > 0 ? 'w' : 'l'}"></i>`).join('')}</div>
+      <p class="dxp-hint"><b>${esc(span)}:</b> the chart part completed ${o.list.length} time${o.list.length === 1 ? '' : 's'}. ${o.won} reached ${v.spec.need}R first and ${o.n - o.won} hit the stop first${o.open ? `, ${o.open} still open` : ''}. That is ${o.avg >= 0 ? '+' : '−'}${Math.abs(o.avg).toFixed(2)}R a trade${sp ? ' after today’s spread' : ' before costs'}. ${o.n < 100 ? 'Too few to prove anything either way.' : ''} The past does not promise the next one.</p>${mine}`;
+  }
+
+  /* ── the ticket: filled in, never sent ── */
+  function levels(v) {
+    const q = safe(() => otQuote(v.sym), null), d = v.setup.dir, e = q && q.ok ? (d > 0 ? q.ask : q.bid) : v.price, risk = d * (e - v.setup.stop); if (!(risk > 0) || !(e > 0)) return null;
+    const dp = safe(() => otSpec(v.sym).dp, 5), r = x => +x.toFixed(dp), R = v.spec.need + .1;      // a little over what the plan asks, so a tick of movement does not undo it
+    return {sl: r(v.setup.stop), tp: r(e + d * R * risk), dir: d > 0 ? 'buy' : 'sell', at: e, r: R};
+  }
+  const TOUR = () => window.TDAY && window.TDAY.paint && window.TDAY.paint();
+  const act = {
+    pwon: () => { P.on = !P.on; keep(); tick(); TOUR(); },
+    pwmarks: () => { P.marks = !P.marks; keep(); draw(); TOUR(); },
+    pwtf: v => { const pb = book(); if (!pb) return; if (v === planTf(pb)) delete P.tf[pb.id]; else P.tf[pb.id] = v; keep(); tick(); TOUR(); },
+    pwgo: v => { if (safe(() => PAIR_MAP[v])) { selectPair(v); setTimeout(() => { tick(); TOUR(); }, 60); } },
+    pwfill: () => { const pb = book(), v = pb && read(pb, S.sym), L = v && v.setup && levels(v); if (!L) return; fillLevels(L.sl, L.tp, L.dir); showToast('Stop and target are on your ticket. Nothing has been sent.', 3600); TOUR(); },
+    pwticket: () => { if (safe(() => isMobile(), false)) openMobilePanel('trade'); else setRTab('trade', null); },
+    pwauto: v => { const pb = book(); if (!pb) return; const hand = Object.assign({}, window.JPRO.ticketHand(pb.id)); delete hand[v]; window.JPRO.setTicketSelection({playbookId: pb.id, hand}); safe(() => window.JPRO.renderTicketPlaybook()); TOUR(); },
+    pwshow: id => show(id),
+    pwterm: id => { st.term = st.term === id ? null : id; TOUR(); },
+    pwopen: v => { safe(() => window.TDAY.hush()); const [sym, tf] = String(v).split('|'); if (S.sym !== sym) selectPair(sym); if (S.tf !== tf) safe(() => setTF(tf, [...document.querySelectorAll('.tf-btn')].find(b => b.textContent.trim().toLowerCase() === tf))); if (safe(() => isMobile(), false)) openMobilePanel('plan'); else { if (safe(() => !WS.st.analysis)) WS.toggle('analysis'); setRTab('plan', document.querySelector('.rtab[data-tab=plan]')); } setTimeout(TOUR, 80); },
+  };
+
+  /* ── on the chart ── */
+  const COL = {bos: 'Break', choch: 'Change of direction', sweep: 'Sweep', block: 'Order block', zone: 'Entry zone', gap: 'Gap', gapback: 'Gap', blockback: 'Order block'};
+  function draw() { try { if (st.redraw) st.redraw(); } catch (_) {} }
+  function xAt(ts, t) {
+    const L = S.candles; if (!L.length) return null; let a = 0, b = L.length - 1; if (t <= L[0].time) return ts.timeToCoordinate(L[0].time); while (a < b) { const m = (a + b + 1) >> 1; if (L[m].time <= t) a = m; else b = m - 1; } return ts.timeToCoordinate(L[a].time);
+  }
+  function paint(target) {
+    const pb = book(); if (!pb || !P.on || !P.marks || !safe(() => CH.ready && CH.chart, false) || !watchable(pb) || safe(() => REPLAY.active, false)) return;
+    const v = read(pb, S.sym); if (!v.setup) return;
+    const T = safe(() => CHART_THEME.get(), {}), blue = safe(() => getComputedStyle(document.documentElement).getPropertyValue('--blue').trim(), '') || '#3B82F6', amber = '#D97706', red = T.positionStop || '#DC2626', green = T.positionTarget || '#059669', ts = CH.chart.timeScale(), Y = p => CH.candle.priceToCoordinate(p);
+    target.useMediaCoordinateSpace(({context: g, mediaSize: {width, height}}) => {
+      const right = width - 4, used = []; g.save(); g.font = '600 11px Geist, system-ui, sans-serif'; g.textBaseline = 'middle';
+      const tag = (txt, x, y, col, up) => { const w = g.measureText(txt).width + 12, h = 17; let yy = y; for (const k of [0, up ? -1 : 1, up ? -2 : 2, up ? 1 : -1]) { yy = y + k * (h + 2); if (yy > 10 && yy < height - 10 && !used.some(u => x < u.x + u.w && x + w > u.x && Math.abs(yy - u.y) < h)) break; } used.push({x, y: yy, w}); g.globalAlpha = 1; g.fillStyle = col; g.beginPath(); if (g.roundRect) g.roundRect(x, yy - h / 2, w, h, 5); else g.rect(x, yy - h / 2, w, h); g.fill(); g.fillStyle = '#fff'; g.fillText(txt, x + 6, yy + .5); };
+      const line = (x0, x1, y, col, dash, w) => { g.strokeStyle = col; g.lineWidth = w || 1.5; g.setLineDash(dash || []); g.beginPath(); g.moveTo(x0, Math.round(y) + .5); g.lineTo(x1, Math.round(y) + .5); g.stroke(); g.setLineDash([]); };
+      const lit = id => st.flash && st.flash.id === id && Date.now() < st.flash.until;
+      v.spec.market.forEach(r => {
+        const c = v.checks[r.id], m = c && c.mark; if (!m || (r.kind === 'blockback' && v.spec.market.some(q => q.kind === 'block')) || (r.kind === 'gapback' && v.spec.market.some(q => q.kind === 'gap'))) return;
+        const hot = lit(r.id), x0 = xAt(ts, m.t0); if (x0 == null) return;
+        if (m.type === 'box') {
+          const a = Y(m.top), b = Y(m.bottom); if (a == null || b == null) return; const col = m.soft ? amber : r.kind === 'gap' || r.kind === 'gapback' ? '#7C3AED' : blue, xs = Math.max(0, x0), y = Math.min(a, b), h = Math.max(3, Math.abs(b - a));
+          g.globalAlpha = hot ? .28 : m.soft ? .07 : .13; g.fillStyle = col; g.fillRect(xs, y, right - xs, h); g.globalAlpha = c.ok || hot ? 1 : .55; g.strokeStyle = col; g.lineWidth = hot ? 2.5 : 1; g.setLineDash(m.soft ? [5, 4] : []); g.strokeRect(xs + .5, Math.round(y) + .5, right - xs, h); g.setLineDash([]);
+          const name = COL[r.kind] + (c.ok ? ' ✓' : ''); tag(name, Math.max(6, right - g.measureText(name).width - 18), y + (m.soft ? 11 : h - 11 > 10 ? h - 11 : h / 2), col, m.dir > 0);
+        } else {
+          const y = Y(m.price), x1 = xAt(ts, m.t1); if (y == null || x1 == null) return; const e = m.extreme != null ? Y(m.extreme) : null; g.globalAlpha = 1; line(Math.max(0, x0), Math.max(x1, x0 + 24), y, blue, hot ? [] : [2, 3], hot ? 3 : 1.6);
+          if (e != null) { g.fillStyle = blue; g.beginPath(); g.arc(x1, e, hot ? 6 : 4, 0, 7); g.fill(); }
+          tag(COL[r.kind] + ' ✓', Math.max(6, Math.min(x0, x1) + 4), y + (m.dir > 0 ? -13 : 13), blue, m.dir > 0);
+        }
+      });
+      if (v.setup.complete || lit((v.spec.stop || {}).id)) {
+        const mine = ticketStop(), set = mine != null && W.stopCheck(v.setup, side(), mine, String).ok, y = Y(set ? mine : v.setup.stop), x = xAt(ts, v.setup.since);
+        if (y != null && x != null) { g.globalAlpha = .9; line(Math.max(0, x), right, y, red, [6, 4], 1.4); tag(set ? 'Your stop' : 'Stop goes here', Math.max(6, x + 6), y, red, v.setup.dir < 0); }
+        const t = set ? safe(() => TK.tpOn && Number.isFinite(TK.tp) ? Y(TK.tp) : null, null) : null; if (t != null && x != null) { g.globalAlpha = .9; line(Math.max(0, x), right, t, green, [6, 4], 1.4); tag('Your target', Math.max(6, x + 6), t, green, v.setup.dir > 0); }
+      }
+      g.restore();
+    });
+  }
+  const primitive = {attached: p => { st.redraw = p.requestUpdate; }, detached: () => { st.redraw = null; }, updateAllViews() {}, paneViews() { return [this._v]; }, _v: {zOrder: () => 'top', renderer: () => ({draw: t => { try { paint(t); } catch (_) {} }})}};
+  function attach() { if (st.attached || !safe(() => CH.ready && CH.candle && CH.candle.attachPrimitive, false)) return; try { CH.candle.attachPrimitive(primitive); st.attached = true; } catch (_) {} }
+  function show(id) {
+    const pb = book(), v = pb && read(pb, S.sym); if (!v || !v.setup) return;
+    const c = v.checks[id], m = c && c.mark, stop = v.spec.stop && v.spec.stop.id === id; if (!m && !stop) return;
+    P.marks = true; keep(); st.flash = {id, until: Date.now() + 2600};
+    if (safe(() => isMobile(), false)) mobileSetView('chart');
+    const L = S.candles, t0 = m ? m.t0 : v.setup.since; let i = L.findIndex(x => x.time >= t0); if (i < 0) i = L.length - 60;
+    safe(() => { const ts = CH.chart.timeScale(), r = ts.getVisibleLogicalRange(); if (!r || i < r.from + 2 || r.to < L.length - 1) ts.setVisibleLogicalRange({from: Math.min(i - 8, L.length - 60), to: L.length + 6}); });
+    draw(); setTimeout(draw, 2700);
+  }
+
+  /* ── speaking up ── */
+  function told(k) { const o = load(TOLD, []); if (o.includes(k)) return true; o.push(k); try { localStorage.setItem(TOLD, JSON.stringify(o.slice(-80))); } catch (_) {} return false; }
+  function speak(pb, v) {
+    const s = v.setup; if (!s || v.total < 2 || !safe(() => window.TDAY.wantsSetup(v.sym), true)) return;
+    const name = `${label(v.sym)} ${v.tf.toUpperCase()}`, base = `${pb.id}|${v.sym}|${v.tf}|${s.key}`, n = v.bars.length;
+    if (s.complete && s.fresh) {
+      if (told(base)) return; const text = `All ${v.total} chart checks are in, for a ${way(s.dir)}. Read your plan first. It means this is your setup, not that it will win.`;
+      const shown = safe(() => window.TDAY.tell(`pw:${base}`, {t: `Your setup is here: ${name}`, s: text, act: ['Show me', 'pwopen', `${v.sym}|${v.tf}`], ms: 30000}), false); if (!shown) safe(() => showToast(`Your setup is here: ${name}, a ${way(s.dir)}. All ${v.total} chart checks are in.`, 6000));
+      safe(() => window.ALERT_ENGINE.fire({category: 'price', tag: 'plan:' + base, title: `Your setup is here: ${name}`, body: text, sym: v.sym, noBanner: true, noOsNotify: !document.hidden}));
+    } else if (!s.complete && v.total > 2 && v.met === v.total - 1) {
+      const lastOn = Math.max(...v.spec.market.map(r => (v.checks[r.id] || {}).ok ? v.checks[r.id].at : 0)); if (lastOn < v.bars[n - 1].time + W.TF[v.tf] || told(base + ':a')) return;
+      const left = v.spec.market.find(r => r.required && !(v.checks[r.id] || {}).ok); safe(() => showToast(`${name}: one chart check to go. ${left ? (v.checks[left.id] || {}).wait || left.text : ''}`, 5200));
+    }
+  }
+
+  function tick() {
+    const pb = book(); if (!pb || !P.on || !watchable(pb)) { if (st.sig) { st.sig = ''; draw(); TOUR(); } return; }
+    attach();
+    const L = markets(pb).map(m => read(pb, m)); safe(() => freshHand(pb)); L.forEach(v => safe(() => speak(pb, v)));
+    const sig = pb.id + L.map(v => [v.sym, v.tf, v.sig, v.loading, v.err].join()).join('/'); if (sig !== st.sig) { st.sig = sig; draw(); TOUR(); }
+  }
+  setInterval(tick, 2000);
+  window.PLANW = {act, tick, ctx, headline, headHtml, fillHtml, rowHtml, termHtml, moreHtml, noteHand, state: pb => P.on && watchable(pb) ? read(pb, S.sym) : null, _state: () => ({P, DB, RES, st, read, levels, spec})};
+})();

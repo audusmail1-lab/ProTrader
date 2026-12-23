@@ -1,0 +1,144 @@
+"""The plan that ticks itself, in the real page (static/plan-watch.js, plan-watch-v1.js).
+
+   python3 tests/test_plan_watch_browser.py          (PLAN_SHOTS=dir also saves screenshots)
+
+Made-up candles close one at a time; the Plan tab, the ticket, the chart marks and the messages are
+read back from the page. No price feed, no broker, and the test fails if any order is sent."""
+import functools, http.server, os, socketserver, sys, threading
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+from playwright.sync_api import sync_playwright
+from tests.no_live_feed import no_live_feed
+
+SHOTS = os.environ.get("PLAN_SHOTS", "")
+fails = []
+
+
+def check(ok, what, detail=""):
+    print(("ok  " if ok else "FAIL ") + what + ("" if ok else f": {detail}"))
+    if not ok:
+        fails.append(what)
+
+
+def serve():
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+    httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=ROOT))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd
+
+
+BOOT = """
+(() => {
+  window.PWSENT = 0; const send = OT.openPosition; OT.openPosition = function () { PWSENT++; return send.apply(OT, arguments); };
+  window.BID = 1.0850; otQuote = id => ({ok: true, stale: false, bid: BID, ask: BID + .00008, last: BID, hasSpread: true, spread: .00008, src: 'test', age: 0, exec: false});
+  otMarketOpen = () => true; S.balance = 10000; S.riskPct = 1; S.trades = []; TR.positions = []; TR.orders = []; S.wsConnected = true;
+  const pb = Object.assign(JSON.parse(JSON.stringify(JPRO.TEMPLATES.find(t => t.name.startsWith('BOS')))), {id: 'pbx', markets: ['EUR/USD', 'GBP/USD'], timeframe: '1H'});
+  pb.rules.push({id: 'own', text: 'I am calm', required: false}); JPRO.savePlaybooksLocal([pb]); const st = TDAY._state(); st.P.active = 'pbx'; st.P.talk = true;
+  selectPair('frxEURUSD'); S.tf = '1h';
+  /* closing prices: flat, a swing high at 110, a pullback to 100, then a break and a pullback into the zone */
+  const FLAT = Array.from({length: 60}, (_, i) => 100 + (i % 2)), UP = [102, 104, 106, 108, 110, 108.5, 107, 105, 103, 101.5, 100];
+  window.PATH = {start: FLAT.concat(UP, [103, 106, 109]), brk: [112, 115, 118], back: [115, 112, 109], away: [114, 118], dead: [103, 97]};
+  window.feedPath = (sym, L) => {                       // the last value is the candle that closed just now
+    const H = 3600, end = Math.floor(Date.now() / 1000 / H) * H, px = x => +(1.08 + (x - 100) * .0005).toFixed(5); let last = L[0];
+    const bars = L.map((c, i) => { const o = last; last = c; return {time: end - (L.length - i) * H, open: px(o), close: px(c), high: px(Math.max(o, c) + .2), low: px(Math.min(o, c) - .2)}; });
+    PLANW._state().DB.set(sym + '|1h', {bars, busy: false, next: 0, err: ''});
+    if (sym === S.sym) { S.candles = bars.map(b => Object.assign({vol: 0}, b)).concat([{time: end, open: px(last), high: px(last), low: px(last), close: px(last), vol: 0}]); S.candleProvenance = null; BID = px(last); drawChart(); }
+    TDAY.hush(); PLANW.tick(); TDAY.paint();
+  };
+})()
+"""
+PLAN = """(() => { const p = document.getElementById('planPane'), rows = [...p.querySelectorAll('[data-part^=rules] li')]; return {
+  score: p.querySelector('.dxp-ring b').innerText.replace(/\\s/g, ''), head: p.querySelector('.dxp-score .grow b').textContent, sub: p.querySelector('.dxp-score .grow span').textContent,
+  on: rows.map(r => r.classList.contains('on')), why: rows.map(r => (r.querySelector('small') || {}).textContent || ''), next: rows.findIndex(r => r.classList.contains('next')),
+  chips: [...p.querySelectorAll('.pw-mk button')].map(b => b.textContent), fill: (p.querySelector('.pw-fill') || {}).innerText || '', wide: p.scrollWidth - p.clientWidth}; })()"""
+
+
+def drawn(pg):
+    """How many pixels of the entry zone's own colour are on the chart."""
+    return pg.evaluate("""(() => { const c = CH.chart.takeScreenshot(true), g = c.getContext('2d'), d = g.getImageData(0, 0, c.width, c.height).data; let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] === 217 && d[i + 1] === 119 && d[i + 2] === 6) n++; return n; })()""")
+
+
+def run(pg, phone):
+    who = "phone" if phone else "desktop"
+    pg.evaluate(BOOT)
+    pg.evaluate("feedPath('frxGBPUSD', PATH.start); feedPath('frxEURUSD', PATH.start)")
+    pg.evaluate("openMobilePanel('plan')" if phone else "setRTab('plan', null)"); pg.wait_for_timeout(700)
+    v = pg.evaluate(PLAN)
+    check(v["score"] == "0/5" and v["head"] == "Nothing yet" and "close above 1.0851" in v["sub"], f"{who}: before the break nothing is ticked and it says what it waits for", v)
+    check(v["why"][-1] == "Yours to judge. Tap to tick it.", f"{who}: a rule only a person can judge stays theirs", v["why"])
+    check(drawn(pg) == 0, f"{who}: nothing is drawn before there is a setup")
+
+    pg.evaluate("feedPath('frxEURUSD', PATH.start.concat(PATH.brk.slice(0, 1)))"); pg.wait_for_timeout(300)
+    check("EUR/USD 1H: one chart check to go" in pg.evaluate("document.getElementById('voiceText').textContent") and pg.evaluate("!document.getElementById('dxSay')"), f"{who}: one check to go is a short message, not a card")
+    pg.evaluate("feedPath('frxEURUSD', PATH.start.concat(PATH.brk))"); pg.wait_for_timeout(400)
+    v = pg.evaluate(PLAN)
+    check(v["score"] == "2/5" and v["on"][0] and v["on"][2] and not v["on"][1] and v["next"] == 1, f"{who}: the break and the block tick themselves, the zone is next", v)
+    check(v["head"] == "A buy setup is forming" and "Waits for a close between" in v["sub"], f"{who}: it says what is still missing", v)
+
+    pg.evaluate("feedPath('frxEURUSD', PATH.start.concat(PATH.brk, PATH.back))"); pg.wait_for_timeout(500)
+    v = pg.evaluate(PLAN)
+    check(v["score"] == "3/5" and v["head"] == "Your setup is here" and "for a buy" in v["sub"] and v["chips"][0].endswith("Ready"), f"{who}: the chart part completes", v)
+    say = pg.evaluate("document.getElementById('dxSay')?.innerText || ''")
+    check("Your setup is here: EUR/USD 1H" in say and "not that it will win" in say, f"{who}: a card says so once", say)
+    pg.evaluate("TDAY.hush(); PLANW.tick()"); check(pg.evaluate("!document.getElementById('dxSay')"), f"{who}: and only once")
+    check(drawn(pg) > 0, f"{who}: the entry zone is drawn on the chart")
+    check(pg.evaluate("TK.slOn") is False, f"{who}: the ticket is untouched until asked")
+
+    pg.click("#planPane [data-dx=pwfill]"); pg.wait_for_timeout(500)
+    v = pg.evaluate(PLAN); t = pg.evaluate("({side: TK.side, sl: TK.sl, tp: TK.tp, on: TK.slOn && TK.tpOn, sent: PWSENT})")
+    check(v["score"] == "5/5" and v["head"] == "Matches your plan" and t["side"] == "buy" and t["on"] and t["sl"] < 1.08 < t["tp"], f"{who}: the stop and target on the ticket finish the plan", (v, t))
+    check(t["sent"] == 0, f"{who}: filling the ticket sends nothing", t)
+    ticks = pg.evaluate("JPRO.getTicketSelection().checkedRules.length"); check(ticks == 5, f"{who}: the ticks travel with the trade into the journal", ticks)
+    if SHOTS:
+        os.makedirs(SHOTS, exist_ok=True); pg.screenshot(path=f"{SHOTS}/{who}.png")
+
+    # a tick changed by hand wins, can be handed back, and does not follow the trader to the next setup
+    pg.click("#planPane [data-dx=planrule] >> nth=0"); pg.wait_for_timeout(300); v = pg.evaluate(PLAN)
+    check(v["score"] == "4/5" and v["why"][0].startswith("Unticked by you. The app reads: Closed above"), f"{who}: a tap overrules the app and says so", v)
+    pg.click("#planPane [data-dx=pwauto]"); pg.wait_for_timeout(300); check(pg.evaluate(PLAN)["score"] == "5/5", f"{who}: and can be handed back")
+    pg.click("#planPane [data-dx=pwterm] >> nth=0"); pg.wait_for_timeout(200); check("break of structure" in pg.evaluate("document.querySelector('.pw-term')?.textContent || ''"), f"{who}: every check can be explained")
+    pg.click("#planPane [data-dx=pwterm] >> nth=0")
+    pg.click("#planPane [data-dx=planrule] >> nth=1"); pg.wait_for_timeout(200)
+
+    pg.evaluate("feedPath('frxEURUSD', PATH.start.concat(PATH.brk, PATH.back, PATH.away))"); pg.wait_for_timeout(300); v = pg.evaluate(PLAN)
+    check(v["on"][0] and not v["on"][1], f"{who}: price leaves the zone and that tick comes off", v)
+    pg.evaluate("feedPath('frxEURUSD', PATH.start.concat(PATH.brk, PATH.back, PATH.away, PATH.dead))"); pg.wait_for_timeout(400); v = pg.evaluate(PLAN)
+    check(v["head"] == "Setup is off" and "closed through" in v["sub"] and not any(v["on"][:4]), f"{who}: a failed setup takes every chart tick off and says why", v)
+    check(pg.evaluate("Object.keys(JPRO.ticketHand('pbx')).length") == 0, f"{who}: hand ticks go with the setup they were made on")
+    check("order block was closed through" in pg.evaluate("document.querySelector('.pw-log').innerText"), f"{who}: the record keeps it")
+    check(v["wide"] <= 0 and pg.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0, f"{who}: nothing runs off the side", v["wide"])
+
+    # another market in the plan completes while this one is on screen; in Quick mode it must not put a card over the buttons
+    pg.evaluate("TDAY.hush(); feedPath('frxGBPUSD', PATH.start.concat(PATH.brk, PATH.back))"); pg.wait_for_timeout(300)
+    check("GBP/USD 1H" in pg.evaluate("document.getElementById('dxSay')?.innerText || ''"), f"{who}: a setup on another market in the plan is announced")
+    pg.click("#dxSay [data-dx=pwopen]"); pg.wait_for_timeout(500); check(pg.evaluate("S.sym") == "frxGBPUSD", f"{who}: one tap goes there")
+    pg.evaluate("selectPair('frxEURUSD'); TDAY.hush(); window.QA = QX.active; QX.active = () => true; localStorage.removeItem('protrader.planwatch.told.v1'); PLANW._state().RES.clear(); feedPath('frxGBPUSD', PATH.start.concat(PATH.brk, PATH.back)); QX.active = QA; 0")
+    check(pg.evaluate("!document.getElementById('dxSay') && document.getElementById('voiceText').textContent").__str__().startswith("Your setup is here: GBP/USD"), f"{who}: in Quick mode it is one line of text, never a card")
+    pg.evaluate("openMobilePanel('plan')" if phone else "setRTab('plan', null)"); pg.click("#planPane [data-dx=pwon]"); pg.wait_for_timeout(300)
+    check(pg.evaluate("document.querySelector('.pw-live').textContent") == "Not watching" and pg.evaluate("TDAY.ticketCtx().watch") is None, f"{who}: it can be switched off")
+    check(pg.evaluate("PWSENT") == 0, f"{who}: no order was ever sent")
+    check(not pg.errs, f"{who}: no page errors", pg.errs[:3])
+
+
+def main():
+    httpd = serve()
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        for phone in (False, True):
+            ctx = b.new_context(viewport={"width": 390, "height": 844} if phone else {"width": 1440, "height": 900}, is_mobile=phone, has_touch=phone, locale="en-NG", timezone_id="Africa/Lagos")
+            no_live_feed(ctx); ctx.route("**/api/**", lambda r: r.fulfill(status=404, body="{}"))
+            pg = ctx.new_page(); pg.errs = []; pg.on("pageerror", lambda e: pg.errs.append(str(e) + " @ " + (e.stack or "")[:300]))
+            pg.goto(f"http://127.0.0.1:{httpd.server_address[1]}/protrader_mobile.html", wait_until="domcontentloaded")
+            pg.wait_for_function("window.TDAY && TDAY._state().ready && window.PLANW && typeof CH !== 'undefined' && CH.ready", timeout=30000); pg.wait_for_timeout(1200)
+            run(pg, phone); ctx.close()
+        b.close()
+    httpd.shutdown()
+    print("FAILED: " + ", ".join(fails) if fails else "all good"); sys.exit(1 if fails else 0)
+
+
+if __name__ == "__main__":
+    main()

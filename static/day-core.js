@@ -194,11 +194,12 @@
     const bad = out.find(x => x.ok === false), wait = out.find(x => x.ok === null);
     return {ok: bad ? false : wait ? null : true, why: (bad || wait || out[0]).why};
   }
-  /* The checklist as it stands: measured rules decide themselves until the trader ticks or unticks. */
+  /* The checklist as it stands: measured rules decide themselves until the trader ticks or unticks.
+     ctx.watch[rule id] is what the chart shows (plan-watch.js) for the rules the ticket cannot answer. */
   function checklist(pb, manual, ctx) {
     const hand = manual || {};
     const rows = ((pb && pb.rules) || []).map(r => {
-      const m = measure(r, pb, ctx || {}), h = Object.prototype.hasOwnProperty.call(hand, r.id) ? hand[r.id] : null;
+      const m = measure(r, pb, ctx || {}) || (ctx && ctx.watch && ctx.watch[r.id]) || null, h = Object.prototype.hasOwnProperty.call(hand, r.id) ? hand[r.id] : null;
       return {id: r.id, text: r.text, required: r.required !== false, measured: m, byHand: h != null, on: h != null ? !!h : !!(m && m.ok)};
     });
     const need = rows.filter(r => r.required);

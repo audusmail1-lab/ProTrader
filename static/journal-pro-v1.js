@@ -863,7 +863,7 @@
   function ticketState() {
     const raw = lsGet(TK_KEY, null) || {}, T = day(), id = raw.playbookId || (raw.none ? '' : (T && T.activePlaybook()) || '');
     const pb = id ? getPlaybooksLocal().find(x => x.id === id) || null : null;
-    return { pb, list: pb && CORE ? CORE.checklist(pb, ticketHand(id), T ? T.ticketCtx() : {}) : { rows: [], met: 0, total: 0 } };
+    return { pb, list: pb && CORE ? CORE.checklist(pb, ticketHand(id), T ? T.ticketCtx(pb) : {}) : { rows: [], met: 0, total: 0 } };
   }
   function getTicketSelection(opts) {
     if (opts && opts.explicit && !(lsGet(TK_KEY, null) || {}).playbookId) return null;
@@ -894,6 +894,7 @@
           setTicketSelection(e.target.value ? { playbookId: e.target.value, hand: {} } : { none: true });
         } else if (e.target.matches('[data-otpb-rule]')) {
           const cur = ticketState(); if (!cur.pb) return;
+          try { window.PLANW.noteHand(cur.pb, e.target.dataset.otpbRule); } catch (_) {}
           setTicketSelection({ playbookId: cur.pb.id, hand: Object.assign({}, ticketHand(cur.pb.id), { [e.target.dataset.otpbRule]: e.target.checked }) });
         } else return;
         box._h = '';

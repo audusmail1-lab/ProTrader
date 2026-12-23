@@ -216,8 +216,9 @@
   const active = () => (P.active && books().find(b => b.id === P.active)) || null;
   let ariaC = {sym: '', at: 0, v: null};
   /* What the app can measure about the order on the ticket right now. */
-  function ticketCtx() {
+  function ticketCtx(pb) {
     return safe(() => {
+      const book = pb || active(), watch = book && window.PLANW ? safe(() => window.PLANW.ctx(book, S.sym), null) : null;
       const sym = S.sym, q = otQuote(sym), entry = OT.entryRef(), stop = TK.slOn && Number.isFinite(TK.sl), d = stop && Number.isFinite(entry) ? Math.abs(entry - TK.sl) : 0;
       const eq = acctKey() === 'paper' ? otAccount().equity : safe(() => +(CTR.routing() ? CTR.state.equity : LIVE.acct().equity), 0);
       const loss = d ? otPnl(TK.side, entry, TK.sl, TK.volume, sym) : null, E = window.EVX;
@@ -225,7 +226,7 @@
       const ev = E && E.on ? E.ticket(sym, null) : null;
       return {rr: d && TK.tpOn && Number.isFinite(TK.tp) ? Math.abs(TK.tp - entry) / d : null, riskPct: loss != null && eq > 0 ? Math.abs(loss) / eq * 100 : null, hasStop: stop,
         spreadShare: d && q.ok ? (q.ask - q.bid) / d : null, news: !ev ? 'unknown' : ev.inWindow ? 'pause' : ev.cls === 'none' ? 'unknown' : ev.show && ev.event ? 'soon' : 'clear',
-        open: safe(() => window.SESSIONS.state(Date.now()).open, null), aria: ariaC.v};
+        open: safe(() => window.SESSIONS.state(Date.now()).open, null), aria: ariaC.v, watch};
     }, {});
   }
   async function saveBook(pb) {
@@ -395,8 +396,10 @@
     const m = planMem(), sym = safe(() => S.sym, ''), done = m.steps[pb.id + '|' + sym] || [], c = C.checklist(pb, safe(() => window.JPRO.ticketHand(pb.id), {}), ticketCtx()), proc = pb.process || [], inIt = openTrades().filter(p => p.sym === sym && !p.quick).sort((a, b) => b.at - a.at)[0] || null, was = inIt && safe(() => window.JV3.noteOf('trade:' + inIt.key), null), hit = was && was.playbookId === pb.id ? c.rows.filter(r => r.required && (was.checkedRules || []).includes(r.id)).length : null;
     const met = done.filter(i => i < proc.length).length + c.met, total = proc.length + c.total, miss = c.rows.find(r => r.required && !r.on), step = proc.findIndex((_, i) => !done.includes(i)), all = met === total && total > 0;
     if (inIt) return {pb, sym, name: safe(() => PAIR_MAP[sym].label, sym), done, c, proc, met: hit == null ? 0 : hit, total: hit == null ? 0 : c.total, all: hit != null && hit === c.total, inIt, seen: m.seen[sym] || {}, read: m.read, now: 'You are in. Manage it by the plan'};
-    return {pb, sym, name: safe(() => PAIR_MAP[sym].label, sym), done, c, proc, met, total, all, inIt, seen: m.seen[sym] || {}, read: m.read,
+    const p = {pb, sym, name: safe(() => PAIR_MAP[sym].label, sym), done, c, proc, met, total, all, inIt, seen: m.seen[sym] || {}, read: m.read, left: step >= 0 ? proc[step] : miss ? miss.text : '',
       now: all ? 'This setup matches your plan' : step >= 0 ? `Next: ${esc(proc[step])}` : miss ? `Missing: ${esc(miss.text)}` : 'Read your plan'};
+    const w = window.PLANW && safe(() => window.PLANW.state(pb), null); if (w) { const h = window.PLANW.headline(w, p); p.watch = w; p.head = h[0]; p.now = esc(h[1]); p.short = h[0]; }
+    return p;
   }
   const ring = (p, n) => { const r = 15.5, len = 2 * Math.PI * r, f = p.total ? p.met / p.total : 0; return `<svg class="dx-ring ${p.all ? 'ok' : ''}" width="${n}" height="${n}" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="${r}"/><circle cx="18" cy="18" r="${r}" stroke-dasharray="${(len * f).toFixed(1)} ${len.toFixed(1)}" ${f ? '' : 'style="display:none"'}/></svg>`; };
   const ago = ms => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? plural(m, 'minute') + ' ago' : 'at ' + clock(ms); };
@@ -405,14 +408,15 @@
     if (!p) return `<div class="dxp-none"><h3>Your plan, beside the chart</h3><p>Write down what must be true before you enter. The app checks what it can against the chart, you tick the rest, and it tells you when a setup matches.</p>${btn(all.length ? 'Choose my playbook' : 'Set up my plan', 'tab', 'playbook', 'pri')}</div>`;
     const {pb, c} = p, tick = (on, no) => `<i class="${on ? 'ok' : no ? 'no' : ''}" aria-hidden="true">${on ? '✓' : no ? '✕' : ''}</i>`;
     const step = (t, i) => { const tf = tfOf(t), on = p.done.includes(i), seen = tf && p.seen[tf], here = tf && safe(() => S.tf, '') === tf; return `<li class="${on ? 'on' : ''}"><button type="button" class="dxp-row" data-dx="planstep" data-v="${i}" aria-pressed="${on}">${on ? tick(true) : `<i aria-hidden="true">${i + 1}</i>`}<span>${esc(t)}${seen ? `<small>${tf.toUpperCase()} looked at ${ago(seen)}</small>` : ''}</span></button>${tf && !here && !on ? `<button type="button" class="dxp-tf" data-dx="plantf" data-v="${tf}" title="Show ${tf.toUpperCase()} on the chart">${tf.toUpperCase()}</button>` : ''}</li>`; };
-    const rule = r => { const no = r.measured && r.measured.ok === false && !r.on; return `<li class="${r.on ? 'on' : no ? 'no' : ''}"><button type="button" class="dxp-row" data-dx="planrule" data-v="${esc(r.id)}" aria-pressed="${r.on}">${tick(r.on, no)}<span>${esc(r.text)}${r.required ? '' : ' <em>optional</em>'}${r.measured && !r.byHand ? `<small>${esc(r.measured.why)}</small>` : r.byHand && r.measured ? `<small>${r.on ? 'Ticked' : 'Unticked'} by you. The app reads: ${esc(r.measured.why)}</small>` : ''}</span></button></li>`; };
+    const W = p.watch && window.PLANW, next = W && !p.inIt ? c.rows.find(r => r.required && !r.on && r.measured && r.measured.watch) : null;
+    const rule = r => { const m = r.measured, no = m && m.ok === false && !r.on; return `<li class="${r.on ? 'on' : no ? 'no' : ''}${r === next ? ' next' : ''}"><button type="button" class="dxp-row" data-dx="planrule" data-v="${esc(r.id)}" aria-pressed="${r.on}">${tick(r.on, no)}<span>${esc(r.text)}${r.required ? '' : ' <em>optional</em>'}${m && !r.byHand ? `<small>${esc(m.why)}${m.at ? ` · ${esc(m.at)}` : ''}</small>` : r.byHand && m ? `<small>${r.on ? 'Ticked' : 'Unticked'} by you. The app reads: ${esc(m.why)}</small>` : W && !m ? '<small>Yours to judge. Tap to tick it.</small>' : ''}</span></button>${W ? W.rowHtml(pb, r) : ''}${W ? W.termHtml(pb, r.id) : ''}</li>`; };
     const part = (id, t, note, body, on) => `<details class="dxp-part" data-part="${id}${p.inIt ? '|in' : ''}" ${(st.planOpen || {})[id + (p.inIt ? '|in' : '')] ?? on ? 'open' : ''}><summary><b>${t}</b><span>${note}</span></summary>${body}</details>`, text = L => `<ol class="dxp-txt">${L.map(x => `<li>${esc(x)}</li>`).join('')}</ol>`;
-    return `<div class="dxp-hd">${all.length > 1 ? `<select data-dxc="planbook" aria-label="Trading plan">${all.map(b => `<option value="${esc(b.id)}" ${b.id === pb.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>` : `<h3>${esc(pb.name)}</h3>`}<button type="button" class="dx-link" data-dx="planedit" data-v="${esc(pb.id)}">Edit</button></div>
-      <div class="dxp-score ${p.all ? 'ok' : ''}"><div class="dxp-ring">${ring(p, 62)}<b>${p.total ? `${p.met}<small>/${p.total}</small>` : '–'}</b></div><div class="grow">${p.inIt ? `<b>You are in ${esc(p.name)}</b><span>${p.total ? p.all ? 'Every rule was met when you entered. ' : `${p.met} of ${p.total} rules were met when you entered. ` : ''}Now manage it by the plan.</span>` : `<b>${p.all ? 'Matches your plan' : p.met === 0 ? 'Not checked yet' : 'Not yet'}</b><span>${p.all ? `Every step and rule is met on ${esc(p.name)}.` : `${p.now} on ${esc(p.name)}`}</span>`}</div></div>
+    return `<div class="dxp-hd">${all.length > 1 ? `<select data-dxc="planbook" aria-label="Trading plan">${all.map(b => `<option value="${esc(b.id)}" ${b.id === pb.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>` : `<h3>${esc(pb.name)}</h3>`}<button type="button" class="dx-link" data-dx="planedit" data-v="${esc(pb.id)}">Edit</button></div>${window.PLANW ? window.PLANW.headHtml(pb) : ''}
+      <div class="dxp-score ${p.all ? 'ok' : ''}"><div class="dxp-ring">${ring(p, 62)}<b>${p.total ? `${p.met}<small>/${p.total}</small>` : '–'}</b></div><div class="grow">${p.inIt ? `<b>You are in ${esc(p.name)}</b><span>${p.total ? p.all ? 'Every rule was met when you entered. ' : `${p.met} of ${p.total} rules were met when you entered. ` : ''}Now manage it by the plan.</span>` : p.watch ? `<b>${esc(p.head)}</b><span>${p.now}</span>` : `<b>${p.all ? 'Matches your plan' : p.met === 0 ? 'Not checked yet' : 'Not yet'}</b><span>${p.all ? `Every step and rule is met on ${esc(p.name)}.` : `${p.now} on ${esc(p.name)}`}</span>`}</div></div>${W ? W.fillHtml(pb, p) : ''}
       ${p.proc.length ? part('read', 'Read the chart', p.inIt ? 'for the next one' : `${p.done.length} of ${p.proc.length}`, `<ul class="dxp-list">${p.proc.map(step).join('')}</ul>`, !p.inIt) : ''}
-      ${part('rules', 'Before you enter', p.inIt ? 'for the next one' : `${c.met} of ${c.total}`, `<ul class="dxp-list">${c.rows.map(rule).join('')}</ul><p class="dxp-hint">The app checks what it can measure from the order on your ticket. Tap to correct it.</p>`, !p.inIt)}
+      ${part('rules', 'Before you enter', p.inIt ? 'for the next one' : `${c.met} of ${c.total}`, `<ul class="dxp-list">${c.rows.map(rule).join('')}</ul><p class="dxp-hint">${W ? 'Ticks come and go when a candle closes. All of them means “this is my setup”, not “this will win”. Tap a check to correct it.' : 'The app checks what it can measure from the order on your ticket. Tap to correct it.'}</p>`, !p.inIt)}${W ? W.moreHtml(pb, part) : ''}
       ${(pb.manage || []).length ? part('manage', 'Once you are in', p.inIt ? 'now' : '', text(pb.manage), !!p.inIt) : ''}${(pb.exit || []).length ? part('exit', 'When to get out', '', text(pb.exit), !!p.inIt) : ''}
-      <div class="dxp-ft">${p.read ? `<span class="dxp-read">✓ Plan read ${ago(p.read)}</span>${btn('Read it again', 'planread', null, 'ghost')}` : btn('I have read my plan', 'planread', null, 'pri')}${p.done.length || c.rows.some(r => r.byHand) ? btn('Clear ticks', 'planclear', null, 'ghost') : ''}</div>`;
+      <div class="dxp-ft">${p.watch && p.all && p.read ? btn('Open my ticket', 'pwticket', null, 'pri') : ''}${p.read ? `<span class="dxp-read">✓ Plan read ${ago(p.read)}</span>${btn('Read it again', 'planread', null, 'ghost')}` : btn('I have read my plan', 'planread', null, 'pri')}${p.done.length || c.rows.some(r => r.byHand) ? btn('Clear ticks', 'planclear', null, 'ghost') : ''}</div>`;
   }
   function paintPlan() {
     const el = $('planPane'); if (!el || !el.classList.contains('active') || !ready) return;
@@ -569,12 +573,12 @@
       return `<section class="dx-card ${on ? 'on' : ''}"><div class="dx-hd"><div class="grow"><h3>${esc(b.name)}</h3><small>${esc(b.timeframe || '')}${b.minRR ? ` · at least ${b.minRR}R` : ''}${(b.sessions || []).length ? ' · ' + esc(b.sessions.join(', ')) : ''}</small></div>${on ? '<span class="dx-tag ok">In use</span>' : btn('Use this one', 'use', b.id)}${btn('Edit', 'edit', b.id, 'ghost')}</div>
         ${b.description && on ? `<p class="dx-dim">${esc(b.description)}</p>` : ''}
         ${s.count ? `<div class="dx-tiles"><div><span>Trades</span><b>${s.count}</b></div><div><span>Won</span><b>${s.winRate}%</b></div><div><span>Average</span><b class="${tone(s.avgR)}">${s.avgR == null ? '—' : rTxt(s.avgR)}</b></div><div><span>Rules met</span><b>${s.avgCompliance == null ? '—' : s.avgCompliance + '%'}</b></div></div>${s.count < 30 ? `<p class="dx-dim">${30 - s.count} more trades before these numbers mean much.</p>` : ''}` : on ? '<p class="dx-dim">No trades on it yet. New ticket trades are linked to it for you.</p>' : ''}
-        ${on ? `${lines('How to read the chart', b.process)}<h4>Entry rules, against ${esc(safe(() => otSpec(S.sym).label, 'the chart'))} now</h4><ul class="dx-rules">${c.rows.map(r => `<li class="${r.on ? 'ok' : r.measured && r.measured.ok === false ? 'no' : ''}"><i aria-hidden="true">${r.on ? '✓' : r.measured && r.measured.ok === false ? '✕' : '○'}</i><span>${esc(r.text)}<small>${r.measured ? 'Checked by the app: ' + esc(r.measured.why) : 'You tick this on the ticket'}</small></span></li>`).join('')}</ul>${lines('Once you are in', b.manage)}${lines('When to get out', b.exit)}` : ''}</section>`;
+        ${on ? `${lines('How to read the chart', b.process)}<h4>Entry rules, against ${esc(safe(() => otSpec(S.sym).label, 'the chart'))} now</h4><ul class="dx-rules">${c.rows.map(r => `<li class="${r.on ? 'ok' : r.measured && r.measured.ok === false ? 'no' : ''}"><i aria-hidden="true">${r.on ? '✓' : r.measured && r.measured.ok === false ? '✕' : '○'}</i><span>${esc(r.text)}<small>${r.measured ? 'Checked by the app: ' + esc(r.measured.why) : 'You tick this one'}</small></span></li>`).join('')}</ul>${lines('Once you are in', b.manage)}${lines('When to get out', b.exit)}` : ''}</section>`;
     };
     const T = safe(() => window.JPRO.TEMPLATES, []).filter(t => !all.some(b => b.name === t.name));
     return `<div class="dx-grid"><div>${a ? card(a) : `<div class="dx-note">${all.length ? 'Choose the one playbook you are trading now. It is ready on every ticket.' : 'A playbook is your setup in writing: what must be true before you enter, and what you do after.'}</div>`}${all.filter(b => !a || b.id !== a.id).map(card).join('')}<div class="dx-foot">${btn('Write a playbook', 'new', null, a ? '' : 'pri')}</div></div>
       <aside>${T.length ? `<section class="dx-card"><h3>Starting points</h3>${T.map(t => `<div class="dx-row"><div class="grow"><b>${esc(t.name)}</b><small>${esc(t.description)}</small></div>${btn('Add', 'adopt', t.id)}</div>`).join('')}<p class="dx-dim">Outlines to make your own. None of them is a promise of profit.</p></section>` : ''}
-      <section class="dx-card"><h3>Rules the app can check</h3><ul class="dx-ul"><li>Reward to risk: “at least 2R”</li><li>Risk: “risk 1% or less”</li><li>News: “no red-folder news”</li><li>Spread, open session, ARIA score, stop is set</li></ul><p class="dx-dim">Write them in those words and they tick themselves on the ticket. You can always change the tick.</p></section></aside></div>`;
+      <section class="dx-card"><h3>Rules the app can check</h3><ul class="dx-ul"><li>On the chart: break of structure, change of character, liquidity sweep, order block, fair value gap, a retest, a zone like “50–79%”, “4H trend agrees”, “above the 200 EMA”, stop beyond the block</li><li>Reward to risk: “at least 2R”</li><li>Risk: “risk 1% or less”</li><li>News: “no red-folder news”</li><li>Spread, open session, ARIA score, stop is set</li></ul><p class="dx-dim">Write them in those words and they tick themselves in the Plan tab and on the ticket. You can always change the tick.</p></section></aside></div>`;
   }
   function editor(b) {
     const ta = (id, label, v, ph, n) => `<label class="dx-lb">${label}<textarea id="${id}" rows="${n}" placeholder="${ph}">${esc((v || []).join('\n'))}</textarea></label>`;
@@ -687,7 +691,7 @@
     step: v => { const cur = st.step || view(today()).next || 'close'; st.step = cur === v ? null : v; render(true); },
     plan: () => { hush(); if (isOpen()) close(); if (safe(() => isMobile(), false)) openMobilePanel('plan'); else setRTab('plan', null); },
     planstep: v => { const p = planState(), k = p.pb.id + '|' + p.sym, i = +v; planSet(o => { const a = o.steps[k] || []; o.steps[k] = a.includes(i) ? a.filter(x => x !== i) : a.concat([i]); }); planSaid(p); },
-    planrule: v => { const p = planState(), r = p.c.rows.find(x => x.id === v); if (!r) return; window.JPRO.setTicketSelection({playbookId: p.pb.id, hand: Object.assign({}, window.JPRO.ticketHand(p.pb.id), {[v]: !r.on})}); safe(() => window.JPRO.renderTicketPlaybook()); planSaid(p); },
+    planrule: v => { const p = planState(), r = p.c.rows.find(x => x.id === v); if (!r) return; safe(() => window.PLANW.noteHand(p.pb, v)); window.JPRO.setTicketSelection({playbookId: p.pb.id, hand: Object.assign({}, window.JPRO.ticketHand(p.pb.id), {[v]: !r.on})}); safe(() => window.JPRO.renderTicketPlaybook()); planSaid(p); },
     plantf: v => goTF(v), planedit: v => { open('playbook'); ACT.edit(v); },
     planclear: () => { const p = planState(); planSet(o => { delete o.steps[p.pb.id + '|' + p.sym]; }); window.JPRO.clearTicketSelection(); safe(() => window.JPRO.renderTicketPlaybook()); paint(); },
     planread: () => { planSet(o => { o.read = Date.now(); }); did('playbook'); const p = planState(); say(p.total && !p.inIt ? `Plan read. ${p.met} of ${p.total} checks are met on ${p.name} right now.` : 'Plan read.'); paint(); },
@@ -747,6 +751,7 @@
     const t = e.target, c = t.dataset.dxc, l = t.dataset.dxl;
     if (c === 'book') { answer(t.dataset.k, {playbookId: t.value || null}); st.askAt = Date.now() + 30000; }
     if (['prompt', 'bar', 'talk', 'feel'].includes(c)) savePrefs({[c]: t.checked}).catch(x => say(x.message));
+    if (c === 'pwtf') { t.blur(); window.PLANW.act.pwtf(t.value); }
     if (c === 'planbook') { t.blur(); savePrefs({active: t.value}).then(paint).catch(x => say(x.message)); }
     if (c === 'rvacct') { st.rv.acct = t.value; t.blur(); render(true); }
     if (c === 'focus') { t.blur(); afterStep(); render(true); }
@@ -785,7 +790,7 @@
     if (dock && !$('dxChip')) { const b = document.createElement('button'); b.type = 'button'; b.id = 'dxChip'; b.className = 'dx-chip'; b.dataset.dx = 'open'; b.textContent = 'Day'; dock.insertBefore(b, dock.querySelector('.m-jnl-btn')); }
     const ws = $('wsBar');
     if (ws && !$('dxWsBtn')) { const b = document.createElement('button'); b.type = 'button'; b.id = 'dxWsBtn'; b.dataset.dx = 'open'; b.title = 'Your trading day'; b.innerHTML = '<svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="17" rx="2"/><path d="M8 2.5v3M16 2.5v3M8.5 13.5l2.5 2.5 4.5-5"/></svg><span class="ws-lbl">Today</span>'; ws.insertBefore(b, ws.querySelector('.ws-sep') || null); }
-    document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-dx]'); if (!b || !ACT[b.dataset.dx]) return; if (b.tagName === 'BUTTON') e.preventDefault(); ACT[b.dataset.dx](b.dataset.v, b); });
+    document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-dx]'), f = b && (ACT[b.dataset.dx] || (window.PLANW && window.PLANW.act[b.dataset.dx])); if (!f) return; if (b.tagName === 'BUTTON') e.preventDefault(); f(b.dataset.v, b); });
     document.addEventListener('input', onInput); document.addEventListener('change', onChange);
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') { if ($('dxBreath')) breathEnd(); else if (isOpen()) { e.stopPropagation(); if (st.edit) ACT.pbcancel(); else close(); } }
@@ -798,7 +803,10 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden && signed) load(); });
   }
 
-  window.TDAY = {hush, review, process, flagNames, acctName: id => safe(() => byEng.acctShort(id), ''), endDay: () => { ACT.endday(); open('today'); }, open, close, gate, mark, onOrder, onPaperClose, onCtrClose, renderTicket, ticketCtx, reason: () => st.why.trim(), activePlaybook: () => (active() ? P.active : null), paint, reload: load, view: d => view(d || today()), broke, rulesOf,
+  /* A setup is news only while a trade could follow it: not past a limit, and not in a market already open. */
+  const wantsSetup = sym => !hits().length && !openTrades().some(p => p.sym === sym);
+  const bookScore = pb => { trades(); return byEng && window.JPRO ? safe(() => window.JPRO.scorePlaybooks(books(), byEng.POS, []).find(x => x.pb.id === pb.id), null) : null; };
+  window.TDAY = {hush, tell, wantsSetup, bookScore, activeBook: active, review, process, flagNames, acctName: id => safe(() => byEng.acctShort(id), ''), endDay: () => { ACT.endday(); open('today'); }, open, close, gate, mark, onOrder, onPaperClose, onCtrClose, renderTicket, ticketCtx, reason: () => st.why.trim(), activePlaybook: () => (active() ? P.active : null), paint, reload: load, view: d => view(d || today()), broke, rulesOf,
     _state: () => ({P, DAYS, st, TZ, signed, ready}), _facts: () => { fcAt = 0; return facts(); }};
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(boot, 0)); else setTimeout(boot, 0);
 })();

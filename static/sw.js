@@ -2,7 +2,7 @@
    Caches the app shell (page + chart library + icons) so the terminal opens
    instantly and even offline; market data always goes to the network.
    Bump CACHE_VERSION whenever the shell changes to evict the old copy. */
-const CACHE_VERSION = 'protrader-shell-v136-app-check';
+const CACHE_VERSION = 'protrader-shell-v137-plan-watch';
 const VENDOR = '/vendor/lightweight-charts.standalone.production.js?v=5.0.9';
 const DRAWING = '/vendor/lightweight-charts-drawing.umd.js?v=0.2.5';
 const SCREENSHOT_LIB = '/vendor/modern-screenshot.umd.js?v=4.6.6';
@@ -14,7 +14,7 @@ const REVIEW_ASSETS = [
   '/static/oracle-market.js?v=candle-cache-20261207', '/static/oracle-review.js?v=1',
   '/static/oracle-workspace.js?v=v118-20261216', '/static/oracle-evidence.js?v=v84-20261209',
   '/static/oracle-conversation.js?v=candle-cache-20261207', '/static/oracle-analyst.js?v=v84-20261209',
-  '/static/ctrader-trade.js?v=v136-20261223', '/static/paper-sync.js?v=v136-20261223', '/static/day-core.js?v=v136-20261223', '/static/journal-pro-v1.js?v=v136-20261223', '/static/journal-v3.js?v=v136-20261223', '/static/events-v1.js?v=v136-20261223', '/static/day-v1.js?v=v136-20261223', '/static/day-v1.css?v=v136-20261223', '/static/replay-core.js?v=v136-20261223', '/static/trade-review-v1.js?v=v136-20261223', '/static/trade-review-v1.css?v=v136-20261223', '/static/sessions-v1.js?v=v103-20261215', '/static/multichart-v1.js?v=v131-20261222', '/static/community-v1.js?v=v136-20261223', '/static/patterns-v1.js?v=v136-20261223', '/static/prop-mode-v1.js?v=v117-20261216', '/static/pro-indicators-schema.js?v=v133-20261222', '/static/pro-indicators-engine.js?v=v133-20261222', '/static/pro-indicators-ui.js?v=v136-20261223',
+  '/static/ctrader-trade.js?v=v136-20261223', '/static/paper-sync.js?v=v136-20261223', '/static/day-core.js?v=v137-20261223', '/static/plan-watch.js?v=v137-20261223', '/static/plan-watch-v1.js?v=v137-20261223', '/static/journal-pro-v1.js?v=v137-20261223', '/static/journal-v3.js?v=v136-20261223', '/static/events-v1.js?v=v136-20261223', '/static/day-v1.js?v=v137-20261223', '/static/day-v1.css?v=v137-20261223', '/static/replay-core.js?v=v136-20261223', '/static/trade-review-v1.js?v=v136-20261223', '/static/trade-review-v1.css?v=v136-20261223', '/static/sessions-v1.js?v=v103-20261215', '/static/multichart-v1.js?v=v131-20261222', '/static/community-v1.js?v=v136-20261223', '/static/patterns-v1.js?v=v136-20261223', '/static/prop-mode-v1.js?v=v117-20261216', '/static/pro-indicators-schema.js?v=v133-20261222', '/static/pro-indicators-engine.js?v=v133-20261222', '/static/pro-indicators-ui.js?v=v136-20261223',
 ];
 const SHELL = ['/', '/mobile', '/app', VENDOR, DRAWING, SCREENSHOT_LIB, '/static/manifest.webmanifest', '/static/icon-192.png', '/static/icon-512.png', ...REVIEW_ASSETS];
 
