@@ -55,11 +55,12 @@ test('after the exit: which came first, and honest when one candle holds both', 
 
 test('the sentences state facts and never judge', () => {
   const S = (o, mfe, af) => R.story(trade(o), {mfe, mae: -1}, Object.assign({tp: null, sl: null, best: 0, until: 36e5, tie: false, atStop: false, atTarget: false}, af)).join(' ');
-  assert.equal(S({r: -1, exit: 1.07087, reason: 'Stop loss'}, 0.04, {atStop: true}), 'It never moved your way. Price did not come back to your target in the next hour.');
+  assert.equal(S({r: -1, exit: 1.07087, reason: 'Stop loss'}, 0.04, {atStop: true}), 'It hardly moved your way. Price did not come back to your target in the next hour.');
   assert.equal(S({r: -1, exit: 1.07087, reason: 'Stop loss'}, 1.03, {atStop: true, tp: 42 * 6e4}), 'It was 1.03R in your favour before it turned. Price reached your target 42 minutes after your stop was hit.');
   assert.equal(S({r: -0.3}, 0.2, {sl: 9 * 6e4}), 'The best it offered was 0.2R. Closing helped: your stop would have been hit 9 minutes later.');
   assert.equal(S({r: 2, exit: 1.06847, reason: 'Take profit'}, 2.05, {atTarget: true, best: 0.0008}), 'You took 2.0R, nearly all this trade offered. Price went another 1.0R your way after the target.');
   assert.equal(S({r: null, sl0: null}, null, {}), 'There was no stop at entry, so this trade cannot be measured in R.');
+  assert.equal(S({}, 2.6, {tp: 6e4}), 'You took 0.4R of the 2.6R this trade offered.');            // the target had been passed while it was open
   assert.equal(S({}, 0.45, {until: 30000}), 'You took 0.4R, nearly all this trade offered.');      // just closed: nothing yet to say about later
 });
 

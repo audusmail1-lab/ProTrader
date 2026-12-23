@@ -205,6 +205,14 @@
     return {rows, met: need.filter(r => r.on).length, total: need.length};
   }
 
+  /* Trades opened today: the ones in the broker's deals plus any open position not listed there yet. A
+     deal and its position can carry times a moment apart, so each position pairs with one near time. */
+  function countOpened(times, opens) {
+    const left = (opens || []).slice(); let n = left.length;
+    (times || []).forEach(t => { let k = -1; left.forEach((o, i) => { if (Math.abs(o - t) <= 3000 && (k < 0 || Math.abs(o - t) < Math.abs(left[k] - t))) k = i; }); if (k >= 0) left.splice(k, 1); else n++; });
+    return n;
+  }
+
   /* ── what this trade costs ── */
   /* The average commission per lot on this market, from the trader's own closed trades. */
   function commissionPerLot(deals, app) {
@@ -281,5 +289,5 @@
   }
 
   return {OFF, ROUTINE, NO_TRADE, HOUSE_LOSS, UNDO_MS, parts, dayKey, addDays, dayStart, cleanLimits, anyLimit, inHours, looser, changeLimits, settle, reachedLimits,
-    dayView, streak, measure, checklist, commissionPerLot, costs, fitMargin, periodOf, shift, stats, scores};
+    dayView, streak, measure, checklist, countOpened, commissionPerLot, costs, fitMargin, periodOf, shift, stats, scores};
 }));

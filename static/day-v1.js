@@ -123,10 +123,10 @@
     } else if (key) {
       const s = safe(() => CTR.state, null);
       if (s) {
-        const times = (s.openedToday || []).filter(t => t >= t0), known = new Set(times), open = (s.positions || []).filter(p => (p.opened || 0) >= t0);
+        const times = (s.openedToday || []).filter(t => t >= t0), open = (s.positions || []).filter(p => (p.opened || 0) >= t0);
         f.realized = Number.isFinite(+s.realizedToday) ? +s.realizedToday : 0; f.net = f.realized + (+s.equity - +s.balance || 0);
         f.start = Number.isFinite(+s.startBalance) ? +s.startBalance : +s.balance - f.realized;
-        f.trades = Math.max(times.length, open.length + times.filter(t => !open.some(p => p.opened === t)).length, known.size); f.open = open.length; f.known = true;
+        f.trades = C.countOpened(times, open.map(p => p.opened)); f.open = open.length; f.known = true;
       }
     }
     f.hits = key ? Object.keys(rec(key, today()).hits || {}) : [];
@@ -344,7 +344,7 @@
     const p = openTrades().filter(x => !x.quick).sort((a, b) => b.at - a.at)[0], pb = active(), l = P.limits, f = facts(); if (!p || Date.now() - p.at > 20000) return;
     const loss = p.risk > 0 ? p.risk : p.sl != null ? safe(() => Math.abs(otPnl(p.side, p.entry, p.sl, +p.lots, p.sym)), null) : null;
     const bits = [p.sl == null ? 'This trade has no stop yet.' : loss ? `${plain(loss)} is at risk if the stop is hit.` : '', l.maxTrades && f.trades >= l.maxTrades ? `That was trade ${f.trades} of ${l.maxTrades} for today.` : '', pb && (pb.manage || [])[0] ? dot(`Your plan now: ${pb.manage[0]}`) : ''].filter(Boolean);
-    if (bits.length) tell('in:' + p.id, {ico: flagIco({sym: p.sym, pair: p.label}), t: `You are in ${p.label}, ${p.side === 'buy' ? 'buy' : 'sell'}`, s: bits.join(' '), ms: 11000});
+    if (bits.length) tell('in:' + p.id, {ico: flagIco({sym: p.sym, pair: p.label}), t: `You ${p.side === 'buy' ? 'bought' : 'sold'} ${p.label}`, s: bits.join(' '), ms: 11000});
   }
   function moments(f) {
     if (!P.talk || st.say || st.ask.length || quickOn() || busy()) return;
@@ -406,7 +406,7 @@
     const {pb, c} = p, tick = (on, no) => `<i class="${on ? 'ok' : no ? 'no' : ''}" aria-hidden="true">${on ? '✓' : no ? '✕' : ''}</i>`;
     const step = (t, i) => { const tf = tfOf(t), on = p.done.includes(i), seen = tf && p.seen[tf], here = tf && safe(() => S.tf, '') === tf; return `<li class="${on ? 'on' : ''}"><button type="button" class="dxp-row" data-dx="planstep" data-v="${i}" aria-pressed="${on}">${on ? tick(true) : `<i aria-hidden="true">${i + 1}</i>`}<span>${esc(t)}${seen ? `<small>${tf.toUpperCase()} looked at ${ago(seen)}</small>` : ''}</span></button>${tf && !here && !on ? `<button type="button" class="dxp-tf" data-dx="plantf" data-v="${tf}" title="Show ${tf.toUpperCase()} on the chart">${tf.toUpperCase()}</button>` : ''}</li>`; };
     const rule = r => { const no = r.measured && r.measured.ok === false && !r.on; return `<li class="${r.on ? 'on' : no ? 'no' : ''}"><button type="button" class="dxp-row" data-dx="planrule" data-v="${esc(r.id)}" aria-pressed="${r.on}">${tick(r.on, no)}<span>${esc(r.text)}${r.required ? '' : ' <em>optional</em>'}${r.measured && !r.byHand ? `<small>${esc(r.measured.why)}</small>` : r.byHand && r.measured ? '<small>Ticked by you</small>' : ''}</span></button></li>`; };
-    const part = (id, t, note, body, on) => `<details class="dxp-part" data-part="${id}" ${(st.planOpen || {})[id] ?? on ? 'open' : ''}><summary><b>${t}</b><span>${note}</span></summary>${body}</details>`, text = L => `<ol class="dxp-txt">${L.map(x => `<li>${esc(x)}</li>`).join('')}</ol>`;
+    const part = (id, t, note, body, on) => `<details class="dxp-part" data-part="${id}${p.inIt ? '|in' : ''}" ${(st.planOpen || {})[id + (p.inIt ? '|in' : '')] ?? on ? 'open' : ''}><summary><b>${t}</b><span>${note}</span></summary>${body}</details>`, text = L => `<ol class="dxp-txt">${L.map(x => `<li>${esc(x)}</li>`).join('')}</ol>`;
     return `<div class="dxp-hd">${all.length > 1 ? `<select data-dxc="planbook" aria-label="Trading plan">${all.map(b => `<option value="${esc(b.id)}" ${b.id === pb.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>` : `<h3>${esc(pb.name)}</h3>`}<button type="button" class="dx-link" data-dx="planedit" data-v="${esc(pb.id)}">Edit</button></div>
       <div class="dxp-score ${p.all ? 'ok' : ''}"><div class="dxp-ring">${ring(p, 62)}<b>${p.total ? `${p.met}<small>/${p.total}</small>` : '–'}</b></div><div class="grow">${p.inIt ? `<b>You are in ${esc(p.name)}</b><span>${p.total ? p.all ? 'Every rule was met when you entered. ' : `${p.met} of ${p.total} rules were met when you entered. ` : ''}Now manage it by the plan.</span>` : `<b>${p.all ? 'Matches your plan' : p.met === 0 ? 'Not checked yet' : 'Not yet'}</b><span>${p.all ? `Every step and rule is met on ${esc(p.name)}.` : `${p.now} on ${esc(p.name)}`}</span>`}</div></div>
       ${p.proc.length ? part('read', 'Read the chart', p.inIt ? 'for the next one' : `${p.done.length} of ${p.proc.length}`, `<ul class="dxp-list">${p.proc.map(step).join('')}</ul>`, !p.inIt) : ''}
@@ -419,7 +419,7 @@
     const f = document.activeElement; if (f && el.contains(f) && f.tagName === 'SELECT') return;
     const h = planHtml(); if (el._h === h) return;
     const keep = f && el.contains(f) ? [f.dataset.dx, f.dataset.v] : null; el.innerHTML = h; el._h = h;
-    if (!el._wired) { el._wired = true; el.addEventListener('toggle', e => { const d = e.target.closest('[data-part]'); if (d) { st.planOpen = Object.assign({}, st.planOpen, {[d.dataset.part]: d.open}); el._h = ''; } }, true); }
+    if (!el._wired) { el._wired = true; el.addEventListener('click', e => { const m = e.target.closest('summary'), d = m && m.parentNode; if (d) { st.planOpen = Object.assign({}, st.planOpen, {[d.dataset.part]: !d.open}); el._h = ''; } }); }
     if (keep) { const b = [...el.querySelectorAll(`[data-dx="${keep[0]}"]`)].find(x => x.dataset.v === keep[1]); if (b) b.focus({preventScroll: true}); }
   }
 

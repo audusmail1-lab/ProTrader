@@ -115,11 +115,12 @@
     if (d && ex.mfe != null && r != null) {
       if (r > 0.05) out.push(ex.mfe - r < 0.12 ? `You took ${R(r)}, nearly all this trade offered.` : `You took ${R(r)} of the ${R(ex.mfe)} this trade offered.`);
       else if (ex.mfe >= 0.5) out.push(`It was ${R(ex.mfe)} in your favour before it turned.`);
-      else if (r < -0.05) out.push(ex.mfe < 0.1 ? 'It never moved your way.' : `The best it offered was ${R(ex.mfe)}.`);
+      else if (r < -0.05) out.push(ex.mfe < 0.1 ? 'It hardly moved your way.' : `The best it offered was ${R(ex.mfe)}.`);
     } else if (!d) out.push(p.stopUnknown ? 'cTrader did not record a stop at entry here, so this trade cannot be measured in R.' : 'There was no stop at entry, so this trade cannot be measured in R.');
     if (!af || af.until == null || af.until < 60000) return out;
     const tpFirst = af.tp != null && (af.sl == null || af.tp < af.sl), slFirst = af.sl != null && (af.tp == null || af.sl < af.tp);
-    if (af.tie) return out;
+    const had = d && ex.mfe != null && p.tp0 != null && ex.mfe >= Math.abs(p.tp0 - p.entry) / d - 1e-9 && !af.atTarget;      // it had been there while the trade was open
+    if (af.tie || had) return out;
     if (af.atStop) { if (af.tp != null) out.push(`Price reached your target ${dur(af.tp)} after your stop was hit.`); else if (p.tp0 != null) out.push(`Price did not come back to your target in the next ${dur(af.until)}.`); }
     else if (af.atTarget) { if (d && af.best / d >= 0.3) out.push(`Price went another ${R(af.best / d)} your way after the target.`); }
     else if (tpFirst) out.push(`Price reached your target ${dur(af.tp)} after you closed.`);

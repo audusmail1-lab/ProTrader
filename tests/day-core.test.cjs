@@ -125,3 +125,12 @@ test('review periods and figures', () => {
   const s = C.stats(T(4, i => Object.assign(win([2, -1, -1, 1][i]), { follow: i ? 'Yes' : 'No' })), bad);
   assert.deepEqual([s.n, s.wins, s.netC, s.netR, s.pf, s.maxDD, s.followed, s.answered], [4, 2, 100, 1, 1.5, 2, 3, 4]);
 });
+
+test('a trade is counted once, even when the broker stamps its deal and its position a moment apart', () => {
+  assert.equal(C.countOpened([1000], [1000]), 1);
+  assert.equal(C.countOpened([1001], [1000]), 1);
+  assert.equal(C.countOpened([1000, 2000], [1002, 2001]), 2);          // two quick trades stay two
+  assert.equal(C.countOpened([1000], [1000, 90000]), 2);              // opened after the deals were last read
+  assert.equal(C.countOpened([1000, 50000], []), 2);                   // both already closed
+  assert.equal(C.countOpened([], undefined), 0);
+});

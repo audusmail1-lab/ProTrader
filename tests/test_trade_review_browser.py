@@ -136,9 +136,10 @@ def review(b, phone):
     # ── the workspace speaks, one message at a time, and can be told not to ──
     if phone: ev("closeMobilePanel()")
     ev("localStorage.removeItem('protrader.day.told.v1')"); ev("OT.submit()"); pg.wait_for_function("TR.positions.length === 1", timeout=8000); pg.wait_for_selector("#dxSay", timeout=8000)
-    say = pg.inner_text("#dxSay"); check("You are in EUR/USD" in say and "at risk" in say and "Leave the stop alone until 1R" in say, f"{n}: a filled order says what is at risk and what the plan asks now", say); shot(pg, f"rv_{n}_say")
+    say = pg.inner_text("#dxSay"); check("You bought EUR/USD" in say and "at risk" in say and "Leave the stop alone until 1R" in say, f"{n}: a filled order says what is at risk and what the plan asks now", say); shot(pg, f"rv_{n}_say")
     ev("openMobilePanel('plan')" if phone else "TDAY.paint()"); pg.wait_for_timeout(300)
     check("2 of 2 rules were met" in pg.inner_text(".dxp-score") or "Every rule was met" in pg.inner_text(".dxp-score"), f"{n}: in the trade, the plan turns to managing it", pg.inner_text(".dxp-score"))
+    check(ev("[...document.querySelectorAll('.dxp-part')].map(d => d.open).join()") == "false,false,true", f"{n}: and opens at what to do once in", ev("[...document.querySelectorAll('.dxp-part')].map(d => d.open).join()"))
     ev("OT.closePosition(TR.positions[0].id, null, 'Manual')"); pg.wait_for_selector("#dxAsk", timeout=6000)
     check(pg.query_selector("#dxSay") is None and "Breakdown" in pg.inner_text("#dxAsk"), f"{n}: the close card takes its place, never two at once")
     pg.click("#dxAsk [data-dx=asklater]"); ev("TDAY.open('today')"); pg.click("[data-dxc=talk]"); pg.wait_for_timeout(500); ev("TDAY.close(); localStorage.removeItem('protrader.day.told.v1')")
