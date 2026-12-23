@@ -1,7 +1,7 @@
-/* PROTrader Professional Indicator Calculation Engine (v126)
+/* PROTrader Professional Indicator Calculation Engine (v133)
    Pure, deterministic, DOM-free, zero-color-literal quantitative engine.
    Strictly non-repainting: every pivot, structure break, block, FVG/iFVG,
-   liquidity sweep, climax, and flip signal carries explicit confirmedIdx
+   liquidity sweep, climax, crossover, and flip signal carries explicit confirmedIdx
    and confirmedTime and is never emitted before its confirmation bar closes. */
 (function (root, factory) {
   const api = factory();
@@ -1158,6 +1158,471 @@
     return { rows, overall, score, bullCount, bearCount };
   }
 
+  // ── Source Extraction & Offset Shifting ─────────────────────────────────────
+  function extractSource(candles, source) {
+    const s = String(source || 'close').toLowerCase();
+    return candles.map(c => {
+      if (s === 'open') return c.open;
+      if (s === 'high') return c.high;
+      if (s === 'low') return c.low;
+      if (s === 'hl2') return (c.high + c.low) / 2;
+      if (s === 'hlc3') return (c.high + c.low + c.close) / 3;
+      if (s === 'ohlc4') return (c.open + c.high + c.low + c.close) / 4;
+      return c.close;
+    });
+  }
+
+  function shiftSeries(arr, offset) {
+    const n = arr.length;
+    const off = Math.max(-50, Math.min(50, Math.round(Number(offset) || 0)));
+    if (off === 0) return arr.slice();
+    const out = new Array(n).fill(null);
+    for (let i = 0; i < n; i++) {
+      const src = i - off;
+      if (src >= 0 && src < n) out[i] = arr[src];
+    }
+    return out;
+  }
+
+  function _alignHtfSeries(chartCandles, htfBars, htfVals, waitForClose) {
+    const out = new Array(chartCandles.length).fill(null);
+    if (!htfBars.length || !htfVals.length) return out;
+    let hi = -1;
+    for (let i = 0; i < chartCandles.length; i++) {
+      const t = chartCandles[i].time;
+      while (hi + 1 < htfBars.length) {
+        const refT = waitForClose
+          ? (htfBars[hi + 1].confirmedTime != null ? htfBars[hi + 1].confirmedTime : htfBars[hi + 1].time)
+          : htfBars[hi + 1].time;
+        if (refT <= t) hi++;
+        else break;
+      }
+      if (hi >= 0 && htfVals[hi] != null) out[i] = htfVals[hi];
+    }
+    return out;
+  }
+
+  // ── A0. Configurable EMA Cross (20 / 50 Close + Ribbon + MTF + Alerts) ──────
+  function computeEmaCross(candles, cfg, htfMap) {
+    const c = cfg || {};
+    const n = candles.length;
+    const fastEnabled = c.fastEnabled !== false;
+    const slowEnabled = c.slowEnabled !== false;
+    const trendEnabled = !!c.trendEnabled;
+    const showVwap = !!c.showVwap;
+    const fastLen = Math.max(1, Math.min(500, Math.round(Number(c.fastLen) || 20)));
+    const slowLen = Math.max(1, Math.min(500, Math.round(Number(c.slowLen) || 50)));
+    const trendLen = Math.max(1, Math.min(500, Math.round(Number(c.trendLen) || 200)));
+    const fastSource = c.fastSource || 'close';
+    const slowSource = c.slowSource || 'close';
+    const trendSource = c.trendSource || 'close';
+    const fastOffset = Math.max(-50, Math.min(50, Math.round(Number(c.fastOffset) || 0)));
+    const slowOffset = Math.max(-50, Math.min(50, Math.round(Number(c.slowOffset) || 0)));
+    const trendOffset = Math.max(-50, Math.min(50, Math.round(Number(c.trendOffset) || 0)));
+    const confirmOnClose = c.confirmOnClose !== false;
+    const waitForClose = c.waitForClose !== false;
+    const tf = c.timeframe && c.timeframe !== 'cur' ? String(c.timeframe) : 'cur';
+
+    const times = candles.map(x => x.time);
+    const computeLine = (len, srcName, off, active) => {
+      if (!active) return new Array(n).fill(null);
+      if (tf !== 'cur' && TF_SEC[tf]) {
+        const baseSec = inferTfSec(candles);
+        const htfBars = (htfMap && htfMap[tf] && htfMap[tf].length >= Math.min(len, 5))
+          ? htfMap[tf]
+          : (TF_SEC[tf] > baseSec ? resampleCandles(candles, TF_SEC[tf]) : candles);
+        const raw = calcEma(extractSource(htfBars, srcName), len);
+        const shiftedHtf = shiftSeries(raw, off);
+        return htfBars === candles ? shiftedHtf : _alignHtfSeries(candles, htfBars, shiftedHtf, waitForClose);
+      }
+      return shiftSeries(calcEma(extractSource(candles, srcName), len), off);
+    };
+
+    const fast = computeLine(fastLen, fastSource, fastOffset, fastEnabled);
+    const slow = computeLine(slowLen, slowSource, slowOffset, slowEnabled);
+    const trend = computeLine(trendLen, trendSource, trendOffset, trendEnabled);
+
+    const vwap = new Array(n).fill(null);
+    if (showVwap) {
+      let pv = 0, vv = 0;
+      for (let i = 0; i < n; i++) {
+        const tp = (candles[i].high + candles[i].low + candles[i].close) / 3;
+        const v = Number(candles[i].vol != null ? candles[i].vol : candles[i].volume) || 0;
+        pv += tp * v;
+        vv += v;
+        vwap[i] = vv > 0 ? pv / vv : tp;
+      }
+    }
+
+    const crosses = [];
+    const alerts = [];
+    const lastEvalIdx = confirmOnClose ? n - 2 : n - 1;
+    if (fastEnabled && slowEnabled && lastEvalIdx >= 1) {
+      let prevSign = 0;
+      for (let i = 0; i <= lastEvalIdx; i++) {
+        const fv = fast[i], sv = slow[i];
+        if (fv == null || sv == null || !Number.isFinite(fv) || !Number.isFinite(sv)) continue;
+        const diff = fv - sv;
+        const sign = diff > 0 ? 1 : (diff < 0 ? -1 : 0);
+        if (prevSign !== 0 && sign !== 0 && sign !== prevSign) {
+          const dir = sign > 0 ? 'bull' : 'bear';
+          const ev = {
+            idx: i,
+            time: candles[i].time,
+            confirmedIdx: i,
+            confirmedTime: candles[i].time,
+            dir,
+            price: fv,
+            fastVal: fv,
+            slowVal: sv,
+            candleHigh: candles[i].high,
+            candleLow: candles[i].low,
+            label: `${fastLen}×${slowLen} ${dir === 'bull' ? '↑' : '↓'}`,
+          };
+          crosses.push(ev);
+          if (i === lastEvalIdx) {
+            alerts.push({
+              eventType: dir === 'bull' ? 'ema_bull_cross' : 'ema_bear_cross',
+              dir,
+              fastLen,
+              slowLen,
+              price: fv,
+              barTime: candles[i].time,
+            });
+          }
+        }
+        if (sign !== 0) prevSign = sign;
+      }
+    }
+
+    const lastFast = fast[n - 1];
+    const lastSlow = slow[n - 1];
+    const lastTrend = trend[n - 1];
+    const lastVwap = vwap[n - 1];
+    const spread = (lastFast != null && lastSlow != null) ? lastFast - lastSlow : null;
+    const spreadPct = (spread != null && lastSlow) ? (spread / Math.abs(lastSlow)) * 100 : null;
+    const regime = spread == null ? 'NEUTRAL' : (spread > 0 ? 'BULL' : spread < 0 ? 'BEAR' : 'NEUTRAL');
+
+    return {
+      times, fast, slow, trend, vwap,
+      fastLen, slowLen, trendLen,
+      fastSource, slowSource, fastOffset, slowOffset,
+      timeframe: tf,
+      crosses: crosses.slice(-40),
+      latest: { fast: lastFast, slow: lastSlow, trend: lastTrend, vwap: lastVwap, spread, spreadPct, regime },
+      alerts,
+    };
+  }
+
+  // ── C14. Classic Stochastic Oscillator (14, 1, 3) ─────────────────────────────
+  function computeStoch(candles, cfg) {
+    const c = cfg || {};
+    const n = candles.length;
+    const kLen = Math.max(1, Math.min(100, Math.round(Number(c.kLen) || 14)));
+    const kSmooth = Math.max(1, Math.min(20, Math.round(Number(c.kSmooth) || 1)));
+    const dLen = Math.max(1, Math.min(20, Math.round(Number(c.dLen) || 3)));
+    const obLevel = Number(c.obLevel != null ? c.obLevel : 80);
+    const osLevel = Number(c.osLevel != null ? c.osLevel : 20);
+    const times = candles.map(x => x.time);
+
+    const rawK = new Array(n).fill(null);
+    for (let i = kLen - 1; i < n; i++) {
+      let hh = -Infinity, ll = Infinity;
+      for (let j = i - kLen + 1; j <= i; j++) {
+        if (candles[j].high > hh) hh = candles[j].high;
+        if (candles[j].low < ll) ll = candles[j].low;
+      }
+      const span = hh - ll;
+      rawK[i] = span > 0 ? Math.max(0, Math.min(100, ((candles[i].close - ll) / span) * 100)) : 50;
+    }
+    const k = kSmooth > 1 ? calcSma(rawK, kSmooth) : rawK;
+    const d = calcSma(k, dLen);
+
+    const crosses = [];
+    const alerts = [];
+    const lastClosed = n - 2;
+    for (let i = 1; i <= lastClosed; i++) {
+      if (k[i - 1] == null || d[i - 1] == null || k[i] == null || d[i] == null) continue;
+      if (k[i - 1] <= d[i - 1] && k[i] > d[i] && (k[i] <= osLevel || k[i - 1] <= osLevel)) {
+        crosses.push({ idx: i, time: times[i], dir: 'bull', k: k[i], d: d[i] });
+        if (i === lastClosed) alerts.push({ eventType: 'stoch_bull_cross', dir: 'bull', k: k[i], d: d[i], barTime: times[i] });
+      } else if (k[i - 1] >= d[i - 1] && k[i] < d[i] && (k[i] >= obLevel || k[i - 1] >= obLevel)) {
+        crosses.push({ idx: i, time: times[i], dir: 'bear', k: k[i], d: d[i] });
+        if (i === lastClosed) alerts.push({ eventType: 'stoch_bear_cross', dir: 'bear', k: k[i], d: d[i], barTime: times[i] });
+      }
+    }
+
+    return {
+      times, k, d, kLen, kSmooth, dLen, obLevel, osLevel,
+      crosses: crosses.slice(-30),
+      latest: { k: k[n - 1], d: d[n - 1] },
+      alerts,
+    };
+  }
+
+  // ── A1. Institutional Order Blocks (LuxAlgo ATR + Volumetric + FVG + Breakers) ─
+  function _evalObMitigation(zone, bars, fromIdx, rule) {
+    for (let j = fromIdx; j < bars.length; j++) {
+      const b = bars[j];
+      if (zone.dir === 'bull') {
+        const hit = rule === 'wick' ? b.low <= zone.top
+          : (rule === 'mean' ? b.low <= zone.mid : b.close < zone.bottom);
+        if (hit) {
+          zone.mitigated = true;
+          zone.mitigatedIdx = j;
+          zone.mitigatedTime = b.time;
+          zone.broken = b.close < zone.bottom;
+          return j;
+        }
+      } else {
+        const hit = rule === 'wick' ? b.high >= zone.bottom
+          : (rule === 'mean' ? b.high >= zone.mid : b.close > zone.top);
+        if (hit) {
+          zone.mitigated = true;
+          zone.mitigatedIdx = j;
+          zone.mitigatedTime = b.time;
+          zone.broken = b.close > zone.top;
+          return j;
+        }
+      }
+    }
+    return null;
+  }
+
+  function _evalObBrokenIdx(zone, bars, fromIdx) {
+    for (let j = fromIdx; j < bars.length; j++) {
+      const b = bars[j];
+      if (zone.dir === 'bull' && b.close < zone.bottom) return j;
+      if (zone.dir === 'bear' && b.close > zone.top) return j;
+    }
+    return null;
+  }
+
+  function _scanTfOrderBlocks(bars, tfLabel, len, scope, cfg, latestChartTime, isCur, outObs, outBreakers, outAlerts) {
+    const n = bars.length;
+    if (n < len * 2 + 5) return;
+    const realVol = hasRealVolume(bars);
+    const atr = calcAtr(bars, 14);
+    const { highs, lows } = detectPivots(bars, len, len);
+    const hiByConf = new Map(), loByConf = new Map();
+    highs.forEach(p => { if (!hiByConf.has(p.confirmedIdx)) hiByConf.set(p.confirmedIdx, p); });
+    lows.forEach(p => { if (!loByConf.has(p.confirmedIdx)) loByConf.set(p.confirmedIdx, p); });
+
+    const atrMult = Number(cfg.atrFilterMult != null ? cfg.atrFilterMult : 2.0);
+    const boundsMode = cfg.boundsMode === 'body' ? 'body' : 'wick';
+    const mitRule = (cfg.mitigationRule === 'wick' || cfg.mitigationRule === 'mean') ? cfg.mitigationRule : 'close';
+    const deleteMit = cfg.deleteMitigated !== false;
+    const showBreakers = cfg.showBreakers !== false;
+    const requireFvg = !!cfg.requireFvg;
+    const tfRank = ({ '1d': 5, '4h': 4, '1h': 3, '15m': 2, '5m': 1 })[tfLabel.toLowerCase()] || 0;
+
+    let lastHigh = null, lastLow = null, highBroken = false, lowBroken = false;
+    const lastClosed = n - 2;
+
+    const recordOb = (dir, pivot, breakIdx) => {
+      const bBreak = bars[breakIdx];
+      if (!isCur && latestChartTime != null) {
+        const confT = bBreak.confirmedTime != null ? bBreak.confirmedTime : bBreak.time;
+        if (confT > latestChartTime) return;
+      }
+      const loScan = Math.max(0, pivot.idx);
+      if (breakIdx - 1 < loScan) return;
+
+      // LuxAlgo extreme-candle scan: lowest low (bull) or highest high (bear), preferring opposite candle near extreme.
+      let obIdx = loScan;
+      for (let k = loScan; k < breakIdx; k++) {
+        if (dir === 'bull') {
+          if (bars[k].low <= bars[obIdx].low) obIdx = k;
+        } else {
+          if (bars[k].high >= bars[obIdx].high) obIdx = k;
+        }
+      }
+      // Prefer closest opposite-color candle within 2 bars if extreme wasn't opposite-color
+      const obRaw = bars[obIdx];
+      const isOpp = c => dir === 'bull' ? c.close < c.open : c.close > c.open;
+      if (!isOpp(obRaw)) {
+        for (let k = breakIdx - 1; k >= Math.max(loScan, obIdx - 2); k--) {
+          if (isOpp(bars[k])) { obIdx = k; break; }
+        }
+      }
+      const c = bars[obIdx];
+      const range = Math.max(0, c.high - c.low);
+      const isSpike = atrMult > 0 && atr[obIdx] > 0 && range >= atrMult * atr[obIdx];
+      const bodyTop = Math.max(c.open, c.close);
+      const bodyBot = Math.min(c.open, c.close);
+      const useBody = boundsMode === 'body' || isSpike;
+      const top = useBody && bodyTop > bodyBot ? bodyTop : c.high;
+      const bottom = useBody && bodyTop > bodyBot ? bodyBot : c.low;
+      if (!(top > bottom)) return;
+      const mid = (top + bottom) / 2;
+
+      // 3-bar FVG confluence check across the impulse leg leaving the OB
+      let hasFvg = false;
+      const fvgEnd = Math.min(breakIdx + 1, n - 1);
+      for (let k = Math.max(obIdx + 2, 2); k <= fvgEnd; k++) {
+        const c0 = bars[k - 2], c2 = bars[k];
+        if (dir === 'bull' && c2.low > c0.high) { hasFvg = true; break; }
+        if (dir === 'bear' && c2.high < c0.low) { hasFvg = true; break; }
+      }
+      if (requireFvg && !hasFvg) return;
+
+      // Volumetric Buy/Sell pressure across origin + departure candles
+      let buyVol = 0, sellVol = 0;
+      const vEnd = Math.min(breakIdx, obIdx + 2);
+      for (let k = obIdx; k <= vEnd; k++) {
+        const bk = bars[k];
+        const v = barVol(bk, realVol);
+        const span = Math.max(1e-9, bk.high - bk.low);
+        const frac = Math.max(0, Math.min(1, (bk.close - bk.low) / span));
+        buyVol += v * frac;
+        sellVol += v * (1 - frac);
+      }
+      const totVol = Math.max(1e-9, buyVol + sellVol);
+      const buyPct = Math.round((buyVol / totVol) * 100);
+      const sellPct = 100 - buyPct;
+      const strength = dir === 'bull' ? buyPct : sellPct;
+
+      const ob = {
+        id: `ob:${tfLabel}:${scope}:${dir}:${c.time}`,
+        tf: tfLabel,
+        tfRank,
+        scope,
+        type: 'ob',
+        dir,
+        startIdx: obIdx,
+        startTime: c.time,
+        confirmedIdx: breakIdx,
+        confirmedTime: bBreak.confirmedTime != null ? bBreak.confirmedTime : bBreak.time,
+        top,
+        bottom,
+        mid,
+        hasFvg,
+        spikeClamped: isSpike,
+        buyVol,
+        sellVol,
+        buyPct,
+        sellPct,
+        strength,
+        isProxy: !realVol,
+        mitigated: false,
+        broken: false,
+        mitigatedIdx: null,
+        mitigatedTime: null,
+      };
+
+      const mitIdx = _evalObMitigation(ob, bars, breakIdx + 1, mitRule);
+      const brokenIdx = _evalObBrokenIdx(ob, bars, breakIdx + 1);
+
+      if (showBreakers && brokenIdx != null) {
+        const bbBar = bars[brokenIdx];
+        const bb = {
+          id: `bb:${tfLabel}:${scope}:${dir}:${c.time}`,
+          tf: tfLabel,
+          tfRank,
+          scope,
+          type: 'breaker',
+          dir: dir === 'bull' ? 'bear' : 'bull',
+          origDir: dir,
+          startTime: c.time,
+          confirmedIdx: brokenIdx,
+          confirmedTime: bbBar.confirmedTime != null ? bbBar.confirmedTime : bbBar.time,
+          top,
+          bottom,
+          mid,
+          hasFvg,
+          mitigated: false,
+          mitigatedIdx: null,
+          mitigatedTime: null,
+        };
+        _evalObMitigation(bb, bars, brokenIdx + 1, 'close');
+        if (!bb.mitigated || !deleteMit) outBreakers.push(bb);
+        if (isCur && brokenIdx === lastClosed) {
+          outAlerts.push({ eventType: 'ob_breaker_flip', tf: tfLabel, dir: bb.dir, top, bottom, barTime: bbBar.time });
+        }
+      }
+
+      if (!ob.mitigated || !deleteMit) {
+        outObs.push(ob);
+        if (isCur && !ob.mitigated && lastClosed >= breakIdx + 1) {
+          const lb = bars[lastClosed];
+          const prev = bars[lastClosed - 1];
+          const insideNow = lb.low <= top && lb.high >= bottom;
+          const insidePrev = prev && prev.low <= top && prev.high >= bottom;
+          if (insideNow && !insidePrev) {
+            outAlerts.push({ eventType: 'ob_enter', tf: tfLabel, dir, top, bottom, hasFvg, barTime: lb.time });
+          }
+        }
+      }
+      void mitIdx;
+    };
+
+    for (let i = 0; i < n; i++) {
+      if (hiByConf.has(i)) { lastHigh = hiByConf.get(i); highBroken = false; }
+      if (loByConf.has(i)) { lastLow = loByConf.get(i); lowBroken = false; }
+      const b = bars[i];
+      if (lastHigh && !highBroken && b.close > lastHigh.price) {
+        highBroken = true;
+        recordOb('bull', lastHigh, i);
+      }
+      if (lastLow && !lowBroken && b.close < lastLow.price) {
+        lowBroken = true;
+        recordOb('bear', lastLow, i);
+      }
+    }
+  }
+
+  function computeOrderBlocks(candles, cfg, htfMap, maxZones) {
+    const c = cfg || {};
+    const tfs = Array.isArray(c.mtfTimeframes) && c.mtfTimeframes.length ? c.mtfTimeframes : ['cur', '1h', '4h'];
+    const swingLen = Math.max(3, Math.min(60, Math.round(Number(c.swingLen) || 10)));
+    const internalLen = Math.max(2, Math.min(15, Math.round(Number(c.internalLen) || 5)));
+    const maxPerSide = Math.max(1, Math.min(20, Math.round(Number(c.maxPerSide) || 5)));
+    const cap = Math.min(Number(maxZones) || 50, maxPerSide * 2);
+    const latestChartTime = candles.length ? candles[candles.length - 1].time : null;
+    const baseSec = inferTfSec(candles);
+
+    const allObs = [];
+    const allBreakers = [];
+    const alerts = [];
+    const seenTf = new Set();
+
+    tfs.forEach(tf => {
+      const isCur = tf === 'cur';
+      const sec = isCur ? baseSec : (TF_SEC[tf] || 0);
+      if (!isCur && sec <= baseSec) return;
+      const key = isCur ? 'CUR' : tf.toUpperCase();
+      if (seenTf.has(key)) return;
+      seenTf.add(key);
+
+      const src = isCur
+        ? candles
+        : ((htfMap && htfMap[tf] && htfMap[tf].length >= swingLen * 2 + 5) ? htfMap[tf] : resampleCandles(candles, sec));
+      if (!src || src.length < swingLen * 2 + 5) return;
+
+      _scanTfOrderBlocks(src, isCur ? 'OB' : key, swingLen, 'swing', c, latestChartTime, isCur, allObs, allBreakers, alerts);
+      if (isCur && c.showInternal !== false) {
+        _scanTfOrderBlocks(src, 'iOB', internalLen, 'internal', c, latestChartTime, true, allObs, allBreakers, alerts);
+      }
+    });
+
+    const sortRank = (a, b) => {
+      if (a.mitigated !== b.mitigated) return a.mitigated ? 1 : -1;
+      if (a.tfRank !== b.tfRank) return b.tfRank - a.tfRank;
+      return b.confirmedTime - a.confirmedTime;
+    };
+    const bulls = allObs.filter(o => o.dir === 'bull').sort(sortRank).slice(0, maxPerSide);
+    const bears = allObs.filter(o => o.dir === 'bear').sort(sortRank).slice(0, maxPerSide);
+    const orderBlocks = bulls.concat(bears).slice(0, cap);
+    const breakers = allBreakers.sort(sortRank).slice(0, maxPerSide);
+
+    return {
+      orderBlocks,
+      breakers,
+      isProxy: !hasRealVolume(candles),
+      alerts,
+    };
+  }
+
   // ── Unified Orchestrator ────────────────────────────────────────────────────
   function evaluateAll(candles, state, opts) {
     const t0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
@@ -1166,8 +1631,9 @@
     const st = state || { masterVisible: true, maxZones: 50, modules: {} };
     const mods = st.modules || {};
     const maxZones = Number(st.maxZones) || 50;
-    const isOn = id => !!(st.masterVisible && mods[id] && mods[id].enabled);
+    const isOn = id => !!(st.masterVisible && mods[id] && mods[id].enabled && !mods[id].hidden);
     const out = {
+      emaCross: null, stoch: null, orderBlocks: null,
       fvg: null, structure: null, liquidity: null, premDisc: null, sessions: null,
       imbGaps: null, displacement: null, oscillators: null, climax: null,
       orderFlow: null, trend: null, mtfDash: null,
@@ -1175,6 +1641,19 @@
       meta: { barCount: candles ? candles.length : 0, hasRealVolume: hasRealVolume(candles), computedMs: 0 },
     };
     if (!Array.isArray(candles) || candles.length < 5) return out;
+
+    if (isOn('emaCross')) {
+      out.emaCross = computeEmaCross(candles, mods.emaCross.inputs, htfMap);
+      out.alerts.push(...out.emaCross.alerts);
+    }
+    if (isOn('proOrderBlocks')) {
+      out.orderBlocks = computeOrderBlocks(candles, mods.proOrderBlocks.inputs, htfMap, maxZones);
+      out.alerts.push(...out.orderBlocks.alerts);
+    }
+    if (isOn('proStoch')) {
+      out.stoch = computeStoch(candles, mods.proStoch.inputs);
+      out.alerts.push(...out.stoch.alerts);
+    }
 
     if (isOn('nsFvg')) {
       out.fvg = computeFvg(candles, mods.nsFvg.inputs, htfMap, maxZones);
@@ -1213,12 +1692,17 @@
     TF_SEC,
     hasRealVolume,
     resampleCandles,
+    extractSource,
+    shiftSeries,
     calcSma,
     calcWma,
     calcEma,
     calcRsi,
     calcAtr,
     detectPivots,
+    computeEmaCross,
+    computeOrderBlocks,
+    computeStoch,
     computeFvg,
     computeStructureAndBlocks,
     computeLiquidityPools,

@@ -22,12 +22,14 @@ function fullEnabledState(overrides) {
   return st;
 }
 
-test('Schema registry: 13 modules, clean default state, presets, and dependsOn gating', () => {
-  assert.equal(Schema.MODULES.length, 13);
+test('Schema registry: 16 modules, clean default state, presets, sections, and dependsOn gating', () => {
+  assert.equal(Schema.MODULES.length, 16);
   const expectedIds = [
+    'emaCross', 'proOrderBlocks',
     'nsFvg', 'nsScreener', 'nsStructure', 'nsLiquidity',
     'smcPremDisc', 'smcSessions', 'smcImbGaps', 'smcDisplacement',
     'proOscillators', 'proVolClimax', 'proOrderFlow', 'proTrendSuite', 'proMtfDash',
+    'proStoch',
   ];
   assert.deepEqual(Schema.MODULES.map(m => m.id), expectedIds);
 
@@ -36,14 +38,27 @@ test('Schema registry: 13 modules, clean default state, presets, and dependsOn g
   assert.equal(def.masterVisible, false);
   for (const id of expectedIds) {
     assert.equal(def.modules[id].enabled, false, `${id} must start disabled`);
+    assert.equal(def.modules[id].hidden, false, `${id} must start unhidden`);
   }
 
   // Presets apply cleanly
-  for (const pid of ['ict_scalper', 'swing_smc', 'order_flow_pro', 'clean']) {
+  for (const pid of ['ema_cross_20_50', 'order_blocks_pro', 'gold_rush_pro', 'ict_scalper', 'swing_smc', 'order_flow_pro', 'clean']) {
     const next = Schema.applyPreset(pid, def);
     assert.equal(next.activePreset, pid);
     assert.equal(next.masterVisible, pid !== 'clean');
   }
+  const gr = Schema.applyPreset('gold_rush_pro', def);
+  assert.equal(gr.modules.emaCross.enabled, true);
+  assert.equal(gr.modules.proOrderBlocks.enabled, true);
+  assert.equal(gr.modules.proStoch.enabled, true);
+  assert.equal(gr.modules.nsFvg.enabled, true);
+  const emaP = Schema.applyPreset('ema_cross_20_50', def);
+  assert.equal(emaP.modules.emaCross.enabled, true);
+  assert.equal(emaP.modules.emaCross.inputs.fastLen, 20);
+  assert.equal(emaP.modules.emaCross.inputs.slowLen, 50);
+  assert.equal(emaP.modules.emaCross.inputs.fastSource, 'close');
+  assert.equal(emaP.modules.emaCross.inputs.slowSource, 'close');
+  assert.equal(Schema.MODULE_MAP.emaCross.modulePresets.length, 5);
   const ict = Schema.applyPreset('ict_scalper', def);
   assert.equal(ict.modules.nsFvg.enabled, true);
   assert.equal(ict.modules.nsStructure.enabled, true);
@@ -278,21 +293,103 @@ test('Hygiene: zero hardcoded colors in engine/css and zero inline onclick in UI
   assert.doesNotMatch(uiSrc, /\bonclick\s*=/i, 'External UI JS must contain no inline onclick handlers');
 });
 
-test('Schema coverage: all 140 module settings (inputs, style, alerts) are wired in engine or UI', () => {
+test('EMA Cross (20 / 50 Close): sources, offset shift, MTF causal alignment, crossovers & alerts', () => {
+  const t0 = 1700000000;
+  const bars = [];
+  for (let i = 0; i < 160; i++) {
+    // Smooth downtrend then strong uptrend so EMA 20 decisively crosses above EMA 50
+    const px = i < 70 ? 200 - i * 0.4 : 172 + (i - 70) * 0.9;
+    bars.push({ time: t0 + i * 900, open: px - 0.1, high: px + 0.5, low: px - 0.5, close: px, vol: 10 + i });
+  }
+  const r = Engine.computeEmaCross(bars, {
+    fastEnabled: true, fastLen: 20, fastSource: 'close', fastOffset: 0,
+    slowEnabled: true, slowLen: 50, slowSource: 'close', slowOffset: 0,
+    trendEnabled: true, trendLen: 100, trendSource: 'close', trendOffset: 0,
+    showVwap: true, confirmOnClose: true, timeframe: 'cur', waitForClose: true,
+  }, {});
+  assert.equal(r.fast.length, bars.length);
+  assert.equal(r.slow.length, bars.length);
+  assert.equal(r.latest.regime, 'BULL');
+  assert.ok(r.latest.fast > r.latest.slow, 'Fast EMA should be above Slow EMA after rally');
+  assert.ok(r.latest.trend != null && Number.isFinite(r.latest.trend));
+  assert.ok(r.latest.vwap != null && Number.isFinite(r.latest.vwap));
+  assert.ok(r.crosses.some(c => c.dir === 'bull'), 'Expected confirmed bull crossover');
+  assert.ok(r.crosses.every(c => c.confirmedIdx <= bars.length - 2), 'Crosses must confirm on closed bars');
+
+  // Offset +5 shifts series strictly right by 5 bars
+  const rOff = Engine.computeEmaCross(bars, { fastLen: 20, slowLen: 50, fastOffset: 5, slowOffset: 5 }, {});
+  assert.equal(rOff.fast[30], r.fast[25]);
+  assert.equal(rOff.slow[60], r.slow[55]);
+
+  // Source extraction helpers
+  assert.equal(Engine.extractSource([bars[0]], 'hl2')[0], (bars[0].high + bars[0].low) / 2);
+  assert.equal(Engine.extractSource([bars[0]], 'hlc3')[0], (bars[0].high + bars[0].low + bars[0].close) / 3);
+  assert.equal(Engine.extractSource([bars[0]], 'ohlc4')[0], (bars[0].open + bars[0].high + bars[0].low + bars[0].close) / 4);
+
+  // MTF causal evaluation returns aligned array of identical length
+  const rMtf = Engine.computeEmaCross(bars, { fastLen: 5, slowLen: 10, timeframe: '1h', waitForClose: true }, {});
+  assert.equal(rMtf.fast.length, bars.length);
+  assert.equal(rMtf.timeframe, '1h');
+});
+
+test('Institutional Order Blocks: bounds modes, ATR clamp, FVG filter, mitigation, Breaker flips & volumetric pressure', () => {
+  const obWick = Engine.computeOrderBlocks(Fixture.bars, {
+    mtfTimeframes: ['cur'], swingLen: 5, showInternal: true, internalLen: 3,
+    boundsMode: 'wick', atrFilterMult: 2.0, requireFvg: false,
+    mitigationRule: 'close', deleteMitigated: false, showBreakers: true, maxPerSide: 6,
+  }, {}, 20);
+  assert.ok(obWick.orderBlocks.length > 0, 'Expected detected order blocks on golden fixture');
+  for (const ob of obWick.orderBlocks) {
+    assert.ok(ob.top > ob.bottom);
+    assert.ok(ob.confirmedTime <= Fixture.bars[Fixture.bars.length - 1].time);
+    assert.ok(ob.buyPct >= 0 && ob.buyPct <= 100 && ob.buyPct + ob.sellPct === 100);
+    assert.ok(ob.strength >= 0 && ob.strength <= 100);
+    assert.equal(ob.mid, (ob.top + ob.bottom) / 2);
+  }
+  const obBody = Engine.computeOrderBlocks(Fixture.bars, {
+    mtfTimeframes: ['cur'], swingLen: 5, showInternal: false,
+    boundsMode: 'body', atrFilterMult: 0, requireFvg: false,
+    mitigationRule: 'mean', deleteMitigated: false, showBreakers: true, maxPerSide: 6,
+  }, {}, 20);
+  assert.ok(obBody.orderBlocks.every(ob => ob.top >= ob.bottom));
+
+  const obFvgOnly = Engine.computeOrderBlocks(Fixture.bars, {
+    mtfTimeframes: ['cur'], swingLen: 5, showInternal: true, internalLen: 3,
+    boundsMode: 'wick', atrFilterMult: 2.0, requireFvg: true,
+    mitigationRule: 'close', deleteMitigated: false, showBreakers: true, maxPerSide: 6,
+  }, {}, 20);
+  assert.ok(obFvgOnly.orderBlocks.every(ob => ob.hasFvg === true), 'requireFvg must return only FVG-backed OBs');
+});
+
+test('Stochastic (14, 1, 3): bounded [0, 100], smoothing & cross detection', () => {
+  const sto = Engine.computeStoch(Fixture.bars, { kLen: 14, kSmooth: 1, dLen: 3, obLevel: 80, osLevel: 20 });
+  assert.equal(sto.k.length, Fixture.bars.length);
+  assert.equal(sto.d.length, Fixture.bars.length);
+  const validK = sto.k.filter(v => v != null);
+  const validD = sto.d.filter(v => v != null);
+  assert.ok(validK.length > 0 && validD.length > 0);
+  assert.ok(validK.every(v => v >= 0 && v <= 100));
+  assert.ok(validD.every(v => v >= 0 && v <= 100));
+});
+
+test('Schema coverage: all module settings (inputs, style, alerts) are wired and carry section headers', () => {
   const engSrc = fs.readFileSync(path.join(ROOT, 'static/pro-indicators-engine.js'), 'utf8');
   const uiSrc = fs.readFileSync(path.join(ROOT, 'static/pro-indicators-ui.js'), 'utf8');
   const dead = [];
+  const missingSec = [];
   let total = 0;
   for (const m of Schema.MODULES) {
     for (const sec of ['inputs', 'style', 'alerts']) {
       for (const item of (m[sec] || [])) {
         total++;
+        if (sec !== 'alerts' && !item.section) missingSec.push(`${m.id}.${sec}.${item.key}`);
         if (!engSrc.includes(item.key) && !uiSrc.includes(item.key)) {
           dead.push(`${m.id}.${sec}.${item.key}`);
         }
       }
     }
   }
-  assert.equal(total, 140, `Expected 140 schema settings, found ${total}`);
+  assert.ok(total >= 180, `Expected >= 180 schema settings after v133, found ${total}`);
   assert.deepEqual(dead, [], `Unwired schema settings: ${dead.join(', ')}`);
+  assert.deepEqual(missingSec, [], `Fields missing section headers: ${missingSec.join(', ')}`);
 });

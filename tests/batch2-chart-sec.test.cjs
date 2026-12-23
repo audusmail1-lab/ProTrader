@@ -19,8 +19,8 @@ function section(a, b) {
 test('P1a & sw.js: preconnect to Deriv, non-blocking Google Fonts, and matching SHELL_BUILD/CACHE_VERSION', () => {
   assert.match(html, /<link rel="preconnect" href="https:\/\/api\.derivws\.com" crossorigin\/?>/);
   assert.match(html, /fonts\.googleapis\.com[^>\n]+media="print" onload="this\.media='all'"/);
-  assert.match(html, /const SHELL_BUILD = 'v132-trading-day';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v132-trading-day';/);
+  assert.match(html, /const SHELL_BUILD = 'v133-pro-indicator-settings';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v133-pro-indicator-settings';/);
   assert.match(html, /\/static\/alert-engine\.js\?v=v124-20261216/);
   assert.match(sw, /\/static\/alert-engine\.js\?v=v124-20261216/);
   assert.match(html, /\/static\/events-v1\.js\?v=v132-20261222/);
@@ -33,14 +33,14 @@ test('P1a & sw.js: preconnect to Deriv, non-blocking Google Fonts, and matching 
   assert.match(sw, /\/static\/prop-mode-v1\.css\?v=v119-20261216/);
   assert.match(html, /\/static\/prop-mode-v1\.js\?v=v117-20261216/);
   assert.match(sw, /\/static\/prop-mode-v1\.js\?v=v117-20261216/);
-  assert.match(html, /\/static\/pro-indicators-v1\.css\?v=v126-20261221/);
-  assert.match(sw, /\/static\/pro-indicators-v1\.css\?v=v126-20261221/);
-  assert.match(html, /\/static\/pro-indicators-schema\.js\?v=v126-20261221/);
-  assert.match(sw, /\/static\/pro-indicators-schema\.js\?v=v126-20261221/);
-  assert.match(html, /\/static\/pro-indicators-engine\.js\?v=v126-20261221/);
-  assert.match(sw, /\/static\/pro-indicators-engine\.js\?v=v126-20261221/);
-  assert.match(html, /\/static\/pro-indicators-ui\.js\?v=v126-20261221/);
-  assert.match(sw, /\/static\/pro-indicators-ui\.js\?v=v126-20261221/);
+  assert.match(html, /\/static\/pro-indicators-v1\.css\?v=v133-20261222/);
+  assert.match(sw, /\/static\/pro-indicators-v1\.css\?v=v133-20261222/);
+  assert.match(html, /\/static\/pro-indicators-schema\.js\?v=v133-20261222/);
+  assert.match(sw, /\/static\/pro-indicators-schema\.js\?v=v133-20261222/);
+  assert.match(html, /\/static\/pro-indicators-engine\.js\?v=v133-20261222/);
+  assert.match(sw, /\/static\/pro-indicators-engine\.js\?v=v133-20261222/);
+  assert.match(html, /\/static\/pro-indicators-ui\.js\?v=v133-20261222/);
+  assert.match(sw, /\/static\/pro-indicators-ui\.js\?v=v133-20261222/);
   assert.match(html, /!_allQuotesWanted&&!\(typeof OT!=='undefined'&&OT\._quotesDeferred\)&&marketListVisible\(\)/);
   assert.match(html, /\.price-tag\{[^}]*display:none;/);
 });

@@ -1,4 +1,4 @@
-/* PROTrader Professional Indicator Suite — 4K Renderer, Sub-Pane, Studio & Screener (v126)
+/* PROTrader Professional Indicator Suite — 4K Renderer, Sub-Pane, Settings Dialog & Legend (v133)
    Attaches cleanly to Lightweight Charts v5 via useBitmapCoordinateSpace primitive.
    Reads default colors from window.CHART_THEME; zero inline onclick handlers. */
 (function (root) {
@@ -7,6 +7,7 @@
   const SCHEMA = () => root.PRO_IND_SCHEMA;
   const ENGINE = () => root.PRO_IND_ENGINE;
   const STORAGE_KEY = 'protrader.proIndicators.v1';
+  const DEFAULTS_KEY = 'protrader.proIndicators.defaults.v1';
 
   let _state = null;
   let _chart = null;
@@ -16,12 +17,21 @@
   let _lastResult = null;
   let _lastCandles = [];
   let _htfCache = new Map();
-  let _selectedModId = 'nsFvg';
+  let _selectedModId = 'emaCross';
   let _activeTab = 'inputs';
   let _search = '';
+  let _modalMode = 'studio';   // 'studio' | 'focused'
+  let _docked = false;
+  let _openSnapshot = null;
+  let _legendCollapsed = false;
+  let _hoverTime = null;
+  let _openSwatch = null;      // { key, anchorEl }
+  let _defaultsOpen = false;
   let _rafSub = 0;
   let _recalcTimer = 0;
+  let _liveTimer = 0;
   let _themeBound = false;
+  let _docClickBound = false;
 
   // Lexical top-level bindings in protrader_mobile.html (`const S`, `const CH`, etc.)
   // are NOT properties of `window`, so resolve them via safe lexical access first.
@@ -127,9 +137,45 @@
   function visibleOnTf(modId) {
     const st = getState();
     const m = st.modules[modId];
-    if (!st.masterVisible || !m || !m.enabled) return false;
+    if (!st.masterVisible || !m || !m.enabled || m.hidden) return false;
     const tf = curTf();
     return m.visibility ? m.visibility[tf] !== false : true;
+  }
+
+  function cloneJson(v) {
+    try { return JSON.parse(JSON.stringify(v)); } catch (_) { return null; }
+  }
+
+  function syncToolbarClassicButtons() {
+    try {
+      const s = appState();
+      const st = getState();
+      const emaOn = !!(st.masterVisible && st.modules.emaCross && st.modules.emaCross.enabled);
+      if (s && s.ind) s.ind.ema = emaOn;
+      const emaBtn = document.getElementById('ind-ema');
+      if (emaBtn) emaBtn.classList.toggle('active', emaOn);
+      const stochOn = !!(st.masterVisible && st.modules.proStoch && st.modules.proStoch.enabled);
+      const stBtn = document.getElementById('ind-stoch');
+      if (stBtn) stBtn.classList.toggle('active', stochOn);
+      const obOn = !!(st.masterVisible && st.modules.proOrderBlocks && st.modules.proOrderBlocks.enabled);
+      const obBtn = document.getElementById('ind-ob');
+      if (obBtn) obBtn.classList.toggle('active', obOn);
+      if (typeof IND_PREFS !== 'undefined' && IND_PREFS.save) IND_PREFS.save();
+    } catch (_) {}
+  }
+
+  function fmtPx(v) {
+    if (v == null || !Number.isFinite(v)) return '—';
+    const abs = Math.abs(v);
+    if (abs >= 1000) return v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (abs >= 10) return v.toFixed(3);
+    return v.toFixed(5);
+  }
+
+  function applyDash(ctx, style, hpr) {
+    if (style === 'dashed') ctx.setLineDash([Math.max(4, Math.round(6 * hpr)), Math.max(3, Math.round(4 * hpr))]);
+    else if (style === 'dotted') ctx.setLineDash([Math.max(1.5, Math.round(2 * hpr)), Math.max(2, Math.round(3 * hpr))]);
+    else ctx.setLineDash([]);
   }
 
   // ── HTF Fetching (cached 60s via FEEDX, causal fallback to resampler) ───────
@@ -165,6 +211,8 @@
     const st = getState();
     if (!st.masterVisible) return;
     const tfs = new Set();
+    if (st.modules.emaCross && st.modules.emaCross.enabled && st.modules.emaCross.inputs.timeframe && st.modules.emaCross.inputs.timeframe !== 'cur') tfs.add(st.modules.emaCross.inputs.timeframe);
+    if (st.modules.proOrderBlocks && st.modules.proOrderBlocks.enabled) (st.modules.proOrderBlocks.inputs.mtfTimeframes || []).forEach(t => { if (t !== 'cur') tfs.add(t); });
     if (st.modules.nsFvg && st.modules.nsFvg.enabled) (st.modules.nsFvg.inputs.mtfTimeframes || []).forEach(t => { if (t !== 'cur') tfs.add(t); });
     if (st.modules.nsLiquidity && st.modules.nsLiquidity.enabled) (st.modules.nsLiquidity.inputs.mtfTimeframes || []).forEach(t => { if (t !== 'cur') tfs.add(t); });
     if (st.modules.proMtfDash && st.modules.proMtfDash.enabled) (st.modules.proMtfDash.inputs.timeframes || []).forEach(t => tfs.add(t));
@@ -238,6 +286,26 @@
         modId = 'proTrendSuite'; allowed = !!st.modules.proTrendSuite?.alerts?.supertrendFlip;
         title = `${symLbl} (${tf}) · Supertrend ${a.dir === 'bull' ? 'BUY' : 'SELL'}`;
         body = `Direction flipped on close at ${Number(a.price).toFixed(4)}.`;
+      } else if (a.eventType === 'ema_bull_cross' || a.eventType === 'ema_bear_cross') {
+        modId = 'emaCross';
+        allowed = a.eventType === 'ema_bull_cross' ? !!st.modules.emaCross?.alerts?.bullCross : !!st.modules.emaCross?.alerts?.bearCross;
+        title = `${symLbl} (${tf}) · EMA ${a.fastLen}×${a.slowLen} ${a.dir === 'bull' ? 'Bullish Cross ↑' : 'Bearish Cross ↓'}`;
+        body = `EMA ${a.fastLen} crossed ${a.dir === 'bull' ? 'above' : 'below'} EMA ${a.slowLen} at ${fmtPx(a.price)}.`;
+      } else if (a.eventType === 'stoch_bull_cross' || a.eventType === 'stoch_bear_cross') {
+        modId = 'proStoch';
+        allowed = a.eventType === 'stoch_bull_cross' ? !!st.modules.proStoch?.alerts?.stochBullCross : !!st.modules.proStoch?.alerts?.stochBearCross;
+        title = `${symLbl} (${tf}) · Stoch ${a.dir === 'bull' ? 'Oversold Bull Cross' : 'Overbought Bear Cross'}`;
+        body = `%K ${Number(a.k).toFixed(1)} crossed %D ${Number(a.d).toFixed(1)}.`;
+      } else if (a.eventType === 'ob_enter') {
+        modId = 'proOrderBlocks';
+        allowed = !!st.modules.proOrderBlocks?.alerts?.obTouch;
+        title = `${symLbl} (${tf}) · ${a.dir === 'bull' ? 'Bullish' : 'Bearish'} ${a.tf} OB Touch${a.hasFvg ? ' ⚡FVG' : ''}`;
+        body = `Price entered ${a.tf} Order Block ${fmtPx(a.bottom)} – ${fmtPx(a.top)}.`;
+      } else if (a.eventType === 'ob_breaker_flip') {
+        modId = 'proOrderBlocks';
+        allowed = !!st.modules.proOrderBlocks?.alerts?.obBreakerFlip;
+        title = `${symLbl} (${tf}) · ${a.dir === 'bull' ? 'Bullish' : 'Bearish'} Breaker Flip (${a.tf})`;
+        body = `Broken OB flipped into Breaker Block ${fmtPx(a.bottom)} – ${fmtPx(a.top)}.`;
       }
       if (!allowed) continue;
       root.ALERT_ENGINE.fire({
@@ -314,7 +382,7 @@
           const c = _series.priceToCoordinate(price);
           return c == null ? null : py(c);
         };
-        const rightEdge = W - px(62);
+        const rightEdge = W - px(6);
         const fontPx = Math.max(9, Math.round(10 * vpr));
         ctx.font = `600 ${fontPx}px Geist, system-ui, sans-serif`;
         ctx.textBaseline = 'middle';
@@ -430,6 +498,99 @@
           for (const z of res.imbGaps.zones) {
             const col = z.type === 'vi' ? viC : gC;
             drawBox(z.startTime, z.confirmedTime, z.top, z.bottom, hexToRgba(col, 0.12), col, z.type.toUpperCase(), cfg.extendRight !== false, false);
+          }
+        }
+
+        // 4b. Institutional Order Blocks (LuxAlgo ATR + Volumetric Meter + FVG + Breakers)
+        if (res.orderBlocks && visibleOnTf('proOrderBlocks')) {
+          const m = st.modules.proOrderBlocks;
+          const bullC = modColor('proOrderBlocks', 'bullColor', 'support');
+          const bearC = modColor('proOrderBlocks', 'bearColor', 'resistance');
+          const brkC = modColor('proOrderBlocks', 'breakerColor', 'sweep');
+          const obAlpha = Math.max(0.05, Math.min(0.42, (Number(m.style.opacity != null ? m.style.opacity : 15)) / 100));
+          const ext = m.inputs.extendRight !== false;
+          const showLbl = m.style.showLabels !== false;
+          const showMid = m.inputs.showMidline !== false;
+          const showMeter = m.inputs.showVolMeter !== false;
+          const showFvg = m.inputs.showFvgBadge !== false;
+
+          for (const ob of res.orderBlocks.orderBlocks) {
+            if (ob.dir === 'bull' && m.style.showBull === false) continue;
+            if (ob.dir === 'bear' && m.style.showBear === false) continue;
+            const col = ob.dir === 'bull' ? bullC : bearC;
+            const y1 = yOf(ob.top), y2 = yOf(ob.bottom);
+            if (y1 == null || y2 == null) continue;
+            const x0r = xOf(ob.startTime);
+            const x0 = x0r != null ? Math.max(0, x0r) : 0;
+            const x1 = ext ? rightEdge : (xOf(ob.confirmedTime) != null ? xOf(ob.confirmedTime) : rightEdge);
+            if (x1 <= x0 || x1 < 0 || x0 > W) continue;
+            const top = Math.min(y1, y2), h = Math.max(py(4), Math.abs(y2 - y1));
+            const fillOp = ob.mitigated ? obAlpha * 0.45 : obAlpha;
+
+            ctx.save();
+            ctx.fillStyle = hexToRgba(col, fillOp);
+            ctx.fillRect(x0, top, x1 - x0, h);
+            ctx.strokeStyle = hexToRgba(col, ob.mitigated ? 0.35 : 0.82);
+            ctx.lineWidth = Math.max(1, Math.round(hpr));
+            ctx.strokeRect(x0, top, x1 - x0, h);
+
+            if (showMid) {
+              ctx.save();
+              ctx.strokeStyle = hexToRgba(col, ob.mitigated ? 0.25 : 0.55);
+              ctx.setLineDash([px(4), px(3)]);
+              const ym = Math.round(top + h / 2);
+              ctx.beginPath(); ctx.moveTo(x0, ym); ctx.lineTo(x1, ym); ctx.stroke();
+              ctx.restore();
+            }
+
+            if (showMeter && h >= py(6)) {
+              const barW = Math.max(px(3), Math.round(px(4)));
+              const buyH = Math.round((ob.buyPct / 100) * h);
+              const sellH = h - buyH;
+              ctx.fillStyle = hexToRgba(bullC, ob.mitigated ? 0.45 : 0.92);
+              ctx.fillRect(x0, top + sellH, barW, buyH);
+              ctx.fillStyle = hexToRgba(bearC, ob.mitigated ? 0.45 : 0.92);
+              ctx.fillRect(x0, top, barW, sellH);
+            }
+
+            if (showLbl) {
+              const sign = ob.dir === 'bull' ? '+OB' : '-OB';
+              const fvgTag = (showFvg && ob.hasFvg) ? ' · ⚡FVG' : '';
+              const pctTag = showMeter ? ` · ${ob.strength}%` : '';
+              const mitTag = ob.mitigated ? ' (MIT)' : '';
+              const lbl = `${ob.tf} ${sign}${fvgTag}${pctTag}${mitTag}`;
+              ctx.font = `700 ${fontPx}px Geist, system-ui, sans-serif`;
+              const tw = ctx.measureText(lbl).width;
+              const lx = Math.max(x0 + px(7), Math.min(x1 - tw - px(5), rightEdge - tw - px(5)));
+              ctx.fillStyle = ob.mitigated ? hexToRgba(col, 0.55) : col;
+              ctx.fillText(lbl, lx, top + Math.min(h / 2, fontPx * 0.78 + py(2)));
+            }
+            ctx.restore();
+          }
+
+          if (m.inputs.showBreakers !== false && res.orderBlocks.breakers.length) {
+            for (const bb of res.orderBlocks.breakers) {
+              const y1 = yOf(bb.top), y2 = yOf(bb.bottom);
+              if (y1 == null || y2 == null) continue;
+              const x0 = Math.max(0, xOf(bb.confirmedTime) != null ? xOf(bb.confirmedTime) : 0);
+              const x1 = ext ? rightEdge : (x0 + px(60));
+              if (x1 <= x0) continue;
+              const top = Math.min(y1, y2), h = Math.max(py(3), Math.abs(y2 - y1));
+              ctx.save();
+              ctx.fillStyle = hexToRgba(brkC, obAlpha * 0.75);
+              ctx.fillRect(x0, top, x1 - x0, h);
+              ctx.strokeStyle = brkC;
+              ctx.lineWidth = Math.max(1, Math.round(hpr));
+              ctx.setLineDash([px(5), px(3)]);
+              ctx.strokeRect(x0, top, x1 - x0, h);
+              if (showLbl) {
+                const lbl = `${bb.tf} ${bb.dir === 'bull' ? '+BB' : '-BB'}`;
+                const tw = ctx.measureText(lbl).width;
+                ctx.fillStyle = brkC;
+                ctx.fillText(lbl, Math.max(x0 + px(4), x1 - tw - px(5)), top + Math.min(h / 2, fontPx * 0.78 + py(2)));
+              }
+              ctx.restore();
+            }
           }
         }
 
@@ -642,6 +803,152 @@
             t.ribbon.forEach((rb, idx) => drawLineArr(rb.values, () => hexToRgba(bullC, 0.35 + idx * 0.12), 1));
           }
         }
+
+        // 10. EMA Cross (20 / 50 Close + Ribbon Cloud + Confirmed Cross Badges + Axis Pills)
+        if (res.emaCross && visibleOnTf('emaCross')) {
+          const ec = res.emaCross;
+          const m = st.modules.emaCross;
+          const fastC = modColor('emaCross', 'fastColor', 'sweep');
+          const slowC = modColor('emaCross', 'slowColor', 'bos');
+          const trendC = modColor('emaCross', 'trendColor', 'choch');
+          const vwapC = modColor('emaCross', 'vwapColor', 'fvg');
+          const cloudBullC = modColor('emaCross', 'cloudBullColor', 'support');
+          const cloudBearC = modColor('emaCross', 'cloudBearColor', 'resistance');
+          const crossBullC = modColor('emaCross', 'crossBullColor', 'support');
+          const crossBearC = modColor('emaCross', 'crossBearColor', 'resistance');
+          const cloudOp = Math.max(0, Math.min(0.45, (Number(m.style.cloudOpacity != null ? m.style.cloudOpacity : 14)) / 100));
+
+          // 10a. Ribbon Cloud Fill with exact cross-point linear interpolation
+          if (m.inputs.showCloud !== false && cloudOp > 0 && m.inputs.fastEnabled !== false && m.inputs.slowEnabled !== false) {
+            ctx.save();
+            for (let i = 1; i < candles.length; i++) {
+              const f0 = ec.fast[i - 1], s0 = ec.slow[i - 1];
+              const f1 = ec.fast[i], s1 = ec.slow[i];
+              if (f0 == null || s0 == null || f1 == null || s1 == null) continue;
+              const x0 = xOf(candles[i - 1].time), x1 = xOf(candles[i].time);
+              const yf0 = yOf(f0), ys0 = yOf(s0), yf1 = yOf(f1), ys1 = yOf(s1);
+              if (x0 == null || x1 == null || yf0 == null || ys0 == null || yf1 == null || ys1 == null) continue;
+              if (x1 < 0 || x0 > rightEdge + px(12)) continue;
+              const d0 = f0 - s0, d1 = f1 - s1;
+              if ((d0 >= 0 && d1 >= 0) || (d0 <= 0 && d1 <= 0)) {
+                ctx.fillStyle = hexToRgba(d0 + d1 >= 0 ? cloudBullC : cloudBearC, cloudOp);
+                ctx.beginPath();
+                ctx.moveTo(x0, yf0);
+                ctx.lineTo(x1, yf1);
+                ctx.lineTo(x1, ys1);
+                ctx.lineTo(x0, ys0);
+                ctx.closePath();
+                ctx.fill();
+              } else {
+                const t = d0 / (d0 - d1);
+                const xc = x0 + (x1 - x0) * t;
+                const yc = yf0 + (yf1 - yf0) * t;
+                ctx.fillStyle = hexToRgba(d0 > 0 ? cloudBullC : cloudBearC, cloudOp);
+                ctx.beginPath();
+                ctx.moveTo(x0, yf0); ctx.lineTo(xc, yc); ctx.lineTo(x0, ys0); ctx.closePath(); ctx.fill();
+                ctx.fillStyle = hexToRgba(d1 > 0 ? cloudBullC : cloudBearC, cloudOp);
+                ctx.beginPath();
+                ctx.moveTo(xc, yc); ctx.lineTo(x1, yf1); ctx.lineTo(x1, ys1); ctx.closePath(); ctx.fill();
+              }
+            }
+            ctx.restore();
+          }
+
+          const drawCrispMa = (arr, col, widthPx, styleName) => {
+            ctx.save();
+            ctx.strokeStyle = col;
+            ctx.lineWidth = Math.max(1, (Number(widthPx) || 2) * hpr);
+            ctx.lineJoin = 'round';
+            ctx.lineCap = 'round';
+            applyDash(ctx, styleName || 'solid', hpr);
+            ctx.beginPath();
+            let open = false;
+            for (let i = 0; i < candles.length; i++) {
+              const v = arr[i];
+              if (v == null || !Number.isFinite(v)) { open = false; continue; }
+              const x = xOf(candles[i].time), y = yOf(v);
+              if (x == null || y == null) { open = false; continue; }
+              if (!open) { ctx.moveTo(x, y); open = true; } else ctx.lineTo(x, y);
+            }
+            if (open) ctx.stroke();
+            ctx.restore();
+          };
+
+          if (m.inputs.trendEnabled) drawCrispMa(ec.trend, trendC, m.style.trendWidth || 2, m.style.trendLineStyle || 'dashed');
+          if (m.inputs.showVwap) drawCrispMa(ec.vwap, vwapC, m.style.vwapWidth || 1, m.style.vwapLineStyle || 'dashed');
+          if (m.inputs.slowEnabled !== false) drawCrispMa(ec.slow, slowC, m.style.slowWidth || 2, m.style.slowLineStyle || 'solid');
+          if (m.inputs.fastEnabled !== false) drawCrispMa(ec.fast, fastC, m.style.fastWidth || 2, m.style.fastLineStyle || 'solid');
+
+          // 10b. Confirmed Crossover Markers & Labels
+          if (m.inputs.showCrossMarkers !== false && ec.crosses.length) {
+            ctx.save();
+            const badgeFont = Math.max(9, Math.round(9.5 * vpr));
+            ctx.font = `700 ${badgeFont}px Geist, system-ui, sans-serif`;
+            ctx.textBaseline = 'middle';
+            for (const cr of ec.crosses) {
+              const x = xOf(cr.time);
+              const yCross = yOf(cr.price);
+              if (x == null || yCross == null || x < -px(20) || x > rightEdge + px(20)) continue;
+              const isBull = cr.dir === 'bull';
+              const col = isBull ? crossBullC : crossBearC;
+              // Crisp ring at exact crossing point
+              ctx.beginPath();
+              ctx.fillStyle = themePal().canvasBg || '#0C1018';
+              ctx.arc(x, yCross, px(4), 0, Math.PI * 2);
+              ctx.fill();
+              ctx.beginPath();
+              ctx.strokeStyle = col;
+              ctx.lineWidth = Math.max(1.5, Math.round(2 * hpr));
+              ctx.arc(x, yCross, px(4), 0, Math.PI * 2);
+              ctx.stroke();
+
+              if (m.inputs.showCrossLabels !== false) {
+                const anchorY = yOf(isBull ? cr.candleLow : cr.candleHigh);
+                const pyLabel = anchorY != null ? (isBull ? anchorY + py(15) : anchorY - py(15)) : (isBull ? yCross + py(16) : yCross - py(16));
+                const txt = cr.label;
+                const tw = ctx.measureText(txt).width;
+                const pw = tw + px(8), ph = badgeFont + py(6);
+                const rx = Math.round(x - pw / 2), ry = Math.round(pyLabel - ph / 2);
+                ctx.fillStyle = hexToRgba(col, isLight() ? 0.16 : 0.22);
+                ctx.strokeStyle = col;
+                ctx.lineWidth = Math.max(1, Math.round(hpr));
+                if (ctx.roundRect) {
+                  ctx.beginPath(); ctx.roundRect(rx, ry, pw, ph, px(4)); ctx.fill(); ctx.stroke();
+                } else {
+                  ctx.fillRect(rx, ry, pw, ph); ctx.strokeRect(rx, ry, pw, ph);
+                }
+                ctx.fillStyle = col;
+                ctx.fillText(txt, rx + px(4), ry + ph / 2);
+              }
+            }
+            ctx.restore();
+          }
+
+          // 10c. Crisp Right-Edge Value Pills
+          if (m.style.showPriceLabels !== false) {
+            const drawEndTag = (val, col, tag) => {
+              if (val == null || !Number.isFinite(val)) return;
+              const y = yOf(val);
+              if (y == null || y < px(12) || y > H - px(12)) return;
+              const txt = `${tag} ${fmtPx(val)}`;
+              const tfPx = Math.max(9, Math.round(9.5 * vpr));
+              ctx.save();
+              ctx.font = `700 ${tfPx}px "JetBrains Mono", ui-monospace, monospace`;
+              const tw = ctx.measureText(txt).width;
+              const pw = tw + px(8), ph = tfPx + py(5);
+              const rx = Math.round(W - pw - px(4)), ry = Math.round(y - ph / 2);
+              ctx.fillStyle = col;
+              if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(rx, ry, pw, ph, px(4)); ctx.fill(); }
+              else ctx.fillRect(rx, ry, pw, ph);
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillText(txt, rx + px(4), ry + ph / 2);
+              ctx.restore();
+            };
+            if (m.inputs.fastEnabled !== false) drawEndTag(ec.latest.fast, fastC, `E${ec.fastLen}`);
+            if (m.inputs.slowEnabled !== false) drawEndTag(ec.latest.slow, slowC, `E${ec.slowLen}`);
+            if (m.inputs.trendEnabled) drawEndTag(ec.latest.trend, trendC, `E${ec.trendLen}`);
+          }
+        }
       });
     };
 
@@ -676,10 +983,11 @@
       const st = getState();
       const showOsc = !!(st.masterVisible && _lastResult && _lastResult.oscillators && visibleOnTf('proOscillators'));
       const showCvd = !!(st.masterVisible && _lastResult && _lastResult.orderFlow && visibleOnTf('proOrderFlow') && st.modules.proOrderFlow.inputs.showCvd !== false);
+      const showStoch = !!(st.masterVisible && _lastResult && _lastResult.stoch && visibleOnTf('proStoch'));
       const sp = ensureSubPane();
       if (!sp) return;
       const wasHidden = sp.hidden;
-      if (!showOsc && !showCvd) {
+      if (!showOsc && !showCvd && !showStoch) {
         sp.hidden = true;
         if (!wasHidden) try { root.dispatchEvent(new Event('resize')); } catch (_) {}
         return;
@@ -703,14 +1011,19 @@
       const p = themePal();
       const ts = _chart.timeScale();
       const candles = _lastCandles;
-      const padT = Math.round(20 * dpr), padB = Math.round(8 * dpr);
+      const padT = Math.round(22 * dpr), padB = Math.round(8 * dpr);
       const drawH = Math.max(10, ch - padT - padB);
       const legParts = [];
+      let subGearMod = 'proOscillators';
 
-      const drawSeries = (times, values, lo, hi, col, width) => {
+      const drawSeries = (times, values, lo, hi, col, width, lineStyle) => {
         const span = Math.max(1e-9, hi - lo);
+        ctx.save();
         ctx.strokeStyle = col;
-        ctx.lineWidth = Math.max(1, width * dpr);
+        ctx.lineWidth = Math.max(1, (width || 1.5) * dpr);
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        applyDash(ctx, lineStyle || 'solid', dpr);
         ctx.beginPath();
         let open = false;
         for (let i = 0; i < times.length; i++) {
@@ -723,7 +1036,49 @@
           if (!open) { ctx.moveTo(bx, by); open = true; } else ctx.lineTo(bx, by);
         }
         ctx.stroke();
+        ctx.restore();
       };
+
+      if (showStoch) {
+        subGearMod = 'proStoch';
+        const sto = _lastResult.stoch;
+        const sm = st.modules.proStoch;
+        const kCol = modColor('proStoch', 'kColor', 'bos');
+        const dCol = modColor('proStoch', 'dColor', 'sweep');
+        const bandOp = Math.max(0, Math.min(0.4, (Number(sm.style.bandOpacity != null ? sm.style.bandOpacity : 10)) / 100));
+        const yOb = Math.round(padT + (1 - sto.obLevel / 100) * drawH);
+        const yMid = Math.round(padT + 0.5 * drawH);
+        const yOs = Math.round(padT + (1 - sto.osLevel / 100) * drawH);
+        if (bandOp > 0) {
+          ctx.fillStyle = hexToRgba(kCol, bandOp);
+          ctx.fillRect(0, Math.min(yOb, yOs), cw, Math.max(1, Math.abs(yOs - yOb)));
+        }
+        ctx.save();
+        ctx.strokeStyle = hexToRgba(p.text, 0.22);
+        ctx.setLineDash([4 * dpr, 3 * dpr]);
+        [yOb, yMid, yOs].forEach(yy => {
+          ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(cw, yy); ctx.stroke();
+        });
+        ctx.restore();
+        drawSeries(sto.times, sto.d, 0, 100, dCol, sm.style.dWidth || 1.5, sm.style.dLineStyle || 'solid');
+        drawSeries(sto.times, sto.k, 0, 100, kCol, sm.style.kWidth || 2, sm.style.kLineStyle || 'solid');
+        if (sm.inputs.showCrossSignals !== false && sto.crosses.length) {
+          sto.crosses.forEach(cr => {
+            const x = ts.timeToCoordinate(cr.time);
+            if (x == null) return;
+            const bx = Math.round(x * dpr);
+            const by = Math.round(padT + (1 - cr.k / 100) * drawH);
+            ctx.fillStyle = cr.dir === 'bull' ? p.analysis.support : p.analysis.resistance;
+            ctx.beginPath(); ctx.arc(bx, by, 3 * dpr, 0, Math.PI * 2); ctx.fill();
+          });
+        }
+        const hi = hoverIdx(sto.times);
+        const kv = hi >= 0 && sto.k[hi] != null ? sto.k[hi] : sto.latest.k;
+        const dv = hi >= 0 && sto.d[hi] != null ? sto.d[hi] : sto.latest.d;
+        legParts.push(`<span>Stoch ${sto.kLen} ${sto.kSmooth} ${sto.dLen}</span>`);
+        legParts.push(`<span style="color:${kCol}">K ${kv != null ? kv.toFixed(1) : '—'}</span>`);
+        legParts.push(`<span style="color:${dCol}">D ${dv != null ? dv.toFixed(1) : '—'}</span>`);
+      }
 
       if (showOsc) {
         const osc = _lastResult.oscillators;
@@ -758,6 +1113,7 @@
         }
       }
       if (showCvd) {
+        if (!showStoch && !showOsc) subGearMod = 'proOrderFlow';
         const of = _lastResult.orderFlow;
         const mn = Math.min(...of.cvd), mx = Math.max(...of.cvd);
         const c = modColor('proOrderFlow', 'cvdColor', 'fvg');
@@ -767,17 +1123,30 @@
       }
 
       if (leg) {
-        leg.innerHTML = legParts.join('') + '<button type="button" id="proSubHideBtn" aria-label="Hide sub-pane">×</button>';
+        leg.innerHTML = legParts.join('') +
+          `<span class="pro-sub-acts"><button type="button" id="proSubGearBtn" aria-label="Sub-pane settings" title="Settings">⚙</button><button type="button" id="proSubHideBtn" aria-label="Hide sub-pane" title="Hide">×</button></span>`;
+        const gb = document.getElementById('proSubGearBtn');
+        if (gb) gb.addEventListener('click', () => openSettings(subGearMod));
         const hb = document.getElementById('proSubHideBtn');
         if (hb) hb.addEventListener('click', () => {
-          if (st.modules.proOscillators) st.modules.proOscillators.enabled = false;
-          if (st.modules.proOrderFlow) st.modules.proOrderFlow.inputs.showCvd = false;
+          if (showStoch && st.modules.proStoch) st.modules.proStoch.enabled = false;
+          if (showOsc && st.modules.proOscillators) st.modules.proOscillators.enabled = false;
+          if (showCvd && st.modules.proOrderFlow) st.modules.proOrderFlow.inputs.showCvd = false;
           saveState();
+          syncToolbarClassicButtons();
           recompute(true);
         });
       }
       void candles;
     });
+  }
+
+  function hoverIdx(times) {
+    if (_hoverTime == null || !Array.isArray(times) || !times.length) return -1;
+    for (let i = times.length - 1; i >= 0; i--) {
+      if (times[i] === _hoverTime) return i;
+    }
+    return -1;
   }
 
   // ── On-Chart MTF Confluence HUD ─────────────────────────────────────────────
@@ -807,7 +1176,76 @@
       <div class="pro-hud-grid">${gridHtml}</div>`;
   }
 
-  // ── TradingView-Style Active Indicator Strip ────────────────────────────────
+  // ── Unified TradingView-Style Collapsible On-Chart Legend ───────────────────
+  function modLegendMeta(m, ms) {
+    const res = _lastResult;
+    if (m.id === 'emaCross') {
+      const inp = ms.inputs;
+      const parts = [];
+      if (inp.fastEnabled !== false) parts.push(inp.fastLen || 20);
+      if (inp.slowEnabled !== false) parts.push(inp.slowLen || 50);
+      if (inp.trendEnabled) parts.push(inp.trendLen || 200);
+      const src = inp.fastSource && inp.fastSource !== 'close' ? inp.fastSource : 'close';
+      const tfTag = inp.timeframe && inp.timeframe !== 'cur' ? ` · ${inp.timeframe.toUpperCase()}` : '';
+      const offTag = (inp.fastOffset || inp.slowOffset) ? ` · off ${inp.fastOffset || 0}/${inp.slowOffset || 0}` : '';
+      const title = `EMA ${parts.join('/') || '20/50'} ${src}${tfTag}${offTag}`;
+      const swatches = [];
+      if (inp.fastEnabled !== false) swatches.push(modColor('emaCross', 'fastColor', 'sweep'));
+      if (inp.slowEnabled !== false) swatches.push(modColor('emaCross', 'slowColor', 'bos'));
+      let valsHtml = '';
+      if (res && res.emaCross && ms.style.showLegendValues !== false && !ms.hidden) {
+        const ec = res.emaCross;
+        const hi = hoverIdx(ec.times);
+        const fv = hi >= 0 ? ec.fast[hi] : ec.latest.fast;
+        const sv = hi >= 0 ? ec.slow[hi] : ec.latest.slow;
+        const tv = hi >= 0 ? ec.trend[hi] : ec.latest.trend;
+        const bits = [];
+        if (inp.fastEnabled !== false) bits.push(`<span style="color:${modColor('emaCross', 'fastColor', 'sweep')}">${fmtPx(fv)}</span>`);
+        if (inp.slowEnabled !== false) bits.push(`<span style="color:${modColor('emaCross', 'slowColor', 'bos')}">${fmtPx(sv)}</span>`);
+        if (inp.trendEnabled) bits.push(`<span style="color:${modColor('emaCross', 'trendColor', 'choch')}">${fmtPx(tv)}</span>`);
+        if (ec.latest.regime === 'BULL' || ec.latest.regime === 'BEAR') {
+          bits.push(`<span class="pro-leg-badge ${ec.latest.regime === 'BULL' ? 'is-bull' : 'is-bear'}">${ec.latest.regime}</span>`);
+        }
+        valsHtml = bits.join('');
+      }
+      return { title, swatches, valsHtml };
+    }
+    if (m.id === 'proStoch') {
+      const inp = ms.inputs;
+      const title = `Stoch ${inp.kLen || 14} ${inp.kSmooth || 1} ${inp.dLen || 3}`;
+      const kC = modColor('proStoch', 'kColor', 'bos');
+      const dC = modColor('proStoch', 'dColor', 'sweep');
+      let valsHtml = '';
+      if (res && res.stoch && !ms.hidden) {
+        const sto = res.stoch;
+        const hi = hoverIdx(sto.times);
+        const kv = hi >= 0 && sto.k[hi] != null ? sto.k[hi] : sto.latest.k;
+        const dv = hi >= 0 && sto.d[hi] != null ? sto.d[hi] : sto.latest.d;
+        valsHtml = `<span style="color:${kC}">${kv != null ? kv.toFixed(1) : '—'}</span><span style="color:${dC}">${dv != null ? dv.toFixed(1) : '—'}</span>`;
+      }
+      return { title, swatches: [kC, dC], valsHtml };
+    }
+    if (m.id === 'proOrderBlocks') {
+      const tfs = (ms.inputs.mtfTimeframes || []).map(t => t === 'cur' ? curTf().toUpperCase() : t.toUpperCase()).join(' ');
+      const obs = (res && res.orderBlocks && res.orderBlocks.orderBlocks) || [];
+      const nB = obs.filter(o => o.dir === 'bull').length;
+      const nS = obs.filter(o => o.dir === 'bear').length;
+      const cnt = obs.length ? `${nB} +OB · ${nS} -OB` : '';
+      return { title: `Order Blocks ${tfs}`, swatches: [modColor('proOrderBlocks', 'bullColor', 'support'), modColor('proOrderBlocks', 'bearColor', 'resistance')], valsHtml: cnt ? `<span class="pro-leg-dim">${cnt}</span>` : '' };
+    }
+    if (m.id === 'nsFvg') {
+      const tfs = (ms.inputs.mtfTimeframes || []).map(t => t === 'cur' ? curTf().toUpperCase() : t.toUpperCase()).join(' ');
+      const cnt = (res && res.fvg && res.fvg.zones) ? `${res.fvg.zones.length}z` : '';
+      return { title: `FVG / iFVG ${tfs}`, swatches: [modColor('nsFvg', 'bullColor', 'support'), modColor('nsFvg', 'bearColor', 'resistance')], valsHtml: cnt ? `<span class="pro-leg-dim">${cnt}</span>` : '' };
+    }
+    if (m.id === 'nsStructure') {
+      const cnt = (res && res.structure && res.structure.breaks) ? `${res.structure.breaks.length}b` : '';
+      return { title: `Structure ${ms.inputs.swingLen || 5}/${ms.inputs.internalLen || 3}`, swatches: [modColor('nsStructure', 'bosBullColor', 'bos'), modColor('nsStructure', 'chochColor', 'choch')], valsHtml: cnt ? `<span class="pro-leg-dim">${cnt}</span>` : '' };
+    }
+    const shortName = m.name.split('(')[0].split('+')[0].trim();
+    return { title: shortName, swatches: [], valsHtml: '' };
+  }
+
   function renderActiveStrip() {
     const wrap = document.getElementById('chartWrap');
     const sc = SCHEMA();
@@ -816,48 +1254,99 @@
     if (!strip) {
       strip = document.createElement('div');
       strip.id = 'proActiveStrip';
-      strip.setAttribute('aria-label', 'Active Pro Indicators');
+      strip.setAttribute('aria-label', 'Active Indicators Legend');
       strip.hidden = true;
       wrap.appendChild(strip);
     }
     const st = getState();
-    const enabled = sc.MODULES.filter(m => st.masterVisible && st.modules[m.id] && st.modules[m.id].enabled);
-    if (!st.masterVisible || !enabled.length) { strip.hidden = true; strip.innerHTML = ''; return; }
-    strip.hidden = false;
-    strip.innerHTML = enabled.map(m => {
-      const shortName = m.name.split('(')[0].split('+')[0].trim();
-      const prox = m.proxyCaveat ? '<span class="pro-pill-warn" title="OHLCV Proxy (no tick/L2 tape)">⚠</span>' : '';
-      return `<span class="pro-pill" data-strip-mod="${m.id}"><button type="button" class="pro-pill-lbl" data-strip-open="${m.id}" title="Configure ${esc(m.name)}">${esc(shortName)}${prox}</button><button type="button" class="pro-pill-x" data-strip-off="${m.id}" aria-label="Remove ${esc(m.name)}" title="Hide ${esc(m.name)}">×</button></span>`;
-    }).join('') + `<button type="button" class="pro-pill-eye" id="proStripHideAll" title="Hide all Pro overlays" aria-label="Hide all Pro overlays">👁</button>`;
+    const s = appState();
+    const enabledPro = sc.MODULES.filter(m => st.masterVisible && st.modules[m.id] && st.modules[m.id].enabled);
+    const classics = [];
+    if (s && s.ind) {
+      if (s.ind.bb) classics.push({ key: 'bb', label: 'BB 20 2' });
+      if (s.ind.vol) classics.push({ key: 'vol', label: 'Volume' });
+      if (s.ind.rsi) classics.push({ key: 'rsi', label: 'RSI 14' });
+    }
+    if (s && s.showPatterns) classics.push({ key: 'pat', label: 'Patterns' });
 
-    strip.querySelectorAll('[data-strip-open]').forEach(btn => btn.addEventListener('click', () => openStudio(btn.dataset.stripOpen)));
-    strip.querySelectorAll('[data-strip-off]').forEach(btn => btn.addEventListener('click', () => {
-      const id = btn.dataset.stripOff;
-      if (st.modules[id]) st.modules[id].enabled = false;
-      st.activePreset = 'custom';
+    const total = enabledPro.length + classics.length;
+    if (!total) { strip.hidden = true; strip.innerHTML = ''; return; }
+    strip.hidden = false;
+    strip.className = _legendCollapsed ? 'is-collapsed' : '';
+
+    const rowsHtml = _legendCollapsed ? '' : enabledPro.map(m => {
+      const ms = st.modules[m.id];
+      const meta = modLegendMeta(m, ms);
+      const dots = meta.swatches.map(c => `<i class="pro-leg-dot" style="background:${c}"></i>`).join('');
+      const prox = m.proxyCaveat ? '<span class="pro-pill-warn" title="OHLCV Proxy (no tick/L2 tape)">⚠</span>' : '';
+      return `<div class="pro-legend-row${ms.hidden ? ' is-hidden' : ''}" data-strip-mod="${m.id}">
+        <button type="button" class="pro-leg-title" data-strip-open="${m.id}" title="Configure ${esc(m.name)}">${dots}<span>${esc(meta.title)}</span>${prox}</button>
+        ${meta.valsHtml ? `<span class="pro-legend-vals">${meta.valsHtml}</span>` : ''}
+        <span class="pro-legend-acts">
+          <button type="button" class="pro-leg-act" data-strip-eye="${m.id}" title="${ms.hidden ? 'Show' : 'Hide'} ${esc(m.name)}" aria-label="${ms.hidden ? 'Show' : 'Hide'} ${esc(m.name)}">${ms.hidden ? '👁‍🗨' : '👁'}</button>
+          <button type="button" class="pro-leg-act" data-strip-open="${m.id}" title="Settings" aria-label="Settings for ${esc(m.name)}">⚙</button>
+          <button type="button" class="pro-leg-act is-del" data-strip-off="${m.id}" title="Remove ${esc(m.name)}" aria-label="Remove ${esc(m.name)}">×</button>
+        </span>
+      </div>`;
+    }).join('') + classics.map(cl => `<div class="pro-legend-row is-classic" data-classic-key="${cl.key}">
+        <span class="pro-leg-title"><span>${esc(cl.label)}</span></span>
+        <span class="pro-legend-acts">
+          <button type="button" class="pro-leg-act is-del" data-classic-off="${cl.key}" title="Remove ${esc(cl.label)}" aria-label="Remove ${esc(cl.label)}">×</button>
+        </span>
+      </div>`).join('');
+
+    const toggleHtml = `<div class="pro-legend-toggle-row">
+      <button type="button" class="pro-leg-collapse" id="proLegCollapse" title="${_legendCollapsed ? 'Show indicators legend' : 'Collapse indicators legend'}" aria-expanded="${String(!_legendCollapsed)}">${_legendCollapsed ? `⌄ ${total}` : `⌃`}</button>
+      ${!_legendCollapsed && enabledPro.length > 1 ? `<button type="button" class="pro-leg-eye-all" id="proStripHideAll" title="Hide all Pro overlays" aria-label="Hide all Pro overlays">Hide all</button>` : ''}
+    </div>`;
+
+    strip.innerHTML = rowsHtml + toggleHtml;
+
+    const colBtn = strip.querySelector('#proLegCollapse');
+    if (colBtn) colBtn.addEventListener('click', () => { _legendCollapsed = !_legendCollapsed; renderActiveStrip(); });
+    strip.querySelectorAll('[data-strip-open]').forEach(btn => btn.addEventListener('click', () => openSettings(btn.dataset.stripOpen)));
+    strip.querySelectorAll('[data-strip-eye]').forEach(btn => btn.addEventListener('click', () => {
+      const id = btn.dataset.stripEye;
+      if (st.modules[id]) st.modules[id].hidden = !st.modules[id].hidden;
       saveState();
       recompute(true);
       const modal = document.getElementById('proIndModal');
       if (modal && !modal.hidden) renderStudio();
     }));
+    strip.querySelectorAll('[data-strip-off]').forEach(btn => btn.addEventListener('click', () => {
+      const id = btn.dataset.stripOff;
+      if (st.modules[id]) { st.modules[id].enabled = false; st.modules[id].hidden = false; }
+      st.activePreset = 'custom';
+      saveState();
+      syncToolbarClassicButtons();
+      recompute(true);
+      const modal = document.getElementById('proIndModal');
+      if (modal && !modal.hidden) renderStudio();
+    }));
+    strip.querySelectorAll('[data-classic-off]').forEach(btn => btn.addEventListener('click', () => {
+      const k = btn.dataset.classicOff;
+      const el = document.getElementById('ind-' + k);
+      if (k === 'pat' && typeof togPatterns === 'function' && el) togPatterns(el);
+      else if (typeof togInd === 'function' && el) togInd(k, el);
+      renderActiveStrip();
+    }));
     const hideBtn = strip.querySelector('#proStripHideAll');
     if (hideBtn) hideBtn.addEventListener('click', () => {
       st.masterVisible = false;
       saveState();
+      syncToolbarClassicButtons();
       recompute(true);
       const modal = document.getElementById('proIndModal');
       if (modal && !modal.hidden) renderStudio();
     });
   }
 
-  // ── Studio Settings Modal ───────────────────────────────────────────────────
+  // ── TradingView-Beating Settings Dialog & Studio ────────────────────────────
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
-  function openStudio(modId) {
-    ensureAttached();
-    if (modId && SCHEMA().MODULE_MAP[modId]) _selectedModId = modId;
+  function ensureModalEl() {
     let bd = document.getElementById('proIndModal');
     if (!bd) {
       bd = document.createElement('div');
@@ -865,12 +1354,79 @@
       bd.className = 'pro-ind-backdrop';
       bd.setAttribute('role', 'dialog');
       bd.setAttribute('aria-modal', 'true');
-      bd.setAttribute('aria-label', 'Pro Indicators Studio');
-      bd.addEventListener('click', e => { if (e.target === bd) bd.hidden = true; });
+      bd.setAttribute('aria-label', 'Indicator Settings');
+      bd.addEventListener('click', e => {
+        if (e.target === bd && !_docked) {
+          closeModal(false);
+        }
+      });
       document.body.appendChild(bd);
     }
+    if (!_docClickBound && typeof document !== 'undefined') {
+      _docClickBound = true;
+      document.addEventListener('click', e => {
+        if (_openSwatch && !e.target.closest('.pro-swatch-wrap')) {
+          _openSwatch = null;
+          const pop = document.querySelector('.pro-swatch-pop');
+          if (pop) pop.remove();
+        }
+        if (_defaultsOpen && !e.target.closest('.pro-defaults-wrap')) {
+          _defaultsOpen = false;
+          const dm = document.querySelector('.pro-defaults-menu');
+          if (dm) dm.remove();
+        }
+      });
+    }
+    return bd;
+  }
+
+  function openModalInternal(modId, mode) {
+    ensureAttached();
+    const sc = SCHEMA();
+    if (modId && sc.MODULE_MAP[modId]) _selectedModId = modId;
+    if (!sc.MODULE_MAP[_selectedModId]) _selectedModId = sc.MODULES[0].id;
+    _modalMode = mode === 'focused' ? 'focused' : 'studio';
+    _openSnapshot = cloneJson(getState());
+    _openSwatch = null;
+    _defaultsOpen = false;
+    const mod = sc.MODULE_MAP[_selectedModId];
+    if (_activeTab === 'alerts' && !(mod && mod.alerts && mod.alerts.length)) _activeTab = 'inputs';
+    const bd = ensureModalEl();
     bd.hidden = false;
     renderStudio();
+  }
+
+  function openStudio(modId) { openModalInternal(modId, 'studio'); }
+  function openSettings(modId) { openModalInternal(modId, 'focused'); }
+
+  function closeModal(commit) {
+    const bd = document.getElementById('proIndModal');
+    _openSwatch = null;
+    _defaultsOpen = false;
+    if (!commit && _openSnapshot) {
+      _state = SCHEMA().mergeState(_openSnapshot);
+      saveState();
+      syncToolbarClassicButtons();
+      recompute(true);
+    } else if (commit) {
+      saveState();
+      syncToolbarClassicButtons();
+    }
+    _openSnapshot = null;
+    if (bd) bd.hidden = true;
+  }
+
+  function loadCustomDefaults() {
+    try { return JSON.parse(localStorage.getItem(DEFAULTS_KEY) || '{}') || {}; } catch (_) { return {}; }
+  }
+  function saveCustomDefaults(map) {
+    try { localStorage.setItem(DEFAULTS_KEY, JSON.stringify(map)); } catch (_) {}
+  }
+
+  function lineStyleGlyph(ls) {
+    if (ls === 'dashed') return '— —';
+    if (ls === 'dotted') return '····';
+    return '———';
   }
 
   function renderStudio() {
@@ -880,6 +1436,12 @@
     const st = getState();
     const mod = sc.MODULE_MAP[_selectedModId] || sc.MODULES[0];
     const mSt = st.modules[mod.id];
+    const hasAlerts = !!(mod.alerts && mod.alerts.length);
+    if (_activeTab === 'alerts' && !hasAlerts) _activeTab = 'inputs';
+    const activeAlertCount = hasAlerts ? mod.alerts.filter(a => mSt.alerts && mSt.alerts[a.key]).length : 0;
+
+    bd.classList.toggle('is-docked', _docked);
+    bd.setAttribute('aria-modal', String(!_docked));
 
     const presetBtns = Object.values(sc.PRESETS).map(pr =>
       `<button type="button" class="pro-ind-chip ${st.activePreset === pr.id ? 'active' : ''}" data-pro-preset="${pr.id}" title="${esc(pr.desc)}">${esc(pr.name)}</button>`
@@ -898,6 +1460,22 @@
       }).join('');
     }).join('');
 
+    const renderSectioned = (section, defs) => {
+      const visible = (defs || []).filter(d => !d.hiddenInFlat);
+      if (!visible.length) return '';
+      let lastSec = '';
+      let out = '';
+      visible.forEach(def => {
+        const secTitle = def.section || '';
+        if (secTitle && secTitle !== lastSec) {
+          out += `<div class="pro-sec-hdr">${esc(secTitle)}</div>`;
+          lastSec = secTitle;
+        }
+        out += renderField(section, def);
+      });
+      return out;
+    };
+
     const renderField = (section, def) => {
       const enabled = sc.isInputEnabled(mod.id, def, mSt);
       const val = mSt[section][def.key];
@@ -909,13 +1487,43 @@
       if (def.type === 'number') {
         return `<label class="${cls}"><span>${esc(def.label)}</span><input type="number" min="${def.min}" max="${def.max}" step="${def.step}" value="${esc(val)}" data-pro-sec="${section}" data-pro-key="${def.key}" ${disAttr}></label>`;
       }
+      if (def.type === 'slider') {
+        const unit = def.unit || '';
+        return `<div class="${cls}"><span>${esc(def.label)}</span><div class="pro-slider-ctl"><input type="range" min="${def.min}" max="${def.max}" step="${def.step || 1}" value="${esc(val)}" data-pro-sec="${section}" data-pro-key="${def.key}" ${disAttr}><b data-pro-val-for="${def.key}">${esc(val)}${esc(unit)}</b></div></div>`;
+      }
       if (def.type === 'select') {
         return `<label class="${cls}"><span>${esc(def.label)}</span><select data-pro-sec="${section}" data-pro-key="${def.key}" ${disAttr}>${def.options.map(o => `<option value="${esc(o.v)}" ${val === o.v ? 'selected' : ''}>${esc(o.l)}</option>`).join('')}</select></label>`;
       }
       if (def.type === 'color') {
         const resolved = modColor(mod.id, def.key, def.token || 'bos');
-        const hex = /^#[0-9a-f]{6}$/i.test(resolved) ? resolved : '#60a5fa';
-        return `<label class="${cls}"><span>${esc(def.label)}</span><input type="color" value="${hex}" data-pro-sec="${section}" data-pro-key="${def.key}" ${disAttr}></label>`;
+        const hex = /^#[0-9a-f]{6}$/i.test(resolved) ? resolved : '#2962FF';
+        const isPopOpen = _openSwatch && _openSwatch.key === def.key;
+        const popHtml = isPopOpen ? `<div class="pro-swatch-pop" role="dialog" aria-label="Pick color">
+          <div class="pro-swatch-grid">${(sc.COLOR_PALETTE || []).map(c => `<button type="button" class="pro-sw-cell${c.toLowerCase() === hex.toLowerCase() ? ' is-sel' : ''}" data-sw-pick="${def.key}" data-sw-color="${c}" style="background:${c}" title="${c}" aria-label="${c}"></button>`).join('')}</div>
+          <div class="pro-swatch-ft">
+            <input type="text" class="pro-sw-hex" data-sw-hex="${def.key}" value="${hex}" maxlength="7" aria-label="Hex color">
+            <button type="button" class="pro-sw-reset" data-sw-reset="${def.key}">Theme</button>
+          </div>
+        </div>` : '';
+
+        const leftToggle = def.toggleKey
+          ? `<label class="pro-plot-lbl"><input type="checkbox" data-pro-sec="inputs" data-pro-key="${def.toggleKey}" ${mSt.inputs[def.toggleKey] ? 'checked' : ''}><span>${esc(def.label)}</span></label>`
+          : `<span>${esc(def.label)}</span>`;
+
+        const widthCtl = def.widthKey
+          ? `<div class="pro-lw-seg" role="group" aria-label="Line width">${[1, 2, 3, 4].map(w => `<button type="button" class="${Number(mSt.style[def.widthKey] || 2) === w ? 'active' : ''}" data-pro-lw="${def.widthKey}" data-pro-val="${w}" ${disAttr}>${w}</button>`).join('')}</div>`
+          : '';
+        const styleCtl = def.styleKey
+          ? `<div class="pro-ls-seg" role="group" aria-label="Line style">${['solid', 'dashed', 'dotted'].map(ls => `<button type="button" class="${(mSt.style[def.styleKey] || 'solid') === ls ? 'active' : ''}" data-pro-ls="${def.styleKey}" data-pro-val="${ls}" title="${ls}" ${disAttr}>${lineStyleGlyph(ls)}</button>`).join('')}</div>`
+          : '';
+
+        return `<div class="${cls} pro-plot-row">${leftToggle}<div class="pro-plot-ctls">
+          <div class="pro-swatch-wrap">
+            <button type="button" class="pro-swatch-btn" data-sw-open="${def.key}" ${disAttr} aria-label="Color for ${esc(def.label)}"><i style="background:${hex}"></i><span>▾</span></button>
+            ${popHtml}
+          </div>
+          ${widthCtl}${styleCtl}
+        </div></div>`;
       }
       if (def.type === 'multicheck') {
         const cur = Array.isArray(val) ? val : [];
@@ -924,17 +1532,29 @@
       return '';
     };
 
+    const modPresetHtml = (mod.modulePresets && mod.modulePresets.length && _activeTab === 'inputs')
+      ? `<div class="pro-mod-presets"><span class="pro-sec-hdr" style="margin:0;border:0;padding:0">QUICK PRESETS</span><div class="pro-mod-preset-row">${mod.modulePresets.map(mp => `<button type="button" class="pro-ind-chip" data-mod-preset="${mp.id}">${esc(mp.label)}</button>`).join('')}</div></div>`
+      : '';
+
     let tabBody = '';
     if (_activeTab === 'inputs') {
-      tabBody = (mod.inputs || []).map(d => renderField('inputs', d)).join('') || '<div class="pro-doc-card">No inputs for this module.</div>';
-      if (mod.alerts && mod.alerts.length) {
-        tabBody += `<div class="pro-ind-grp" style="padding:10px 0 2px">Alerts (via shared Alert Engine)</div>` +
-          mod.alerts.map(al => `<label class="pro-field"><span>${esc(al.label)}</span><input type="checkbox" data-pro-sec="alerts" data-pro-key="${al.key}" ${mSt.alerts[al.key] ? 'checked' : ''}></label>`).join('');
-      }
+      tabBody = modPresetHtml + (renderSectioned('inputs', mod.inputs) || '<div class="pro-doc-card">No inputs for this module.</div>');
     } else if (_activeTab === 'style') {
-      tabBody = (mod.style || []).map(d => renderField('style', d)).join('') || '<div class="pro-doc-card">Uses automatic theme tokens.</div>';
+      tabBody = renderSectioned('style', mod.style) || '<div class="pro-doc-card">Uses automatic theme tokens.</div>';
     } else if (_activeTab === 'visibility') {
-      tabBody = sc.ALL_TFS.map(tf => `<label class="pro-field"><span>Show on ${tf.toUpperCase()}</span><input type="checkbox" data-pro-vis="${tf}" ${mSt.visibility[tf] !== false ? 'checked' : ''}></label>`).join('');
+      tabBody = `<div class="pro-vis-quick">
+          <button type="button" class="pro-ind-chip" data-vis-preset="all">All TFs</button>
+          <button type="button" class="pro-ind-chip" data-vis-preset="intraday">Intraday (1M–1H)</button>
+          <button type="button" class="pro-ind-chip" data-vis-preset="swing">Swing (4H–1W)</button>
+        </div>
+        <div class="pro-sec-hdr">TIMEFRAMES</div>` +
+        `<div class="pro-vis-grid">` +
+        sc.ALL_TFS.map(tf => `<label class="pro-vis-item"><input type="checkbox" data-pro-vis="${tf}" ${mSt.visibility[tf] !== false ? 'checked' : ''}><span>${tf.toUpperCase()}</span></label>`).join('') +
+        `</div>`;
+    } else if (_activeTab === 'alerts') {
+      tabBody = `<div class="pro-sec-hdr">ALERT TRIGGERS (SHARED ALERT ENGINE)</div>` +
+        (mod.alerts || []).map(al => `<label class="pro-field"><span>${esc(al.label)}</span><input type="checkbox" data-pro-sec="alerts" data-pro-key="${al.key}" ${mSt.alerts[al.key] ? 'checked' : ''}></label>`).join('') +
+        `<div class="pro-doc-card" style="margin-top:8px"><strong>Delivery</strong><span>Triggers sound &amp; notification via ProTrader's unified Alert Engine strictly on confirmed bar close.</span></div>`;
     } else {
       const d = mod.docs || {};
       tabBody = `
@@ -945,58 +1565,94 @@
       `;
     }
 
-    bd.innerHTML = `<div class="pro-ind-modal">
+    const tabs = ['inputs', 'style', 'visibility'].concat(hasAlerts ? ['alerts'] : []).concat(['docs']);
+    const tabsHtml = tabs.map(t => {
+      const lbl = t === 'alerts' && activeAlertCount ? `Alerts (${activeAlertCount})` : t[0].toUpperCase() + t.slice(1);
+      return `<button type="button" class="pro-ind-tab ${_activeTab === t ? 'active' : ''}" data-pro-tab="${t}">${lbl}</button>`;
+    }).join('');
+
+    const isFocused = _modalMode === 'focused' || _docked;
+    const customDefs = loadCustomDefaults();
+    const hasMyDef = !!customDefs[mod.id];
+    const defaultsMenuHtml = _defaultsOpen ? `<div class="pro-defaults-menu" role="menu">
+      <button type="button" data-def-act="factory">Reset to factory defaults</button>
+      <button type="button" data-def-act="save">Save as my default</button>
+      ${hasMyDef ? `<button type="button" data-def-act="apply">Apply my default</button>` : ''}
+    </div>` : '';
+
+    const hdrTitle = isFocused ? esc(mod.name) : '✦ Pro Indicators Studio';
+    const hdrLeftBtns = isFocused
+      ? `<button type="button" class="pro-ind-chip" id="proExpandStudio" title="Browse all indicators">✦ All Indicators</button>`
+      : `<button type="button" class="pro-ind-chip ${st.masterVisible ? 'master-on' : ''}" id="proMasterBtn">${st.masterVisible ? '👁 Overlays: ON' : 'Overlays: Hidden'}</button><button type="button" class="pro-ind-chip" id="proOpenScrBtn">⊞ FVG Screener</button>`;
+
+    bd.innerHTML = `<div class="pro-ind-modal${isFocused ? ' is-focused' : ''}${_docked ? ' is-docked' : ''}">
       <div class="pro-ind-hdr">
-        <h2>✦ Pro Indicators Studio</h2>
+        <h2>${hdrTitle}</h2>
         <div class="pro-ind-hdr-acts">
-          <button type="button" class="pro-ind-chip ${st.masterVisible ? 'master-on' : ''}" id="proMasterBtn">${st.masterVisible ? '👁 Overlays: ON' : 'Overlays: Hidden'}</button>
-          <button type="button" class="pro-ind-chip" id="proOpenScrBtn">⊞ FVG Screener</button>
+          ${hdrLeftBtns}
+          <button type="button" class="pro-ind-chip${_docked ? ' active' : ''}" id="proDockBtn" title="${_docked ? 'Undock to center dialog' : 'Dock right for live chart preview'}" aria-pressed="${String(_docked)}">📌${_docked ? ' Docked' : ''}</button>
           <button type="button" class="pro-ind-close" id="proCloseStudio" aria-label="Close">×</button>
         </div>
       </div>
-      <div class="pro-ind-presets">
+      ${isFocused ? '' : `<div class="pro-ind-presets">
         <span class="pro-ind-presets-lbl">Templates</span>
         ${presetBtns}
         <label class="pro-ind-budget"><span>Max zones</span><input type="number" id="proMaxZones" min="10" max="150" step="5" value="${st.maxZones}"></label>
-      </div>
-      <div class="pro-ind-body">
-        <div class="pro-ind-rail">
-          <input type="search" class="pro-ind-search" id="proIndSearch" placeholder="Search modules…" value="${esc(_search)}">
+      </div>`}
+      <div class="pro-ind-body${isFocused ? ' is-single' : ''}">
+        ${isFocused ? '' : `<div class="pro-ind-rail">
+          <input type="search" class="pro-ind-search" id="proIndSearch" placeholder="Search indicators…" value="${esc(_search)}">
           <div class="pro-ind-list">${groupedHtml}</div>
-        </div>
+        </div>`}
         <div class="pro-ind-pane">
           <div class="pro-ind-pane-hd">
             <div class="pro-ind-pane-title">
-              <h3>${esc(mod.name)}</h3>
-              ${mod.proxyCaveat ? '<span class="pro-proxy-badge">⚠ OHLCV Proxy (no tick/L2 tape)</span>' : ''}
+              <h3>${isFocused ? esc(mod.family) : esc(mod.name)}</h3>
+              ${mod.proxyCaveat ? '<span class="pro-proxy-badge">⚠ OHLCV Proxy</span>' : ''}
+              <label class="pro-inline-on"><input type="checkbox" data-pro-tog="${mod.id}" ${mSt.enabled ? 'checked' : ''}><span>${mSt.enabled ? 'Active' : 'Enable'}</span></label>
             </div>
             <p>${esc(mod.summary)}</p>
           </div>
-          <div class="pro-ind-tabs">
-            ${['inputs', 'style', 'visibility', 'docs'].map(t => `<button type="button" class="pro-ind-tab ${_activeTab === t ? 'active' : ''}" data-pro-tab="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}
-          </div>
+          <div class="pro-ind-tabs pro-tv-tabs">${tabsHtml}</div>
           <div class="pro-ind-content">${tabBody}</div>
+        </div>
+      </div>
+      <div class="pro-footer">
+        <div class="pro-defaults-wrap">
+          <button type="button" class="pro-ind-chip" id="proDefaultsBtn" aria-expanded="${String(_defaultsOpen)}">Defaults ▾</button>
+          ${defaultsMenuHtml}
+        </div>
+        <div class="pro-footer-r">
+          <button type="button" class="pro-btn-cancel" id="proCancelBtn">Cancel</button>
+          <button type="button" class="pro-btn-ok" id="proOkBtn">Ok</button>
         </div>
       </div>
     </div>`;
 
     // Bind events (zero inline onclick)
-    bd.querySelector('#proCloseStudio').addEventListener('click', () => { bd.hidden = true; });
-    bd.querySelector('#proOpenScrBtn').addEventListener('click', () => { bd.hidden = true; openScreener(); });
-    bd.querySelector('#proMasterBtn').addEventListener('click', () => {
-      st.masterVisible = !st.masterVisible;
-      saveState();
-      recompute(true);
-      prefetchHtf();
+    bd.querySelector('#proCloseStudio').addEventListener('click', () => closeModal(false));
+    bd.querySelector('#proCancelBtn').addEventListener('click', () => closeModal(false));
+    bd.querySelector('#proOkBtn').addEventListener('click', () => closeModal(true));
+    bd.querySelector('#proDockBtn').addEventListener('click', () => {
+      _docked = !_docked;
       renderStudio();
     });
-    bd.querySelector('#proMaxZones').addEventListener('change', e => {
+    const expBtn = bd.querySelector('#proExpandStudio');
+    if (expBtn) expBtn.addEventListener('click', () => { _modalMode = 'studio'; _docked = false; renderStudio(); });
+    const scrBtn = bd.querySelector('#proOpenScrBtn');
+    if (scrBtn) scrBtn.addEventListener('click', () => { closeModal(true); openScreener(); });
+    const masterBtn = bd.querySelector('#proMasterBtn');
+    if (masterBtn) masterBtn.addEventListener('click', () => {
+      st.masterVisible = !st.masterVisible;
+      saveState(); syncToolbarClassicButtons(); recompute(true); prefetchHtf(); renderStudio();
+    });
+    const budgetEl = bd.querySelector('#proMaxZones');
+    if (budgetEl) budgetEl.addEventListener('change', e => {
       st.maxZones = Math.max(10, Math.min(150, Math.round(Number(e.target.value) || 50)));
-      saveState();
-      recompute(true);
+      saveState(); recompute(true);
     });
     const searchEl = bd.querySelector('#proIndSearch');
-    searchEl.addEventListener('input', e => {
+    if (searchEl) searchEl.addEventListener('input', e => {
       _search = e.target.value;
       const pos = searchEl.selectionStart;
       renderStudio();
@@ -1005,54 +1661,127 @@
     });
     bd.querySelectorAll('[data-pro-preset]').forEach(btn => btn.addEventListener('click', () => {
       _state = sc.applyPreset(btn.dataset.proPreset, _state);
-      saveState();
-      recompute(true);
-      prefetchHtf();
-      renderStudio();
+      saveState(); syncToolbarClassicButtons(); recompute(true); prefetchHtf(); renderStudio();
+    }));
+    bd.querySelectorAll('[data-mod-preset]').forEach(btn => btn.addEventListener('click', () => {
+      const mp = (mod.modulePresets || []).find(x => x.id === btn.dataset.modPreset);
+      if (!mp) return;
+      if (mp.inputs) Object.assign(mSt.inputs, cloneJson(mp.inputs));
+      if (mp.style) Object.assign(mSt.style, cloneJson(mp.style));
+      mSt.enabled = true;
+      st.masterVisible = true;
+      saveState(); syncToolbarClassicButtons(); recompute(true); prefetchHtf(); renderStudio();
     }));
     bd.querySelectorAll('[data-pro-pick]').forEach(row => row.addEventListener('click', e => {
       if (e.target.matches('input[type="checkbox"]')) return;
       _selectedModId = row.dataset.proPick;
+      _openSwatch = null;
       renderStudio();
     }));
     bd.querySelectorAll('[data-pro-tog]').forEach(chk => chk.addEventListener('change', () => {
       const id = chk.dataset.proTog;
       st.modules[id].enabled = chk.checked;
-      if (chk.checked) st.masterVisible = true;
+      if (chk.checked) { st.modules[id].hidden = false; st.masterVisible = true; }
       st.activePreset = 'custom';
-      saveState();
-      recompute(true);
-      prefetchHtf();
-      renderStudio();
+      saveState(); syncToolbarClassicButtons(); recompute(true); prefetchHtf(); renderStudio();
     }));
     bd.querySelectorAll('[data-pro-tab]').forEach(btn => btn.addEventListener('click', () => {
       _activeTab = btn.dataset.proTab;
+      _openSwatch = null;
       renderStudio();
     }));
     bd.querySelectorAll('[data-pro-sec]').forEach(el => {
       const handler = () => {
         const sec = el.dataset.proSec, key = el.dataset.proKey;
-        let val = el.type === 'checkbox' ? el.checked : (el.type === 'number' ? Number(el.value) : el.value);
+        const val = el.type === 'checkbox' ? el.checked : (el.type === 'number' || el.type === 'range' ? Number(el.value) : el.value);
         mSt[sec][key] = val;
+        if (el.type === 'range') {
+          const out = bd.querySelector(`[data-pro-val-for="${key}"]`);
+          if (out) out.textContent = `${val}%`;
+        }
         saveState();
         recompute(true);
-        if (el.type === 'checkbox') renderStudio(); // update conditional dependsOn dimming
+        if (sec === 'inputs' && key === 'timeframe') prefetchHtf();
+        if (el.type === 'checkbox') renderStudio();
       };
-      el.addEventListener(el.type === 'number' || el.type === 'color' ? 'input' : 'change', handler);
+      el.addEventListener(el.type === 'number' || el.type === 'range' || el.type === 'color' ? 'input' : 'change', handler);
     });
+    bd.querySelectorAll('[data-sw-open]').forEach(btn => btn.addEventListener('click', e => {
+      e.stopPropagation();
+      const k = btn.dataset.swOpen;
+      _openSwatch = (_openSwatch && _openSwatch.key === k) ? null : { key: k };
+      renderStudio();
+    }));
+    bd.querySelectorAll('[data-sw-pick]').forEach(btn => btn.addEventListener('click', e => {
+      e.stopPropagation();
+      mSt.style[btn.dataset.swPick] = btn.dataset.swColor;
+      _openSwatch = null;
+      saveState(); recompute(true); renderStudio();
+    }));
+    bd.querySelectorAll('[data-sw-hex]').forEach(inp => inp.addEventListener('input', () => {
+      const v = inp.value.trim();
+      if (/^#[0-9a-f]{6}$/i.test(v)) {
+        mSt.style[inp.dataset.swHex] = v;
+        saveState(); recompute(true);
+      }
+    }));
+    bd.querySelectorAll('[data-sw-reset]').forEach(btn => btn.addEventListener('click', e => {
+      e.stopPropagation();
+      mSt.style[btn.dataset.swReset] = '';
+      _openSwatch = null;
+      saveState(); recompute(true); renderStudio();
+    }));
+    bd.querySelectorAll('[data-pro-lw]').forEach(btn => btn.addEventListener('click', () => {
+      mSt.style[btn.dataset.proLw] = Number(btn.dataset.proVal);
+      saveState(); recompute(true); renderStudio();
+    }));
+    bd.querySelectorAll('[data-pro-ls]').forEach(btn => btn.addEventListener('click', () => {
+      mSt.style[btn.dataset.proLs] = btn.dataset.proVal;
+      saveState(); recompute(true); renderStudio();
+    }));
     bd.querySelectorAll('[data-pro-multi]').forEach(chk => chk.addEventListener('change', () => {
       const key = chk.dataset.proMulti, val = chk.dataset.proVal;
       const arr = Array.isArray(mSt.inputs[key]) ? mSt.inputs[key].slice() : [];
-      const next = chk.checked ? Array.from(new Set(arr.concat(val))) : arr.filter(x => x !== val);
-      mSt.inputs[key] = next;
-      saveState();
-      recompute(true);
-      prefetchHtf();
+      mSt.inputs[key] = chk.checked ? Array.from(new Set(arr.concat(val))) : arr.filter(x => x !== val);
+      saveState(); recompute(true); prefetchHtf();
     }));
     bd.querySelectorAll('[data-pro-vis]').forEach(chk => chk.addEventListener('change', () => {
       mSt.visibility[chk.dataset.proVis] = chk.checked;
-      saveState();
-      recompute(true);
+      saveState(); recompute(true);
+    }));
+    bd.querySelectorAll('[data-vis-preset]').forEach(btn => btn.addEventListener('click', () => {
+      const p = btn.dataset.visPreset;
+      sc.ALL_TFS.forEach(tf => {
+        if (p === 'all') mSt.visibility[tf] = true;
+        else if (p === 'intraday') mSt.visibility[tf] = ['1m', '5m', '15m', '1h'].includes(tf);
+        else if (p === 'swing') mSt.visibility[tf] = ['4h', '1d', '1w'].includes(tf);
+      });
+      saveState(); recompute(true); renderStudio();
+    }));
+    const defBtn = bd.querySelector('#proDefaultsBtn');
+    if (defBtn) defBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      _defaultsOpen = !_defaultsOpen;
+      renderStudio();
+    });
+    bd.querySelectorAll('[data-def-act]').forEach(btn => btn.addEventListener('click', () => {
+      const act = btn.dataset.defAct;
+      const map = loadCustomDefaults();
+      if (act === 'factory') {
+        const fresh = sc.buildModuleDefault(mod);
+        fresh.enabled = mSt.enabled;
+        st.modules[mod.id] = fresh;
+      } else if (act === 'save') {
+        map[mod.id] = { inputs: cloneJson(mSt.inputs), style: cloneJson(mSt.style), visibility: cloneJson(mSt.visibility), alerts: cloneJson(mSt.alerts) };
+        saveCustomDefaults(map);
+      } else if (act === 'apply' && map[mod.id]) {
+        Object.assign(mSt.inputs, cloneJson(map[mod.id].inputs || {}));
+        Object.assign(mSt.style, cloneJson(map[mod.id].style || {}));
+        Object.assign(mSt.visibility, cloneJson(map[mod.id].visibility || {}));
+        Object.assign(mSt.alerts, cloneJson(map[mod.id].alerts || {}));
+      }
+      _defaultsOpen = false;
+      saveState(); recompute(true); prefetchHtf(); renderStudio();
     }));
   }
 
@@ -1189,15 +1918,96 @@
     else setTimeout(tryAutoAttach, 150);
   }
 
+  function onLiveBar(candles) {
+    if (!Array.isArray(candles)) return;
+    _lastCandles = candles;
+    const st = getState();
+    if (!st.masterVisible) return;
+    if (_liveTimer) return;
+    _liveTimer = setTimeout(() => { _liveTimer = 0; recompute(true); }, 180);
+  }
+
+  function onCrosshair(time) {
+    const next = time != null ? Number(time) : null;
+    if (next === _hoverTime) return;
+    _hoverTime = Number.isFinite(next) ? next : null;
+    const st = getState();
+    if (st.masterVisible && ((st.modules.emaCross && st.modules.emaCross.enabled) || (st.modules.proStoch && st.modules.proStoch.enabled))) {
+      renderActiveStrip();
+      if (st.modules.proStoch && st.modules.proStoch.enabled) renderSubPane();
+    }
+  }
+
+  function setEmaEnabled(on) {
+    ensureAttached();
+    const st = getState();
+    if (!st.modules.emaCross) return;
+    st.modules.emaCross.enabled = !!on;
+    if (on) {
+      st.modules.emaCross.hidden = false;
+      st.masterVisible = true;
+    }
+    st.activePreset = 'custom';
+    saveState();
+    syncToolbarClassicButtons();
+    recompute(true);
+    if (on) prefetchHtf();
+  }
+
+  function setStochEnabled(on) {
+    ensureAttached();
+    const st = getState();
+    if (!st.modules.proStoch) return;
+    st.modules.proStoch.enabled = !!on;
+    if (on) {
+      st.modules.proStoch.hidden = false;
+      st.masterVisible = true;
+    }
+    st.activePreset = 'custom';
+    saveState();
+    syncToolbarClassicButtons();
+    recompute(true);
+  }
+
+  function setOrderBlocksEnabled(on) {
+    ensureAttached();
+    const st = getState();
+    if (!st.modules.proOrderBlocks) return;
+    st.modules.proOrderBlocks.enabled = !!on;
+    if (on) {
+      st.modules.proOrderBlocks.hidden = false;
+      st.masterVisible = true;
+    }
+    st.activePreset = 'custom';
+    saveState();
+    syncToolbarClassicButtons();
+    recompute(true);
+    if (on) prefetchHtf();
+  }
+
+  function handlesEma() {
+    const sc = SCHEMA();
+    return !!(sc && sc.MODULE_MAP && sc.MODULE_MAP.emaCross);
+  }
+
   root.PRO_INDICATORS = {
     attach,
     onCandles,
+    onLiveBar,
+    onCrosshair,
     recompute,
     openStudio,
+    openSettings,
     openScreener,
     applyPreset,
     getState,
+    setEmaEnabled,
+    setStochEnabled,
+    setOrderBlocksEnabled,
+    handlesEma,
+    syncToolbarClassicButtons,
+    refreshLegend: renderActiveStrip,
     lastResult: () => _lastResult,
-    setMasterVisible(v) { getState().masterVisible = !!v; saveState(); recompute(true); },
+    setMasterVisible(v) { getState().masterVisible = !!v; saveState(); syncToolbarClassicButtons(); recompute(true); },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

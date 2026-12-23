@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v132-trading-day', () => {
-  assert.match(html, /const SHELL_BUILD = 'v132-trading-day';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v132-trading-day';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v133-pro-indicator-settings', () => {
+  assert.match(html, /const SHELL_BUILD = 'v133-pro-indicator-settings';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v133-pro-indicator-settings';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -45,10 +45,10 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v132
     '/static/patterns-v1.js?v=v125-20261221',
     '/static/prop-mode-v1.css?v=v119-20261216',
     '/static/prop-mode-v1.js?v=v117-20261216',
-    '/static/pro-indicators-v1.css?v=v126-20261221',
-    '/static/pro-indicators-schema.js?v=v126-20261221',
-    '/static/pro-indicators-engine.js?v=v126-20261221',
-    '/static/pro-indicators-ui.js?v=v126-20261221',
+    '/static/pro-indicators-v1.css?v=v133-20261222',
+    '/static/pro-indicators-schema.js?v=v133-20261222',
+    '/static/pro-indicators-engine.js?v=v133-20261222',
+    '/static/pro-indicators-ui.js?v=v133-20261222',
   ]) {
     assert.ok(html.includes(asset), `protrader_mobile.html missing ${asset}`);
     assert.ok(sw.includes(asset), `static/sw.js missing ${asset}`);

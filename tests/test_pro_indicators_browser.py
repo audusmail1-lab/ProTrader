@@ -124,7 +124,7 @@ def check_flow(browser, url, label, viewport, theme_list):
     # 5. Test presets: ICT Scalper -> Swing SMC -> Order Flow Pro -> Clean
     page.click("#proIndModal [data-pro-preset='ict_scalper']")
     page.wait_for_timeout(200)
-    ict = page.evaluate("() => ({ vis: PRO_INDICATORS.getState().masterVisible, hud: !document.getElementById('proMtfHud')?.hidden, strip: document.querySelectorAll('#proActiveStrip .pro-pill').length, breaks: PRO_INDICATORS.lastResult()?.structure?.breaks?.length || 0 })")
+    ict = page.evaluate("() => ({ vis: PRO_INDICATORS.getState().masterVisible, hud: !document.getElementById('proMtfHud')?.hidden, strip: document.querySelectorAll('#proActiveStrip .pro-legend-row').length, breaks: PRO_INDICATORS.lastResult()?.structure?.breaks?.length || 0 })")
     assert ict["vis"] is True and ict["hud"] is True and ict["strip"] >= 5, f"{label}: ICT Scalper failed {ict}"
 
     # Verify themes render cleanly with zero errors
@@ -179,8 +179,70 @@ def check_flow(browser, url, label, viewport, theme_list):
     assert scr_info["rows"] >= 1 and "EUR/USD" in scr_info["txt"], f"{label}: FVG Screener missing EUR/USD row: {scr_info}"
     scr_rows = scr_info["rows"]
 
+    # 9. Test v133 EMA 20/50 Close Cross + Focused Settings + Dock + Swatch Popover + Cancel Rollback + Stoch + Legend Eye/Collapse
+    page.evaluate("() => { document.getElementById('proScreenerModal').hidden = true; PRO_INDICATORS.setEmaEnabled(true); PRO_INDICATORS.setStochEnabled(true); }")
+    page.wait_for_timeout(250)
+    ema_info = page.evaluate("""() => ({
+      emaOn: PRO_INDICATORS.getState().modules.emaCross.enabled,
+      fastLen: PRO_INDICATORS.lastResult()?.emaCross?.fastLen,
+      slowLen: PRO_INDICATORS.lastResult()?.emaCross?.slowLen,
+      regime: PRO_INDICATORS.lastResult()?.emaCross?.latest?.regime,
+      stochSub: !document.getElementById('proIndSubPane')?.hidden,
+      legendText: document.getElementById('proActiveStrip')?.textContent || '',
+      hasEye: document.querySelectorAll('#proActiveStrip [data-strip-eye]').length,
+      hasGear: document.querySelectorAll('#proActiveStrip [data-strip-open]').length,
+    })""")
+    assert ema_info["emaOn"] and ema_info["fastLen"] == 20 and ema_info["slowLen"] == 50, f"{label}: EMA Cross failed {ema_info}"
+    assert ema_info["stochSub"] is True and ema_info["hasEye"] >= 2 and ema_info["hasGear"] >= 2, f"{label}: Stoch/Legend failed {ema_info}"
+    assert "EMA 20/50" in ema_info["legendText"] and "Stoch 14 1 3" in ema_info["legendText"], f"{label}: legend text missing {ema_info}"
+
+    # Open Focused Settings Dialog for EMA Cross & check organized sections
+    page.evaluate("() => PRO_INDICATORS.openSettings('emaCross')")
+    page.wait_for_selector("#proIndModal .pro-ind-modal.is-focused", timeout=4000)
+    secs = page.evaluate("() => Array.from(document.querySelectorAll('#proIndModal .pro-sec-hdr')).map(e => e.textContent.trim())")
+    assert "FAST EMA" in secs and "SLOW EMA" in secs and "CROSSOVER & CLOUD" in secs, f"{label}: missing section headers {secs}"
+
+    # Cancel rollback check
+    page.fill("#proIndModal [data-pro-key='fastLen']", "12")
+    page.wait_for_timeout(120)
+    assert page.evaluate("() => PRO_INDICATORS.getState().modules.emaCross.inputs.fastLen") == 12
+    page.click("#proCancelBtn")
+    page.wait_for_timeout(120)
+    assert page.evaluate("() => PRO_INDICATORS.getState().modules.emaCross.inputs.fastLen") == 20, f"{label}: Cancel did not revert fastLen"
+
+    # Style tab: swatch popover + line width + line style + dock-to-right
+    page.evaluate("() => PRO_INDICATORS.openSettings('emaCross')")
+    page.click("#proIndModal [data-pro-tab='style']")
+    page.wait_for_timeout(100)
+    page.click("#proIndModal [data-sw-open='fastColor']")
+    page.wait_for_selector("#proIndModal .pro-swatch-pop", timeout=3000)
+    page.click("#proIndModal [data-sw-pick='fastColor'][data-sw-color='#2962FF']")
+    page.wait_for_timeout(100)
+    assert page.evaluate("() => PRO_INDICATORS.getState().modules.emaCross.style.fastColor") == "#2962FF"
+    page.click("#proIndModal [data-pro-lw='fastWidth'][data-pro-val='3']")
+    page.wait_for_timeout(80)
+    assert page.evaluate("() => PRO_INDICATORS.getState().modules.emaCross.style.fastWidth") == 3
+    page.click("#proDockBtn")
+    page.wait_for_timeout(120)
+    assert page.evaluate("() => document.getElementById('proIndModal').classList.contains('is-docked')") is True
+    page.click("#proOkBtn")
+    page.wait_for_timeout(120)
+
+    # 10. Test Institutional Order Blocks (proOrderBlocks) toggle, sections, boundsMode & zero errors
+    page.evaluate("() => { PRO_INDICATORS.setOrderBlocksEnabled(true); PRO_INDICATORS.openSettings('proOrderBlocks'); }")
+    page.wait_for_selector("#proIndModal .pro-ind-modal.is-focused", timeout=4000)
+    page.click("#proIndModal [data-pro-tab='inputs']")
+    page.wait_for_timeout(80)
+    ob_secs = page.evaluate("() => Array.from(document.querySelectorAll('#proIndModal .pro-sec-hdr')).map(e => e.textContent.trim())")
+    assert "TIMEFRAMES & DETECTION" in ob_secs and "MITIGATION & BREAKERS" in ob_secs and "VOLUMETRIC & CONFLUENCE" in ob_secs, f"{label}: OB sections missing {ob_secs}"
+    page.select_option("#proIndModal [data-pro-key='boundsMode']", "body")
+    page.wait_for_timeout(120)
+    assert page.evaluate("() => PRO_INDICATORS.getState().modules.proOrderBlocks.inputs.boundsMode") == "body"
+    page.click("#proOkBtn")
+    page.wait_for_timeout(120)
+
     # Restore clean preset and verify active strip hides cleanly
-    page.evaluate("() => { document.getElementById('proScreenerModal').hidden = true; PRO_INDICATORS.applyPreset('clean'); }")
+    page.evaluate("() => { PRO_INDICATORS.applyPreset('clean'); }")
     page.wait_for_timeout(120)
     assert page.evaluate("() => document.getElementById('proActiveStrip')?.hidden !== false"), f"{label}: #proActiveStrip should hide on clean preset"
 

@@ -155,9 +155,9 @@ def check_phone(page, port, shots):
     assert page.evaluate("!S.ind.ema && !S.ind.bb && !S.ind.vol && !S.showPatterns && !CH.ema20.options().visible && BADGES.items.length === 0")
     assert page.evaluate("!!document.querySelector('.ohlc-bar .m-eye')") and not visible(page, ".ohlc-bar .ohlc-item")
     page.tap(".ohlc-bar .m-eye"); page.wait_for_timeout(150)
-    assert page.evaluate("S.ind.ema && CH.ema20.options().visible")
+    assert page.evaluate("S.ind.ema && (PRO_INDICATORS && PRO_INDICATORS.handlesEma() ? (PRO_INDICATORS.getState().masterVisible && PRO_INDICATORS.getState().modules.emaCross.enabled) : CH.ema20.options().visible)")
     page.tap(".ohlc-bar .m-eye"); page.wait_for_timeout(150)
-    assert page.evaluate("!S.ind.ema && !CH.ema20.options().visible")
+    assert page.evaluate("!S.ind.ema && !(PRO_INDICATORS && PRO_INDICATORS.handlesEma() ? PRO_INDICATORS.getState().modules.emaCross.enabled : CH.ema20.options().visible)")
     page.evaluate("togPatterns(document.getElementById('ind-pat'))"); page.wait_for_timeout(150)
     marks = page.evaluate("S.activePatterns.slice(0, 3).map((p, i) => String(i + 1))")
     assert len(marks) >= 1 and page.evaluate("BADGES.items.map(b => b.label)") == marks
