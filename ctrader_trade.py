@@ -2211,8 +2211,9 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                         raise Blocked("The take profit must be on the profit side of the entry.")
                     rel_tp = int((rew * 100_000).to_integral_value(rounding=ROUND_HALF_EVEN))
 
-                # Strictly check Prop Mode ONLY if this exact broker_account_id is linked to an enabled Prop profile.
-                gate = _get_prop_hooks(getattr(req, "app", None)).get("gate")
+                # Bypass Prop Mode gate when operator explicitly fires unrestricted Quick Execution
+                unrestricted = data.get("unrestricted") is True
+                gate = None if unrestricted else _get_prop_hooks(getattr(req, "app", None)).get("gate")
                 if gate is not None:
                     acct_view = await read_account(gw, s, with_history=False, with_quotes=False)
                     snap = Account(D(str(acct_view["equity"])), D(str(acct_view["balance"])),

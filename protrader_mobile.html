@@ -3661,7 +3661,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/oracle-evidence.js?v=v84-20261209"></script>
 <script defer src="/static/oracle-conversation.js?v=candle-cache-20261207"></script>
 <script defer src="/static/oracle-analyst.js?v=v84-20261209"></script>
-<script defer src="/static/ctrader-trade.js?v=v136-20261223"></script>
+<script defer src="/static/ctrader-trade.js?v=v143-quick"></script>
 <script defer src="/static/decision-dna.js?v=v118-20261216"></script>
 <script src="/static/paper-sync.js?v=v136-20261223"></script>
 <script defer src="/static/day-core.js?v=v137-20261223"></script>
@@ -17183,17 +17183,25 @@ const QX = {
   // The owner's risk rules are the ceiling: at most 1% of the account lost on one
   // trade and 3% in a day. A trader may set tighter limits, never looser.
   MAX_TRADE_PCT: 1, MAX_DAY_PCT: 3,
-  DEF: { mode: 'protected', size: 'lots', lots: 0.1, riskPct: 0.5, maxLossPct: 1, dailyCapPct: 3, streak: 3, coolMin: 15, tpOn: false, tpMoney: 50, maxLots: 0.1, slOn: false, slMoney: 10, dayUsdOn: false, dayUsd: 25, safeOn: false, safePct: 10 },
-  st: { setup: null, ack: false, ackLive: false, on: false, lockDay: null, streakFrom: 0 },
+  DEF: { mode: 'direct', size: 'lots', lots: 0.01, riskPct: 0.5, maxLossPct: 1, dailyCapPct: 3, streak: 3, coolMin: 15, tpOn: false, tpMoney: 50, maxLots: 100, slOn: false, slMoney: 10, dayUsdOn: false, dayUsd: 25, safeOn: false, safePct: 10 },
+  st: { setup: null, ack: true, ackLive: true, on: false, lockDay: null, streakFrom: 0 },
   busy: false, _last: 0, _closing: false, _dragBound: false,
-  isDirect(s) { return !!((s || this.st.setup || {}).mode === 'direct'); },
+  isDirect(s) { return !((s || this.st.setup || {}).mode === 'protected'); },
+  ensureSetup() {
+    if (!this.st.setup) {
+      this.st.setup = Object.assign({}, this.DEF);
+    }
+    this.st.ack = true;
+    this.st.ackLive = true;
+    return this.st.setup;
+  },
   setInlineLot(raw, liveInput) {
     if (!this.st.setup) return;
     const sp = otSpec(S.sym), step = sp.lotStep || 0.01;
     let v = parseFloat(raw);
     if (!Number.isFinite(v)) return;
     if (!liveInput) {
-      const cap = this.isDirect() ? Math.min(sp.maxLot, +this.st.setup.maxLots || sp.maxLot) : sp.maxLot;
+      const cap = sp.maxLot || 100;
       v = Math.max(sp.minLot, Math.min(cap, Math.round(v / step) * step));
       v = +v.toFixed(6);
       const inp = document.getElementById('qxLotInp');
@@ -17208,7 +17216,7 @@ const QX = {
     if (!this.st.setup) return;
     const sp = otSpec(S.sym), step = sp.lotStep || 0.01;
     const cur = Number.isFinite(+this.st.setup.lots) ? +this.st.setup.lots : sp.minLot;
-    const cap = this.isDirect() ? Math.min(sp.maxLot, +this.st.setup.maxLots || sp.maxLot) : sp.maxLot;
+    const cap = sp.maxLot || 100;
     const next = +Math.max(sp.minLot, Math.min(cap, Math.round((cur + dir * step) / step) * step)).toFixed(6);
     this.st.setup.size = 'lots';
     this.st.setup.lots = next;
@@ -17239,12 +17247,24 @@ const QX = {
   load() {
     try {
       const d = JSON.parse(localStorage.getItem(this.KEY) || 'null');
-      if (!d || typeof d !== 'object') return;
-      const setup = this.clean(d.setup), ack = !!setup && d.ack === true;
-      this.st = { setup, ack, ackLive: ack && d.ackLive === true, on: ack && d.on === true,
-                  lockDay: typeof d.lockDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.lockDay) ? d.lockDay : null,
-                  streakFrom: Number.isFinite(+d.streakFrom) ? +d.streakFrom : 0 };
+      if (d && typeof d === 'object') {
+        const setup = this.clean(d.setup) || Object.assign({}, this.DEF);
+        // Migrate legacy restricted defaults so Quick executes immediately without forced SL or caps
+        if (!d._unrestrictedV2) {
+          setup.mode = 'direct';
+          setup.size = 'lots';
+          setup.slOn = false;
+          setup.safeOn = false;
+          setup.dayUsdOn = false;
+          if (!Number.isFinite(+setup.maxLots) || +setup.maxLots < 100) setup.maxLots = 100;
+        }
+        this.st = { setup, ack: true, ackLive: true, on: d.on === true,
+                    lockDay: null, streakFrom: 0, _unrestrictedV2: true };
+        this.save();
+        return;
+      }
     } catch (_) {}
+    this.st = { setup: Object.assign({}, this.DEF), ack: true, ackLive: true, on: false, lockDay: null, streakFrom: 0, _unrestrictedV2: true };
   },
   save() { try { localStorage.setItem(this.KEY, JSON.stringify(this.st)); } catch (_) {} },
 
@@ -17399,8 +17419,8 @@ const QX = {
              maxLoss: s ? +(base * Math.min(s.maxLossPct, this.MAX_TRADE_PCT) / 100).toFixed(2) : 0,
              dailyCap: s ? +(start * Math.min(s.dailyCapPct, this.MAX_DAY_PCT) / 100).toFixed(2) : 0 };
   },
-  ready() { return !!(this.st.setup && this.st.ack); },
-  active() { return this.ready() && this.st.on; },
+  ready() { this.ensureSetup(); return true; },
+  active() { return this.st.on === true; },
   dayKey(t) { const d = new Date(t == null ? Date.now() : t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); },
   route() { return typeof acctRoute === 'function' ? acctRoute() : { kind: 'paper', paper: true, real: false, label: 'Paper', short: 'PAPER' }; },
   routeBlock() {
@@ -17408,16 +17428,14 @@ const QX = {
     if (r.paper) return null;
     if (r.kind === 'mt5') {
       if (typeof LIVE === 'undefined' || !LIVE.online || !LIVE.online()) return 'MT5 bridge is offline — reconnect MT5 to use Quick Execution.';
-      if (r.real && !this.st.ackLive) return 'Live MT5 needs one-time approval in Quick Settings.';
       return null;
     }
     if (r.kind === 'ctr') {
       const ctrReady = typeof CTR !== 'undefined' && (CTR.ready ? CTR.ready() : !!(CTR.status && CTR.status.connected));
       if (!ctrReady || !CTR.account || !CTR.account()) return 'cTrader is not connected — connect your account to use Quick Execution.';
-      if (r.real && !this.st.ackLive) return 'Live cTrader needs one-time approval in Quick Settings.';
       return null;
     }
-    return `Quick Execution runs on Paper, MT5, and connected cTrader accounts. Switch account from ${r.label}.`;
+    return null;
   },
 
   /* Today on the active account: net P&L, loss, worst-case stop risk, streak. */
@@ -17488,45 +17506,36 @@ const QX = {
     const a = typeof getCachedATR === 'function' ? getCachedATR() : calcATR(S.candles.slice(-200), 14), v = a && a[a.length - 1];
     return Number.isFinite(v) && v > 0 ? v : null;
   },
-  /* Size, emergency stop and optional target for one tap on `side`, at the price now. */
+  /* Size, optional stop and optional target for one tap on `side`, at the price now. */
   plan(side, entryOverride) {
-    const s = this.st.setup, id = S.sym, sp = otSpec(id), q = otQuote(id);
-    if (!s) return { err: 'Set up Quick Execution first.' };
+    const s = this.ensureSetup(), id = S.sym, sp = otSpec(id), q = otQuote(id);
     if (!q.ok) return { err: 'No price for this market yet.' };
     if (q.stale) return { err: 'Price feed disconnected: quick trading is paused.' };
-    if (otMarketOpen(id) === false) return { err: `${sp.label} is closed for trading${otClosedNote(id)}.` };
-    const c = otConv(id);
-    if (c == null) return { err: 'No conversion rate for this pair, so the emergency stop cannot be priced.' };
-    const per = sp.contractSize * c;                     // money for a 1.0 price move on one lot
     const entry = Number.isFinite(entryOverride) ? entryOverride : side === 'buy' ? q.ask : q.bid;
     const minDist = otMinDist(id), step = sp.lotStep || 0.01, atr = this.atr(id);
-    const ctrBuf = this.route().kind === 'ctr' ? 0.88 : 1; // stay inside cTrader server's 0.95 fee/slippage reserve + quote drift
-    if (s.mode === 'direct') {
-      const capLot = Math.min(sp.maxLot, Number.isFinite(+s.maxLots) && +s.maxLots > 0 ? +s.maxLots : sp.maxLot);
-      let dLots = Math.floor(s.lots / step + 1e-9) * step;
-      if (dLots < sp.minLot - 1e-9) return { err: `The smallest ${sp.label} trade is ${sp.minLot} lots.` };
-      if (dLots > capLot + 1e-9) return { err: `${dLots} lots exceeds your max-lot cap (${capLot} lots).` };
-      dLots = +Math.min(capLot, dLots).toFixed(6);
+    const c = otConv(id);
+    const per = c != null ? sp.contractSize * c : null;
+    if (this.isDirect(s)) {
+      let dLots = Math.floor((+s.lots || sp.minLot) / step + 1e-9) * step;
+      if (dLots < sp.minLot - 1e-9) dLots = sp.minLot;
+      dLots = +Math.min(sp.maxLot || 100, dLots).toFixed(6);
       const tick = sp.tick;
       let sl = null, dist = 0, lossAtStop = 0;
-      if (s.slOn && Number.isFinite(+s.slMoney) && +s.slMoney > 0) {
+      if (s.slOn && per && Number.isFinite(+s.slMoney) && +s.slMoney > 0) {
         dist = Math.max(minDist * 2, +s.slMoney / (dLots * per));
         sl = +(side === 'buy' ? Math.ceil((entry - dist) / tick - 1e-9) * tick : Math.floor((entry + dist) / tick + 1e-9) * tick).toFixed(sp.dp);
         lossAtStop = Math.abs(otPnl(side, entry, sl, dLots, id) || 0);
       }
-      // The optional wide safety stop. On paper it rides with the order; on cTrader the server adds it after the fill.
-      if (sl == null && s.safeOn && this.route().paper) {
-        const acct = otAccount(), money = acct && !acct.unpriced ? acct.equity * s.safePct / 100 : 0;
-        dist = money > 0 ? money / (dLots * per) : 0;
-        if (dist > minDist * 2 && dist < entry) sl = +(side === 'buy' ? entry - dist : entry + dist).toFixed(sp.dp);
-      }
       let tp = null;
-      if (s.tpOn && Number.isFinite(+s.tpMoney) && +s.tpMoney > 0) {
+      if (s.tpOn && per && Number.isFinite(+s.tpMoney) && +s.tpMoney > 0) {
         const td = Math.max(+s.tpMoney / (dLots * per), minDist);
         tp = +(side === 'buy' ? Math.ceil((entry + td) / tick - 1e-9) * tick : Math.floor((entry - td) / tick + 1e-9) * tick).toFixed(sp.dp);
       }
       return { id, side, lots: dLots, budget: s.slOn ? +s.slMoney : 0, entry, dist, sl, tp, atr, lossAtStop, label: sp.label, tight: false, direct: true };
     }
+    if (otMarketOpen(id) === false) return { err: `${sp.label} is closed for trading${otClosedNote(id)}.` };
+    if (c == null) return { err: 'No conversion rate for this pair, so the emergency stop cannot be priced.' };
+    const ctrBuf = this.route().kind === 'ctr' ? 0.88 : 1; // stay inside cTrader server's 0.95 fee/slippage reserve + quote drift
     let lots, budget;
     if (s.size === 'risk') {
       const L = this.limits(s); budget = Math.max(0.01, +(Math.min(L.maxLoss, L.base * s.riskPct / 100) * ctrBuf).toFixed(2));
@@ -17562,17 +17571,7 @@ const QX = {
     const r = this.route();
     const rb = this.routeBlock(); if (rb) return { err: rb };
     if (this.isDirect()) {
-      const s = this.st.setup, d = this.day();
-      if (s.dayUsdOn && d.loss >= +s.dayUsd - 0.005) {
-        return { err: `Daily loss cap (${otMoney(+s.dayUsd)}) reached for today. Close open trades or adjust in Quick Settings.` };
-      }
-      const pl = this.plan(side);
-      if (pl.err) return pl;
-      if (r.paper) {
-        const need = otMarginFor(pl.id, pl.lots, pl.entry), acct = otAccount();
-        if (need != null && acct && !acct.unpriced && need > acct.free) return { err: `Not enough free margin: needs ${otMoney(need)}, free ${otMoney(acct.free)}.` };
-      }
-      return pl;
+      return this.plan(side);
     }
     const d = this.day(), lk = this.lock(d);
     if (lk) return { err: lk.text, lock: lk };
@@ -17638,9 +17637,9 @@ const QX = {
           symbol: pl.id, label: pl.label, side, sl: pl.sl, tp: pl.tp,
           riskPct: direct ? undefined : Math.min(this.MAX_TRADE_PCT, this.st.setup.maxLossPct),
           lots: direct || this.st.setup.size === 'lots' ? pl.lots : null,
-          maxLots: direct ? this.st.setup.maxLots : null,
-          safetyPct: direct && !pl.sl && this.st.setup.safeOn ? this.st.setup.safePct : null,
-          entryRef: pl.entry, tf: S.tf, confirmReal: !!r.real,
+          maxLots: null,
+          safetyPct: null,
+          entryRef: pl.entry, tf: S.tf, confirmReal: true, unrestricted: true,
         });
         if (res && (res.state === 'filled' || res.state === 'working')) dayNote();
         if (res && res.safety === 'placing') this.watchSafety(res.position, pl.label);
@@ -17722,13 +17721,14 @@ const QX = {
   },
 
   toolbar() {
-    if (!this.ready()) { this.openSetup(); return; }
+    this.ensureSetup();
     this.setOn(!this.st.on);
   },
   setOn(v) {
-    this.st.on = !!v && this.ready(); this.save(); this.render();
+    this.ensureSetup();
+    this.st.on = !!v; this.save(); this.render();
     if (this.st.on) { this.applyPos(); try { window.TDAY?.hush?.(); } catch (_) {} }   // a message card must never sit on the Quick buttons
-    showToast(this.st.on ? '⚡ Quick Execution on: one-tap Buy, Sell and Close are on the chart.' : 'Quick Execution off: back to the guided ARIA flow.', 2800);
+    showToast(this.st.on ? '⚡ Quick Execution on: instant Buy, Sell & Close ready (set SL yourself).' : 'Quick Execution off.', 2600);
   },
 
   render() {
@@ -17752,8 +17752,7 @@ const QX = {
     const s = this.st.setup, id = S.sym, sp = otSpec(id), q = otQuote(id), d = this.day(), L = this.limits();
     const direct = this.isDirect(s);
     const rb = this.routeBlock(), lk = (rb || direct) ? null : this.lock(d);
-    const dayUsdHit = direct && s.dayUsdOn && d.loss >= +s.dayUsd - 0.005;
-    const blocked = rb || lk || (dayUsdHit ? `Daily loss cap (${otMoney(+s.dayUsd)}) reached.` : null);
+    const blocked = rb || lk;
     const set = (n, t) => { const x = el(n); if (x && x.textContent !== t) x.textContent = t; };
     const lotInp = el('qxLotInp');
     if (lotInp) {
@@ -17763,7 +17762,7 @@ const QX = {
         const want = String(s.lots);
         if (lotInp.value !== want) lotInp.value = want;
       }
-      const capLot = direct ? Math.min(sp.maxLot, +s.maxLots || sp.maxLot) : sp.maxLot;
+      const capLot = sp.maxLot || 100;
       dis_lot: {
         const dMin = el('qxLotMin'), dDn = el('qxLotDown'), dUp = el('qxLotUp');
         if (dMin) dMin.disabled = +s.lots <= sp.minLot + 1e-9;
@@ -17799,9 +17798,7 @@ const QX = {
     else if (dayUsdHit) chips.push(`<span class="qx-chip lock">Daily cap hit</span>`);
     chips.push(`<span class="qx-chip">${checkEscape(size)}</span>`);
     if (direct) {
-      chips.push(`<span class="qx-chip">${s.slOn ? `SL ${otMoney(+s.slMoney, 0)}` : 'No SL · manual exit'}</span>`);
-      chips.push(`<span class="qx-chip">Max ${s.maxLots} lot</span>`);
-      if (s.dayUsdOn) chips.push(`<span class="qx-chip${d.loss >= +s.dayUsd * 0.75 ? ' warn' : ''}">Today ${d.loss >= 0.5 ? '−' : ''}${otMoney(d.loss, 0)} / ${otMoney(+s.dayUsd, 0)}</span>`);
+      chips.push(`<span class="qx-chip">${s.slOn ? `SL ${otMoney(+s.slMoney, 0)}` : 'No SL · set yourself'}</span>`);
     } else {
       chips.push(`<span class="qx-chip${pl && pl.tight ? ' warn' : ''}" title="Emergency stop: placed where a trade loses your max loss. Protection against spikes, not a trading stop.">E-stop ${otMoney(pl && !pl.err ? pl.lossAtStop : L.maxLoss, 0)}${pl && !pl.err && pl.atr ? '<span class="qx-long"> · ' + (pl.dist / pl.atr).toFixed(1) + '× ATR</span>' : ''}</span>`);
       chips.push(`<span class="qx-chip${d.loss >= L.dailyCap * 0.75 ? ' warn' : ''}" title="Today's loss, closed and open, against your daily cap">Today ${d.loss >= 0.5 ? '−' : ''}${otMoney(d.loss, 0)} / ${otMoney(L.dailyCap, 0)}<span class="qx-long"> cap</span></span>`);

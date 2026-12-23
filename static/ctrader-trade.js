@@ -1059,7 +1059,7 @@
       }
       return null;
     },
-    async quickOrder({ symbol, label, side, sl, tp, riskPct, lots, maxLots, entryRef, tf, confirmReal, safetyPct }) {
+    async quickOrder({ symbol, label, side, sl, tp, riskPct, lots, maxLots, entryRef, tf, confirmReal, safetyPct, unrestricted }) {
       const body = {
         symbol, label: label || '', side,
         tf: tf || '',
@@ -1068,6 +1068,7 @@
         ...(sl != null && Number.isFinite(Number(sl)) ? { sl: String(sl) } : {}),
         ...(tp != null && Number.isFinite(Number(tp)) ? { tp: String(tp) } : {}),
         ...(confirmReal ? { confirmReal: true } : {}),
+        ...(unrestricted ? { unrestricted: true } : {}),
         ...(safetyPct != null && Number(safetyPct) > 0 ? { safetyPct: String(safetyPct) } : {}),
       };
       const r = await this.api('/quick', body);
