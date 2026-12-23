@@ -1581,6 +1581,8 @@ a{color:#4F8CFF;font-weight:500}
       return {show: true, block, msg, cls: r.cls, inWindow: r.cls === 'win', event: e ? e.id : null,
         html: `<b class="t">${esc(title || 'News')}</b>${lines.map(x => `<div>${esc(x)}</div>`).join('')}${tick}<div class="hint"><button type="button" class="evx-more" onclick="window.EVX&&EVX.open('events')">Open news and events</button></div>`};
     },
+    /* The next big release for a market, for the workspace messages. Reads only. */
+    nextBig(sym) { if (!D.on) return null; const t = now(), e = riskLabel(sym, t).ev; return e && e.t > t ? {id: e.id, at: e.t * 1000, name: cap(short(e))} : null; },
     setTick(v) { ST.ticked = !!v; },
     policy: () => pol(),
     /* Record a new order with the news around it: inside the pause or not, rule kept or broken. */

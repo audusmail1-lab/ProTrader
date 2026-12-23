@@ -2,12 +2,14 @@
 
 What the trader sees: a Today card at the top of the desktop panel (a "Day" chip above the phone's
 bottom bar), a page with five tabs (Today, My limits, Playbook, Reviews, Connections), a playbook
-checklist that ticks itself on the order ticket, and two quick questions after a ticket trade closes.
+checklist that ticks itself on the order ticket, a Plan tab beside the chart (the active playbook with
+one score for the market on screen), and a card that speaks when a ticket trade closes and opens into
+the full review (`TRADE_REVIEW.md`).
 
 | File | What it holds |
 |---|---|
 | `static/day-core.js` | The rules and sums, no screen code. Runs in node for tests |
-| `static/day-v1.js`, `static/day-v1.css` | The card, page, close card, ticket lines (`window.TDAY`) |
+| `static/day-v1.js`, `static/day-v1.css` | The card, page, Plan tab, close card, workspace messages, ticket lines (`window.TDAY`) |
 | `trading_day.py` | The server copy of the limits, day records, `/api/day/*`, `/var/data/day.db` (`DAY_DB`) |
 | `tests/fixtures/day_limits.json` | Limit cases run by **both** sides: change a rule in both files or the tests fail |
 
@@ -37,3 +39,19 @@ checklist that ticks itself on the order ticket, and two quick questions after a
 - Scores (`DAYCORE.scores`): Process and Results replaced the single Edge Score, which gave one lucky
   win 99. Nothing before 30 trades, provisional until 100.
 - MT5 trades count toward limits but are not in reviews (the journal does not hold them).
+
+## The workspace speaks up
+
+- `tell()` shows one short message at a time: the start of the day, a filled ticket order (risk and the
+  playbook's own next line), 1R reached (only when the playbook says something about 1R), big news within
+  15 minutes on a market that is open, 70% of the loss limit used, and "Done for today?".
+- Never in Quick mode, never over a page the trader opened, never beside the close card, each at most
+  once a day. "Speak up at the right moments" in Today turns them off.
+- They state what is known and repeat the trader's own words. They never suggest a trade.
+
+## The Plan tab
+
+- Steps are ticked by hand per market and used up by the order they led to; they stay on the device.
+  Rules share their ticks with the order ticket. While a trade is open on that market the score is the
+  one the trade was entered with, and the plan opens at "Once you are in".
+- "I have read my plan" stamps the time and ticks the morning step.

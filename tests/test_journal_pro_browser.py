@@ -1,5 +1,5 @@
 """Browser E2E tests for Journal Pro Suite (Process and Results scores, Exit Efficiency MAE/MFE,
-What-If Simulator, Playbooks + Missed Trades, Statement Importer, 1-Click Trade Replay).
+What-If Simulator, Playbooks + Missed Trades, Statement Importer, the trade's replay and full review).
 Run: LANG=en_US.UTF-8 python3 tests/test_journal_pro_browser.py"""
 import json
 import os
@@ -12,6 +12,10 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 
 FILLS = json.load(open(os.path.join(HERE, "fixtures", "journal_paper_fills.json")))
 fails = []
+MARKET = """() => { FEEDX.request = async m => {            // a steady market that passes through each trade's entry and exit
+  const J = document.getElementById('jv3').__journal, p = J.POS.find(x => x.key === J.ST.trade) || J.POS[0], a = p.openTime / 1000, b = p.closeTime / 1000, out = [], g = m.granularity || 60;
+  for (let t = Math.ceil(m.start / g) * g; t <= +m.end; t += g) { const f = Math.max(0, Math.min(1, (t - a) / (b - a))), v = p.entry + (p.exit - p.entry) * f; out.push({epoch: t, open: v, high: v * 1.00005, low: v * 0.99995, close: v}); }
+  return {candles: out.slice(-2000)}; }; }"""
 
 
 def check(cond, what, got=None):
@@ -72,7 +76,8 @@ def main():
             pg.wait_for_timeout(150)
             check("Coach Feedback" in pg.inner_text("#jvmainCard") or "Mentor" in pg.inner_text("#jvmainCard"), f"{name}: Mentor/Coach Notes tab renders")
 
-            # 4. Trade detail shows Playbook assignment & Replay button + launches replay
+            # 4. Trade detail shows the playbook, its replay on real candles, and opens into the full review
+            pg.evaluate(MARKET)
             pg.click("#jvtabCal")
             pg.wait_for_timeout(150)
             pg.click("#jv3 [data-day='2026-12-03']")
@@ -80,25 +85,17 @@ def main():
             pg.click("#jv3 .trow")
             pg.wait_for_timeout(200)
             check(pg.query_selector("[data-jpro-tpb]") is not None, f"{name}: trade detail shows Playbook selector")
-            check(pg.query_selector("[data-act='replay']") is not None, f"{name}: trade detail shows Replay trade button")
-
-            # Seed sample candles onto the selected trade and launch 1-Click Replay
-            if name == "desktop":
-                pg.evaluate("""() => {
-                  const J = document.getElementById('jv3').__journal;
-                  const p = J.POS.find(x => x.key === J.ST.trade);
-                  const t0 = Math.floor(p.openTime / 1000) - 600;
-                  p.candles = Array.from({ length: 30 }, (_, i) => ({
-                    time: t0 + i * 60,
-                    open: p.entry, high: p.entry + Math.abs(p.entry - (p.sl0 || p.entry * 0.999)) * 0.8,
-                    low: p.entry - Math.abs(p.entry - (p.sl0 || p.entry * 0.999)) * 0.4,
-                    close: p.exit,
-                  }));
-                }""")
-                pg.click("[data-act='replay']")
-                pg.wait_for_selector("#rpWrap.open #rpHud", timeout=8000)
-                check(pg.query_selector("#rpScrub") is not None, "desktop: 1-Click Trade Replay opens with live HUD & scrubber")
-                pg.evaluate("REPLAY.exit()")
+            pg.wait_for_selector("#jvReplay [data-rp=play]:not([disabled])", timeout=8000)
+            check("1m candles" in pg.inner_text("#jvReplay [data-rp=src]"), f"{name}: the replay in the panel loads the trade's own prices", pg.inner_text("#jvReplay [data-rp=src]"))
+            pg.evaluate("document.querySelector('#jvReplay canvas').dataset.same = '1'")
+            pg.click("#jvtagBox [data-tag]"); pg.wait_for_timeout(200)
+            check(pg.query_selector("#jvReplay canvas[data-same]") is not None, f"{name}: ticking a tag does not start the replay again")
+            pg.evaluate("localStorage.setItem('protrader.review.v1', JSON.stringify({tour: 1}))")
+            pg.click("[data-act='full']")
+            pg.wait_for_selector("#rv:not([hidden]) #rvRp [data-rp=play]:not([disabled])", timeout=8000)
+            check("Back to the journal" in pg.inner_html("#rvHd"), f"{name}: the full review opens over the journal")
+            pg.keyboard.press("Escape"); pg.wait_for_timeout(250)
+            check(pg.query_selector("#jv3") is not None and pg.evaluate("document.getElementById('rv').hidden"), f"{name}: Escape goes back to the journal, not past it")
 
             # 5. Statement Importer modal opens and previews CSV cleanly (guest mode)
             if name == "desktop":

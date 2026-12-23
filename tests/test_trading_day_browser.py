@@ -143,13 +143,18 @@ def paper(b, phone):
     check("My limits" in pg.evaluate("QX.check('buy').err || ''"), f"{n}: Quick Protected keeps My limits", pg.evaluate("QX.check('buy').err"))
     pg.evaluate("QX.setOn(false)")
 
-    # closing: a quick trade never interrupts, a ticket trade asks two questions
+    # closing: a quick trade never interrupts, a ticket trade speaks up and opens into its review
     pg.evaluate("OT.closePosition(TR.positions[2].id, null, 'Manual')"); pg.wait_for_timeout(1300)
     check(pg.query_selector("#dxAsk") is None, f"{n}: a quick trade closes without a card")
     pg.evaluate("OT.closePosition(TR.positions[0].id, null, 'Manual')"); pg.wait_for_selector("#dxAsk", timeout=5000)
     shot(pg, f"{n}_ask")
-    pg.click("#dxAsk [data-dx=ans][data-v=Partly]"); pg.click("#dxAsk [data-dx=ans][data-v=News]"); pg.fill("#dxAsk [data-dxc=note]", "Wait for the close"); pg.wait_for_timeout(1500)
-    pg.click("#dxAsk [data-dx=askdone]"); pg.wait_for_timeout(300)
+    pg.click("#dxAsk [data-dx=ans][data-v=Partly]"); pg.fill("#dxAsk [data-dxc=note]", "Wait for the close"); pg.press("#dxAsk [data-dxc=note]", "Tab"); pg.wait_for_timeout(1500)
+    pg.evaluate("localStorage.setItem('protrader.review.v1', JSON.stringify({tour: 1}))")
+    pg.click("#dxAsk [data-dx=full]"); pg.wait_for_selector("#rv:not([hidden]) [data-f=why]", timeout=5000)
+    check(pg.input_value("#rvNote") == "Wait for the close" and pg.get_attribute("#rvQ [data-f=follow][data-v=Partly]", "aria-pressed") == "true", f"{n}: the review opens with what was already answered")
+    pg.click("#rvQ [data-f=why][data-v=News]"); pg.wait_for_timeout(1500)
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
+    check(pg.evaluate("document.getElementById('rv').hidden") and pg.query_selector("#dxAsk") is None, f"{n}: Escape leaves the review, and the card does not come back")
     notes = requests.get(H.ORIGIN + "/api/journal/data", cookies={c["name"]: c["value"] for c in pg.context.cookies()}).json()["notes"]
     k = [x for x in notes.values() if x.get("follow")]
     check(len(k) == 1 and (k[0]["follow"], k[0]["why"], k[0]["note"]) == ("Partly", "News", "Wait for the close") and k[0].get("playbookId") and len(k[0]["checkedRules"]) >= 2,
@@ -214,6 +219,7 @@ def ctrader(b):
     H.broker.hit_stop(1001, int(first))
     pg.evaluate("CTR.refresh(true)"); pg.wait_for_selector("#dxAsk", timeout=25000)
     check("EURUSD" in pg.inner_text("#dxAsk").replace("/", ""), "cTrader: a trade closed at the broker is asked about too", pg.inner_text("#dxAsk"))
+    check("Commission and swap" in pg.inner_html("#dxAsk"), "cTrader: the card breaks the result down into its costs")
     pg.click("#dxAsk [data-dx=ans][data-v=Yes]"); pg.wait_for_timeout(1500)
     notes = requests.get(H.ORIGIN + "/api/journal/data", cookies={c["name"]: c["value"] for c in pg.context.cookies()}).json()["notes"]
     k = notes.get(f"trade:ctrader:1001|{first}") or {}

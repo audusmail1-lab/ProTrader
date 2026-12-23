@@ -2671,7 +2671,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   .ws-bar button{min-height:48px}
   .ws-bar .ws-ico{width:22px;height:22px}
   .rpanel-tabs{gap:0;padding:0 8px;overflow:hidden}
-  .rpanel-tabs .rtab{padding:0 6px;font-size:14px}
+  .rpanel-tabs .rtab{padding:0 3px;font-size:13px;flex:1 1 auto;justify-content:center;text-align:center}
   /* header, exactly as the mock-up: symbol with its name, quiet stats, four things on the right */
   .sym-chip{display:flex;align-items:center;gap:10px;padding:4px 8px;height:auto}
   .sym-chip .sym-flag{font-size:22px}
@@ -2792,7 +2792,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   }
   @media (max-width:1320px){
     .rpanel-tabs{padding:0 4px;gap:0}
-    .rpanel-tabs .rtab{font-size:12.5px;padding:0 5px;flex:1 1 auto;justify-content:center;text-align:center}
+    .rpanel-tabs .rtab{font-size:12.5px;padding:0 4px;flex:1 1 auto;justify-content:center;text-align:center}
   }
   @media (max-width:1120px){
     .chart-toolbar{padding:4px 8px;gap:3px;row-gap:3px}
@@ -2869,9 +2869,10 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v125-20261221"/>
-<link rel="stylesheet" href="/static/journal-pro-v1.css?v=v132-20261222" media="print" onload="this.media='all'"/>
-<link rel="stylesheet" href="/static/day-v1.css?v=v132-20261222"/>
-<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v125-20261221"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v132-20261222"/></noscript>
+<link rel="stylesheet" href="/static/journal-pro-v1.css?v=v135-20261223" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/static/day-v1.css?v=v135-20261223"/>
+<link rel="stylesheet" href="/static/trade-review-v1.css?v=v135-20261223"/>
+<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v125-20261221"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v135-20261223"/></noscript>
 <script defer src="/static/lesson-practice.js?v=no-blank-save-20261207"></script>
 </head>
 <body>
@@ -3133,6 +3134,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
         <button class="rtab" data-tab="oracle" onclick="setRTab('oracle',this)">Oracle</button>
         <button class="rtab" data-tab="journal" onclick="setRTab('journal',this)">Journal</button>
       <button class="rtab" data-tab="trade" onclick="setRTab('trade',this)">Trade</button>
+      <button class="rtab" data-tab="plan" onclick="setRTab('plan',this)">Plan</button>
       <button class="rtab" data-tab="portfolio" onclick="setRTab('portfolio',this)">Portfolio</button>
       <button class="rtab" data-tab="mtf" onclick="setRTab('mtf',this)">Timeframes</button>
       <button class="rtab" id="lessonEntry" onclick="LessonPractice.open()">Learn</button>
@@ -3420,6 +3422,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
       </div>
 
       <!-- Portfolio Pane -->
+      <!-- the active playbook beside the chart, checked against it (static/day-v1.js) -->
+      <div class="rpane" id="planPane"></div>
       <div class="rpane" id="portfolioPane">
         <div class="m-acct" id="mAcct"></div>
         <div class="port-orb">
@@ -3585,14 +3589,16 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/oracle-evidence.js?v=v84-20261209"></script>
 <script defer src="/static/oracle-conversation.js?v=candle-cache-20261207"></script>
 <script defer src="/static/oracle-analyst.js?v=v84-20261209"></script>
-<script defer src="/static/ctrader-trade.js?v=v132-20261222"></script>
+<script defer src="/static/ctrader-trade.js?v=v135-20261223"></script>
 <script defer src="/static/decision-dna.js?v=v118-20261216"></script>
-<script defer src="/static/day-core.js?v=v132-20261222"></script>
-<script defer src="/static/journal-pro-v1.js?v=v132-20261222"></script>
-<script defer src="/static/journal-v3.js?v=v132-20261222"></script>
-<script defer src="/static/events-v1.js?v=v132-20261222"></script>
+<script defer src="/static/day-core.js?v=v135-20261223"></script>
+<script defer src="/static/journal-pro-v1.js?v=v135-20261223"></script>
+<script defer src="/static/journal-v3.js?v=v135-20261223"></script>
+<script defer src="/static/events-v1.js?v=v135-20261223"></script>
 <script defer src="/static/sessions-v1.js?v=v103-20261215"></script>
-<script defer src="/static/day-v1.js?v=v132-20261222"></script>
+<script defer src="/static/replay-core.js?v=v135-20261223"></script>
+<script defer src="/static/trade-review-v1.js?v=v135-20261223"></script>
+<script defer src="/static/day-v1.js?v=v135-20261223"></script>
 <script defer src="/static/support-privacy.js?v=v84-20261209"></script>
 
 <script defer src="/vendor/lightweight-charts-drawing.umd.js?v=0.2.5"></script>
@@ -12352,39 +12358,7 @@ const COPILOT = {
 ════════════════════════════════════════════════════════════ */
 const REPLAY = (() => {
   let all = [], cur = 0, sym = '', tf = '', sec = 900;
-  let chart = null, series = null, timer = null, speed = 1, plan = null, trade = null, lines = [], marks = null, aLines = [], hasAnalysis = false, dprUnwatch = null, reviewTrade = null;
-  function ensureReviewHud() {
-    let h = el('rpHud');
-    const msg = el('rpMsg');
-    if (!h && msg && msg.parentNode) {
-      h = document.createElement('div');
-      h.id = 'rpHud';
-      h.className = 'rp-hud';
-      h.hidden = true;
-      msg.parentNode.insertBefore(h, msg.nextSibling);
-    }
-    return h;
-  }
-  function renderReviewHud() {
-    const h = ensureReviewHud(), p = reviewTrade, c = last();
-    if (!h || !p || !c) return;
-    const up = p.side === 'buy', risk = p.sl0 != null ? Math.abs(p.entry - p.sl0) : 0;
-    const openS = Math.floor((p.openTime || 0) / 1000), closeS = Math.ceil((p.closeTime || 0) / 1000);
-    const phase = c.time < openS ? 'Pre-entry' : c.time <= closeS ? 'In trade' : 'Post-exit';
-    const curR = risk ? ((up ? c.close - p.entry : p.entry - c.close) / risk) : null;
-    const seen = all.slice(0, cur).filter(b => b.time >= openS && b.time <= closeS);
-    const mfeR = risk && seen.length ? ((up ? Math.max(...seen.map(b => b.high)) - p.entry : p.entry - Math.min(...seen.map(b => b.low))) / risk) : null;
-    const maeR = risk && seen.length ? ((up ? Math.min(...seen.map(b => b.low)) - p.entry : p.entry - Math.max(...seen.map(b => b.high))) / risk) : null;
-    const cls = curR == null ? '' : curR >= 0 ? 'pos' : 'neg';
-    h.innerHTML = `<span><b>${phase}</b></span>`
-      + `<span>Bar <b>${cur}/${all.length}</b></span>`
-      + (curR != null && phase !== 'Pre-entry' ? `<span>Now <b class="${cls}">${curR >= 0 ? '+' : ''}${curR.toFixed(2)}R</b></span>` : '')
-      + (mfeR != null ? `<span>Peak <b class="pos">+${Math.max(0, mfeR).toFixed(2)}R</b></span>` : '')
-      + (maeR != null ? `<span>Heat <b class="neg">${Math.min(0, maeR).toFixed(2)}R</b></span>` : '')
-      + `<input type="range" class="rp-scrub" id="rpScrub" min="1" max="${all.length}" value="${cur}" aria-label="Scrub replay timeline">`;
-    const sc = el('rpScrub');
-    if (sc) sc.oninput = () => api.scrubTo(sc.value);
-  }
+  let chart = null, series = null, timer = null, speed = 1, plan = null, trade = null, lines = [], marks = null, aLines = [], hasAnalysis = false, dprUnwatch = null;
   const el = id => document.getElementById(id);
   const vis = () => all.slice(0, cur);
   const last = () => all[cur - 1];
@@ -12538,7 +12512,6 @@ const REPLAY = (() => {
     },
     exit() {
       api.pause(); plan = null; trade = null; hasAnalysis = false;
-      reviewTrade = null;
       if (dprUnwatch) { dprUnwatch(); dprUnwatch = null; }
       if (chart) { try { chart.remove(); } catch (_) {} }
       chart = null; series = null; marks = null; lines = []; aLines = [];
@@ -12578,9 +12551,8 @@ const REPLAY = (() => {
         if (trade) { const r = evaluate(c); if (r != null) { closed = r; break; } }
       }
       head(); drawTrade(); if (trade) tradeInfo();
-      if (reviewTrade) renderReviewHud();
       if (typeof COPILOT !== 'undefined' && COPILOT.mode === 'replay' && VOICE.open_) COPILOT.renderPanel();
-      if (cur >= all.length) { api.pause(); return say(reviewTrade ? 'End of trade replay window.' : 'That is the end of the history.', o); }
+      if (cur >= all.length) { api.pause(); return say('That is the end of the history.', o); }
       if (o && closed == null) return VOICE.reply(`${n === 1 ? 'Next candle' : n + ' candles'}: ${COPILOT.when(last().time)}, close ${px(last().close)}.${trade && trade.status === 'open' ? ` Your trade is ${rOf(trade, last().close) >= 0 ? 'up' : 'down'} ${Math.abs(rOf(trade, last().close)).toFixed(1)} R.` : ''}`, o);
       return Promise.resolve();
     },
@@ -12588,77 +12560,6 @@ const REPLAY = (() => {
     pause() { clearInterval(timer); timer = null; const b = el('rpPlay'); if (b) b.textContent = '▶'; },
     toggle() { timer ? api.pause() : api.play(); },
     cycleSpeed() { speed = speed === 1 ? 2 : speed === 2 ? 4 : speed === 4 ? 8 : 1; const b = el('rpSpeed'); if (b) b.textContent = speed + '×'; if (timer) api.play(); },
-    scrubTo(idx) {
-      if (!api.active || !all.length) return;
-      api.pause();
-      cur = Math.max(1, Math.min(all.length, Math.round(+idx || 1)));
-      if (series) series.setData(vis().map(bar));
-      head(); drawTrade();
-      if (reviewTrade) renderReviewHud();
-    },
-    async openClosedTrade(p, preCandles) {
-      if (!p) return;
-      api.pause();
-      sym = p.sym || S.sym;
-      tf = (p.tf || '15m').toLowerCase();
-      sec = TA.tfSec(tf) || 900;
-      let cd = Array.isArray(preCandles) && preCandles.length ? preCandles.map(bar) : null;
-      if (!cd) {
-        const d = typeof derivSym === 'function' ? derivSym(sym) : null;
-        if (d && typeof FEEDX !== 'undefined') {
-          try {
-            const held = Math.max(60, ((p.closeTime || Date.now()) - (p.openTime || Date.now())) / 1000);
-            const gran = held <= 7200 ? 60 : held <= 28800 ? 300 : held <= 172800 ? 900 : 3600;
-            sec = gran;
-            const start = Math.floor((p.openTime || Date.now()) / 1000) - gran * 20;
-            const end = Math.ceil((p.closeTime || Date.now()) / 1000) + gran * 15;
-            const m = await FEEDX.request({ ticks_history: d, start, end: String(end), granularity: gran, style: 'candles', adjust_start_time: 1, count: 5000 }, 15000, 2);
-            cd = (m.candles || []).map(c => ({ time: +c.epoch, open: +c.open, high: +c.high, low: +c.low, close: +c.close }));
-          } catch (_) { cd = null; }
-        }
-      }
-      if (!cd || !cd.length) {
-        showToast('No historical candles available to replay this trade yet.', 3200);
-        if (window.JV3 && typeof JV3.open === 'function') JV3.open();
-        return;
-      }
-      all = cd;
-      reviewTrade = p;
-      build();
-      plan = null; trade = null; hasAnalysis = false; clearLines(lines); clearLines(aLines);
-      const openSec = Math.floor((p.openTime || (cd[0].time * 1000)) / 1000);
-      const closeSec = Math.ceil((p.closeTime || (cd[cd.length - 1].time * 1000)) / 1000);
-      const openIdx = Math.max(0, all.findIndex(b => b.time >= openSec));
-      cur = Math.max(1, Math.min(all.length, openIdx > 5 ? openIdx - 5 : 1));
-      const pal = CH.palette();
-      const mkList = [];
-      const barAt = ts => {
-        const b = all.find(x => x.time >= ts) || all[all.length - 1];
-        return b ? b.time : null;
-      };
-      const entryT = barAt(openSec), exitT = barAt(closeSec);
-      if (entryT) mkList.push({ time: entryT, position: p.side === 'buy' ? 'belowBar' : 'aboveBar', color: pal.buy, shape: p.side === 'buy' ? 'arrowUp' : 'arrowDown', text: `ENTRY ${px(p.entry)}` });
-      (p.fills || []).slice(0, -1).forEach(f => {
-        const ft = barAt(Math.floor(f.closeTime / 1000));
-        if (ft) mkList.push({ time: ft, position: 'aboveBar', color: pal.entry, shape: 'circle', text: `PART ${f.volume}` });
-      });
-      if (exitT) mkList.push({ time: exitT, position: p.side === 'buy' ? 'aboveBar' : 'belowBar', color: (p.c || 0) >= 0 ? pal.buy : pal.sell, shape: 'square', text: `EXIT ${px(p.exit)}` });
-      if (marks) marks.setMarkers(mkList.sort((a, b) => a.time - b.time));
-      const L = (price, color, title, style) => Number.isFinite(price) && lines.push(series.createPriceLine({ price, color, lineWidth: 2, lineStyle: style, axisLabelVisible: true, title }));
-      L(p.entry, pal.entry, 'Entry', 0);
-      if (p.sl0 != null) L(p.sl0, pal.sell, 'SL', 2);
-      if (p.tp0 != null) L(p.tp0, pal.buy, 'TP', 2);
-      if (el('rpTitle')) el('rpTitle').textContent = `REPLAY · ${p.pair || sym}`;
-      const backBtn = el('rpWrap')?.querySelector('.rp-x:not(.rp-new)');
-      if (backBtn) {
-        backBtn.textContent = '‹ Journal';
-        backBtn.onclick = () => { api.exit(); if (window.JV3 && typeof JV3.open === 'function') JV3.open(); };
-      }
-      const hud = ensureReviewHud();
-      if (hud) hud.hidden = false;
-      paint();
-      renderReviewHud();
-    },
     // analysis of the visible candles only, marked on the replay chart
     analyze(o, quiet) {
       if (!api.active) return say('No replay is running.', o);
@@ -16489,6 +16390,7 @@ const OT = {
               <span>Closed by <b>${esc(t.reason || 'Manual')}</b></span>
               <span>Ticket <b>#${esc(t.id)}</b></span>
               <span style="grid-column:1/-1;display:flex;gap:6px;margin-top:4px">
+                <button type="button" class="lv-btn" onclick="event.stopPropagation();window.TDAY&&TDAY.review(${esc(JSON.stringify(`paper|id${t.id}@${t.entry}`))})">Review and replay</button>
                 <button type="button" class="lv-btn" onclick="event.stopPropagation();showTradeSnapshotOnChart({symbol:${esc(JSON.stringify(t.sym))},timeframe:${esc(JSON.stringify(t.tf || '15m'))},side:${esc(JSON.stringify(t.type))},entry:${Number(t.entry) || 'null'},sl0:${t.sl0 != null ? Number(t.sl0) : 'null'},tp0:${t.tp0 != null ? Number(t.tp0) : 'null'},exit:${Number(t.exit) || 'null'},decisionId:${esc(JSON.stringify(t.decisionId || ''))}})">View on Chart</button>
                 ${t.decisionId ? `<button type="button" class="lv-btn" onclick="event.stopPropagation();window.ProTraderDNA?.openReviewModal?.(${esc(JSON.stringify(t.decisionId))})">Process Review</button>` : ''}
               </span>
@@ -19180,7 +19082,7 @@ const MGMT = {
 function setRTab(tab, btn) {
   document.querySelectorAll('.rtab').forEach(b => b.classList.remove('active'));
   document.querySelectorAll('.rpane').forEach(p => p.classList.remove('active'));
-  const paneMap = { check:'checkPane', sentinel:'sentinelPane', aria:'ariaPane', oracle:'oraclePane', journal:'learningJournalPane', trade:'tradePane', portfolio:'portfolioPane', mtf:'mtfPane', laws:'lawsPane' };
+  const paneMap = { check:'checkPane', sentinel:'sentinelPane', aria:'ariaPane', oracle:'oraclePane', journal:'learningJournalPane', trade:'tradePane', plan:'planPane', portfolio:'portfolioPane', mtf:'mtfPane', laws:'lawsPane' };
   const pane = document.getElementById(paneMap[tab]);
   if (pane) pane.classList.add('active');
   if (btn) btn.classList.add('active');
@@ -19189,6 +19091,7 @@ function setRTab(tab, btn) {
   if (tab === 'sentinel') SENT.open();
   if (tab === 'aria') renderARIA();
   if (tab === 'trade') { OT.render(); renderLimits(); }
+  if (tab === 'plan') window.TDAY?.paint();
   if (tab === 'mtf') renderMTF();
   if (tab === 'laws') renderLaws();
   if (tab === 'oracle') renderOracle();
@@ -20731,7 +20634,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v134-symbol-dropdown';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v135-trade-review';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -20885,6 +20788,7 @@ const MOB = {
       </div>
       <div class="m-hub-list">
         <button type="button" class="m-hub-row" onclick="MOB.hubSheet(false);window.TDAY&&TDAY.open('today')"><span>✅ Your trading day</span><span>Open ›</span></button>
+        <button type="button" class="m-hub-row" onclick="MOB.hubSheet(false);openMobilePanel('plan')"><span>🧭 Trading plan</span><span>Open ›</span></button>
         <button type="button" class="m-hub-row" onclick="MOB.hubSheet(false);openMobilePanel('portfolio')"><span>📊 Portfolio &amp; Allocation</span><span>Open ›</span></button>
         <button type="button" class="m-hub-row" onclick="MOB.hubSheet(false);openDeposit()"><span>💳 Trading Accounts (Paper / cTrader)</span><span>Switch ›</span></button>
         <button type="button" class="m-hub-row" onclick="MOB.hubSheet(false);window.EVX&&EVX.open('events')"><span>📰 Economic News &amp; Calendar</span><span>Open ›</span></button>

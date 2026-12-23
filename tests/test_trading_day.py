@@ -99,6 +99,14 @@ class ApiTests(TestCase):
         self.assertEqual(post({}, "someone-else").status_code, 400)
         self.assertEqual(post({}, date="2026-13-40").status_code, 400)
 
+    def test_messages_are_on_and_feelings_off_until_the_trader_says_so(self):
+        get = lambda: self.a.get("/api/day/state").json()["prefs"]
+        self.assertEqual((get()["talk"], get()["feel"]), (True, False))
+        self.prefs(self.a, talk=False, feel=True)
+        self.assertEqual((get()["talk"], get()["feel"]), (False, True))
+        self.prefs(self.a, feel="yes")                                      # anything but a plain yes is a no
+        self.assertFalse(get()["feel"])
+
     def test_export_and_delete_cover_everything(self):
         self.prefs(self.a, limits={"maxTrades": 3})
         self.a.post("/api/day/record", json={"acct": "me", "date": "2026-12-22", "patch": {"focus": "x"}})

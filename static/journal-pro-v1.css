@@ -159,12 +159,5 @@
 .ot-pb-rules input{appearance:none;flex:none;width:18px;height:18px;margin:0;border:1.5px solid var(--tx-3);border-radius:5px;display:grid;place-items:center;cursor:pointer}
 .ot-pb-rules input:checked{background:var(--green);border-color:var(--green)}
 .ot-pb-rules input:checked::after{content:"✓";font-size:12px;font-weight:700;line-height:1;color:var(--bg-1)}
-
-/* Enhanced Closed-Trade Replay Bar inside #rpWrap */
-.rp-hud{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:12px;padding:6px 10px;border-bottom:1px solid var(--bd-2);background:var(--bg-2);color:var(--tx-1)}
-.rp-hud b{font-variant-numeric:tabular-nums}
-.rp-hud .pos{color:var(--green,#089981)}
-.rp-hud .neg{color:var(--red,#f23645)}
-.rp-scrub{flex:1;min-width:110px;accent-color:var(--blue,#2962ff);cursor:pointer}
 /* the desktop journal is dark: these tiles follow it instead of staying white */
 @media(min-width:1000px){#jv3{--tile:rgba(255,255,255,.045);--sheet:#0f1624;--accent:#8db4ff}#jv3 .jpro-axis-bar{background:rgba(255,255,255,.1)}#jv3 .jpro-wi-chip[aria-pressed=true],#jv3 .jpro-grades button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#06080d}#jv3 .jpro-scatter,#jv3 .jpro-wi-chart{color:var(--ink)}}

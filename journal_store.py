@@ -50,6 +50,8 @@ ACCT_SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 TAG = re.compile(r"^[A-Za-z0-9 .,'/&()+-]{1,40}$")
 FOLLOW = {"Yes", "Partly", "No"}
 WHY = {"Target too far", "News", "Structure changed", "Fear", "Other"}
+EXECUTION = {"Excellent", "Good", "Average", "Poor"}
+FEELINGS = {"Calm", "Focused", "Cautious", "Anxious", "FOMO", "Frustrated", "Happy"}
 GRADES = {"A+", "A", "B", "C", "F"}
 RATINGS = {"Excellent", "Good", "Needs work", "Rule breach", "Note"}
 MISSED_REASONS = {"Hesitated", "Away from screen", "Missed limit", "Spread / news", "Distracted", "Early cancel", "Other"}
@@ -204,6 +206,14 @@ def clean_note(k: str, raw: Any) -> Optional[dict]:
             out["checkedRules"] = clean_cr
     if raw.get("grade") in GRADES:
         out["grade"] = raw["grade"]
+    if raw.get("exec") in EXECUTION:
+        out["exec"] = raw["exec"]
+    for f in ("feelIn", "feelOut"):              # sent only by a trader who switched feelings on
+        if raw.get(f) in FEELINGS:
+            out[f] = raw[f]
+    for f in ("noBook", "done"):                 # "none of my playbooks", and a finished review
+        if raw.get(f) is True:
+            out[f] = True
     return out or None
 
 
@@ -1115,8 +1125,8 @@ def mount(app: FastAPI, accounts_mod) -> APIRouter:
                 return JSONResponse({"error": "This student has paused Academy journal sharing."}, status_code=403)
             fills = [json.loads(x["body"]) for x in db.execute(
                 "SELECT body FROM fills WHERE uid=? ORDER BY close_time, k", (student_uid,))]
-            notes = {x["k"]: json.loads(x["body"]) for x in db.execute(
-                "SELECT k, body FROM notes WHERE uid=?", (student_uid,))}
+            notes = {x["k"]: {f: v for f, v in json.loads(x["body"]).items() if f not in ("feelIn", "feelOut")}      # feelings stay with the trader
+                     for x in db.execute("SELECT k, body FROM notes WHERE uid=?", (student_uid,))}
             pbs = [json.loads(x["body"]) for x in db.execute(
                 "SELECT body FROM playbooks WHERE uid=? ORDER BY updated DESC", (student_uid,))]
             missed = [json.loads(x["body"]) for x in db.execute(

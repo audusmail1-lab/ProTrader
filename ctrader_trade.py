@@ -1387,6 +1387,23 @@ async def open_risk(gw: Gateway, s: Session, acct: dict, deposit_asset: int, cac
     return total, tuple(bare)
 
 
+BAR_PERIODS = {"60": 1, "300": 5, "900": 7, "3600": 9, "14400": 10, "86400": 12}      # seconds → ProtoOATrendbarPeriod
+
+
+def read_bars(rows, digits: int, start: int, end: int) -> list[dict]:
+    """cTrader's compact candles (a low plus three distances, in 1/100000) as plain prices."""
+    out = []
+    for b in rows:
+        if not all(b.HasField(f) for f in ("utcTimestampInMinutes", "low", "deltaOpen", "deltaClose", "deltaHigh")):
+            continue
+        t = int(b.utcTimestampInMinutes) * 60
+        if not (start <= t <= end and b.low > 0 and b.deltaHigh >= max(b.deltaOpen, b.deltaClose)):
+            continue
+        px = lambda v: round(v / 100000, digits)
+        out.append({"t": t, "o": px(b.low + b.deltaOpen), "h": px(b.low + b.deltaHigh), "l": px(b.low), "c": px(b.low + b.deltaClose)})
+    return out
+
+
 def public(acct: dict) -> dict:
     return {k: v for k, v in acct.items() if not k.startswith("_")}
 
@@ -1788,6 +1805,61 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                     "decisionId": fields.get("decision_id"),
                 }
             return reply({"account_id": acct, "deals": store.deals(uid, acct), "positions": plans, "live": bool(live), "more": more, "days": days})
+        return await guarded(uid, run)
+
+    @app.get(API + "/bars", include_in_schema=False)
+    async def bars(req: Request):
+        """The broker's own candles around a closed trade, for the trade review's replay. Read-only:
+        cTrader fills and cTrader candles share one price, which another feed's candles do not."""
+        uid, bad = who(req)
+        if bad:
+            return bad
+        if limited(uid, "bars", 20):
+            return reply({"error": "Loading too often. Try again in a minute."}, 429)
+        q = req.query_params
+        name, gran, acct = str(q.get("symbol") or "")[:60], str(q.get("gran") or ""), str(q.get("account") or "")
+        try:
+            start, end = int(q.get("start") or 0), int(q.get("end") or 0)
+        except ValueError:
+            start = end = 0
+        now = int(time.time())
+        end = min(end, now)
+        if gran not in BAR_PERIODS or not name or not 0 < start < end or (end - start) // int(gran) > 5000:
+            return reply({"error": "That part of the chart cannot be loaded."}, 400)
+
+        async def run():
+            from ctrader_proto import OpenApiMessages_pb2 as p
+            row = store.grant(uid)
+            if not row or row["invalid"]:
+                raise Reconnect("Connect your cTrader account first.")
+            entry = account_entry(row, acct)
+            if entry is None:
+                raise Blocked("Requested cTrader account is not linked.")
+            live = bool(entry.get("live"))
+            if live and not getattr(req.state, "ctr_live_owner", False):
+                raise Blocked("Live cTrader accounts are not available on this PROTrader account.")
+            access = await _ensure_fresh_access(uid, row)
+            async with gw.open(access, acct, live=live) as s:
+                table = await gw.symbols(s)
+                sid = next((k for k, v in table.items() if v["name"] == name), None)
+                if sid is None:
+                    raise Blocked("That market is not on this cTrader account.")
+                digits = int((await gw.details(s, [sid]))[sid].digits)
+                span = 300_000 if int(gran) <= 300 else 20_000_000       # the longest stretch cTrader answers at once
+                got, upto = {}, end
+                for _ in range(8):                       # newest first; a long range comes in parts
+                    frm = max(start, upto - span)
+                    res = await s.request(p.ProtoOAGetTrendbarsReq(
+                        ctidTraderAccountId=s.account, symbolId=sid, period=BAR_PERIODS[gran],
+                        fromTimestamp=frm * 1000, toTimestamp=upto * 1000), p.ProtoOAGetTrendbarsRes, timeout=15)
+                    if res.HasField("symbolId") and res.symbolId != sid:
+                        raise Blocked("cTrader answered for another market.")
+                    fresh = [b for b in read_bars(res.trendbar, digits, start, end) if b["t"] not in got]
+                    got.update({b["t"]: b for b in fresh})
+                    upto = min(b["t"] for b in fresh) if res.hasMore and fresh else frm
+                    if upto <= start:
+                        break
+                return reply({"bars": [got[t] for t in sorted(got)], "digits": digits, "gran": int(gran)})
         return await guarded(uid, run)
 
     # ── trading ──

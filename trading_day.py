@@ -316,9 +316,11 @@ def clean_prefs(old: dict, body: dict) -> dict:
     if "active" in body:
         a = body["active"]
         out["active"] = a if isinstance(a, str) and SAFE_ID.fullmatch(a) else None
-    for k in ("prompt", "bar"):
+    for k in ("prompt", "bar", "talk"):
         if k in body:
             out[k] = body[k] is not False
+    if "feel" in body:                           # noting feelings is something a trader switches on
+        out["feel"] = body["feel"] is True
     return out
 
 
@@ -340,7 +342,8 @@ def public_prefs(p: dict) -> dict:
     return {"limits": p["limits"], "pending": p.get("pending"), "held": p.get("held") or [],
             "prev": {"limits": clean_limits(prev.get("limits")), "at": int(float(prev["at"]) * 1000)}
                     if prev and time.time() - float(prev["at"]) <= UNDO_S else None,
-            "routine": p["routine"], "active": p.get("active"), "prompt": p.get("prompt", True), "bar": p.get("bar", True)}
+            "routine": p["routine"], "active": p.get("active"), "prompt": p.get("prompt", True), "bar": p.get("bar", True),
+            "talk": p.get("talk", True), "feel": p.get("feel") is True}
 
 
 def gate(uid: str, account: str, facts: dict, reason: str = "") -> Optional[dict]:

@@ -17,7 +17,7 @@
   const PB_KEY = 'protrader.jpro.playbooks.v1';
   const MS_KEY = 'protrader.jpro.missed.v1';
   const IMP_KEY = 'protrader.jpro.imports.v1';
-  const EXC_KEY = 'protrader.jpro.excursions.v1';
+  const EXC_KEY = 'protrader.jpro.excursions.v2';
   const TK_KEY = 'protrader.jpro.ticketpb.v1';
 
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

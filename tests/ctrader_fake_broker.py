@@ -45,6 +45,7 @@ class FakeBroker:
         self.live = live              # True: plays live.ctraderapi.com (only live accounts authorise here)
         self.tokens, self.accounts = {}, {}
         self.prices = dict(PRICES)
+        self.bars = {}                # symbol id -> {minute: (open, high, low, close)}
         self.ids = itertools.count(50_000_001)
         self.new_orders = []          # every ProtoOANewOrderReq received: (account, req)
         self.lose_next_answer = set() # accounts whose next order answer is dropped (order still fills)
@@ -199,7 +200,7 @@ class FakeBroker:
             p.ProtoOATraderReq, p.ProtoOAAssetListReq, p.ProtoOASymbolsListReq, p.ProtoOASymbolByIdReq,
             p.ProtoOASymbolsForConversionReq, p.ProtoOASubscribeSpotsReq, p.ProtoOAReconcileReq,
             p.ProtoOAGetPositionUnrealizedPnLReq, p.ProtoOADealListReq, p.ProtoOACashFlowHistoryListReq,
-            p.ProtoOAOrderListReq, p.ProtoOANewOrderReq, p.ProtoOAClosePositionReq,
+            p.ProtoOAOrderListReq, p.ProtoOAGetTrendbarsReq, p.ProtoOANewOrderReq, p.ProtoOAClosePositionReq,
             p.ProtoOAAmendPositionSLTPReq, p.ProtoOAAmendOrderReq, p.ProtoOACancelOrderReq)}
         cls = req_types.get(t)
         if cls is None:
@@ -267,6 +268,14 @@ class FakeBroker:
             send(p.ProtoOAOrderListRes(ctidTraderAccountId=a, order=[
                 self.order_msg(o, o["status"]) for o in acct["history"] if r.fromTimestamp <= o["created"] <= r.toTimestamp],
                 hasMore=False), mid)
+        elif cls is p.ProtoOAGetTrendbarsReq:
+            # Practice candles: `bars` holds {minute: (open, high, low, close)}, at most 500 a reply, newest kept.
+            rows = sorted((t, v) for t, v in self.bars.get(r.symbolId, {}).items() if r.fromTimestamp <= t * 60000 <= r.toTimestamp)
+            more, rows = len(rows) > 500, rows[-500:]
+            u = lambda v: int(round(v * 100000))
+            send(p.ProtoOAGetTrendbarsRes(ctidTraderAccountId=a, period=r.period, timestamp=r.toTimestamp, symbolId=r.symbolId, hasMore=more,
+                                          trendbar=[m.ProtoOATrendbar(volume=1, utcTimestampInMinutes=t, low=u(lo), deltaOpen=u(o) - u(lo),
+                                                                      deltaHigh=u(h) - u(lo), deltaClose=u(c) - u(lo)) for t, (o, h, lo, c) in rows]), mid)
         elif cls is p.ProtoOANewOrderReq:
             self._new_order(a, acct, r, mid, send)
         elif cls is p.ProtoOAClosePositionReq:

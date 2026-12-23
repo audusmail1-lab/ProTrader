@@ -23,10 +23,10 @@
   const user = () => safe(() => ACCOUNT.user(), null);
 
   let TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  let P = {limits: C.OFF(), pending: null, held: [], prev: null, routine: C.ROUTINE(), active: null, prompt: true, bar: true};
+  let P = {limits: C.OFF(), pending: null, held: [], prev: null, routine: C.ROUTINE(), active: null, prompt: true, bar: true, talk: true, feel: false};
   let signed = false, ready = false, uid = null;
   const DAYS = new Map();
-  const st = {tab: 'today', step: null, draft: null, saving: '', rv: {kind: 'd', key: null, acct: 'all'}, edit: null, routineEdit: false, why: '', ask: [], askAt: 0, htfAt: 0, pbOpen: false, back: false, startAt: Date.now(), breath: null, sumSig: ''};
+  const st = {tab: 'today', step: null, draft: null, saving: '', rv: {kind: 'd', key: null, acct: 'all'}, edit: null, routineEdit: false, why: '', ask: [], askAt: 0, fact: {}, say: null, htfAt: 0, back: false, startAt: Date.now(), breath: null, sumSig: ''};
 
   /* ── storage: the account when signed in, this device otherwise ── */
   const today = () => C.dayKey(Date.now(), TZ);
@@ -206,8 +206,9 @@
     if (h.length && key && !(o.via === 'ticket' && key.startsWith('ctrader:'))) patch(key, t, {override: {t: Date.now(), ids: h.map(x => x.id), why: o.why, via: o.via === 'direct' ? 'direct' : 'ticket'}});
     if (h.length && o.via === 'direct') setTimeout(() => say('⚡ Past your own limit: sent, and written down for your review.', 3600), 2200);
     if (!rec('me', t).start) patch('me', t, {start: Date.now(), auto: true});
-    st.why = '';
+    st.why = ''; { const pb = active(); if (pb) planSet(x => { delete x.steps[pb.id + '|' + safe(() => S.sym, '')]; }); }
     setTimeout(() => { fcAt = 0; paint(); if (signed && key && key.startsWith('ctrader:')) load(); }, 1500);
+    if (o.via === 'ticket') setTimeout(() => { fcAt = 0; safe(onFilled); }, 3200);
   }
 
   /* ── one active playbook ── */
@@ -275,29 +276,155 @@
   const tone = c => c > 0 ? 'pos' : c < 0 ? 'neg' : '';
   /* cTrader does not say what closed a trade: an exit on the stop or target was not closed by hand. */
   const byHand = p => p.reason === 'Manual' || p.reason === 'Quick close' || (p.reason === 'Closed' && ![p.sl0, p.tp0].some(l => l != null && p.sl0 != null && Math.abs(p.exit - l) <= Math.abs(p.entry - p.sl0) * 0.08));
-  function questions(p, compact) {
-    const seg = (name, opts, cur) => `<div class="dx-seg" role="group" aria-label="${name}">${opts.map(o => `<button type="button" data-dx="ans" data-k="${esc(p.key)}" data-f="${name === 'Followed plan' ? 'follow' : 'why'}" data-v="${o}" aria-pressed="${cur === o}">${o}</button>`).join('')}</div>`;
+  const segOf = (name, f, key, opts, cur) => `<div class="dx-seg" role="group" aria-label="${name}">${opts.map(o => `<button type="button" data-dx="ans" data-k="${esc(key)}" data-f="${f}" data-v="${o}" aria-pressed="${cur === o}">${o}</button>`).join('')}</div>`;
+  function questions(p) {
+    const seg = (name, opts, cur) => segOf(name, name === 'Followed plan' ? 'follow' : 'why', p.key, opts, cur);
     const pbs = books(), rb = rulesOf(p);
     return `${rb.length ? `<p class="dx-flag">The app saw: ${rb.map(i => esc(ruleName(i).toLowerCase())).join(', ')}.</p>` : ''}
       <p class="dx-q">Did you follow your plan?</p>${seg('Followed plan', ['Yes', 'Partly', 'No'], p.follow)}
-      ${p.follow || !compact ? `${byHand(p) ? `<p class="dx-q">Why did you close it?</p>${seg('Why closed', WHY, p.why)}` : ''}
+      ${byHand(p) ? `<p class="dx-q">Why did you close it?</p>${seg('Why closed', WHY, p.why)}` : ''}
         <div class="dx-qrow">${pbs.length ? `<label>Playbook<select data-dxc="book" data-k="${esc(p.key)}"><option value="">None</option>${pbs.map(b => `<option value="${esc(b.id)}" ${p.playbookId === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>` : ''}
-        <label class="grow">One line for next time<input type="text" maxlength="300" data-dxc="note" data-k="${esc(p.key)}" value="${esc(p.noteTxt || '')}" placeholder="What would you do again?"></label></div>` : ''}`;
+        <label class="grow">One line for next time<input type="text" maxlength="300" data-dxc="note" data-k="${esc(p.key)}" value="${esc(p.noteTxt || '')}" placeholder="What would you do again?"></label></div>`;
   }
+  const flagIco = p => safe(() => pairIcon(PAIR_MAP[p.sym] || {label: p.pair}), '');
+  const busy = () => isOpen() || !!(window.TREV && TREV.isOpen()) || !!$('dxBreath') || safe(() => !$('evx').hidden, false) || !!$('jv3');
+  /* How many losing trades in a row, ending with this one, today and on this account. */
+  function losingRun(p) {
+    const L = (trades().get(C.dayKey(p.closeTime, TZ)) || []).filter(x => x.account === p.account && x.closeTime <= p.closeTime).sort((a, b) => b.closeTime - a.closeTime); let n = 0;
+    while (n < L.length && L[n].c < 0) n++; return n;
+  }
+  const held = ms => { const m = Math.round(ms / 60000); return m < 1 ? Math.max(1, Math.round(ms / 1000)) + ' seconds' : m < 60 ? plural(m, 'minute') : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d ${Math.floor(m % 1440 / 60)}h`; };
+  /* The card that speaks when a trade closes: the result, one true thing about it, one question. */
   function askCard() {
     let el = $('dxAsk');
-    const key = st.ask[0], p = key && !isOpen() ? posOf(key) : null;
+    const key = st.ask[0], p = key && !busy() ? posOf(key) : null;
     if (!p) { if (el) el.remove(); return; }
-    if (!el) { el = document.createElement('section'); el.id = 'dxAsk'; el.setAttribute('role', 'region'); el.setAttribute('aria-label', 'Review the trade that just closed'); document.body.appendChild(el); el.addEventListener('pointerenter', () => { st.askAt = Date.now() + 60000; }); }
+    if (!el) { hush(); el = document.createElement('section'); el.id = 'dxAsk'; el.className = 'dx-pop'; el.setAttribute('role', 'region'); el.setAttribute('aria-label', 'The trade that just closed'); document.body.appendChild(el); el.addEventListener('pointerenter', () => { st.askAt = Date.now() + 60000; }); }
     if (el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
-    const h = `<div class="dx-askhd"><div><b>${esc(p.pair)} ${esc(p.side)} closed</b><span class="${tone(p.c)}">${money(p.c)}${p.r != null ? ' · ' + rTxt(p.r) : ''}</span></div><button type="button" class="dx-x" data-dx="asklater" aria-label="Review later">✕</button></div>
-      ${questions(p, true)}
-      <div class="dx-askft">${p.c < 0 ? '<button type="button" class="dx-link" data-dx="breathe">Take 60 seconds</button>' : ''}<span class="grow"></span>${st.ask.length > 1 ? `<span class="dx-dim">${st.ask.length - 1} more</span>` : ''}<button type="button" class="dx-btn ${p.follow ? 'pri' : ''}" data-dx="${p.follow ? 'askdone' : 'asklater'}">${p.follow ? 'Done' : 'Later'}</button></div>`;
+    if (st.fact[key] === undefined && window.TREV) { st.fact[key] = null; TREV.facts(p).then(f => { st.fact[key] = f && f.story[0] || null; askCard(); }).catch(() => {}); }
+    const run = losingRun(p), first = byEng.POS.length === 1, rb = rulesOf(p);
+    const line = run >= 2 ? `That is ${run} losses in a row. The next trade can wait a minute.` : first ? 'Your first trade is in the book. A minute looking back at it is worth more than the result.' : st.fact[key] || '';
+    const pay = (t, v) => `<div><span>${t}</span><b>${v}</b></div>`, open = el.querySelector('details') && el.querySelector('details').open;
+    const h = `<div class="dx-askhd">${flagIco(p)}<div class="grow"><b>${esc(p.pair)}</b><span class="dx-dim">${p.side === 'buy' ? 'Buy' : 'Sell'} closed at ${clock(p.closeTime)}</span></div><button type="button" class="dx-x" data-dx="asklater" aria-label="Review later">✕</button></div>
+      <div class="dx-askres"><b class="${tone(p.c)}">${money(p.c)}</b>${p.r != null ? `<span class="${tone(p.c)}">${rTxt(p.r)}</span>` : ''}</div>
+      ${line ? `<p class="dx-askln">${esc(line)}</p>` : ''}
+      <details ${open ? 'open' : ''}><summary>Breakdown</summary>${pay('Entry to exit', `${esc(String(p.entry))} → ${esc(String(+p.exit.toFixed(5)))}`)}${pay('Held', held(p.closeTime - p.openTime))}${p.account === 'paper' ? '' : pay('Before costs', money(Math.round((p.gross || 0) * 100))) + pay('Commission and swap', money(Math.round(((p.swap || 0) - (p.comm || 0)) * 100)))}</details>
+      ${rb.length ? `<p class="dx-flag">The app saw: ${rb.map(i => esc(ruleName(i).toLowerCase())).join(', ')}.</p>` : ''}
+      <p class="dx-q">Did you follow your plan?</p>${segOf('Followed plan', 'follow', p.key, ['Yes', 'Partly', 'No'], p.follow)}
+      ${p.follow ? `<input type="text" maxlength="300" data-dxc="note" data-k="${esc(p.key)}" value="${esc(p.noteTxt || '')}" placeholder="One line for next time" aria-label="One line for next time">` : ''}
+      <div class="dx-askft"><button type="button" class="dx-btn ${run >= 2 ? '' : 'pri'}" data-dx="full" data-v="${esc(p.key)}">Review full trade</button>${p.c < 0 ? `<button type="button" class="dx-btn ${run >= 2 ? 'pri' : 'ghost'}" data-dx="breathe">Take 60 seconds</button>` : ''}<span class="grow"></span><button type="button" class="dx-btn ghost" data-dx="${p.follow ? 'askdone' : 'asklater'}">${p.follow ? st.ask.length > 1 ? `Done, ${st.ask.length - 1} more` : 'Done' : 'Later'}</button></div>`;
     if (el._h !== h) { el.innerHTML = h; el._h = h; }
   }
 
+  /* ── the workspace speaks up: one short message at the moment it helps, never two at once, never in
+     Quick mode, never over a page the trader opened, and off with one switch ── */
+  const TOLD = 'protrader.day.told.v1';
+  const told = () => { const o = safe(() => JSON.parse(localStorage.getItem(TOLD)), null) || {}; return o.d === today() ? o : {d: today(), ids: []}; };
+  function hush() { const e = $('dxSay'); if (e) e.remove(); clearTimeout(st.sayT); st.say = null; }
+  const quickOn = () => safe(() => QX.active(), false);
+  function tell(id, m) {
+    const o = told();
+    if (!P.talk || quickOn() || busy() || st.ask.length || $('dxAsk') || $('dxSay') || o.ids.includes(id)) return false;
+    o.ids.push(id); try { localStorage.setItem(TOLD, JSON.stringify(o)); } catch (_) {}
+    const el = document.createElement('section'); el.id = 'dxSay'; el.className = 'dx-pop'; el.setAttribute('role', 'status');
+    el.innerHTML = `<div class="dx-askhd">${m.ico || ''}<div class="grow"><b>${esc(m.t)}</b></div><button type="button" class="dx-x" data-dx="hush" aria-label="Close">✕</button></div><p>${esc(m.s)}</p>${m.act ? `<div class="dx-askft"><button type="button" class="dx-btn pri" data-dx="${m.act[1]}" ${m.act[2] ? `data-v="${esc(m.act[2])}"` : ''}>${esc(m.act[0])}</button><button type="button" class="dx-btn ghost" data-dx="hush">Not now</button></div>` : ''}`;
+    document.body.appendChild(el); st.say = id;
+    const gone = () => { if (el.matches(':hover') || el.contains(document.activeElement)) st.sayT = setTimeout(gone, 4000); else hush(); }; st.sayT = setTimeout(gone, m.ms || 14000);
+    return true;
+  }
+  /* Open trades on the account in use, the same shape for paper and cTrader. */
+  function openTrades() {
+    const key = acctKey();
+    if (key === 'paper') return (safe(() => TR.positions, []) || []).map(p => ({id: 'p' + p.id, key: `paper|id${p.id}@${p.entry}`, sym: p.symbol, label: p.label, side: p.side, entry: p.entry, stop: p.sl0 ?? p.sl, sl: p.sl, at: p.openTime, risk: p.risk0, lots: p.volume, quick: p.mode === 'quick'}));
+    if (key && key.startsWith('ctrader:')) return (safe(() => CTR.state.positions, []) || []).map(p => ({id: 'c' + p.id, key: key + '|' + p.id, sym: p.app, label: safe(() => PAIR_MAP[p.app].label, p.symbol), side: p.side, entry: p.entry, stop: p.sl, sl: p.sl, at: p.opened, risk: null, lots: p.lots}));
+    return [];
+  }
+  const dot = t => String(t).replace(/[.!]?$/, m => m || '.');
+  function onFilled() {
+    const p = openTrades().filter(x => !x.quick).sort((a, b) => b.at - a.at)[0], pb = active(), l = P.limits, f = facts(); if (!p || Date.now() - p.at > 20000) return;
+    const loss = p.risk > 0 ? p.risk : p.sl != null ? safe(() => Math.abs(otPnl(p.side, p.entry, p.sl, +p.lots, p.sym)), null) : null;
+    const bits = [p.sl == null ? 'This trade has no stop yet.' : loss ? `${plain(loss)} is at risk if the stop is hit.` : '', l.maxTrades && f.trades >= l.maxTrades ? `That was trade ${f.trades} of ${l.maxTrades} for today.` : '', pb && (pb.manage || [])[0] ? dot(`Your plan now: ${pb.manage[0]}`) : ''].filter(Boolean);
+    if (bits.length) tell('in:' + p.id, {ico: flagIco({sym: p.sym, pair: p.label}), t: `You are in ${p.label}, ${p.side === 'buy' ? 'buy' : 'sell'}`, s: bits.join(' '), ms: 11000});
+  }
+  function moments(f) {
+    if (!P.talk || st.say || st.ask.length || quickOn() || busy()) return;
+    const v = view(today()), hour = +new Intl.DateTimeFormat('en-GB', {timeZone: TZ, hour: '2-digit', hourCycle: 'h23'}).format(Date.now()), who = String((user() || {}).name || '').trim().split(/\s+/)[0], l = P.limits;
+    if (v.next === 'prepare' && !v.trades && !v.ended && Date.now() - st.startAt > 5000 && hour >= 5) { const k = streak(); if (tell('hello', {t: `Good ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}${who ? ', ' + who : ''}`, s: `${k.cur > 1 ? `${k.cur} kept days in a row. ` : ''}${plural(v.left, 'small step')} before your first trade. The app ticks most of them for you.`, act: ['Get ready', 'go', 'prepare']})) return; }
+    const pb = active(), plan = pb && (pb.manage || []).find(x => /\b1\s*r\b/i.test(x));
+    for (const p of openTrades()) {
+      if (p.quick) continue;
+      const q = safe(() => otQuote(p.sym), null), d = p.stop != null ? Math.abs(p.entry - p.stop) : 0, at = q && q.ok ? (p.side === 'buy' ? q.bid : q.ask) : null, ico = flagIco({sym: p.sym, pair: p.label});
+      if (plan && d && at != null && (at - p.entry) * (p.side === 'buy' ? 1 : -1) >= d && tell('1r:' + p.id, {ico, t: `${p.label} has reached 1R`, s: dot(`Your plan says: ${plan}`)})) return;
+      const e = safe(() => EVX.nextBig(p.sym), null), mins = e ? Math.round((e.at - Date.now()) / 60000) : 99;
+      if (e && mins <= 15 && mins >= 1 && tell('news:' + e.id, {ico, t: `${e.name} in ${plural(mins, 'minute')}`, s: `You have ${p.label} open. Spreads can widen and price can jump when it comes out.`, act: ['See the event', 'news']})) return;
+    }
+    if (l.lossPct && f.known && f.start > 0) { const m = f.start * l.lossPct / 100, used = -(f.net || 0); if (used >= m * 0.7 && used < m && tell('nearloss', {t: 'Close to your loss limit', s: `${plain(used)} of ${plain(m)} used today. ${plain(m - used)} is left.`, act: ['See my limits', 'tab', 'limits']})) return; }
+    const last = Math.max(0, ...v.f.list.map(p => p.closeTime));
+    if (v.next === 'close' && v.closed && !v.open && Date.now() - last > 45 * 60000) tell('wrap', {t: 'Done for today?', s: `${plural(v.closed, 'trade')}, all reviewed. Closing the day takes one line.`, act: ['Close the day', 'go', 'close']});
+  }
+
+  /* ── the full review (static/trade-review-v1.js) ── */
+  const flagNames = p => rulesOf(p).map(ruleName);
+  function review(key, o) {
+    const go = () => {
+      const p = posOf(key); if (!p || !window.TREV) return false;
+      const d = C.dayKey(p.closeTime, TZ), L = (trades().get(d) || []).filter(x => x.account === p.account || d === today()).sort((a, b) => a.closeTime - b.closeTime), el = $('dxAsk'); if (el) el.remove(); hush();
+      TREV.open(p, Object.assign({list: L, onClose: () => { byEng = null; askCard(); paint(); render(true); }}, isOpen() ? {back: 'Back to Today'} : {}, o)); return true;
+    };
+    if (!go()) safe(() => window.JV3.dayLoad(true)).then(() => { byEng = null; if (!go()) say('That trade is not in the journal yet. Try again in a moment.'); }).catch(() => {});
+  }
+  /* The five parts of a trading day, each ticked only when it is true. Null for a trade from another day. */
+  function process(p) {
+    if (C.dayKey(p.closeTime, TZ) !== today()) return null;
+    byEng = null; const v = view(today()), L = v.f.list, yes = L.filter(x => x.follow === 'Yes').length, on = C.anyLimit(P.limits), bad = L.filter(broke).length;
+    return {left: v.toReview, ended: v.ended || v.open > 0, rows: [
+      {t: 'Prepared', ok: v.ready, s: v.ready ? 'Your routine was done' : `${v.prep.length - v.left} of ${plural(v.prep.length, 'step')} done`, act: 'prep', go: 'Finish it'},
+      {t: 'Protected', ok: on && !v.f.over, s: !on ? 'No daily limits set' : v.f.over ? `${plural(v.f.over, 'trade')} past your own limit` : 'Your daily limits were on', act: on ? '' : 'limits', go: 'Set limits'},
+      {t: 'Traded your plan', ok: L.length > 0 && yes === L.length && !bad, s: `${yes} of ${L.length} followed the plan${bad ? `, ${plural(bad, 'rule break')}` : ''}`},
+      {t: 'Journaled', ok: true, s: `${plural(L.length, 'trade')} saved for you`},
+      {t: 'Reviewed', ok: !v.toReview, s: v.toReview ? `${v.toReview} still to review` : 'Every closed trade looked at'}]};
+  }
+
+  /* ── the trading plan beside the chart: the active playbook, checked against the market on screen ── */
+  const PLAN = 'protrader.plan.v1', TFW = [[/\b(?:daily|1\s?d(?:ay)?)\b/i, '1d'], [/\bweekly\b/i, '1w'], [/\b4\s?h(?:r|our)?s?\b/i, '4h'], [/\b2\s?h\b/i, '2h'], [/\b1\s?h(?:r|our)?\b|\bhourly\b/i, '1h'], [/\b30\s?m(?:in)?s?\b/i, '30m'], [/\b15\s?m(?:in)?s?\b/i, '15m'], [/\b5\s?m(?:in)?s?\b/i, '5m'], [/\b1\s?m(?:in)?\b/i, '1m']];
+  const tfOf = t => { const m = TFW.find(x => x[0].test(t)); return m ? m[1] : null; };
+  const planMem = () => { const o = safe(() => JSON.parse(localStorage.getItem(PLAN)), null) || {}; return o.d === today() ? o : {d: today(), steps: {}, seen: {}, read: null}; };
+  const planSet = f => { const o = planMem(); f(o); try { localStorage.setItem(PLAN, JSON.stringify(o)); } catch (_) {} };
+  function planState() {
+    const pb = active(); if (!pb) return null;
+    const m = planMem(), sym = safe(() => S.sym, ''), done = m.steps[pb.id + '|' + sym] || [], c = C.checklist(pb, safe(() => window.JPRO.ticketHand(pb.id), {}), ticketCtx()), proc = pb.process || [], inIt = openTrades().filter(p => p.sym === sym && !p.quick).sort((a, b) => b.at - a.at)[0] || null, was = inIt && safe(() => window.JV3.noteOf('trade:' + inIt.key), null), hit = was && was.playbookId === pb.id ? c.rows.filter(r => r.required && (was.checkedRules || []).includes(r.id)).length : null;
+    const met = done.filter(i => i < proc.length).length + c.met, total = proc.length + c.total, miss = c.rows.find(r => r.required && !r.on), step = proc.findIndex((_, i) => !done.includes(i)), all = met === total && total > 0;
+    if (inIt) return {pb, sym, name: safe(() => PAIR_MAP[sym].label, sym), done, c, proc, met: hit == null ? 0 : hit, total: hit == null ? 0 : c.total, all: hit != null && hit === c.total, inIt, seen: m.seen[sym] || {}, read: m.read, now: 'You are in. Manage it by the plan'};
+    return {pb, sym, name: safe(() => PAIR_MAP[sym].label, sym), done, c, proc, met, total, all, inIt, seen: m.seen[sym] || {}, read: m.read,
+      now: all ? 'This setup matches your plan' : step >= 0 ? `Next: ${esc(proc[step])}` : miss ? `Missing: ${esc(miss.text)}` : 'Read your plan'};
+  }
+  const ring = (p, n) => { const r = 15.5, len = 2 * Math.PI * r, f = p.total ? p.met / p.total : 0; return `<svg class="dx-ring ${p.all ? 'ok' : ''}" width="${n}" height="${n}" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="${r}"/><circle cx="18" cy="18" r="${r}" stroke-dasharray="${(len * f).toFixed(1)} ${len.toFixed(1)}" ${f ? '' : 'style="display:none"'}/></svg>`; };
+  const ago = ms => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? plural(m, 'minute') + ' ago' : 'at ' + clock(ms); };
+  function planHtml() {
+    const p = planState(), all = books();
+    if (!p) return `<div class="dxp-none"><h3>Your plan, beside the chart</h3><p>Write down what must be true before you enter. The app checks what it can against the chart, you tick the rest, and it tells you when a setup matches.</p>${btn(all.length ? 'Choose my playbook' : 'Set up my plan', 'tab', 'playbook', 'pri')}</div>`;
+    const {pb, c} = p, tick = (on, no) => `<i class="${on ? 'ok' : no ? 'no' : ''}" aria-hidden="true">${on ? '✓' : no ? '✕' : ''}</i>`;
+    const step = (t, i) => { const tf = tfOf(t), on = p.done.includes(i), seen = tf && p.seen[tf], here = tf && safe(() => S.tf, '') === tf; return `<li class="${on ? 'on' : ''}"><button type="button" class="dxp-row" data-dx="planstep" data-v="${i}" aria-pressed="${on}">${on ? tick(true) : `<i aria-hidden="true">${i + 1}</i>`}<span>${esc(t)}${seen ? `<small>${tf.toUpperCase()} looked at ${ago(seen)}</small>` : ''}</span></button>${tf && !here && !on ? `<button type="button" class="dxp-tf" data-dx="plantf" data-v="${tf}" title="Show ${tf.toUpperCase()} on the chart">${tf.toUpperCase()}</button>` : ''}</li>`; };
+    const rule = r => { const no = r.measured && r.measured.ok === false && !r.on; return `<li class="${r.on ? 'on' : no ? 'no' : ''}"><button type="button" class="dxp-row" data-dx="planrule" data-v="${esc(r.id)}" aria-pressed="${r.on}">${tick(r.on, no)}<span>${esc(r.text)}${r.required ? '' : ' <em>optional</em>'}${r.measured && !r.byHand ? `<small>${esc(r.measured.why)}</small>` : r.byHand && r.measured ? '<small>Ticked by you</small>' : ''}</span></button></li>`; };
+    const part = (id, t, note, body, on) => `<details class="dxp-part" data-part="${id}" ${(st.planOpen || {})[id] ?? on ? 'open' : ''}><summary><b>${t}</b><span>${note}</span></summary>${body}</details>`, text = L => `<ol class="dxp-txt">${L.map(x => `<li>${esc(x)}</li>`).join('')}</ol>`;
+    return `<div class="dxp-hd">${all.length > 1 ? `<select data-dxc="planbook" aria-label="Trading plan">${all.map(b => `<option value="${esc(b.id)}" ${b.id === pb.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>` : `<h3>${esc(pb.name)}</h3>`}<button type="button" class="dx-link" data-dx="planedit" data-v="${esc(pb.id)}">Edit</button></div>
+      <div class="dxp-score ${p.all ? 'ok' : ''}"><div class="dxp-ring">${ring(p, 62)}<b>${p.total ? `${p.met}<small>/${p.total}</small>` : '–'}</b></div><div class="grow">${p.inIt ? `<b>You are in ${esc(p.name)}</b><span>${p.total ? p.all ? 'Every rule was met when you entered. ' : `${p.met} of ${p.total} rules were met when you entered. ` : ''}Now manage it by the plan.</span>` : `<b>${p.all ? 'Matches your plan' : p.met === 0 ? 'Not checked yet' : 'Not yet'}</b><span>${p.all ? `Every step and rule is met on ${esc(p.name)}.` : `${p.now} on ${esc(p.name)}`}</span>`}</div></div>
+      ${p.proc.length ? part('read', 'Read the chart', p.inIt ? 'for the next one' : `${p.done.length} of ${p.proc.length}`, `<ul class="dxp-list">${p.proc.map(step).join('')}</ul>`, !p.inIt) : ''}
+      ${part('rules', 'Before you enter', p.inIt ? 'for the next one' : `${c.met} of ${c.total}`, `<ul class="dxp-list">${c.rows.map(rule).join('')}</ul><p class="dxp-hint">The app checks what it can measure from the order on your ticket. Tap to correct it.</p>`, !p.inIt)}
+      ${(pb.manage || []).length ? part('manage', 'Once you are in', p.inIt ? 'now' : '', text(pb.manage), !!p.inIt) : ''}${(pb.exit || []).length ? part('exit', 'When to get out', '', text(pb.exit), !!p.inIt) : ''}
+      <div class="dxp-ft">${p.read ? `<span class="dxp-read">✓ Plan read ${ago(p.read)}</span>${btn('Read it again', 'planread', null, 'ghost')}` : btn('I have read my plan', 'planread', null, 'pri')}${p.done.length || c.rows.some(r => r.byHand) ? btn('Clear ticks', 'planclear', null, 'ghost') : ''}</div>`;
+  }
+  function paintPlan() {
+    const el = $('planPane'); if (!el || !el.classList.contains('active') || !ready) return;
+    const f = document.activeElement; if (f && el.contains(f) && f.tagName === 'SELECT') return;
+    const h = planHtml(); if (el._h === h) return;
+    const keep = f && el.contains(f) ? [f.dataset.dx, f.dataset.v] : null; el.innerHTML = h; el._h = h;
+    if (!el._wired) { el._wired = true; el.addEventListener('toggle', e => { const d = e.target.closest('[data-part]'); if (d) { st.planOpen = Object.assign({}, st.planOpen, {[d.dataset.part]: d.open}); el._h = ''; } }, true); }
+    if (keep) { const b = [...el.querySelectorAll(`[data-dx="${keep[0]}"]`)].find(x => x.dataset.v === keep[1]); if (b) b.focus({preventScroll: true}); }
+  }
+
   /* ── the Today card: top of the desktop panel, a chip on the phone ── */
-  const NEXT = {prepare: v => [`Get ready`, `${v.prep.length - v.left} of ${v.prep.length}`], trade: v => [v.open ? 'In a trade' : 'Ready to trade', v.open ? `${v.open} open` : 'wait for your setup'], review: v => [`Review ${plural(v.toReview, 'trade')}`, '10 seconds each'], close: () => ['Close the day', 'one tap']};
+  const NEXT = {prepare: v => [`Get ready`, `${v.prep.length - v.left} of ${v.prep.length}`], trade: v => [v.open ? 'In a trade' : 'Ready to trade', v.open ? `${v.open} open` : 'wait for your setup'], review: v => [`Review ${plural(v.toReview, 'trade')}`, 'a minute each'], close: () => ['Close the day', 'one tap']};
   function barHtml() {
     const v = view(today()), f = facts(), l = P.limits, k = streak(), cur = f.known ? f.net : null;
     const n = f.trades == null ? '' : l.maxTrades ? `${f.trades} of ${l.maxTrades} trades` : plural(f.trades, 'trade');
@@ -309,11 +436,7 @@
         <div class="dxbar-ends"><span>${lo ? '−' + plain(lo) + ' limit' : ''}</span><span>${hi ? '+' + plain(hi) + ' target' : ''}</span></div>`;
     }
     const nx = v.next ? NEXT[v.next](v) : null, pb = active();
-    let list = '';
-    if (pb) {
-      const c = C.checklist(pb, safe(() => window.JPRO.ticketHand(pb.id), {}), ticketCtx());
-      list = `<details class="dxbar-pb" ${st.pbOpen ? 'open' : ''}><summary data-dx="pbopen"><span>${esc(pb.name)}</span><b class="${c.met === c.total ? 'ok' : ''}">${c.met}/${c.total}</b></summary><ul>${c.rows.map(r => `<li class="${r.on ? 'ok' : r.measured && r.measured.ok === false ? 'no' : ''}"><i aria-hidden="true">${r.on ? '✓' : r.measured && r.measured.ok === false ? '✕' : '○'}</i><span>${esc(r.text)}${r.measured && !r.byHand ? `<small>${esc(r.measured.why)}</small>` : ''}</span></li>`).join('')}</ul></details>`;
-    }
+    const ps = pb ? planState() : null, list = ps && !safe(() => $('planPane').classList.contains('active'), false) ? `<button type="button" class="dxbar-plan" data-dx="plan">${ring(ps, 26)}<span class="grow"><b>${esc(pb.name)}</b><small>${ps.now}</small></span><em>${ps.total ? `${ps.met}/${ps.total}` : ''}</em></button>` : '';
     return `<div class="dxbar-top"><button type="button" class="dxbar-open" data-dx="open" title="Open your trading day"><b>Today</b>${cur == null ? '' : `<span class="${tone(cur)}">${cash(cur)}</span>`}<span class="dx-dim">${n}</span></button>${k.cur > 1 ? `<span class="dxbar-streak" title="Kept days in a row">${k.cur} kept</span>` : ''}<button type="button" class="dx-x sm" data-dx="hidebar" aria-label="Hide the Today card">✕</button></div>
       ${track}${h.length ? `<p class="dxbar-hit ${l.action === 'lock' ? 'lock' : ''}">${esc(h[0].text)}</p>` : ''}
       ${nx ? `<button type="button" class="dxbar-next" data-dx="go" data-v="${v.next}"><span>${nx[0]}</span><small>${nx[1]}</small></button>` : `<p class="dxbar-done">Day closed${v.result === 'kept' ? ' and kept' : ''}. See you tomorrow.</p>`}
@@ -390,7 +513,7 @@
   function stepReview(v) {
     const L = v.f.list.slice().sort((a, b) => (a.follow ? 1 : 0) - (b.follow ? 1 : 0) || a.closeTime - b.closeTime);
     if (!L.length) return '<p class="dx-dim">Closed trades land here with two quick questions each.</p>';
-    return L.map(p => `<details class="dx-trade" ${p.follow ? '' : 'open'}><summary><i class="dx-dot ${p.follow ? 'done' : ''}" aria-hidden="true">${p.follow ? '✓' : ''}</i><span class="grow"><b>${esc(p.pair)}</b> <span class="dx-dim">${esc(p.side)} · ${clock(p.closeTime)}</span></span><span class="${tone(p.c)}">${money(p.c)}${p.r != null ? `<small>${rTxt(p.r)}</small>` : ''}</span></summary><div class="dx-tq">${questions(p)}</div></details>`).join('')
+    return L.map(p => `<details class="dx-trade" ${p.follow ? '' : 'open'}><summary><i class="dx-dot ${p.follow ? 'done' : ''}" aria-hidden="true">${p.follow ? '✓' : ''}</i><span class="grow"><b>${esc(p.pair)}</b> <span class="dx-dim">${esc(p.side)} · ${clock(p.closeTime)}</span></span><span class="${tone(p.c)}">${money(p.c)}${p.r != null ? `<small>${rTxt(p.r)}</small>` : ''}</span></summary><div class="dx-tq">${questions(p)}<div class="dx-foot">${btn(p.done ? 'Open the review' : 'Review and replay', 'full', p.key, p.done ? 'ghost' : 'pri')}</div></div></details>`).join('')
       + `<div class="dx-foot"><span class="dx-dim">Answers are saved in your journal.</span>${btn('Open the journal', 'journal', null, 'ghost')}</div>`;
   }
   function stepClose(v) {
@@ -412,7 +535,7 @@
         <div class="dx-cal" role="list">${'<span></span>'.repeat(pad)}${H.map(d => { const sv = k.saved.includes(d.date), t = `${dateTxt(d.date)}: ${sv ? 'not kept, saved by your freeze' : RES[d.result]}`; return `<span role="listitem" class="${sv ? 'saved' : d.result}" title="${t}${d.why ? ' (' + esc(d.why) + ')' : ''}" aria-label="${t}">${d.result === 'kept' ? '✓' : d.result === 'broken' ? '✕' : +d.date.slice(8)}</span>`; }).join('')}</div>
         <p class="dx-dim">${k.best ? `Best run ${k.best}.` : 'Your first kept day starts the count.'}${k.freeze ? ' One freeze saved: the next broken day will not end your run.' : k.saved.length ? ' The amber day was saved by a freeze.' : ''}</p>
         <details><summary>What counts as kept?</summary><p class="dx-dim">You prepared, no rule was broken and every closed trade was reviewed. A prepared day with no setup also counts. Days without trading change nothing. Every seven kept days earns one freeze. Profit is never part of it.</p></details></section>
-        <section class="dx-card"><h3>After each trade</h3><label class="dx-sw"><input type="checkbox" data-dxc="prompt" ${P.prompt ? 'checked' : ''}><span>Ask me two quick questions when a ticket trade closes</span></label><label class="dx-sw"><input type="checkbox" data-dxc="bar" ${P.bar ? 'checked' : ''}><span>Show the Today card beside the chart</span></label><p class="dx-dim">Quick trades never open a card. They wait in Review.</p></section></aside></div>`;
+        <section class="dx-card"><h3>After each trade</h3><label class="dx-sw"><input type="checkbox" data-dxc="prompt" ${P.prompt ? 'checked' : ''}><span>Show me the result card when a ticket trade closes</span></label><label class="dx-sw"><input type="checkbox" data-dxc="talk" ${P.talk ? 'checked' : ''}><span>Speak up at the right moments: the start of the day, 1R, news, my limits</span></label><label class="dx-sw"><input type="checkbox" data-dxc="feel" ${P.feel ? 'checked' : ''}><span>Ask how I felt. Only I can see it</span></label><label class="dx-sw"><input type="checkbox" data-dxc="bar" ${P.bar ? 'checked' : ''}><span>Show the Today card beside the chart</span></label><p class="dx-dim">Quick mode is never interrupted. Its trades wait in Review.</p></section></aside></div>`;
   }
 
   function tabLimits() {
@@ -559,10 +682,15 @@
 
   /* ── taps ── */
   const ACT = {
-    open: () => open('today'), close, go: v => open('today', v), hidebar: () => { savePrefs({bar: false}); say('Hidden. Turn it back on from Today, under After each trade.'); },
-    tab: v => { st.tab = v; st.step = null; st.draft = null; st.edit = null; if (!isOpen()) return open(v); render(true); $('dx').scrollTop = 0; if (v === 'playbook') seenBook(); },
+    open: () => open('today'), close, go: v => { hush(); open('today', v); }, hidebar: () => { savePrefs({bar: false}); say('Hidden. Turn it back on from Today, under After each trade.'); },
+    tab: v => { hush(); st.tab = v; st.step = null; st.draft = null; st.edit = null; if (!isOpen()) return open(v); render(true); $('dx').scrollTop = 0; if (v === 'playbook') seenBook(); },
     step: v => { const cur = st.step || view(today()).next || 'close'; st.step = cur === v ? null : v; render(true); },
-    pbopen: () => { st.pbOpen = !st.pbOpen; if (st.pbOpen) { clearTimeout(st.pbT); st.pbT = setTimeout(() => { if (st.pbOpen) did('playbook'); }, 2500); } },
+    plan: () => { hush(); if (isOpen()) close(); if (safe(() => isMobile(), false)) openMobilePanel('plan'); else setRTab('plan', null); },
+    planstep: v => { const p = planState(), k = p.pb.id + '|' + p.sym, i = +v; planSet(o => { const a = o.steps[k] || []; o.steps[k] = a.includes(i) ? a.filter(x => x !== i) : a.concat([i]); }); planSaid(p); },
+    planrule: v => { const p = planState(), r = p.c.rows.find(x => x.id === v); if (!r) return; window.JPRO.setTicketSelection({playbookId: p.pb.id, hand: Object.assign({}, window.JPRO.ticketHand(p.pb.id), {[v]: !r.on})}); safe(() => window.JPRO.renderTicketPlaybook()); planSaid(p); },
+    plantf: v => goTF(v), planedit: v => { open('playbook'); ACT.edit(v); },
+    planclear: () => { const p = planState(); planSet(o => { delete o.steps[p.pb.id + '|' + p.sym]; }); window.JPRO.clearTicketSelection(); safe(() => window.JPRO.renderTicketPlaybook()); paint(); },
+    planread: () => { planSet(o => { o.read = Date.now(); }); did('playbook'); const p = planState(); say(p.total && !p.inIt ? `Plan read. ${p.met} of ${p.total} checks are met on ${p.name} right now.` : 'Plan read.'); paint(); },
     do: v => {
       if (v === 'news') { st.back = isOpen(); close(); window.EVX.open('events'); }
       else if (v === 'playbook') ACT.tab('playbook');
@@ -575,7 +703,8 @@
     rstd: () => { P.routine = C.ROUTINE(); saveRoutine(); st.routineEdit = false; render(true); },
     ans: (v, b) => { const p = posOf(b.dataset.k); if (!p) return; answer(p.key, {[b.dataset.f]: p[b.dataset.f] === v ? null : v}); st.askAt = Date.now() + 30000; if (isOpen()) render(true); askCard(); paintBar(); },
     askdone: () => { st.ask.shift(); st.askAt = Date.now(); askCard(); paint(); }, asklater: () => { st.ask = []; askCard(); say('It waits in Today, under Review.'); },
-    breathe, breathend: breathEnd, journal: () => { close(); window.JV3.open(); },
+    hush, news: () => { hush(); safe(() => EVX.open('events')); }, full: v => { st.ask = st.ask.filter(k => k !== v); review(v); },
+    breathe: () => { st.ask = []; askCard(); breathe(); }, breathend: breathEnd, journal: () => { close(); window.JV3.open(); },
     notrade: v => { const r = rec('me', today()); patch('me', today(), {noTrade: r.noTrade === v ? null : v}); render(true); },
     endday: () => { patch('me', today(), {end: Date.now()}); st.step = null; const v = view(today()); say(v.result === 'kept' ? 'Day kept. Well done.' : 'Day closed.'); syncSum(true); render(true); paintBar(); },
     reopen: () => { patch('me', today(), {end: null}); render(true); paintBar(); },
@@ -594,6 +723,9 @@
     reload: () => location.reload(), accounts: () => { close(); safe(() => openDeposit()); }, alerts: () => { close(); safe(() => NOTIFY.open()); }, signin: () => { close(); safe(() => ACCOUNT.open()); },
     fit: v => { safe(() => { TK.volume = +v; TK.auto = false; OT.render(); }); },
   };
+  const goTF = tf => { safe(() => setTF(tf, [...document.querySelectorAll('.tf-btn')].find(b => b.textContent.trim().toLowerCase() === tf))); if (safe(() => isMobile(), false)) safe(() => closeMobilePanel()); setTimeout(paint, 60); };
+  /* Say it once, at the tick that completes the plan. */
+  function planSaid(was) { const p = planState(); if (p.all && !was.all) say(`${p.name}: every check in your plan is met.`); paint(); }
   function readRoutine() { document.querySelectorAll('#dx [data-dxr]').forEach(i => { const x = P.routine[+i.dataset.dxr], t = i.value.trim(); if (x && t) P.routine[+i.dataset.dxr] = Object.assign({}, x, {text: t}); }); }
   function saveRoutine() { readRoutine(); savePrefs({routine: P.routine}).catch(e => say(e.message)); }
   async function saveLimits(l) {
@@ -614,7 +746,8 @@
   function onChange(e) {
     const t = e.target, c = t.dataset.dxc, l = t.dataset.dxl;
     if (c === 'book') { answer(t.dataset.k, {playbookId: t.value || null}); st.askAt = Date.now() + 30000; }
-    if (c === 'prompt' || c === 'bar') savePrefs({[c]: t.checked}).catch(x => say(x.message));
+    if (['prompt', 'bar', 'talk', 'feel'].includes(c)) savePrefs({[c]: t.checked}).catch(x => say(x.message));
+    if (c === 'planbook') { t.blur(); savePrefs({active: t.value}).then(paint).catch(x => say(x.message)); }
     if (c === 'rvacct') { st.rv.acct = t.value; t.blur(); render(true); }
     if (c === 'focus') { t.blur(); afterStep(); render(true); }
     if (l && st.draft) {
@@ -630,12 +763,13 @@
     if (!s.trades || sig === st.sumSig || (!now && Date.now() - (st.sumAt || 0) < 20000)) return;
     st.sumSig = sig; st.sumAt = Date.now(); patch('me', t, {sum: s});
   }
-  function paint() { if (!ready) return; paintBar(); render(); }
+  function paint() { if (!ready) return; paintBar(); paintPlan(); render(); }
   function beat() {
     if (document.hidden || !ready) return;
     const u = user() ? String(user().id || user().email || 1) : null;
     if (uid !== u && safe(() => ACCOUNT.booted(), false)) { const was = uid; uid = u; if (was !== null || (u && !signed) || (!u && signed)) { DAYS.clear(); booksIn = false; safe(() => window.JV3.forgetDay()); load(); return; } }
-    const t = today(), key = acctKey(), f = facts(), h = hits();
+    const t = today(), key = acctKey(), f = facts(), h = hits(), tk = safe(() => S.sym + '|' + S.tf, '');
+    if (tk && tk === st.tfKey) { if (Date.now() - st.tfAt >= 5000 && !st.tfDone) { st.tfDone = true; planSet(o => { const [a, b] = tk.split('|'); (o.seen[a] = o.seen[a] || {})[b] = Date.now(); }); } } else { st.tfKey = tk; st.tfAt = Date.now(); st.tfDone = false; }
     if (st.day && st.day !== t) { st.step = null; if (signed) load(); }                       // a new day begins
     st.day = t;
     h.forEach(x => { if ((x.id === 'loss' || x.id === 'profit') && key && !f.hits.includes(x.id)) { patch(key, t, {hit: x.id}); say(x.text, 6000); } });
@@ -643,7 +777,8 @@
     if (f.trades > 0 && !rec('me', t).start) patch('me', t, {start: Date.now(), auto: true});
     if (st.ask.length && Date.now() - st.askAt > 45000 && !($('dxAsk') && $('dxAsk').contains(document.activeElement))) { st.ask = []; askCard(); }        // unanswered: it waits in Review
     if (key && key.startsWith('ctrader:')) safe(() => window.JV3.dayLoad());
-    syncSum(); paint();
+    if (st.ask.length) askCard();                                    // it may have waited behind another page
+    safe(() => moments(f)); syncSum(); paint();
   }
   function boot() {
     const dock = $('mDockSum');
@@ -663,7 +798,7 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden && signed) load(); });
   }
 
-  window.TDAY = {open, close, gate, mark, onOrder, onPaperClose, onCtrClose, renderTicket, ticketCtx, reason: () => st.why.trim(), activePlaybook: () => (active() ? P.active : null), paint, reload: load, view: d => view(d || today()), broke, rulesOf,
+  window.TDAY = {review, process, flagNames, acctName: id => safe(() => byEng.acctShort(id), ''), endDay: () => { ACT.endday(); open('today'); }, open, close, gate, mark, onOrder, onPaperClose, onCtrClose, renderTicket, ticketCtx, reason: () => st.why.trim(), activePlaybook: () => (active() ? P.active : null), paint, reload: load, view: d => view(d || today()), broke, rulesOf,
     _state: () => ({P, DAYS, st, TZ, signed, ready}), _facts: () => { fcAt = 0; return facts(); }};
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(boot, 0)); else setTimeout(boot, 0);
 })();

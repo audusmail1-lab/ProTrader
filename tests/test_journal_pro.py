@@ -209,3 +209,17 @@ def test_mentor_mode_rbac_sharing_and_feedback(env):
     exp = journal_store.export_user_data(2)
     assert len(exp["paper"]) == 3 and len(exp["feedback"]) == 2
     assert journal_store.delete_user_data(2) >= 5
+
+
+def test_a_full_review_is_kept_clean_and_feelings_stay_with_the_trader(env):
+    k = "trade:paper|id9@1.07"
+    body = {"follow": "Yes", "grade": "A", "exec": "Good", "feelIn": "Calm", "feelOut": "FOMO", "done": True, "noBook": True,
+            "tags": ["Closed too soon"], "junk": "x"}
+    assert env.c.post("/api/journal/note", json={"k": k, "body": body}, headers=H("stu1")).status_code == 200
+    mine = env.c.get("/api/journal/data", headers=H("stu1")).json()["notes"][k]
+    assert mine == {f: v for f, v in body.items() if f != "junk"}
+    env.c.post("/api/journal/note", json={"k": k, "body": {**body, "exec": "Superb", "feelIn": "Sleepy", "done": "yes"}}, headers=H("stu1"))
+    again = env.c.get("/api/journal/data", headers=H("stu1")).json()["notes"][k]
+    assert not {"exec", "feelIn", "done"} & set(again) and again["feelOut"] == "FOMO"
+    seen = env.c.get("/api/journal/mentor/student/2", headers=H("teacher")).json()["notes"][k]       # an instructor
+    assert seen["grade"] == "A" and "feelIn" not in seen and "feelOut" not in seen

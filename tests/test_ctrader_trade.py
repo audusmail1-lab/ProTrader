@@ -754,3 +754,31 @@ class OwnLimitsTests(Base):
         for bad in ("", "abc", "-5", "80", "nan"):
             r, pos = self.quick(c, safetyPct=bad)
             self.assertEqual((r["state"], pos["sl"]), ("filled", None), bad)
+
+
+class BarsTests(Base):
+    """The broker's own candles for the trade review's replay: read-only, own account, real prices."""
+
+    def get(self, c, **q):
+        return c.get(API + "/bars", params={"account": "1001", "symbol": "EURUSD", "gran": "60", **q})
+
+    def test_the_brokers_candles_come_back_whole_and_in_order(self):
+        c, end = self.linked(), int(time.time()) // 60 * 60 - 600
+        sid = next(k for k, v in __import__("tests.ctrader_fake_broker", fromlist=["SYMBOLS"]).SYMBOLS.items() if v[0] == "EURUSD")
+        self.broker.bars[sid] = {end // 60 - i: (1.0850, 1.0853, 1.0849, 1.0851) for i in range(1300)}
+        self.addCleanup(self.broker.bars.clear)
+        r = self.get(c, start=end - 1200 * 60, end=end)
+        self.assertEqual(r.status_code, 200, r.text)
+        b = r.json()["bars"]
+        self.assertEqual((len(b), b[0]["t"], b[-1]["t"]), (1201, end - 1200 * 60, end))          # three replies joined, none missing
+        self.assertEqual((b[5]["o"], b[5]["h"], b[5]["l"], b[5]["c"]), (1.085, 1.0853, 1.0849, 1.0851))
+        self.assertEqual(self.broker.new_orders, [])
+
+    def test_only_the_persons_own_account_and_sensible_ranges(self):
+        c, now = self.linked(), int(time.time())
+        self.assertEqual(self.client().get(API + "/bars").status_code, 401)
+        self.assertEqual(self.get(c, account="2002", start=now - 600, end=now).status_code, 409)       # somebody else's
+        self.assertEqual(self.get(c, account="1009", start=now - 600, end=now).status_code, 409)       # a live account
+        self.assertEqual(self.get(c, symbol="NOPE", start=now - 600, end=now).status_code, 409)
+        for q in ({"gran": "7"}, {"start": now, "end": now - 5}, {"start": "x", "end": now}, {"start": now - 86400 * 30, "end": now}):
+            self.assertEqual(self.get(c, **{"start": now - 600, "end": now, **q}).status_code, 400, q)
