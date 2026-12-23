@@ -119,12 +119,12 @@
   function fillHtml(pb, p) {
     if (!P.on || p.inIt || !watchable(pb)) return '';
     const v = read(pb, S.sym);
-    if (leftOver(v)) return '<div class="pw-fill"><button type="button" class="dx-btn" data-dx="pwclear">Take the old stop and target off</button><small>The stop and target on your ticket belong to a setup that is over.</small></div>';
+    const old = leftOver(v); if (old && !(v.setup && v.setup.complete)) return '<div class="pw-fill"><button type="button" class="dx-btn" data-dx="pwclear">Take the old stop and target off</button><small>The stop and target on your ticket belong to a setup that is over.</small></div>';
     if (!v.setup || !v.setup.complete) return '';
     const L = levels(v); if (!L) return `<p class="pw-note">Price has already passed the level that proves this setup wrong. Wait for the next one.</p>`;
-    const sl = ticketStop(), rr = safe(() => TK.tpOn && Number.isFinite(TK.tp) && sl != null ? Math.abs(TK.tp - L.at) / Math.abs(L.at - sl) : 0, 0), on = W.stopCheck(v.setup, side(), sl, String).ok && rr >= v.spec.need - .05;
+    const sl = ticketStop(), rr = safe(() => TK.tpOn && Number.isFinite(TK.tp) && sl != null ? Math.abs(TK.tp - L.at) / Math.abs(L.at - sl) : 0, 0), on = !old && W.stopCheck(v.setup, side(), sl, String).ok && rr >= v.spec.need - .05;
     if (on) return p.all ? '' : '<p class="pw-note">Your stop and target are on the ticket. Nothing has been sent.</p>';
-    return `<div class="pw-fill"><button type="button" class="dx-btn pri" data-dx="pwfill">Put the stop and target on my ticket</button>
+    return `<div class="pw-fill"><button type="button" class="dx-btn pri" data-dx="pwfill">Put the ${old ? 'new ' : ''}stop and target on my ticket</button>
       <small>${v.setup.dir > 0 ? 'Buy' : 'Sell'}, stop ${px(v.sym, L.sl)}, target ${px(v.sym, L.tp)} (${L.r.toFixed(1)}R).${v.setup.room < v.spec.need ? ` The last ${v.setup.dir > 0 ? 'high' : 'low'} is ${v.setup.room.toFixed(1)}R away, so this target needs a new ${v.setup.dir > 0 ? 'high' : 'low'}.` : ''} It fills the boxes and sends nothing.</small></div>`;
   }
   /* What each check means, for someone still learning it. */
