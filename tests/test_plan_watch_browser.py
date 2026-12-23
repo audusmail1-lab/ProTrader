@@ -72,19 +72,24 @@ def run(pg, phone):
     check(v["why"][-1] == "Yours to judge. Tap to tick it.", f"{who}: a rule only a person can judge stays theirs", v["why"])
     check(drawn(pg) == 0, f"{who}: nothing is drawn before there is a setup")
 
+    away, back = ("closeMobilePanel()", "openMobilePanel('plan')") if phone else ("setRTab('trade', null)", "setRTab('plan', null)")
+    pg.evaluate(away); pg.wait_for_timeout(400)
     pg.evaluate("feedPath('frxEURUSD', PATH.start.concat(PATH.brk.slice(0, 1)))"); pg.wait_for_timeout(300)
     check("EUR/USD 1H: one chart check to go" in pg.evaluate("document.getElementById('voiceText').textContent") and pg.evaluate("!document.getElementById('dxSay')"), f"{who}: one check to go is a short message, not a card")
-    pg.evaluate("feedPath('frxEURUSD', PATH.start.concat(PATH.brk))"); pg.wait_for_timeout(400)
+    pg.evaluate(back); pg.evaluate("feedPath('frxEURUSD', PATH.start.concat(PATH.brk))"); pg.wait_for_timeout(600)
     v = pg.evaluate(PLAN)
     check(v["score"] == "2/5" and v["on"][0] and v["on"][2] and not v["on"][1] and v["next"] == 1, f"{who}: the break and the block tick themselves, the zone is next", v)
     check(v["head"] == "A buy setup is forming" and "Waits for a close between" in v["sub"], f"{who}: it says what is still missing", v)
 
-    pg.evaluate("feedPath('frxEURUSD', PATH.start.concat(PATH.brk, PATH.back))"); pg.wait_for_timeout(500)
+    pg.evaluate("window.CHIME = 0; const _f = ALERT_ENGINE.fire; ALERT_ENGINE.fire = e => { CHIME++; return _f(e); }; feedPath('frxEURUSD', PATH.start.concat(PATH.brk, PATH.back)); 0"); pg.wait_for_timeout(500)
     v = pg.evaluate(PLAN)
+    check(pg.evaluate("CHIME === 1 && !document.getElementById('dxSay')"), f"{who}: a trader already reading the plan hears it, and no card covers it")
+    pg.evaluate(away); pg.wait_for_timeout(400); pg.evaluate("localStorage.removeItem('protrader.planwatch.told.v1'); PLANW.tick()"); pg.wait_for_timeout(300)
     check(v["score"] == "3/5" and v["head"] == "Your setup is here" and "for a buy" in v["sub"] and v["chips"][0].endswith("Ready"), f"{who}: the chart part completes", v)
     say = pg.evaluate("document.getElementById('dxSay')?.innerText || ''")
     check("Your setup is here: EUR/USD 1H" in say and "not that it will win" in say, f"{who}: a card says so once", say)
     pg.evaluate("TDAY.hush(); PLANW.tick()"); check(pg.evaluate("!document.getElementById('dxSay')"), f"{who}: and only once")
+    pg.evaluate(back); pg.wait_for_timeout(500)
     check(drawn(pg) > 0, f"{who}: the entry zone is drawn on the chart")
     check(pg.evaluate("TK.slOn") is False, f"{who}: the ticket is untouched until asked")
 
@@ -110,6 +115,9 @@ def run(pg, phone):
     check(v["head"] == "Setup is off" and "closed through" in v["sub"] and not any(v["on"][:4]), f"{who}: a failed setup takes every chart tick off and says why", v)
     check(pg.evaluate("Object.keys(JPRO.ticketHand('pbx')).length") == 0, f"{who}: hand ticks go with the setup they were made on")
     check("order block was closed through" in pg.evaluate("document.querySelector('.pw-log').innerText"), f"{who}: the record keeps it")
+    check("belong to a setup that is over" in v["fill"], f"{who}: it warns that the ticket still holds the failed setup's levels", v["fill"])
+    pg.click("#planPane [data-dx=pwclear]"); pg.wait_for_timeout(300)
+    check(pg.evaluate("!TK.slOn && !TK.tpOn && !document.querySelector('.pw-fill')"), f"{who}: and takes them off when asked")
     check(v["wide"] <= 0 and pg.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0, f"{who}: nothing runs off the side", v["wide"])
 
     # another market in the plan completes while this one is on screen; in Quick mode it must not put a card over the buttons
@@ -120,6 +128,8 @@ def run(pg, phone):
     check(pg.evaluate("!document.getElementById('dxSay') && document.getElementById('voiceText').textContent").__str__().startswith("Your setup is here: GBP/USD"), f"{who}: in Quick mode it is one line of text, never a card")
     pg.evaluate("openMobilePanel('plan')" if phone else "setRTab('plan', null)"); pg.click("#planPane [data-dx=pwon]"); pg.wait_for_timeout(300)
     check(pg.evaluate("document.querySelector('.pw-live').textContent") == "Not watching" and pg.evaluate("TDAY.ticketCtx().watch") is None, f"{who}: it can be switched off")
+    dead = pg.evaluate("(() => { showToast('A message as wide as the ones the app really shows here.', 50); const r = document.getElementById('voiceToast').getBoundingClientRect(), e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !!(e && e.closest('#voiceToast')); })()")
+    check(not dead, f"{who}: a message strip never swallows a tap")
     check(pg.evaluate("PWSENT") == 0, f"{who}: no order was ever sent")
     check(not pg.errs, f"{who}: no page errors", pg.errs[:3])
 

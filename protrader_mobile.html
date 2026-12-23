@@ -973,7 +973,7 @@ body:has(.modal-backdrop.open) .vx-wrap,body:has(dialog[open]) .vx-wrap{z-index:
   border:1px solid var(--bd-2);border-radius:var(--r-md);
   padding:8px 16px;font-size:12px;color:var(--tx-1);font-weight:600;
   z-index:1000;opacity:0;transition:all var(--t2);white-space:nowrap;
-  box-shadow:var(--sh-card);
+  box-shadow:var(--sh-card);pointer-events:none;   /* words only: faded out it must not swallow the tap beneath it */
 }
 .voice-toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 

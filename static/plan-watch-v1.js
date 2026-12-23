@@ -97,13 +97,14 @@
   const way = d => d > 0 ? 'buy' : 'sell';
   const EYE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/></svg>';
   function headline(v, p) {
-    if (v.err) return ['Watching', v.err];
-    if (v.loading) return ['Reading the chart', `Loading ${label(v.sym)} ${v.tf.toUpperCase()} candles`];
-    if (!v.spec.anchor) return p.all ? ['Matches your plan', 'Read your plan, then it is your decision.'] : ['Not yet', p.now];
-    if (!v.setup) return [v.ended && v.at - v.ended.at < 3 * W.TF[v.tf] ? 'Setup is off' : 'Nothing yet', v.ended && v.at - v.ended.at < 3 * W.TF[v.tf] ? `${v.ended.why} at ${clock(v.ended.at)}. ${v.wait || ''}` : v.wait || 'Waiting for the first check'];
     if (p.all) return ['Matches your plan', 'Read your plan, then it is your decision.'];
+    if (!v.setup && p.step) return ['Not yet', `Next: ${p.step}`];                     // the trader's own reading comes first
+    if (v.err) return ['Not yet', `${p.left ? `Missing: ${p.left}. ` : ''}${v.err}`];
+    if (v.loading) return ['Reading the chart', `Loading ${label(v.sym)} ${v.tf.toUpperCase()} candles`];
+    if (!v.spec.anchor) return ['Not yet', `Missing: ${p.left}`];
+    if (!v.setup) return [v.ended && v.at - v.ended.at < 3 * W.TF[v.tf] ? 'Setup is off' : 'Nothing yet', v.ended && v.at - v.ended.at < 3 * W.TF[v.tf] ? `${v.ended.why} at ${clock(v.ended.at)}. ${v.wait || ''}` : v.wait || 'Waiting for the first check'];
     if (v.setup.complete) return ['Your setup is here', `The chart part is complete for a ${way(v.setup.dir)}.${p.left ? ` Left: ${p.left}` : ''}`];
-    const w = v.spec.market.find(r => r.required && !(v.checks[r.id] || {}).ok), c = w && v.checks[w.id]; return [`A ${way(v.setup.dir)} setup is forming`, c && c.wait || p.now];
+    const w = v.spec.market.find(r => r.required && !(v.checks[r.id] || {}).ok), c = w && v.checks[w.id]; return [`A ${way(v.setup.dir)} setup is forming`, c && c.wait || `Missing: ${p.left}`];
   }
   function short(v, n) { return v.loading ? '…' : v.err ? '!' : v.setup && v.setup.complete ? 'Ready' : `${v.met}/${n}`; }
   function headHtml(pb) {
@@ -113,9 +114,13 @@
     return `<div class="pw-bar ${P.on ? '' : 'off'}"><span class="pw-live"><i aria-hidden="true"></i>${P.on ? 'Watching' : 'Not watching'}</span>${P.on ? `${opts.length > 1 ? `<select data-dxc="pwtf" aria-label="Timeframe to watch">${opts.map(t => `<option value="${t}" ${t === tf ? 'selected' : ''}>${t.toUpperCase()}${t === tf ? '' : t === own ? ', the plan’s' : t === ct ? ', like the chart' : ''}</option>`).join('')}</select>` : `<b class="pw-tf">${tf.toUpperCase()}</b>`}
       <button type="button" class="pw-t ico" data-dx="pwmarks" aria-pressed="${P.marks}" aria-label="Marks on the chart" title="${P.marks ? 'Hide' : 'Show'} the marks on the chart">${EYE}</button>` : ''}<button type="button" class="pw-t" data-dx="pwon" aria-pressed="${P.on}">${P.on ? 'Stop' : 'Watch my plan'}</button></div>${chips}${P.on && !inPlan(pb, here) ? `<p class="pw-out">${esc(label(here))} is not one of this plan’s markets.</p>` : ''}`;
   }
+  /* Levels this panel put on the ticket belong to one setup. When that setup is gone they are the wrong levels. */
+  const leftOver = v => { const F = st.filled; return !!F && F.sym === v.sym && ticketStop() === F.sl && !v.loading && !v.err && (!v.setup || v.setup.key !== F.key); };
   function fillHtml(pb, p) {
     if (!P.on || p.inIt || !watchable(pb)) return '';
-    const v = read(pb, S.sym); if (!v.setup || !v.setup.complete) return '';
+    const v = read(pb, S.sym);
+    if (leftOver(v)) return '<div class="pw-fill"><button type="button" class="dx-btn" data-dx="pwclear">Take the old stop and target off</button><small>The stop and target on your ticket belong to a setup that is over.</small></div>';
+    if (!v.setup || !v.setup.complete) return '';
     const L = levels(v); if (!L) return `<p class="pw-note">Price has already passed the level that proves this setup wrong. Wait for the next one.</p>`;
     const sl = ticketStop(), rr = safe(() => TK.tpOn && Number.isFinite(TK.tp) && sl != null ? Math.abs(TK.tp - L.at) / Math.abs(L.at - sl) : 0, 0), on = W.stopCheck(v.setup, side(), sl, String).ok && rr >= v.spec.need - .05;
     if (on) return p.all ? '' : '<p class="pw-note">Your stop and target are on the ticket. Nothing has been sent.</p>';
@@ -164,18 +169,20 @@
     const dp = safe(() => otSpec(v.sym).dp, 5), r = x => +x.toFixed(dp), R = v.spec.need + .1;      // a little over what the plan asks, so a tick of movement does not undo it
     return {sl: r(v.setup.stop), tp: r(e + d * R * risk), dir: d > 0 ? 'buy' : 'sell', at: e, r: R};
   }
+  const toTop = () => { for (let e = document.getElementById('planPane'); e && e !== document.body; e = e.parentElement) if (e.scrollTop) e.scrollTop = 0; };
   const TOUR = () => window.TDAY && window.TDAY.paint && window.TDAY.paint();
   const act = {
     pwon: () => { P.on = !P.on; keep(); tick(); TOUR(); },
     pwmarks: () => { P.marks = !P.marks; keep(); draw(); TOUR(); },
     pwtf: v => { const pb = book(); if (!pb) return; if (v === planTf(pb)) delete P.tf[pb.id]; else P.tf[pb.id] = v; keep(); tick(); TOUR(); },
-    pwgo: v => { if (safe(() => PAIR_MAP[v])) { selectPair(v); setTimeout(() => { tick(); TOUR(); }, 60); } },
-    pwfill: () => { const pb = book(), v = pb && read(pb, S.sym), L = v && v.setup && levels(v); if (!L) return; fillLevels(L.sl, L.tp, L.dir); showToast('Stop and target are on your ticket. Nothing has been sent.', 3600); TOUR(); },
+    pwgo: v => { if (safe(() => PAIR_MAP[v])) { selectPair(v); setTimeout(() => { tick(); TOUR(); toTop(); }, 60); } },
+    pwfill: () => { const pb = book(), v = pb && read(pb, S.sym), L = v && v.setup && levels(v); if (!L) return; fillLevels(L.sl, L.tp, L.dir); st.filled = {sym: S.sym, key: v.setup.key, sl: TK.sl}; showToast('Stop and target are on your ticket. Nothing has been sent.', 3600); TOUR(); },
+    pwclear: () => { st.filled = null; OT.consumeLevels(); TOUR(); },
     pwticket: () => { if (safe(() => isMobile(), false)) openMobilePanel('trade'); else setRTab('trade', null); },
     pwauto: v => { const pb = book(); if (!pb) return; const hand = Object.assign({}, window.JPRO.ticketHand(pb.id)); delete hand[v]; window.JPRO.setTicketSelection({playbookId: pb.id, hand}); safe(() => window.JPRO.renderTicketPlaybook()); TOUR(); },
     pwshow: id => show(id),
     pwterm: id => { st.term = st.term === id ? null : id; TOUR(); },
-    pwopen: v => { safe(() => window.TDAY.hush()); const [sym, tf] = String(v).split('|'); if (S.sym !== sym) selectPair(sym); if (S.tf !== tf) safe(() => setTF(tf, [...document.querySelectorAll('.tf-btn')].find(b => b.textContent.trim().toLowerCase() === tf))); if (safe(() => isMobile(), false)) openMobilePanel('plan'); else { if (safe(() => !WS.st.analysis)) WS.toggle('analysis'); setRTab('plan', document.querySelector('.rtab[data-tab=plan]')); } setTimeout(TOUR, 80); },
+    pwopen: v => { safe(() => window.TDAY.hush()); const [sym, tf] = String(v).split('|'); if (S.sym !== sym) selectPair(sym); if (S.tf !== tf) safe(() => setTF(tf, [...document.querySelectorAll('.tf-btn')].find(b => b.textContent.trim().toLowerCase() === tf))); if (safe(() => isMobile(), false)) openMobilePanel('plan'); else { if (safe(() => !WS.st.analysis)) WS.toggle('analysis'); setRTab('plan', document.querySelector('.rtab[data-tab=plan]')); } setTimeout(() => { TOUR(); toTop(); }, 80); },
   };
 
   /* ── on the chart ── */
@@ -190,7 +197,7 @@
     const T = safe(() => CHART_THEME.get(), {}), blue = safe(() => getComputedStyle(document.documentElement).getPropertyValue('--blue').trim(), '') || '#3B82F6', amber = '#D97706', red = T.positionStop || '#DC2626', green = T.positionTarget || '#059669', ts = CH.chart.timeScale(), Y = p => CH.candle.priceToCoordinate(p);
     target.useMediaCoordinateSpace(({context: g, mediaSize: {width, height}}) => {
       const right = width - 4, used = []; g.save(); g.font = '600 11px Geist, system-ui, sans-serif'; g.textBaseline = 'middle';
-      const tag = (txt, x, y, col, up) => { const w = g.measureText(txt).width + 12, h = 17; let yy = y; for (const k of [0, up ? -1 : 1, up ? -2 : 2, up ? 1 : -1]) { yy = y + k * (h + 2); if (yy > 10 && yy < height - 10 && !used.some(u => x < u.x + u.w && x + w > u.x && Math.abs(yy - u.y) < h)) break; } used.push({x, y: yy, w}); g.globalAlpha = 1; g.fillStyle = col; g.beginPath(); if (g.roundRect) g.roundRect(x, yy - h / 2, w, h, 5); else g.rect(x, yy - h / 2, w, h); g.fill(); g.fillStyle = '#fff'; g.fillText(txt, x + 6, yy + .5); };
+      const tag = (txt, x, y, col, up) => { const w = g.measureText(txt).width + 12, h = 17; let yy = y; x = Math.max(4, Math.min(x, right - w)); for (const k of [0, up ? -1 : 1, up ? -2 : 2, up ? 1 : -1]) { yy = y + k * (h + 2); if (yy > 10 && yy < height - 10 && !used.some(u => x < u.x + u.w && x + w > u.x && Math.abs(yy - u.y) < h)) break; } used.push({x, y: yy, w}); g.globalAlpha = 1; g.fillStyle = col; g.beginPath(); if (g.roundRect) g.roundRect(x, yy - h / 2, w, h, 5); else g.rect(x, yy - h / 2, w, h); g.fill(); g.fillStyle = '#fff'; g.fillText(txt, x + 6, yy + .5); };
       const line = (x0, x1, y, col, dash, w) => { g.strokeStyle = col; g.lineWidth = w || 1.5; g.setLineDash(dash || []); g.beginPath(); g.moveTo(x0, Math.round(y) + .5); g.lineTo(x1, Math.round(y) + .5); g.stroke(); g.setLineDash([]); };
       const lit = id => st.flash && st.flash.id === id && Date.now() < st.flash.until;
       v.spec.market.forEach(r => {
@@ -207,9 +214,9 @@
         }
       });
       if (v.setup.complete || lit((v.spec.stop || {}).id)) {
-        const mine = ticketStop(), set = mine != null && W.stopCheck(v.setup, side(), mine, String).ok, y = Y(set ? mine : v.setup.stop), x = xAt(ts, v.setup.since);
+        const mine = ticketStop(), set = mine != null && !leftOver(v) && W.stopCheck(v.setup, side(), mine, String).ok, y = Y(set ? mine : v.setup.stop), x = xAt(ts, v.setup.since);
         if (y != null && x != null) { g.globalAlpha = .9; line(Math.max(0, x), right, y, red, [6, 4], 1.4); tag(set ? 'Your stop' : 'Stop goes here', Math.max(6, x + 6), y, red, v.setup.dir < 0); }
-        const t = set ? safe(() => TK.tpOn && Number.isFinite(TK.tp) ? Y(TK.tp) : null, null) : null; if (t != null && x != null) { g.globalAlpha = .9; line(Math.max(0, x), right, t, green, [6, 4], 1.4); tag('Your target', Math.max(6, x + 6), t, green, v.setup.dir > 0); }
+        const t = set ? safe(() => TK.tpOn && Number.isFinite(TK.tp) && v.setup.dir * (TK.tp - v.price) > 0 ? Y(TK.tp) : null, null) : null; if (t != null && x != null) { g.globalAlpha = .9; line(Math.max(0, x), right, t, green, [6, 4], 1.4); tag('Your target', Math.max(6, x + 6), t, green, v.setup.dir > 0); }
       }
       g.restore();
     });
@@ -228,15 +235,17 @@
 
   /* ── speaking up ── */
   function told(k) { const o = load(TOLD, []); if (o.includes(k)) return true; o.push(k); try { localStorage.setItem(TOLD, JSON.stringify(o.slice(-80))); } catch (_) {} return false; }
+  /* Already reading this market's plan: the panel says it, a card would only cover it. */
+  const looking = sym => S.sym === sym && !document.hidden && safe(() => { const p = document.getElementById('planPane'), r = p.getBoundingClientRect(); return p.classList.contains('active') && r.width > 40 && r.left < innerWidth && (!isMobile() || document.getElementById('rightPanel').classList.contains('open')); }, false);
   function speak(pb, v) {
     const s = v.setup; if (!s || v.total < 2 || !safe(() => window.TDAY.wantsSetup(v.sym), true)) return;
     const name = `${label(v.sym)} ${v.tf.toUpperCase()}`, base = `${pb.id}|${v.sym}|${v.tf}|${s.key}`, n = v.bars.length;
     if (s.complete && s.fresh) {
       if (told(base)) return; const text = `All ${v.total} chart checks are in, for a ${way(s.dir)}. Read your plan first. It means this is your setup, not that it will win.`;
-      const shown = safe(() => window.TDAY.tell(`pw:${base}`, {t: `Your setup is here: ${name}`, s: text, act: ['Show me', 'pwopen', `${v.sym}|${v.tf}`], ms: 30000}), false); if (!shown) safe(() => showToast(`Your setup is here: ${name}, a ${way(s.dir)}. All ${v.total} chart checks are in.`, 6000));
+      const shown = looking(v.sym) || safe(() => window.TDAY.tell(`pw:${base}`, {t: `Your setup is here: ${name}`, s: text, act: ['Show me', 'pwopen', `${v.sym}|${v.tf}`], ms: 30000}), false); if (!shown) safe(() => showToast(`Your setup is here: ${name}, a ${way(s.dir)}. All ${v.total} chart checks are in.`, 6000));
       safe(() => window.ALERT_ENGINE.fire({category: 'price', tag: 'plan:' + base, title: `Your setup is here: ${name}`, body: text, sym: v.sym, noBanner: true, noOsNotify: !document.hidden}));
     } else if (!s.complete && v.total > 2 && v.met === v.total - 1) {
-      const lastOn = Math.max(...v.spec.market.map(r => (v.checks[r.id] || {}).ok ? v.checks[r.id].at : 0)); if (lastOn < v.bars[n - 1].time + W.TF[v.tf] || told(base + ':a')) return;
+      const lastOn = Math.max(...v.spec.market.map(r => (v.checks[r.id] || {}).ok ? v.checks[r.id].at : 0)); if (lastOn < v.bars[n - 1].time + W.TF[v.tf] || told(base + ':a') || looking(v.sym)) return;
       const left = v.spec.market.find(r => r.required && !(v.checks[r.id] || {}).ok); safe(() => showToast(`${name}: one chart check to go. ${left ? (v.checks[left.id] || {}).wait || left.text : ''}`, 5200));
     }
   }

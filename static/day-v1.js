@@ -396,9 +396,9 @@
     const m = planMem(), sym = safe(() => S.sym, ''), done = m.steps[pb.id + '|' + sym] || [], c = C.checklist(pb, safe(() => window.JPRO.ticketHand(pb.id), {}), ticketCtx()), proc = pb.process || [], inIt = openTrades().filter(p => p.sym === sym && !p.quick).sort((a, b) => b.at - a.at)[0] || null, was = inIt && safe(() => window.JV3.noteOf('trade:' + inIt.key), null), hit = was && was.playbookId === pb.id ? c.rows.filter(r => r.required && (was.checkedRules || []).includes(r.id)).length : null;
     const met = done.filter(i => i < proc.length).length + c.met, total = proc.length + c.total, miss = c.rows.find(r => r.required && !r.on), step = proc.findIndex((_, i) => !done.includes(i)), all = met === total && total > 0;
     if (inIt) return {pb, sym, name: safe(() => PAIR_MAP[sym].label, sym), done, c, proc, met: hit == null ? 0 : hit, total: hit == null ? 0 : c.total, all: hit != null && hit === c.total, inIt, seen: m.seen[sym] || {}, read: m.read, now: 'You are in. Manage it by the plan'};
-    const p = {pb, sym, name: safe(() => PAIR_MAP[sym].label, sym), done, c, proc, met, total, all, inIt, seen: m.seen[sym] || {}, read: m.read, left: step >= 0 ? proc[step] : miss ? miss.text : '',
+    const p = {pb, sym, name: safe(() => PAIR_MAP[sym].label, sym), done, c, proc, met, total, all, inIt, seen: m.seen[sym] || {}, read: m.read, step: step >= 0 ? proc[step] : '', left: step >= 0 ? proc[step] : miss ? miss.text : '',
       now: all ? 'This setup matches your plan' : step >= 0 ? `Next: ${esc(proc[step])}` : miss ? `Missing: ${esc(miss.text)}` : 'Read your plan'};
-    const w = window.PLANW && safe(() => window.PLANW.state(pb), null); if (w) { const h = window.PLANW.headline(w, p); p.watch = w; p.head = h[0]; p.now = esc(h[1]); p.short = h[0]; }
+    const w = window.PLANW && safe(() => window.PLANW.state(pb), null); if (w) { const h = window.PLANW.headline(w, p); p.watch = w; p.head = h[0]; p.now = esc(h[1]); }
     return p;
   }
   const ring = (p, n) => { const r = 15.5, len = 2 * Math.PI * r, f = p.total ? p.met / p.total : 0; return `<svg class="dx-ring ${p.all ? 'ok' : ''}" width="${n}" height="${n}" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="${r}"/><circle cx="18" cy="18" r="${r}" stroke-dasharray="${(len * f).toFixed(1)} ${len.toFixed(1)}" ${f ? '' : 'style="display:none"'}/></svg>`; };
