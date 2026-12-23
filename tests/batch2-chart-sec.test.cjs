@@ -39,8 +39,8 @@ test('P1a & sw.js: preconnect to Deriv, non-blocking Google Fonts, and matching 
   assert.match(sw, /\/static\/pro-indicators-schema\.js\?v=v133-20261222/);
   assert.match(html, /\/static\/pro-indicators-engine\.js\?v=v133-20261222/);
   assert.match(sw, /\/static\/pro-indicators-engine\.js\?v=v133-20261222/);
-  assert.match(html, /\/static\/pro-indicators-ui\.js\?v=v133-20261222/);
-  assert.match(sw, /\/static\/pro-indicators-ui\.js\?v=v133-20261222/);
+  assert.match(html, /\/static\/pro-indicators-ui\.js\?v=v136-20261223/);
+  assert.match(sw, /\/static\/pro-indicators-ui\.js\?v=v136-20261223/);
   assert.match(html, /!_allQuotesWanted&&!\(typeof OT!=='undefined'&&OT\._quotesDeferred\)&&marketListVisible\(\)/);
   assert.match(html, /\.price-tag\{[^}]*display:none;/);
 });

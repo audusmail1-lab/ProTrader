@@ -2,7 +2,7 @@
 // index charts get the bars they asked for, without ever reaching back into Deriv's strict request class.
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const html = fs.readFileSync(path.join(__dirname, '..', 'protrader_mobile.html'), 'utf8');
-const src = html.slice(html.indexOf('function histWindow('), html.indexOf('const FEEDQ = (() => {'));
+const src = html.slice(html.indexOf('function histWindow('), html.indexOf('const CAP = 180, WINDOW'));
 const histWindow = new Function(src + 'return histWindow')();
 const NOW = Date.UTC(2026, 11, 21, 8), DAY = 86400;
 const ask = (sym, granularity, count, extra) => histWindow(Object.assign({ ticks_history: sym, style: 'candles', end: 'latest', granularity, count, subscribe: 1 }, extra), NOW);

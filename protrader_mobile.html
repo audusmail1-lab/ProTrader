@@ -2905,11 +2905,11 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222" media="print" onload="this.media='all'"/>
-<link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v125-20261221"/>
+<link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v136-20261223"/>
 <link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/day-v1.css?v=v136-20261223"/>
 <link rel="stylesheet" href="/static/trade-review-v1.css?v=v136-20261223"/>
-<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v125-20261221"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223"/></noscript>
+<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v136-20261223"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223"/></noscript>
 <script defer src="/static/lesson-practice.js?v=no-blank-save-20261207"></script>
 </head>
 <body>
@@ -3637,17 +3637,17 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/replay-core.js?v=v136-20261223"></script>
 <script defer src="/static/trade-review-v1.js?v=v136-20261223"></script>
 <script defer src="/static/day-v1.js?v=v136-20261223"></script>
-<script defer src="/static/support-privacy.js?v=v84-20261209"></script>
+<script defer src="/static/support-privacy.js?v=v136-20261223"></script>
 
 <script defer src="/vendor/lightweight-charts-drawing.umd.js?v=0.2.5"></script>
 <script defer src="/vendor/modern-screenshot.umd.js?v=4.6.6"></script>
 <script defer src="/static/multichart-v1.js?v=v131-20261222"></script>
-<script defer src="/static/community-v1.js?v=v125-20261221"></script>
-<script defer src="/static/patterns-v1.js?v=v125-20261221"></script>
+<script defer src="/static/community-v1.js?v=v136-20261223"></script>
+<script defer src="/static/patterns-v1.js?v=v136-20261223"></script>
 <script defer src="/static/prop-mode-v1.js?v=v117-20261216"></script>
 <script defer src="/static/pro-indicators-schema.js?v=v133-20261222"></script>
 <script defer src="/static/pro-indicators-engine.js?v=v133-20261222"></script>
-<script defer src="/static/pro-indicators-ui.js?v=v133-20261222"></script>
+<script defer src="/static/pro-indicators-ui.js?v=v136-20261223"></script>
 <script>
 /* ════════════════════════════════════════════════════════════════
    PROTrader v4 — Full State
@@ -4231,18 +4231,18 @@ const MAX_HISTORY_BARS = 20000;   // ceiling so a long back-scroll can't grow fo
    further ceiling of about 550 a minute shared by every socket from the same
    address — the desktop app, a browser tab and the phone on the house Wi-Fi
    draw on one pool, which is why a phone could be refused while idle. */
-/* Deriv counts closed-market time inside `count`: 260 one-hour bars of NAS100 came back as 116, gold as
-   about 180, so checks that need 200 never had them. An explicit start makes it return the last `count`
-   bars that really traded. Measured 23 Dec 2026: starts up to 60 days back cost the same as before, but
-   older ones fall in a strict class (10 a minute), so longer spans keep the plain request. */
-function histWindow(payload, now = Date.now()) {
-  const g = +payload.granularity, n = +payload.count;
-  if (payload.style !== 'candles' || payload.end !== 'latest' || payload.start != null || !(g > 0) || !(n > 10)) return payload;
-  if (/^(cry|R_|1HZ|BOOM|CRASH|JD|stpRNG|RB|RD)/.test(String(payload.ticks_history))) return payload;   // these never close
-  const max = 60 * 86400, span = n * g; if (span >= max) return payload;
-  return Object.assign({}, payload, { start: Math.floor(now / 1000) - Math.min(max, Math.max(span * 3, 5 * 86400)) });
-}
 const FEEDQ = (() => {
+  /* Deriv counts closed-market time inside `count`: 260 one-hour bars of NAS100 came back as 116, gold as
+     about 180, so checks that need 200 never had them. An explicit start makes it return the last `count`
+     bars that really traded. Measured 23 Dec 2026: starts up to 60 days back cost the same as before, but
+     older ones fall in a strict class (10 a minute), so longer spans keep the plain request. */
+  function histWindow(payload, now = Date.now()) {
+    const g = +payload.granularity, n = +payload.count;
+    if (payload.style !== 'candles' || payload.end !== 'latest' || payload.start != null || !(g > 0) || !(n > 10)) return payload;
+    if (/^(cry|R_|1HZ|BOOM|CRASH|JD|stpRNG|RB|RD)/.test(String(payload.ticks_history))) return payload;   // these never close
+    const max = 60 * 86400, span = n * g; if (span >= max) return payload;
+    return Object.assign({}, payload, { start: Math.floor(now / 1000) - Math.min(max, Math.max(span * 3, 5 * 86400)) });
+  }
   const CAP = 180, WINDOW = 61000, RESERVE = 40, MAX_TRIES = 4;   // the window is a second longer than Deriv's: its clock stamps arrivals, not our sends
   const LOW_RATE = 2, CAP_MIN = 60, CAP_KEY = 'protrader.feedcap.v1', CAP_TTL = 6 * 3600000;   // list work: two a second — the budget is shared by every PROTrader open on the same network
   let seq = 0, timer = null, ticker = null, limitedUntil = 0, strikes = 0, lastRefusal = 0, episodes = 0;
@@ -21711,7 +21711,7 @@ const ACCOUNT = (() => {
   const META = 'protrader.account.v1', BACKUP = 'protrader.backup.v1';
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const rawSet = Storage.prototype.setItem, rawRemove = Storage.prototype.removeItem;
-  let user = null, meta = {}, frozen = false, timer = null, pulling = null, adopting = false, lastInput = Date.now(), academy = 'https://protraderacademy.company';
+  let user = null, meta = {}, frozen = false, reloading = false, timer = null, pulling = null, adopting = false, lastInput = Date.now(), academy = 'https://protraderacademy.company';
   let others = [], tg = null, tgBot = false, linkPoll = null, storageFault = '', syncEpoch = 0, booted = false;
   const pending = new Set();
   window.ProTraderStorageStatus=()=>{
@@ -21735,7 +21735,7 @@ const ACCOUNT = (() => {
   // Every module already saves with localStorage.setItem: watch those writes.
   Storage.prototype.setItem = function (k, v) {
     // While the page waits to reload for other records, a trade taken now is still saved (it was silently lost before).
-    if (this === localStorage && BY_LS[k]) { if (frozen && !(frozen === 'reload' && LIVE_DOCS.includes(BY_LS[k]))) throw new Error('Account data is changing; retry after reload.'); rawSet.call(this, k, v); changed(BY_LS[k]); return; }
+    if (this === localStorage && BY_LS[k]) { if (frozen && !(reloading && LIVE_DOCS.includes(BY_LS[k]))) throw new Error('Account data is changing; retry after reload.'); rawSet.call(this, k, v); changed(BY_LS[k]); return; }
     return rawSet.call(this, k, v);
   };
   Storage.prototype.removeItem = function (k) {
@@ -21819,7 +21819,7 @@ const ACCOUNT = (() => {
   function write(key,data){writeBatch({[key]:data});}
   function reload() {
     stopEducation();
-    frozen = 'reload'; saveMeta();                       // nothing may overwrite what was just written
+    frozen = true; reloading = true; saveMeta();                       // nothing may overwrite what was just written
     let last = 0; try { last = +sessionStorage.getItem('pt.acct.reload') || 0; } catch (_) {}
     const wait = 8000 - (Date.now() - last);
     if (wait > 0) {
@@ -22055,7 +22055,7 @@ const ACCOUNT = (() => {
     syncEpoch++;pending.clear();
     try{preserveEducation(meta.uid||'guest');}catch(error){if(!allowBackupFailure)throw error;}
     stopEducation();clearSensitiveInMemory();
-    frozen = true;
+    frozen = true; reloading = false;
     for (const ls of Object.values(DOCS)) { try { rawRemove.call(localStorage, ls); } catch (_) {} }
     for (const ls of EXTRA_WIPE) { try { rawRemove.call(localStorage, ls); } catch (_) {} }
     try { rawRemove.call(localStorage, META); } catch (_) {}
