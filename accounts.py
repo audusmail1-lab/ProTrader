@@ -611,9 +611,14 @@ def logout(request: Request):
 
 
 @router.get("/api/account/workspace")
-def workspace_get(request: Request) -> dict:
+def workspace_get(request: Request, versions: int = 0) -> dict:
+    """Every saved document, or with ?versions=1 only their numbers: what an open page asks every few
+    seconds to learn whether another of the trader's devices has saved something."""
     u = _need_user(request)
     with _db() as db:
+        if versions:
+            rows = db.execute("SELECT key, version FROM workspace WHERE user_id=?", (u["id"],)).fetchall()
+            return {"versions": {r["key"]: r["version"] for r in rows}}
         rows = db.execute("SELECT key, data, version, updated FROM workspace WHERE user_id=?", (u["id"],)).fetchall()
     return {"docs": {r["key"]: {"data": json.loads(r["data"]), "version": r["version"], "updated": r["updated"]} for r in rows}}
 

@@ -3622,6 +3622,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/oracle-analyst.js?v=v84-20261209"></script>
 <script defer src="/static/ctrader-trade.js?v=v135-20261223"></script>
 <script defer src="/static/decision-dna.js?v=v118-20261216"></script>
+<script src="/static/paper-sync.js?v=v135-20261223"></script>
 <script defer src="/static/day-core.js?v=v135-20261223"></script>
 <script defer src="/static/journal-pro-v1.js?v=v135-20261223"></script>
 <script defer src="/static/journal-v3.js?v=v135-20261223"></script>
@@ -15936,6 +15937,7 @@ const OT = {
         window.ProTraderDNA.addEvent(pos.decisionId, 'order_filled', { fill, sl: pos.sl0, tp: pos.tp0, volume: pos.volume }).catch(() => {});
       }
     } catch (_) {}
+    if (order._from) pos.fromOrder = order._from;      // two devices filling one waiting order make one trade (paper-sync.js)
     XQ.take(order.symbol);
     TR.positions.push(pos);
     // Carry pre-trade Playbook selection into the journal note for this position
@@ -16009,7 +16011,7 @@ const OT = {
       }
       this.openPosition({
         symbol: o.symbol, side: o.side, volume: o.volume,
-        stopLoss: o.sl, takeProfit: o.tp, accountId: o.accountId, _pending: true, playbook: o.playbook || null,
+        stopLoss: o.sl, takeProfit: o.tp, accountId: o.accountId, _pending: true, playbook: o.playbook || null, _from: window.PAPER_SYNC?.ordKey(o) || null,
       }, fill);
       this.save();
     });
@@ -16184,7 +16186,7 @@ const OT = {
                     mx: Number.isFinite(p.mx) ? Math.max(p.mx, exit) : null, mn: Number.isFinite(p.mn) ? Math.min(p.mn, exit) : null,
                     bal0: p.bal0 ?? null, spread0: p.spread0 ?? null, aria0: p.aria0 ?? null,
                     r: p.risk0 > 0 ? +(pnl / p.risk0).toFixed(4) : null, final: fullClose, pnlEstimated: estimated,
-                    mode: p.mode === 'quick' ? 'quick' : 'guided' });
+                    mode: p.mode === 'quick' ? 'quick' : 'guided', ...(p.fromOrder ? { fromOrder: p.fromOrder } : {}) });
     try { window.JV3?.onClose?.(); } catch (_) {}
     try { if (fullClose) window.TDAY?.onPaperClose(p); } catch (_) {}
     // Task 3.4: emit typed Decision DNA close events
@@ -16538,6 +16540,16 @@ const OT = {
       }
       updateBalDisplay(); renderPortfolio(); this.renderHistory();
     } catch (_) {}
+  },
+
+  /* The saved paper account changed under this page (another window of this browser, or another device through the
+     account): show it without a page reload. */
+  adopt() {
+    const tk = { volume: TK.volume, type: TK.type, side: TK.side };   // the ticket being filled here is never touched
+    this.load(); Object.assign(TK, tk); this.renderBook(); this.render();
+    if (typeof CH !== 'undefined' && CH.ready) CH.refreshLevels();
+    try { window.JV3?.onClose?.(); } catch (_) {}
+    if (typeof NOTIFY !== 'undefined') NOTIFY.syncPaper();
   },
 
   status(msg, cls) {
@@ -21716,7 +21728,8 @@ const ACCOUNT = (() => {
 
   // Every module already saves with localStorage.setItem: watch those writes.
   Storage.prototype.setItem = function (k, v) {
-    if (this === localStorage && BY_LS[k]) { if (frozen) throw new Error('Account data is changing; retry after reload.'); rawSet.call(this, k, v); changed(BY_LS[k]); return; }
+    // While the page waits to reload for other records, a trade taken now is still saved (it was silently lost before).
+    if (this === localStorage && BY_LS[k]) { if (frozen && !(frozen === 'reload' && LIVE_DOCS.includes(BY_LS[k]))) throw new Error('Account data is changing; retry after reload.'); rawSet.call(this, k, v); changed(BY_LS[k]); return; }
     return rawSet.call(this, k, v);
   };
   Storage.prototype.removeItem = function (k) {
@@ -21725,11 +21738,48 @@ const ACCOUNT = (() => {
   };
   ['pointerdown', 'keydown'].forEach(t => addEventListener(t, () => { lastInput = Date.now(); }, { capture: true, passive: true }));
 
+  // Records that can be shown without reloading the page, and joined when two devices both changed them.
+  const LIVE_DOCS = ['trade', 'mgmt'];
+  const parse = raw => { try { return JSON.parse(raw); } catch (_) { return null; } };
+  /* An open trade rewrites its records every couple of seconds (best price so far, running profit). Those writes used
+     to restart the three-second wait each time, so nothing reached the account while a trade was open. Now a real
+     change is sent three seconds after it happens, whatever else is being written, and price marks once a minute. */
+  let dueAt = 0;
+  function passive(key) {
+    if (key === 'mgmt') return true;
+    return key === 'trade' && !!meta.b?.trade && window.PAPER_SYNC.sameDecisions(meta.b.trade, window.PAPER_SYNC.sign(parse(local('trade'))));
+  }
+  function later(ms) { const at = Date.now() + ms; if (timer && dueAt <= at) return; clearTimeout(timer); dueAt = at; timer = setTimeout(flush, ms); }
   function changed(key) {
     if (!user) return;
-    pending.add(key);
-    clearTimeout(timer); timer = setTimeout(flush, 3000);
+    pending.add(key); later(passive(key) ? 60000 : 3000);
   }
+  // The copy this device and the account agree on: what each of them did since is measured from here.
+  function agreed(key, data) { if (key !== 'trade') return; meta.b = meta.b || {}; meta.b.trade = data ? window.PAPER_SYNC.sign(data) : null; }
+  const inUse = () => Date.now() - lastInput < 120000 && document.visibilityState === 'visible';
+  // A close or an order in progress still holds this page's trade objects: join a moment later.
+  const midTrade = key => key === 'trade' && (TR.busy || TR.positions.some(p => p._closing));
+  /* Joins this device's trades with the account's. null: a different paper account, which is never mixed in. */
+  function joined(key, theirs) {
+    if (key === 'trade') OT.save(); else MGMT.save();                  // what is on screen, not a copy from seconds ago
+    const mineStr = norm(local(key)), mine = parse(mineStr); if (!mine || !theirs) return null;
+    if (key === 'mgmt') { const doc = window.PAPER_SYNC.mergeRecords(mine, theirs), s = JSON.stringify(doc); return { doc, mineNew: s !== JSON.stringify(theirs), theirsNew: s !== mineStr, quiet: true }; }
+    return sameAccount(key, mineStr, theirs) ? window.PAPER_SYNC.merge(meta.b?.trade, mine, theirs, inUse()) : null;
+  }
+  function showLive(keys, quiet) {
+    if (keys.includes('trade')) OT.adopt();
+    if (keys.includes('mgmt')) MGMT.recs = parse(local('mgmt')) || {};
+    if (keys.includes('trade') && !quiet) showToast('Your trades were updated from your other device.', 3600);
+  }
+  // Another window of this browser saved the paper account.
+  addEventListener('storage', e => {
+    if (e.storageArea !== localStorage || frozen || !e.newValue) return;
+    if (e.key === DOCS.trade) {
+      const now = window.PAPER_SYNC.sign({ balance: S.balance, positions: TR.positions, orders: TR.orders, trades: S.trades });
+      if (!midTrade('trade') && !window.PAPER_SYNC.sameDecisions(now, window.PAPER_SYNC.sign(parse(e.newValue)))) OT.adopt();
+    } else if (e.key === DOCS.mgmt) MGMT.recs = parse(e.newValue) || MGMT.recs;
+    else if (e.key === META) { const m = parse(e.newValue); if (m && m.uid === meta.uid) { Object.assign(meta.v, m.v); Object.assign(meta.h, m.h); meta.b = m.b; } }
+  });
   function storageFailure() {
     storageFault='Browser storage is full or unavailable. Your account update was not applied. Export your current records before freeing browser storage, then reload.';
     showToast(storageFault,8000);
@@ -21763,7 +21813,7 @@ const ACCOUNT = (() => {
   function write(key,data){writeBatch({[key]:data});}
   function reload() {
     stopEducation();
-    frozen = true; saveMeta();                       // nothing may overwrite what was just written
+    frozen = 'reload'; saveMeta();                       // nothing may overwrite what was just written
     let last = 0; try { last = +sessionStorage.getItem('pt.acct.reload') || 0; } catch (_) {}
     const wait = 8000 - (Date.now() - last);
     if (wait > 0) {
@@ -21804,7 +21854,7 @@ const ACCOUNT = (() => {
       body: JSON.stringify({ data: JSON.parse(str), version: meta.v[key] || 0 }),
     });
     if(epoch!==syncEpoch||user?.id!==uid||frozen)return true;
-    if (res.ok) { meta.v[key] = body.version; meta.h[key] = h; if(meta.syncErrors)delete meta.syncErrors[key];saveMeta(); return true; }
+    if (res.ok) { meta.v[key] = body.version; meta.h[key] = h; agreed(key, parse(str)); if(meta.syncErrors)delete meta.syncErrors[key];saveMeta(); return true; }
     if (res.status === 401) { signedOutElsewhere(); return true; }
     if (res.status === 409) {
       const cur = body.current || {};
@@ -21812,6 +21862,15 @@ const ACCOUNT = (() => {
       // this one right now, your copy wins; otherwise take the newer one.
       // A different paper account (no fill in common) chosen on another device
       // is never overwritten by this one: it was picked on purpose.
+      // Trades are joined, so neither device undoes the other (paper-sync.js).
+      if (LIVE_DOCS.includes(key) && midTrade(key)) { later(1500); return false; }
+      const both = LIVE_DOCS.includes(key) && tries < 3 ? joined(key, cur.data) : null;
+      if (both) {
+        meta.v[key] = cur.version || 0; agreed(key, cur.data);
+        if (both.theirsNew) { if (!both.quiet) backup(key, str); writeBatch({ [key]: both.doc }); showLive([key], both.quiet); }
+        if (both.mineNew) return put(key, true, tries + 1);
+        meta.h[key] = hash(norm(local(key))); saveMeta(); return true;
+      }
       if (tries < 2 && Date.now() - lastInput < 120000 && document.visibilityState === 'visible' && sameAccount(key, str, cur.data)) { meta.v[key] = cur.version || 0; return put(key, true, tries + 1); }
       backup(key, str); write(key, cur.data); meta.v[key] = cur.version || 0; reload(); return true;
     }
@@ -21819,6 +21878,7 @@ const ACCOUNT = (() => {
     return false;
   }
   async function flush() {
+    clearTimeout(timer); timer = null;
     if (!user || frozen) return;
     const epoch=syncEpoch,uid=user.id;
     for (const key of [...pending]) {
@@ -21826,7 +21886,7 @@ const ACCOUNT = (() => {
       pending.delete(key);
       try { if (!(await put(key))&&epoch===syncEpoch) pending.add(key); } catch (_) { if(epoch===syncEpoch)pending.add(key); }
     }
-    if (pending.size) { clearTimeout(timer); timer = setTimeout(flush, 30000); }
+    if (pending.size) later(30000);
   }
 
   // Bring this browser up to date with the account.
@@ -21842,11 +21902,20 @@ const ACCOUNT = (() => {
       const docs = body.docs || {};
       const known = meta.uid === user.id;
       if (!known) return adopt(docs, first);
-      let replaced=false;const updates={},versions={},matchingHashes={};
+      let replaced=false,loud=false;const updates={},versions={},matchingHashes={},live=[],again=[];
       for(const key of Object.keys(DOCS)){
         const doc=docs[key],str=norm(local(key));
         if(doc&&doc.version!==(meta.v[key]||0)){
           const theirs=JSON.stringify(doc.data);
+          const canJoin=theirs!==str&&str!=null&&LIVE_DOCS.includes(key);
+          if(canJoin&&midTrade(key)){pending.add(key);later(1500);continue;}
+          const both=canJoin?joined(key,doc.data):null;
+          if(both){
+            agreed(key,doc.data);versions[key]=doc.version;
+            if(both.theirsNew){if(!both.quiet)backup(key,str);updates[key]=both.doc;live.push(key);if(!both.quiet)loud=true;}
+            if(both.mineNew)again.push(key);else matchingHashes[key]=hash(JSON.stringify(both.theirsNew?both.doc:doc.data));
+            continue;
+          }
           if(theirs!==str){
             if(str!=null&&hash(str)!==meta.h[key])backup(key,str);
             updates[key]=doc.data;replaced=true;
@@ -21854,10 +21923,13 @@ const ACCOUNT = (() => {
           versions[key]=doc.version;
         }else if(str!=null&&hash(str)!==meta.h[key])pending.add(key);
       }
-      if(replaced)writeBatch(updates);
+      if(replaced||live.length)writeBatch(updates);
+      for(const key of Object.keys(updates))if(!live.includes(key))agreed(key,updates[key]);
       Object.assign(meta.h,matchingHashes);Object.assign(meta.v,versions);
+      for(const key of again){meta.h[key]='';pending.add(key);}
       saveMeta();
       if (replaced) return reload();
+      if (live.length) showLive(live, !loud);
       if (pending.size) flush();
     })();
     pulling = run;
@@ -21894,7 +21966,7 @@ const ACCOUNT = (() => {
         // Do not let a background flush upload them after an unsuccessful import.
         user=null;pending.clear();if(!frozen)reloadEducation();paint();throw error;
       }
-      meta=nextMeta;pending.clear();for(const key of nextPending)pending.add(key);
+      meta=nextMeta;pending.clear();agreed('trade',parse(local('trade')));for(const key of nextPending)pending.add(key);
       saveMeta();
       await flush();
       return reload();
@@ -21940,7 +22012,7 @@ const ACCOUNT = (() => {
     }
     for(const key of Object.keys(DOCS)){if(!EDUCATION.includes(key))try{rawRemove.call(localStorage,DOCS[key]);}catch(_){}}
     for(const ls of EXTRA_WIPE){try{rawRemove.call(localStorage,ls);}catch(_){}}
-    delete meta.uid;meta.syncErrors={};saveMeta();paint();
+    delete meta.uid;delete meta.b;meta.syncErrors={};saveMeta();paint();
     location.reload();
     showToast('You were signed out. Sign in again to keep saving to your account.',5000);
   }
@@ -22171,6 +22243,13 @@ const ACCOUNT = (() => {
     if (document.hidden) flush(); else if (user) pull().catch(() => {});
   });
   setInterval(() => { if (user && !document.hidden) pull().catch(() => {}); }, 120000);
+  // Between those, ask only for the version numbers: a trade taken on the phone shows on the computer within seconds.
+  async function glance() {
+    if (!user || frozen || adopting || pulling || document.hidden || navigator.onLine === false || meta.uid !== user.id) return;
+    const { res, body } = await api('/api/account/workspace?versions=1');
+    if (res.ok && Object.entries(body.versions || {}).some(([k, v]) => DOCS[k] && k !== 'mgmt' && v !== (meta.v[k] || 0))) await pull();
+  }
+  setInterval(() => { glance().catch(() => {}); }, 15000);
 
   return { open, boot, isOwner: () => !!(user ? user.owner : meta.owner && meta.uid), user: () => user, telegram: () => tg, flush, pull, linkTelegram, unlinkTelegram, switchTo, booted: () => booted };
 })();
