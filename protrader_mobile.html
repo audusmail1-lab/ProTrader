@@ -21975,6 +21975,8 @@ const ACCOUNT = (() => {
       meta=nextMeta;pending.clear();agreed('trade',parse(local('trade')));for(const key of nextPending)pending.add(key);
       saveMeta();
       await flush();
+      // Nothing came from the account (its first sign-in, or this device's copy was chosen): the page already shows it.
+      if (!Object.keys(updates).length) { reloadEducation(); paint(); return; }
       return reload();
     } finally {
       adopting = false;

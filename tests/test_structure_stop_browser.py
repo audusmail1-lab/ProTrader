@@ -14,6 +14,8 @@ import threading
 
 from playwright.sync_api import sync_playwright
 
+from no_live_feed import no_live_feed
+
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 PROXY = os.environ.get("HTTPS_PROXY", "")
 
@@ -188,7 +190,7 @@ def main():
         b = p.chromium.launch(args=args)
         for label, ctx in (("desktop", {"viewport": {"width": 1440, "height": 900}}),
                            ("phone", {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True})):
-            page = b.new_page(**ctx)
+            page = no_live_feed(b.new_context(**ctx)).new_page()      # real prices landing mid-test would replace the practice candles
             errs = []
             page.on("pageerror", lambda e: errs.append(str(e)))
             page.goto(f"http://127.0.0.1:{port}/protrader_mobile.html", wait_until="domcontentloaded")

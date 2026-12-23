@@ -124,7 +124,7 @@ def main():
         r3 = pg.evaluate("DT.drawings().find(d => d.kind === 'rectangle')")
         assert r3 and r3['points'] == r2['points'], r3
         pg.click('button[onclick="WS.openObjects()"]'); pg.wait_for_selector('dialog.ws-dialog')
-        rows = pg.evaluate("[...document.querySelectorAll('dialog .ws-object .ws-object-name')].filter(b => !b.querySelector('.pat-st')).map(b => b.textContent)")      # chart patterns are listed under the drawings
+        rows = pg.evaluate("[...document.querySelectorAll('dialog .ws-object .ws-object-name')].filter(b => !b.closest('.ws-object').querySelector('.pat-st')).map(b => b.textContent)")      # chart patterns are listed under the drawings
         assert rows == ['Trend line', 'Rectangle'], rows
         pg.click('dialog .ws-object:nth-child(2) [data-lock]'); pg.click('dialog header button')
         assert not pg.evaluate("DT.drawings().find(d => d.kind === 'rectangle').locked")
