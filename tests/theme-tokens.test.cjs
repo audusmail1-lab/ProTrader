@@ -109,10 +109,6 @@ test('CHART_THEMES: dark, light, and forest share exact token parity and meet WC
     ['patternBull', L.patternBull],
     ['patternBear', L.patternBear],
     ['patternNeut', L.patternNeut],
-    ['up', L.up],
-    ['down', L.down],
-    ['wickUp', L.wickUp],
-    ['wickDown', L.wickDown],
     ['drawingDefault', L.drawingDefault],
     ['drawingText', L.drawingText],
     ...Object.entries(L.analysis).map(([k, v]) => [`analysis.${k}`, v]),
@@ -125,6 +121,13 @@ test('CHART_THEMES: dark, light, and forest share exact token parity and meet WC
     const cr = contrastRatio(color, '#FFFFFF');
     assert.ok(cr >= 4.5, `Light token ${name} (${color}) contrast vs #FFFFFF is ${cr.toFixed(2)}:1 (< 4.5:1)`);
   }
+
+  // Candles are shapes, not text: 3:1 against the white chart (the stroke rule above)
+  for (const k of ['up', 'down', 'wickUp', 'wickDown', 'borderUp', 'borderDown']) {
+    const cr = contrastRatio(L[k], '#FFFFFF');
+    assert.ok(cr >= 3, `Light candle ${k} (${L[k]}) contrast vs #FFFFFF is ${cr.toFixed(2)}:1 (< 3:1)`);
+  }
+  assert.equal(L.borderVisible, false, 'light candles have no outline');
 
   // Crosshair label text vs background in both themes
   assert.ok(contrastRatio(L.crosshairLabelText, L.crosshairLabelBg) >= 4.5, 'Light crosshair label contrast >= 4.5:1');

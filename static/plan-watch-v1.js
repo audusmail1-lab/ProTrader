@@ -52,7 +52,7 @@
     if ((last && now < last + 2 * sec + 2) || d.busy || now < d.next || !safe(() => S.wsConnected, false)) return d;
     const t = safe(() => derivSym(sym), null); if (!t || !safe(() => typeof FEEDX !== 'undefined')) return d;
     d.busy = true;
-    FEEDX.request({ticks_history: t, count: tf === '4h' ? 600 : tf === '1d' ? 400 : BARS, end: 'latest', granularity: sec, style: 'candles', adjust_start_time: 1}, 20000, 3, {key: `plan:${t}:${tf}`}).then(m => {
+    FEEDX.request({ticks_history: t, count: tf === '4h' ? 600 : tf === '1d' ? 400 : BARS, end: 'latest', granularity: sec, style: 'candles', adjust_start_time: 1}, 20000, 2, {key: `plan:${t}:${tf}`}).then(m => {
       const L = closed((m.candles || []).map(c => ({time: +c.epoch, open: +c.open, high: +c.high, low: +c.low, close: +c.close})), sec);
       if (!L.length) throw new Error('no candles');
       const fresh = L[L.length - 1].time > last; d.bars = L; d.err = ''; d.next = fresh ? 0 : Date.now() / 1000 + Math.min(300, sec / 3);     // a closed market answers with the same candle

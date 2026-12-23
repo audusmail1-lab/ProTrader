@@ -258,7 +258,7 @@ def main():
             }))()""")
             assert lt == {
                 "theme": "light", "p0Ema20": "#1D4ED8", "p1Ema20": "#1D4ED8",
-                "p2Ema50": "#B45309", "p3Up": "#047857", "p1HdrBg": "rgb(255, 255, 255)",
+                "p2Ema50": "#B45309", "p3Up": "#25A599", "p1HdrBg": "rgb(255, 255, 255)",
             }, lt
             if shot_dir:
                 page.screenshot(path=os.path.join(shot_dir, "mc_light_4tf_2x.png"))

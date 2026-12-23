@@ -3637,7 +3637,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/replay-core.js?v=v136-20261223"></script>
 <script defer src="/static/trade-review-v1.js?v=v136-20261223"></script>
 <script defer src="/static/plan-watch.js?v=v137-20261223"></script>
-<script defer src="/static/plan-watch-v1.js?v=v137-20261223"></script>
+<script defer src="/static/plan-watch-v1.js?v=v138-20261223"></script>
 <script defer src="/static/day-v1.js?v=v137-20261223"></script>
 <script defer src="/static/support-privacy.js?v=v136-20261223"></script>
 
@@ -4812,9 +4812,9 @@ const CHART_THEMES = Object.freeze({
     mode: 'light',
     bg: '#FFFFFF',
     canvasBg: '#FFFFFF',
-    text: '#1E293B',
-    grid: 'rgba(15,23,42,0.065)',
-    border: 'rgba(15,23,42,0.14)',
+    text: '#5B6B80',
+    grid: 'rgba(15,23,42,0.045)',
+    border: 'rgba(15,23,42,0.10)',
     separator: 'rgba(15,23,42,0.14)',
     separatorHover: 'rgba(29,78,216,0.28)',
     crosshair: 'rgba(30,41,59,0.50)',
@@ -4822,15 +4822,15 @@ const CHART_THEMES = Object.freeze({
     crosshairLabelText: '#FFFFFF',
     watermark: 'rgba(15,23,42,0.06)',
     priceLine: '#1D4ED8',
-    up: '#047857',
-    down: '#C81E1E',
-    wickUp: '#065F46',
-    wickDown: '#991B1B',
-    borderUp: '#065F46',
-    borderDown: '#991B1B',
-    borderVisible: true,
-    volUp: 'rgba(4,120,87,0.34)',
-    volDown: 'rgba(200,30,30,0.34)',
+    up: '#25A599',               // teal and coral like the dark chart, one shade deeper for white, and no outline
+    down: '#EF5350',
+    wickUp: '#25A599',
+    wickDown: '#EF5350',
+    borderUp: '#25A599',
+    borderDown: '#EF5350',
+    borderVisible: false,
+    volUp: 'rgba(37,165,153,0.32)',
+    volDown: 'rgba(239,83,80,0.32)',
     ema20: '#1D4ED8',
     ema50: '#B45309',
     ema200: '#6D28D9',
@@ -20718,7 +20718,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v137-plan-watch';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v138-clean-chart';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
