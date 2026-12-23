@@ -22267,8 +22267,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
     }).catch(e => console.info('[pwa] sw not registered:', e.message));
     // The worker serves the cached shell first and revalidates behind it;
     // when it finds a newer deploy it says so, and we offer a one-tap reload.
-    navigator.serviceWorker.addEventListener('message', ev => {
-      if (!ev.data || ev.data.type !== 'shell-updated') return;
+    const offerUpdate = () => {
       const t = document.createElement('button');
       t.id = 'updateToast';
       t.textContent = 'Update ready — tap to reload';
@@ -22277,14 +22276,20 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
       t.onclick = () => location.reload();
       const old = document.getElementById('updateToast'); if (old) old.remove();
       document.body.appendChild(t);
-    });
+    };
+    navigator.serviceWorker.addEventListener('message', ev => { if (ev.data && ev.data.type === 'shell-updated') offerUpdate(); });
     // A new worker took over (after a version bump): reload once so the page
-    // and the worker agree on the shell.
-    let _reloaded = false;
+    // and the worker agree on the shell. Never in the middle of someone's work: a page
+    // that has been touched offers the update instead, and takes it when it is put away.
+    let _reloaded = false, _touched = false;
+    ['pointerdown', 'keydown'].forEach(t => addEventListener(t, () => { _touched = true; }, { capture: true, passive: true, once: true }));
+    const _takeUpdate = () => { if (!_reloaded) { _reloaded = true; location.reload(); } };
     const _hadController = !!navigator.serviceWorker.controller;   // first install: no reload needed
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (_reloaded || !_hadController || !navigator.serviceWorker.controller) return;
-      _reloaded = true; location.reload();
+      if (!_touched || document.hidden) return _takeUpdate();
+      offerUpdate();
+      document.addEventListener('visibilitychange', () => { if (document.hidden) _takeUpdate(); });
     });
   });
 }
