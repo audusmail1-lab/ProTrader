@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v133-pro-indicator-settings', () => {
-  assert.match(html, /const SHELL_BUILD = 'v133-pro-indicator-settings';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v133-pro-indicator-settings';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v134-symbol-dropdown', () => {
+  assert.match(html, /const SHELL_BUILD = 'v134-symbol-dropdown';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v134-symbol-dropdown';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
