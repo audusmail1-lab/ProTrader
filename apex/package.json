@@ -1,0 +1,13 @@
+{
+  "name": "protrader-apex",
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "@google/genai": "^3.8.0",
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "ws": "^8.18.2",
+    "zod": "^3.25.30"
+  }
+}

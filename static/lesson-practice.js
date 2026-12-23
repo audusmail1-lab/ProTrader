@@ -121,7 +121,7 @@
     return `<div class="lp-chart-wrap"><svg class="lp-chart" viewBox="0 0 560 235" role="img" aria-label="Fictional 15 minute candlesticks, closed bars from 09:00 to 12:00. The table below contains every visible price."><line class="lp-level" x1="20" x2="510" y1="${y(c.level)}" y2="${y(c.level)}"/><text x="515" y="${y(c.level)+4}">${c.level}</text>${bars}<line class="lp-axis" x1="20" x2="510" y1="205" y2="205"/><text x="43" y="223" text-anchor="middle">09:15</text><text x="238" y="223" text-anchor="middle">10:30</text><text x="472" y="223" text-anchor="middle">12:00</text><text x="23" y="18">Fictional · 15m · all shown bars closed</text></svg><p class="lp-hint">Decision cutoff: 12:00, after the last bar closes. Blue reference: ${c.level}. There is no forming candle and no future price data in this exercise.</p><details><summary>Read the candle prices</summary><table class="lp-table"><thead><tr><th scope="col">Close time</th><th scope="col">Open</th><th scope="col">High</th><th scope="col">Low</th><th scope="col">Close</th></tr></thead><tbody>${c.bars.map((b,i) => {const mins=9*60+15+i*15;return `<tr><th scope="row">${String(Math.floor(mins/60)).padStart(2,'0')}:${String(mins%60).padStart(2,'0')}</th>${b.map(p=>`<td>${p}</td>`).join('')}</tr>`;}).join('')}</tbody></table></details></div>`;
   }
 
-  let doc, dialog, state, warning='', storage, storageReadable=true, accountChanging=false;
+  let doc, dialog, state, warning='', storage, storageReadable=true, accountChanging=false, activeSection='lesson';
   const current = () => state.attempts[state.caseIndex];
   function persistenceLabel(){try{return window.ProTraderStorageStatus?.()||'Saved in this browser on this site. No cloud sync; export a copy before clearing site data.';}catch(_){return'Saved in this browser on this site. No cloud sync; export a copy before clearing site data.';}}
   // write=false only refreshes the labels: opening the app must not store a blank
@@ -163,19 +163,34 @@
     const a=current(), done=state.attempts.every(v=>v.completedAt);
     return `<h2 id="lpStepTitle">${done?'Two practice records completed':'Your first learning record is complete'}</h2><p>${done?'You repeated the process with less help. Keep testing your explanations on paper; these exercises do not establish a trading edge or readiness for real money.':'Next, try a similar fictional case with fewer prompts and no worked plan. You can close this lesson now and return later.'}</p><div class="lp-record"><div class="lp-eyebrow">${esc(CASES[state.caseIndex].title)} · ${a.action==='wait'?'Deliberate wait':'Hypothetical paper plan'}</div><p><strong>Your idea</strong></p><blockquote>${esc(a.idea)}</blockquote><p><strong>Reflection</strong></p><blockquote>${esc(a.reflection)}</blockquote><p><strong>Next practice action</strong></p><blockquote>${esc(a.nextAction)}</blockquote></div><p class="lp-muted">${warning?'Export is available even when browser storage fails.':esc(persistenceLabel())+' Export a copy to keep outside the browser.'}</p>${done?'<div class="lp-actions"><button data-action="showFirst">View first record</button><button data-action="showSecond">View second record</button></div>':''}`;
   }
+  function rulesHTML() {
+    const laws = (typeof window !== 'undefined' && Array.isArray(window.ARIA_LAWS)) ? window.ARIA_LAWS : [];
+    if (!laws.length) {
+      const existing = doc && doc.getElementById('laws-panel');
+      if (existing && existing.innerHTML.trim()) return `<div class="lp-rules-wrap">${existing.innerHTML}</div>`;
+      return '<p class="lp-muted">Trading rules are loading…</p>';
+    }
+    return `<h2 id="lpStepTitle">14 Iron Laws — ARIA Trading Rules</h2><p class="lp-muted">Core institutional rules built into ProTrader. Review these before every setup or live session.</p><div class="lp-rules-grid">${laws.map(l => `<article class="lp-rule-card"><div class="lp-rule-num">Law ${esc(l.n)}</div><h3>${esc(l.name)}</h3><p>${esc(l.body)}</p></article>`).join('')}</div>`;
+  }
   function render() {
     const c=CASES[state.caseIndex];
     let content='';
-    if(state.step===0) content=`<h2 id="lpStepTitle">Explain your trade idea before acting</h2><p>Practise making a decision you can explain. Start with facts, develop an idea, name what would invalidate it, and choose a sensible paper plan or a deliberate wait.</p><div class="lp-note"><strong>About 8–12 minutes · ${state.caseIndex===0?'guided example':'second example with reduced help'}</strong><br/>Frozen fictional candles, with no future bars or outcome reveal. The active market chart behind this lesson is separate and is not used to mark your answers.</div><ul><li>Observation describes what happened. Interpretation explains what it might mean.</li><li>Setup-check agreement is not a measured win probability.</li><li>A well-reasoned wait is a valid decision. One profit or loss does not grade your process.</li></ul><p class="lp-muted">This is transparent self-review, not an AI tutor. ${esc(persistenceLabel())} Reopen Learn to resume. Export a copy when you finish.</p>`;
+    if(activeSection==='rules') {
+      content=rulesHTML();
+    } else if(state.step===0) content=`<h2 id="lpStepTitle">Explain your trade idea before acting</h2><p>Practise making a decision you can explain. Start with facts, develop an idea, name what would invalidate it, and choose a sensible paper plan or a deliberate wait.</p><div class="lp-note"><strong>About 8–12 minutes · ${state.caseIndex===0?'guided example':'second example with reduced help'}</strong><br/>Frozen fictional candles, with no future bars or outcome reveal. The active market chart behind this lesson is separate and is not used to mark your answers.</div><ul><li>Observation describes what happened. Interpretation explains what it might mean.</li><li>Setup-check agreement is not a measured win probability.</li><li>A well-reasoned wait is a valid decision. One profit or loss does not grade your process.</li></ul><p class="lp-muted">This is transparent self-review, not an AI tutor. ${esc(persistenceLabel())} Reopen Learn to resume. Export a copy when you finish.</p>`;
     else if(state.step===1)content=evidenceForm();
     else if(state.step===2)content=decisionForm();
     else if(state.step===3)content=reviewForm();
     else if(state.step===4)content=reflectForm();
     else content=completed();
-    doc.getElementById('lessonPracticeContent').innerHTML=`<div class="lp-head"><div><div class="lp-eyebrow">Paper practice · Lesson 1</div><strong>${esc(c.title)}</strong></div><button type="button" data-action="close" aria-label="Close lesson">×</button></div><div class="lp-body"><ol class="lp-progress" aria-label="Lesson progress">${STEPS.map((s,i)=>`<li ${state.step===i?'aria-current="step"':''}>${i+1}. ${s}</li>`).join('')}</ol>${content}<p id="lpError" class="lp-error" role="alert"></p><div class="lp-actions">${state.step>0&&state.step<5?'<button data-action="back">Back</button>':''}${state.step<5?`<button class="lp-primary" data-action="next">${state.step===0?'Start '+(state.caseIndex===0?'guided case':'second case'):state.step===4?'Complete learning record':state.step===2?'Review my decision':'Continue'}</button>`:state.attempts[1].completedAt?'':'<button class="lp-primary" data-action="second">Try a similar case with less help</button>'}<button data-action="export" class="lp-small">Export learning record</button>${state.step===5?'<button data-action="oracle">Apply this process in Journal</button>':''}</div></div><div id="lpSave" class="lp-save" role="status" aria-live="polite"></div>`;
-    save();
+    const tabs=`<div class="lp-tabs" role="tablist" aria-label="Learn sections"><button type="button" role="tab" aria-selected="${activeSection==='lesson'}" class="lp-tab${activeSection==='lesson'?' active':''}" data-action="tab-lesson">Practice Lessons</button><button type="button" role="tab" aria-selected="${activeSection==='rules'}" class="lp-tab${activeSection==='rules'?' active':''}" data-action="tab-rules">Rules (14 Iron Laws)</button></div>`;
+    const bodyInner = activeSection === 'rules'
+      ? content
+      : `<ol class="lp-progress" aria-label="Lesson progress">${STEPS.map((s,i)=>`<li ${state.step===i?'aria-current="step"':''}>${i+1}. ${s}</li>`).join('')}</ol>${content}<p id="lpError" class="lp-error" role="alert"></p><div class="lp-actions">${state.step>0&&state.step<5?'<button data-action="back">Back</button>':''}${state.step<5?`<button class="lp-primary" data-action="next">${state.step===0?'Start '+(state.caseIndex===0?'guided case':'second case'):state.step===4?'Complete learning record':state.step===2?'Review my decision':'Continue'}</button>`:state.attempts[1].completedAt?'':'<button class="lp-primary" data-action="second">Try a similar case with less help</button>'}<button data-action="export" class="lp-small">Export learning record</button>${state.step===5?'<button data-action="oracle">Apply this process in Journal</button>':''}</div>`;
+    doc.getElementById('lessonPracticeContent').innerHTML=`<div class="lp-head"><div><div class="lp-eyebrow">Learn · Academy &amp; Rules</div><strong>${activeSection==='rules'?'14 Iron Laws':esc(c.title)}</strong></div>${tabs}<button type="button" data-action="close" aria-label="Close learn">×</button></div><div class="lp-body">${bodyInner}</div><div id="lpSave" class="lp-save" role="status" aria-live="polite"></div>`;
+    save(false);
     dialog.scrollTop=0;
-    const heading=doc.getElementById('lpStepTitle');heading.tabIndex=-1;heading.focus({preventScroll:true});
+    const heading=doc.getElementById('lpStepTitle');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}
   }
   function handleChange(event) {
     if(accountChanging)return;
@@ -212,6 +227,8 @@
       if(accountChanging)return;
       const action=event.target.closest('[data-action]')?.dataset.action;
       if(action==='close')dialog.close();
+      else if(action==='tab-lesson'){activeSection='lesson';render();}
+      else if(action==='tab-rules'){activeSection='rules';render();}
       else if(action==='next')next();
       else if(action==='back'){state.step--;render();}
       else if(action==='second'&&state.attempts[0].completedAt){state.caseIndex=1;state.step=0;render();}
@@ -221,8 +238,9 @@
     });
     save(false);
   }
-  function open() {
+  function open(section) {
     if(!dialog||accountChanging)return;
+    activeSection = section === 'rules' ? 'rules' : 'lesson';
     if(!dialog.open)dialog.showModal();
     render();
   }

@@ -1,0 +1,943 @@
+import EventEmitter from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { analyzeSmc, computeAtr14 } from './smcEngine.js';
+import { buildScannerCandidate, evaluateAriaChecklist, evaluateOracle, evaluateSentinel, } from './protraderTools.js';
+import { JournalLearner } from './journalLearner.js';
+import { ApexCortexBrain } from './apexBrain.js';
+import { ExecutionEngine } from './executionEngine.js';
+import { computeClusterExposure } from './riskFirewall.js';
+import { selectBestPlaybook } from './playbooks.js';
+import { MacroNewsShield } from './newsShield.js';
+import { MultiAgentTradingDesk } from '../agents/tradingDesk.js';
+import { generateMultiSymbolUniverse, generateScenarioSeries, SCENARIO_PRESETS, } from './replayEngine.js';
+import { ALL_SYMBOLS, DerivLiveFeed } from './derivFeed.js';
+export class ApexCoordinator extends EventEmitter {
+    journal;
+    brain;
+    newsShield;
+    execution;
+    desk;
+    derivFeed;
+    activeSymbol = 'XAU/USD';
+    activeScenario = 'xau-bos-ob-continuation';
+    feedSource = 'REPLAY';
+    // Multi-Symbol Simultaneous Autopilot state
+    autopilotAllSymbols = true;
+    enabledSymbols = new Set(ALL_SYMBOLS);
+    scenarioCandles = [];
+    replayCursor = 80;
+    replayPlaying = false;
+    replaySpeed = 1;
+    replayTimer = null;
+    universe;
+    liveCandlesBySymbol = new Map();
+    decisionsBySymbol = new Map();
+    pendingApprovals = [];
+    recentDecisions = [];
+    activityFeed = [];
+    lastAnalysisCandleKeyBySymbol = new Map();
+    activeEvaluations = new Set();
+    broadcastTimer = null;
+    liveHuntTimer = null;
+    constructor(options) {
+        super();
+        this.journal = new JournalLearner(true);
+        this.brain = new ApexCortexBrain({ persistToDisk: !options?.disableEnvLoad });
+        this.newsShield = new MacroNewsShield();
+        const persisted = this.brain.loadFromDisk();
+        if (persisted?.journalEntries && persisted.journalEntries.length > 0) {
+            this.journal.hydrate(persisted.journalEntries);
+        }
+        this.execution = new ExecutionEngine(this.journal, {
+            ...(persisted?.preferences?.riskProfile
+                ? { riskProfile: persisted.preferences.riskProfile }
+                : {}),
+            ...(persisted?.preferences?.minAriaScore !== undefined
+                ? { minAriaScore: persisted.preferences.minAriaScore }
+                : {}),
+            ...(persisted?.preferences?.slAtrBuffer !== undefined
+                ? { slAtrBuffer: persisted.preferences.slAtrBuffer }
+                : {}),
+            ...(persisted?.preferences?.requireOracleAlignment !== undefined
+                ? { requireOracleAlignment: persisted.preferences.requireOracleAlignment }
+                : {}),
+            ...(persisted?.preferences?.earlyBreakevenAt1R !== undefined
+                ? { earlyBreakevenAt1R: persisted.preferences.earlyBreakevenAt1R }
+                : {}),
+            ...(persisted?.preferences?.trailingStopEnabled !== undefined
+                ? { trailingStopEnabled: persisted.preferences.trailingStopEnabled }
+                : {}),
+            ...(persisted?.preferences?.trailingAtrMultiple !== undefined
+                ? { trailingAtrMultiple: persisted.preferences.trailingAtrMultiple }
+                : {}),
+            ...(persisted?.preferences?.autoOptimizeEnabled !== undefined
+                ? { autoOptimizeEnabled: persisted.preferences.autoOptimizeEnabled }
+                : {}),
+        });
+        if (persisted?.openPositions || persisted?.portfolio) {
+            this.execution.hydrateState({
+                positions: persisted.openPositions,
+                balance: persisted.portfolio?.balance,
+                todayPnl: persisted.portfolio?.todayPnl,
+                todayTrades: persisted.portfolio?.todayTrades,
+            });
+        }
+        if (persisted?.preferences?.autopilotAllSymbols !== undefined) {
+            this.autopilotAllSymbols = persisted.preferences.autopilotAllSymbols;
+        }
+        if (persisted?.preferences?.enabledSymbols?.length) {
+            this.enabledSymbols = new Set(persisted.preferences.enabledSymbols);
+        }
+        const saved = options?.disableEnvLoad ? {} : this.loadLocalEnv();
+        this.desk = new MultiAgentTradingDesk(options?.disableEnvLoad ? '' : saved.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '', saved.GEMINI_MODEL || process.env.GEMINI_MODEL || 'gemini-4-hydrogen');
+        this.execution.setGeminiStatus(this.desk.isGeminiEnabled(), this.desk.getModelName(), null, this.desk.isGeminiEnabled() ? this.desk.getActiveModelName() : 'QUANT_ENGINE');
+        this.universe = generateMultiSymbolUniverse();
+        this.derivFeed = new DerivLiveFeed({
+            onCandlesSnapshot: (sym, candles) => {
+                if (candles.length >= 25) {
+                    this.liveCandlesBySymbol.set(sym, candles);
+                    this.execution.setFeedStatus(this.feedSource, this.derivFeed.isConnected(), this.derivFeed.isAuthorized(), `Live on api.derivws.com · ${this.liveCandlesBySymbol.size}/${ALL_SYMBOLS.length} symbols streaming`, this.liveCandlesBySymbol.size);
+                    this.pushActivity(sym, 'FEED', `Live Deriv 15m feed synced (${candles.length} bars)`, `Latest close ${candles[candles.length - 1]?.close}`);
+                    this.scheduleBroadcast();
+                    // Run initial deterministic/live analysis for each symbol as its snapshot lands
+                    if (sym === this.activeSymbol) {
+                        void this.evaluateSymbolDesk(sym, false, false, false);
+                    }
+                    else if (this.autopilotAllSymbols && this.enabledSymbols.has(sym)) {
+                        void this.evaluateSymbolDesk(sym, false, false, true);
+                    }
+                }
+            },
+            onCandleUpdate: (sym, candle) => {
+                const list = this.liveCandlesBySymbol.get(sym);
+                if (!list || list.length === 0)
+                    return;
+                const last = list[list.length - 1];
+                let closedSnapshot = null;
+                if (last.time === candle.time) {
+                    list[list.length - 1] = candle;
+                }
+                else if (candle.time > last.time) {
+                    last.isClosed = true;
+                    // Capture exact closed-bar snapshot BEFORE pushing the new forming candle!
+                    closedSnapshot = list.map((c) => ({ ...c }));
+                    list.push(candle);
+                    if (list.length > 220)
+                        list.shift();
+                }
+                const prevPos = this.execution.getPositions().find((p) => p.symbol === sym);
+                const prevSl = prevPos?.stopLoss;
+                const liveAtr = computeAtr14(list);
+                const techSnap = closedSnapshot ? analyzeSmc(sym, closedSnapshot) : undefined;
+                const closedTrades = this.execution.processMarketCandle(sym, candle, liveAtr, techSnap, Boolean(closedSnapshot));
+                const nextPos = this.execution.getPositions().find((p) => p.symbol === sym);
+                if (prevPos &&
+                    nextPos &&
+                    prevSl !== undefined &&
+                    Math.abs(nextPos.stopLoss - prevSl) > liveAtr * 0.12) {
+                    this.persistRuntimeState();
+                    if (nextPos.trailingActive) {
+                        this.pushActivity(sym, 'SCAN', `TRAIL SL ratcheted on ${sym} → ${nextPos.stopLoss} (+${nextPos.lockedProfitR ?? 0}R locked)`, `Monotonic ${this.execution.getRiskConfig().trailingAtrMultiple}× ATR trailing stop tightening behind price ${candle.close}.`);
+                    }
+                }
+                for (const ct of closedTrades) {
+                    this.brain.learnFromClosedTrade(ct, this.journal.getEntries());
+                    this.pushActivity(sym, 'TRADE_CLOSED', `${sym} ${ct.outcome} (${(ct.pnlDollars ?? 0) >= 0 ? '+' : ''}$${(ct.pnlDollars ?? 0).toFixed(2)} / ${ct.rMultiple}R) · Brain Learned`, ct.notes);
+                    this.runAutoOptimizeIfEnabled();
+                }
+                if (closedTrades.length > 0) {
+                    this.persistRuntimeState();
+                }
+                this.scheduleBroadcast();
+                // Multi-Symbol Simultaneous Autopilot Trigger on ANY enabled symbol's exact 15m candle close!
+                if (closedSnapshot) {
+                    const shouldHunt = (this.autopilotAllSymbols && this.enabledSymbols.has(sym)) || sym === this.activeSymbol;
+                    if (shouldHunt) {
+                        const closedBar = closedSnapshot[closedSnapshot.length - 1];
+                        this.pushActivity(sym, 'SCAN', `15m candle closed on ${sym} @ ${closedBar.close}`, 'Triggering 4-Agent Desk & 10-Gate Risk Firewall on closed confirmation bar...');
+                        void this.evaluateSymbolDesk(sym, true, false, false, closedSnapshot);
+                    }
+                }
+            },
+            onStatusChange: (connected, authorized, message) => {
+                this.execution.setFeedStatus(this.feedSource, connected, authorized, message ?? null, this.liveCandlesBySymbol.size);
+                if (message) {
+                    this.pushActivity(this.activeSymbol, 'FEED', 'Deriv Feed Status', message);
+                }
+                this.broadcastUpdate();
+            },
+        }, saved.DERIV_APP_ID || '1089', saved.DERIV_TOKEN || '');
+        void this.loadScenario('xau-bos-ob-continuation', false, true);
+    }
+    async init() {
+        // Run Autonomous Empirical Self-Optimizer on boot to apply all learned Journal win/loss improvements!
+        this.runAutoOptimizeIfEnabled(true);
+        await this.evaluateSymbolDesk(this.activeSymbol, false, false, true);
+        // Pre-warm deterministic decisions for all other scanner symbols so the War Room starts rich
+        for (const sym of ALL_SYMBOLS) {
+            if (sym !== this.activeSymbol) {
+                await this.evaluateSymbolDesk(sym, false, false, true);
+            }
+        }
+        // Auto-restore live Deriv feed if remembered in Second Brain preferences
+        if (this.brain.getPreferences().feedSource === 'DERIV_LIVE') {
+            this.setFeedSource('DERIV_LIVE');
+        }
+    }
+    runAutoOptimizeIfEnabled(forceRun = false) {
+        const cfg = this.execution.getRiskConfig();
+        if (!forceRun && !cfg.autoOptimizeEnabled)
+            return;
+        const result = this.brain.runAutonomousOptimization(this.journal.getEntries(), cfg);
+        if (Object.keys(result.configPatch).length > 0) {
+            const updated = this.execution.updateRiskConfig(result.configPatch);
+            this.brain.updatePreferences({
+                minAriaScore: updated.minAriaScore,
+                slAtrBuffer: updated.slAtrBuffer,
+                requireOracleAlignment: updated.requireOracleAlignment,
+                earlyBreakevenAt1R: updated.earlyBreakevenAt1R,
+                autoOptimizeEnabled: updated.autoOptimizeEnabled,
+            }, this.journal.getEntries());
+            for (const act of result.appliedActions) {
+                this.pushActivity(this.activeSymbol, 'SCAN', `AUTO-OPTIMIZED ${act.parameter}: ${act.previousValue} → ${act.newValue}`, act.reason);
+            }
+        }
+        this.persistRuntimeState();
+        this.broadcastUpdate();
+    }
+    persistRuntimeState() {
+        const p = this.execution.getPortfolio();
+        this.brain.saveToDisk(this.journal.getEntries(), {
+            openPositions: this.execution.getPositions(),
+            portfolio: {
+                balance: p.balance,
+                todayPnl: p.todayPnl,
+                todayTrades: p.todayTrades,
+            },
+        });
+    }
+    async loadScenario(scenarioId, resetPaper = true, skipLlm = false) {
+        this.stopReplay();
+        this.feedSource = 'REPLAY';
+        this.derivFeed.disconnect();
+        this.liveCandlesBySymbol.clear();
+        this.execution.setFeedStatus('REPLAY', false, false, 'Replay Simulator active', 0);
+        const { symbol, candles, initialCursor } = generateScenarioSeries(scenarioId);
+        this.activeScenario = scenarioId;
+        this.activeSymbol = symbol;
+        this.scenarioCandles = candles;
+        this.replayCursor = initialCursor;
+        this.universe = generateMultiSymbolUniverse();
+        this.universe[symbol] = candles;
+        this.pendingApprovals = [];
+        this.lastAnalysisCandleKeyBySymbol.clear();
+        if (resetPaper) {
+            this.execution.resetSessionPaper();
+        }
+        await this.evaluateSymbolDesk(this.activeSymbol, false, false, skipLlm);
+        this.broadcastUpdate();
+    }
+    selectSymbol(symbol) {
+        this.activeSymbol = symbol;
+        // Note: in Deriv Live WS we already stream ALL 6 symbols simultaneously, so switching is instant!
+        if (!this.decisionsBySymbol.has(symbol)) {
+            void this.evaluateSymbolDesk(symbol, false, false, true);
+        }
+        this.broadcastUpdate();
+    }
+    setAutopilotConfig(params) {
+        if (params.autopilotAllSymbols !== undefined) {
+            this.autopilotAllSymbols = params.autopilotAllSymbols;
+            this.pushActivity(this.activeSymbol, 'SCAN', `Multi-Symbol Autopilot ${this.autopilotAllSymbols ? 'ENABLED' : 'SINGLE-SYMBOL ONLY'}`, this.autopilotAllSymbols
+                ? `Monitoring ${this.enabledSymbols.size} markets simultaneously.`
+                : `Restricted to active chart (${this.activeSymbol}) only.`);
+        }
+        if (Array.isArray(params.enabledSymbols)) {
+            this.enabledSymbols = new Set(params.enabledSymbols.filter((s) => ALL_SYMBOLS.includes(s)));
+        }
+        if (params.toggleSymbol && ALL_SYMBOLS.includes(params.toggleSymbol)) {
+            if (this.enabledSymbols.has(params.toggleSymbol)) {
+                this.enabledSymbols.delete(params.toggleSymbol);
+            }
+            else {
+                this.enabledSymbols.add(params.toggleSymbol);
+            }
+            this.pushActivity(params.toggleSymbol, 'SCAN', `${params.toggleSymbol} Autopilot ${this.enabledSymbols.has(params.toggleSymbol) ? 'ARMED' : 'PAUSED'}`, `${this.enabledSymbols.size}/${ALL_SYMBOLS.length} symbols active in simultaneous hunter.`);
+        }
+        this.brain.updatePreferences({
+            autopilotAllSymbols: this.autopilotAllSymbols,
+            enabledSymbols: Array.from(this.enabledSymbols),
+        }, this.journal.getEntries());
+        this.broadcastUpdate();
+    }
+    setFeedSource(source, derivAppId, derivToken) {
+        if (derivAppId || derivToken !== undefined) {
+            this.derivFeed.configure(derivAppId, derivToken);
+        }
+        this.feedSource = source;
+        if (source === 'DERIV_LIVE') {
+            this.stopReplay();
+            this.liveCandlesBySymbol.clear();
+            this.decisionsBySymbol.clear();
+            this.lastAnalysisCandleKeyBySymbol.clear();
+            this.execution.setFeedStatus('DERIV_LIVE', false, false, 'Connecting to api.derivws.com...', 0);
+            this.derivFeed.connect(ALL_SYMBOLS);
+            this.startLiveOpportunityHunter();
+        }
+        else {
+            this.stopLiveOpportunityHunter();
+            this.derivFeed.disconnect();
+            this.liveCandlesBySymbol.clear();
+            this.decisionsBySymbol.clear();
+            this.lastAnalysisCandleKeyBySymbol.clear();
+            this.execution.setFeedStatus('REPLAY', false, false, 'Replay Simulator active', 0);
+            void this.evaluateSymbolDesk(this.activeSymbol, false, false, true);
+        }
+        this.brain.updatePreferences({ feedSource: source }, this.journal.getEntries());
+        this.broadcastUpdate();
+    }
+    addBrainRule(params) {
+        const created = this.brain.addUserDoctrineRule(params, this.journal.getEntries());
+        this.pushActivity(this.activeSymbol, 'SCAN', `Second Brain learned new rule: ${created.title}`, created.rule);
+        this.broadcastUpdate();
+        return created;
+    }
+    toggleBrainRule(ruleId) {
+        this.brain.toggleRule(ruleId, this.journal.getEntries());
+        this.broadcastUpdate();
+    }
+    deleteBrainRule(ruleId) {
+        this.brain.deleteRule(ruleId, this.journal.getEntries());
+        this.broadcastUpdate();
+    }
+    unlockDirectionalLock(lockId) {
+        this.brain.unlockDirectionalLock(lockId, this.journal.getEntries());
+        this.pushActivity(this.activeSymbol, 'SCAN', 'Operator cleared Forensic Directional Quarantine', `Lock ${lockId} manually unlocked.`);
+        this.broadcastUpdate();
+    }
+    async askSecondBrain(question) {
+        const p = this.execution.getPortfolio();
+        const reply = await this.brain.askSecondBrain({
+            question,
+            scanner: this.scanAllMarkets(),
+            journalEntries: this.journal.getEntries(),
+            activeSymbol: this.activeSymbol,
+            openPositionsCount: this.execution.getPositions().length,
+            todayPnl: p.todayPnl,
+            geminiApiKey: this.desk.getApiKey(),
+            geminiModel: this.desk.getModelName(),
+        });
+        this.broadcastUpdate();
+        return reply;
+    }
+    async configureIntegrations(params) {
+        const existing = this.loadLocalEnv();
+        const nextEnv = { ...existing };
+        if (params.geminiApiKey !== undefined && params.geminiApiKey.trim().length > 0) {
+            this.desk.configureGemini(params.geminiApiKey, params.geminiModel);
+            nextEnv.GEMINI_API_KEY = params.geminiApiKey.trim();
+        }
+        else if (params.geminiModel) {
+            this.desk.configureGemini(existing.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '', params.geminiModel);
+        }
+        if (params.geminiModel) {
+            nextEnv.GEMINI_MODEL = params.geminiModel;
+        }
+        if (params.derivAppId)
+            nextEnv.DERIV_APP_ID = params.derivAppId.trim();
+        if (params.derivToken && params.derivToken.trim().length > 0) {
+            nextEnv.DERIV_TOKEN = params.derivToken.trim();
+        }
+        this.saveLocalEnv(nextEnv);
+        this.execution.setGeminiStatus(this.desk.isGeminiEnabled(), this.desk.getModelName(), null, this.desk.isGeminiEnabled() ? this.desk.getActiveModelName() : 'QUANT_ENGINE');
+        if (params.derivAppId !== undefined || params.derivToken !== undefined) {
+            this.derivFeed.configure(params.derivAppId, params.derivToken);
+            if (this.feedSource === 'DERIV_LIVE') {
+                this.derivFeed.connect(ALL_SYMBOLS);
+            }
+        }
+        await this.evaluateSymbolDesk(this.activeSymbol, false, true, false);
+        this.broadcastUpdate();
+    }
+    setExecutionMode(mode) {
+        this.execution.setExecutionMode(mode);
+        this.pushActivity(this.activeSymbol, 'SCAN', `Execution Mode → ${mode}`, mode === 'AUTOPILOT'
+            ? 'Guarded autonomous execution armed across enabled symbols.'
+            : mode === 'COPILOT'
+                ? 'Human 1-click confirmation required before placing trades.'
+                : 'Shadow dry-run mode — logging setups without execution.');
+        this.broadcastUpdate();
+    }
+    setKillSwitch(engaged, reason) {
+        this.execution.setKillSwitch(engaged, reason ?? null);
+        if (engaged) {
+            this.pendingApprovals = [];
+        }
+        this.pushActivity(this.activeSymbol, 'FIREWALL_BLOCK', engaged ? 'GLOBAL KILL SWITCH ENGAGED' : 'Global Kill Switch Disarmed', engaged ? reason ?? 'All multi-symbol execution halted immediately.' : 'Execution rails restored.');
+        this.broadcastUpdate();
+    }
+    updateRiskConfig(patch) {
+        const updated = this.execution.updateRiskConfig(patch);
+        this.brain.updatePreferences({
+            riskProfile: updated.riskProfile,
+            minAriaScore: updated.minAriaScore,
+            slAtrBuffer: updated.slAtrBuffer,
+            requireOracleAlignment: updated.requireOracleAlignment,
+            earlyBreakevenAt1R: updated.earlyBreakevenAt1R,
+            trailingStopEnabled: updated.trailingStopEnabled,
+            trailingAtrMultiple: updated.trailingAtrMultiple,
+            autoOptimizeEnabled: updated.autoOptimizeEnabled,
+        }, this.journal.getEntries());
+        this.broadcastUpdate();
+        void this.evaluateSymbolDesk(this.activeSymbol, false, false, true);
+    }
+    resetSession() {
+        this.execution.resetSessionPaper();
+        this.pendingApprovals = [];
+        this.broadcastUpdate();
+    }
+    closePosition(positionId) {
+        const entry = this.execution.closePositionManual(positionId);
+        if (entry) {
+            this.brain.learnFromClosedTrade(entry, this.journal.getEntries());
+            this.pushActivity(entry.symbol, 'TRADE_CLOSED', `Manually closed ${entry.symbol} (${(entry.pnlDollars ?? 0) >= 0 ? '+' : ''}$${(entry.pnlDollars ?? 0).toFixed(2)}) · Brain Learned`, entry.notes);
+            this.runAutoOptimizeIfEnabled();
+        }
+        this.persistRuntimeState();
+        this.broadcastUpdate();
+    }
+    setReplayPlayback(playing, speed) {
+        if (speed !== undefined) {
+            this.replaySpeed = Math.max(1, Math.min(20, speed));
+        }
+        if (playing) {
+            if (this.feedSource !== 'REPLAY') {
+                this.setFeedSource('REPLAY');
+            }
+            this.startReplay();
+        }
+        else {
+            this.stopReplay();
+        }
+        this.broadcastUpdate();
+    }
+    /**
+     * Advances Replay by N bars across ALL 6 symbols simultaneously,
+     * mark-to-marketing every open position and running Multi-Symbol Simultaneous Autopilot!
+     */
+    async stepReplay(bars = 1) {
+        if (this.feedSource !== 'REPLAY') {
+            this.setFeedSource('REPLAY');
+        }
+        for (let s = 0; s < bars; s++) {
+            const curr = this.scenarioCandles[this.replayCursor];
+            if (curr && !curr.isClosed) {
+                curr.isClosed = true;
+            }
+            else if (this.replayCursor < this.scenarioCandles.length - 1) {
+                this.replayCursor += 1;
+            }
+            else {
+                this.stopReplay();
+                break;
+            }
+            // Mark-to-market ALL 6 symbols on this bar advance (with live ATR & SMC context for trailing/early exit)
+            for (const sym of ALL_SYMBOLS) {
+                const series = this.getActiveCandles(sym);
+                const c = series.slice(-1)[0];
+                if (c) {
+                    const techCtx = analyzeSmc(sym, series);
+                    const closed = this.execution.processMarketCandle(sym, c, techCtx.atr14, techCtx, true);
+                    for (const ct of closed) {
+                        this.brain.learnFromClosedTrade(ct, this.journal.getEntries());
+                        this.pushActivity(sym, 'TRADE_CLOSED', `${sym} ${ct.outcome} (${(ct.pnlDollars ?? 0) >= 0 ? '+' : ''}$${(ct.pnlDollars ?? 0).toFixed(2)} / ${ct.rMultiple}R) · Brain Learned`, ct.notes);
+                    }
+                }
+            }
+        }
+        if (this.autopilotAllSymbols) {
+            await this.sweepAllSymbols(true, false);
+        }
+        else {
+            await this.evaluateSymbolDesk(this.activeSymbol, true, false, false);
+        }
+        this.broadcastUpdate();
+        return this.getSnapshot();
+    }
+    /**
+     * Multi-Symbol Simultaneous Autopilot Sweep:
+     * Scans ALL enabled symbols in parallel, ranks A+/A/B opportunities,
+     * convenes the 4-Agent Desk on top candidates, and executes within Risk Firewall guardrails.
+     */
+    async sweepAllSymbols(allowAutoExecute, forceLlmOnBest = false) {
+        const symbolsToHunt = this.autopilotAllSymbols
+            ? ALL_SYMBOLS.filter((s) => this.enabledSymbols.has(s))
+            : [this.activeSymbol];
+        // Step 1: Deterministic fast scan of all watched symbols
+        const ranked = symbolsToHunt
+            .map((sym) => ({ sym, ...this.analyzeSymbol(sym) }))
+            .sort((a, b) => {
+            const aReady = a.aria.status === 'CONFIRMED' ? 1 : 0;
+            const bReady = b.aria.status === 'CONFIRMED' ? 1 : 0;
+            if (bReady !== aReady)
+                return bReady - aReady;
+            return b.aria.scorePct - a.aria.scorePct;
+        });
+        const results = [];
+        // To protect Gemini free-tier quota, invoke LLM on the single top-ranked actionable symbol or active chart;
+        // run zero-latency deterministic Quant Desk on secondary symbols so all 6 stay lightning-fast!
+        let llmUsedThisSweep = false;
+        for (const item of ranked) {
+            const isActionable = item.aria.scorePct >= 65 || item.sym === this.activeSymbol;
+            if (!isActionable)
+                continue;
+            const shouldUseLlm = !llmUsedThisSweep &&
+                (forceLlmOnBest ||
+                    (this.desk.isGeminiEnabled() &&
+                        (item.aria.status === 'CONFIRMED' || item.sym === this.activeSymbol)));
+            if (shouldUseLlm)
+                llmUsedThisSweep = true;
+            const decision = await this.evaluateSymbolDesk(item.sym, allowAutoExecute, forceLlmOnBest && shouldUseLlm, !shouldUseLlm);
+            results.push(decision);
+        }
+        this.broadcastUpdate();
+        return results;
+    }
+    startLiveOpportunityHunter() {
+        this.stopLiveOpportunityHunter();
+        // Run an initial multi-symbol hunt 5s after live streams connect, then every 45s while live
+        const runHunt = () => {
+            if (this.feedSource !== 'DERIV_LIVE' || this.liveCandlesBySymbol.size === 0)
+                return;
+            if (this.execution.getRiskConfig().requireClosedCandle)
+                return;
+            void this.sweepAllSymbols(true, false);
+        };
+        setTimeout(runHunt, 5000);
+        this.liveHuntTimer = setInterval(runHunt, 45_000);
+    }
+    stopLiveOpportunityHunter() {
+        if (this.liveHuntTimer) {
+            clearInterval(this.liveHuntTimer);
+            this.liveHuntTimer = null;
+        }
+    }
+    startReplay() {
+        this.stopReplay();
+        this.replayPlaying = true;
+        const intervalMs = Math.max(240, Math.round(1600 / this.replaySpeed));
+        this.replayTimer = setInterval(() => {
+            if (this.replayCursor >= this.scenarioCandles.length - 1) {
+                this.stopReplay();
+                this.broadcastUpdate();
+                return;
+            }
+            void this.stepReplay(1);
+        }, intervalMs);
+    }
+    stopReplay() {
+        this.replayPlaying = false;
+        if (this.replayTimer) {
+            clearInterval(this.replayTimer);
+            this.replayTimer = null;
+        }
+    }
+    getActiveCandles(symbol = this.activeSymbol) {
+        if (this.feedSource === 'DERIV_LIVE') {
+            const live = this.liveCandlesBySymbol.get(symbol);
+            if (live && live.length >= 25)
+                return live;
+        }
+        if (symbol === this.activeSymbol &&
+            this.scenarioCandles.length > 0 &&
+            this.universe[symbol] === this.scenarioCandles) {
+            return this.scenarioCandles.slice(0, this.replayCursor + 1);
+        }
+        const series = this.universe[symbol] ?? this.scenarioCandles;
+        const cursor = Math.min(this.replayCursor + 1, series.length);
+        return series.slice(0, Math.max(60, cursor));
+    }
+    analyzeSymbol(symbol, candlesOverride) {
+        const candles = candlesOverride ?? this.getActiveCandles(symbol);
+        const technical = analyzeSmc(symbol, candles);
+        const aria = evaluateAriaChecklist(technical);
+        const sentinel = evaluateSentinel(technical);
+        const oracle = evaluateOracle(technical, aria, sentinel);
+        return { candles, technical, aria, sentinel, oracle };
+    }
+    scanAllMarkets() {
+        const openPositions = this.execution.getPositions();
+        const order = { 'A+': 4, A: 3, B: 2, WAIT: 1 };
+        return ALL_SYMBOLS.map((sym) => {
+            const { technical, aria, sentinel, oracle } = this.analyzeSymbol(sym);
+            const dec = this.decisionsBySymbol.get(sym);
+            return buildScannerCandidate(technical, aria, sentinel, oracle, {
+                autopilotEnabled: this.enabledSymbols.has(sym),
+                isLiveFeed: this.feedSource === 'DERIV_LIVE' && this.liveCandlesBySymbol.has(sym),
+                hasOpenPosition: openPositions.some((p) => p.symbol === sym),
+                lastVerdict: dec?.verdict,
+                lastConfidence: dec?.confidence,
+            });
+        }).sort((a, b) => order[b.grade] - order[a.grade] || b.ariaScore - a.ariaScore);
+    }
+    async evaluateDeskOnCurrentState(allowAutoExecute, forceLlm = false, skipLlm = false) {
+        return this.evaluateSymbolDesk(this.activeSymbol, allowAutoExecute, forceLlm, skipLlm);
+    }
+    async evaluateSymbolDesk(symbol, allowAutoExecute, forceLlm = false, skipLlm = false, candlesOverride) {
+        if (this.activeEvaluations.has(symbol) && this.decisionsBySymbol.has(symbol)) {
+            return this.decisionsBySymbol.get(symbol);
+        }
+        this.activeEvaluations.add(symbol);
+        try {
+            const { technical, aria, sentinel, oracle } = this.analyzeSymbol(symbol, candlesOverride);
+            const candles = candlesOverride ?? this.getActiveCandles(symbol);
+            const playbook = selectBestPlaybook(candles, technical, sentinel);
+            const newsStatus = this.newsShield.evaluateForSymbol(symbol);
+            const newsSummary = {
+                blackoutActive: newsStatus.blackoutActive,
+                preNewsDefense: newsStatus.preNewsDefense,
+                minutesToNextHighImpact: newsStatus.minutesToNextHighImpact,
+                nextEventTitle: newsStatus.nextEvent?.title ?? null,
+                nextEventCurrency: newsStatus.nextEvent?.currency ?? null,
+                summary: newsStatus.summary,
+                upcomingEvents: newsStatus.upcomingEvents,
+            };
+            const candleKey = `${symbol}-${technical.latestCandle.time}-${technical.latestCandle.isClosed}`;
+            const prevKey = this.lastAnalysisCandleKeyBySymbol.get(symbol);
+            const cortexContext = this.brain.getDeskMemoryContext(symbol, technical.session, this.journal.getEntries());
+            const activeLock = aria.candidateDirection === 'BUY' || aria.candidateDirection === 'SELL'
+                ? this.brain.getActiveDirectionalLock(symbol, aria.candidateDirection)
+                : null;
+            const decision = await this.desk.conveneDesk({
+                tech: technical,
+                aria,
+                sentinel,
+                oracle,
+                portfolio: this.execution.getPortfolio(),
+                openPositions: this.execution.getPositions(),
+                riskConfig: this.execution.getRiskConfig(),
+                journal: this.journal,
+                cortexContext,
+                playbook,
+                newsShield: newsSummary,
+                activeDirectionalLock: activeLock,
+                allowLlm: !skipLlm && (forceLlm || (this.desk.isGeminiEnabled() && candleKey !== prevKey)),
+            });
+            this.execution.setGeminiStatus(this.desk.isGeminiEnabled(), this.desk.getModelName(), this.desk.getLastError(), decision.poweredBy === 'GEMINI'
+                ? decision.modelUsed || this.desk.getActiveModelName()
+                : this.desk.isGeminiEnabled()
+                    ? this.desk.getActiveModelName()
+                    : 'QUANT_ENGINE');
+            this.lastAnalysisCandleKeyBySymbol.set(symbol, candleKey);
+            this.decisionsBySymbol.set(symbol, decision);
+            this.recentDecisions.unshift(decision);
+            if (this.recentDecisions.length > 30) {
+                this.recentDecisions = this.recentDecisions.slice(0, 30);
+            }
+            const mode = this.execution.getPortfolio().executionMode;
+            if (allowAutoExecute &&
+                decision.verdict === 'EXECUTE' &&
+                decision.plan &&
+                decision.firewallResult?.approved) {
+                if (mode === 'AUTOPILOT') {
+                    if (decision.plan.entryType === 'LIMIT') {
+                        const ord = this.execution.placeLimitOrder({
+                            plan: decision.plan,
+                            decision,
+                            ariaScore: aria.scorePct,
+                            session: technical.session,
+                            oracleAgreed: oracle.agreesWithAria,
+                            candleTime: technical.latestCandle.time,
+                        });
+                        this.pushActivity(symbol, 'EXECUTED', `LIMIT ORDER SET ${ord.direction} ${symbol} @ ${ord.limitPrice} (FVG 50% EQ)`, `Expires in ${ord.expiresInBars} bars · SL ${ord.stopLoss} · TP2 ${ord.takeProfit2}`);
+                    }
+                    else {
+                        const pos = this.execution.executeApprovedPlan({
+                            plan: decision.plan,
+                            decision,
+                            ariaScore: aria.scorePct,
+                            session: technical.session,
+                            oracleAgreed: oracle.agreesWithAria,
+                            candleTime: technical.latestCandle.time,
+                        });
+                        this.pendingApprovals = this.pendingApprovals.filter((p) => p.symbol !== symbol);
+                        this.persistRuntimeState();
+                        this.pushActivity(symbol, 'EXECUTED', `AUTOPILOT ${pos.direction} ${symbol} @ ${pos.entryPrice} (${pos.lotSize} lots)`, `${playbook.name} (${playbook.fractal.alignedCount}/4 TF) · ARIA ${aria.scorePct}% · SL ${pos.stopLoss} · TP2 ${pos.takeProfit2}`);
+                    }
+                }
+                else if (mode === 'COPILOT') {
+                    const filtered = this.pendingApprovals.filter((p) => p.symbol !== symbol);
+                    this.pendingApprovals = [decision, ...filtered].slice(0, 6);
+                    this.pushActivity(symbol, 'COPILOT_PROPOSAL', `Co-Pilot Proposal: ${decision.plan.direction} ${symbol} @ ${decision.plan.entryPrice}`, `10/10 Firewall PASS · Awaiting 1-click approval (${decision.confidence}% conviction).`);
+                }
+                else if (mode === 'SHADOW') {
+                    this.journal.addEntry({
+                        id: `jrn-shadow-${Date.now()}-${symbol}`,
+                        timestamp: technical.latestCandle.time,
+                        symbol,
+                        action: 'SKIPPED',
+                        direction: decision.plan.direction,
+                        setupName: decision.plan.setupName,
+                        session: technical.session,
+                        ariaScore: aria.scorePct,
+                        oracleAgreed: oracle.agreesWithAria,
+                        sentinelRegime: sentinel.regime,
+                        entryPrice: decision.plan.entryPrice,
+                        stopLoss: decision.plan.stopLoss,
+                        takeProfit: decision.plan.takeProfit2,
+                        outcome: 'MISSED',
+                        notes: `SHADOW MODE: ${symbol} approved by Desk & Firewall (${decision.confidence}%) — archived without execution.`,
+                        lessons: ['Multi-symbol shadow dry-run signal logged for validation.'],
+                    });
+                    this.pushActivity(symbol, 'DESK_VERDICT', `SHADOW Signal: ${decision.plan.direction} ${symbol} @ ${decision.plan.entryPrice}`, `Logged to Journal (${decision.confidence}% conviction, 1:${decision.plan.riskReward2} R:R).`);
+                }
+            }
+            else if (allowAutoExecute &&
+                aria.scorePct >= 65 &&
+                decision.firewallResult &&
+                !decision.firewallResult.approved) {
+                if (decision.firewallResult.blockedBy.includes('Closed Confirmation Candle Lock')) {
+                    this.journal.addEntry({
+                        id: `jrn-guard-${Date.now()}-${symbol}`,
+                        timestamp: technical.latestCandle.time,
+                        symbol,
+                        action: 'REJECTED_BY_FIREWALL',
+                        direction: aria.candidateDirection,
+                        setupName: aria.setupName,
+                        session: technical.session,
+                        ariaScore: aria.scorePct,
+                        oracleAgreed: oracle.agreesWithAria,
+                        sentinelRegime: sentinel.regime,
+                        entryPrice: decision.plan?.entryPrice,
+                        stopLoss: decision.plan?.stopLoss,
+                        takeProfit: decision.plan?.takeProfit2,
+                        outcome: 'AVOIDED',
+                        notes: `Firewall blocked ${symbol}: ${decision.firewallResult.blockedBy.join(', ')}.`,
+                        lessons: ['Automated discipline prevented chasing an unconfirmed setup.'],
+                    });
+                }
+                this.pushActivity(symbol, 'FIREWALL_BLOCK', `${symbol} Guarded (${aria.scorePct}% ARIA · ${decision.verdict})`, `Blocked by: ${decision.firewallResult.blockedBy.slice(0, 2).join(', ')}`);
+            }
+            this.scheduleBroadcast();
+            return decision;
+        }
+        finally {
+            this.activeEvaluations.delete(symbol);
+        }
+    }
+    approvePendingCoPilot(decisionId) {
+        const idx = decisionId
+            ? this.pendingApprovals.findIndex((p) => p.id === decisionId)
+            : 0;
+        const target = idx >= 0 ? this.pendingApprovals[idx] : undefined;
+        if (!target || !target.plan || !target.firewallResult?.approved) {
+            return false;
+        }
+        const { technical, aria, oracle } = this.analyzeSymbol(target.symbol);
+        const pos = this.execution.executeApprovedPlan({
+            plan: target.plan,
+            decision: target,
+            ariaScore: aria.scorePct,
+            session: technical.session,
+            oracleAgreed: oracle.agreesWithAria,
+            candleTime: technical.latestCandle.time,
+        });
+        this.pendingApprovals.splice(idx, 1);
+        this.pushActivity(target.symbol, 'EXECUTED', `CO-PILOT APPROVED ${pos.direction} ${target.symbol} @ ${pos.entryPrice}`, `${pos.lotSize} lots · SL ${pos.stopLoss} · TP2 ${pos.takeProfit2}`);
+        this.broadcastUpdate();
+        return true;
+    }
+    rejectPendingCoPilot(decisionId) {
+        const idx = decisionId
+            ? this.pendingApprovals.findIndex((p) => p.id === decisionId)
+            : 0;
+        const target = idx >= 0 ? this.pendingApprovals[idx] : undefined;
+        if (target && target.plan) {
+            const { technical, aria, sentinel, oracle } = this.analyzeSymbol(target.symbol);
+            this.journal.addEntry({
+                id: `jrn-rej-${Date.now()}`,
+                timestamp: technical.latestCandle.time,
+                symbol: target.symbol,
+                action: 'SKIPPED',
+                direction: target.plan.direction,
+                setupName: target.plan.setupName,
+                session: technical.session,
+                ariaScore: aria.scorePct,
+                oracleAgreed: oracle.agreesWithAria,
+                sentinelRegime: sentinel.regime,
+                entryPrice: target.plan.entryPrice,
+                outcome: 'AVOIDED',
+                notes: `Operator manually declined Co-Pilot ${target.symbol} trade proposal.`,
+                lessons: ['Human-in-the-loop override logged.'],
+            });
+            this.pendingApprovals.splice(idx, 1);
+        }
+        this.broadcastUpdate();
+    }
+    cancelLimitOrder(orderId) {
+        this.execution.cancelLimitOrder(orderId);
+        this.broadcastUpdate();
+    }
+    setManualNewsBlackout(active, minutes = 30) {
+        if (active) {
+            this.newsShield.triggerManualBlackout(minutes);
+            this.pushActivity(this.activeSymbol, 'FIREWALL_BLOCK', `MANUAL NEWS BLACKOUT ARMED (${minutes}m)`, 'All new entries paused for macro event defense.');
+        }
+        else {
+            this.newsShield.clearManualBlackout();
+            this.pushActivity(this.activeSymbol, 'SCAN', 'Manual News Blackout Cleared', 'News rails restored.');
+        }
+        this.broadcastUpdate();
+    }
+    selectManagedAccount(accountId) {
+        const ok = this.execution.selectAccount(accountId);
+        if (ok) {
+            this.decisionsBySymbol.clear();
+            this.lastAnalysisCandleKeyBySymbol.clear();
+            const p = this.execution.getPortfolio();
+            this.pushActivity(this.activeSymbol, 'SCAN', `Switched Managed Account → ${p.activeAccountLabel} (${p.managementAuthorized ? 'AUTHORIZED' : 'READ-ONLY'})`, `Equity $${p.equity.toFixed(2)} · Mode ${p.executionMode} · Daily Limit -$${p.dailyLossLimit.toFixed(2)}`);
+            this.broadcastUpdate();
+        }
+        return ok;
+    }
+    updateManagedAccountRights(accountId, patch) {
+        const updated = this.execution.updateAccountRights(accountId, patch);
+        if (updated) {
+            this.decisionsBySymbol.clear();
+            this.lastAnalysisCandleKeyBySymbol.clear();
+            this.pushActivity(this.activeSymbol, 'SCAN', `Updated Rights for ${updated.label}: ${updated.rights.managementAuthorized ? 'MANAGED BY APEX' : 'READ-ONLY'}`, `Mode ${updated.rights.executionMode} · Max Loss -$${updated.rights.maxDailyLossDollars} · Risk ${updated.rights.riskPerTradePct}%`);
+            this.broadcastUpdate();
+        }
+    }
+    syncAccountFromProTrader(params) {
+        const acc = this.execution.syncFromProTraderAccount(params);
+        this.pushActivity(this.activeSymbol, 'FEED', `Synced active ProTrader account → ${acc.label}`, `${acc.brokerLabel} · ${acc.rights.managementAuthorized ? 'Authorized' : 'Grant Management Rights to auto-trade'}`);
+        this.broadcastUpdate();
+    }
+    getSnapshot() {
+        const { candles, technical, aria, sentinel, oracle } = this.analyzeSymbol(this.activeSymbol);
+        const latestDecision = this.decisionsBySymbol.get(this.activeSymbol) ?? this.recentDecisions[0] ?? null;
+        const playbook = selectBestPlaybook(candles, technical, sentinel);
+        const newsStatus = this.newsShield.evaluateForSymbol(this.activeSymbol);
+        const portfolio = this.execution.getPortfolio();
+        const riskConfig = this.execution.getRiskConfig();
+        const positions = this.execution.getPositions();
+        const clusterExposure = computeClusterExposure(positions, portfolio.equity, riskConfig.maxClusterRiskPct || 1.35);
+        return {
+            timestamp: Date.now(),
+            activeSymbol: this.activeSymbol,
+            activeScenario: this.activeScenario,
+            replayPlaying: this.replayPlaying,
+            replaySpeed: this.replaySpeed,
+            replayProgress: {
+                current: this.replayCursor,
+                total: Math.max(1, this.scenarioCandles.length - 1),
+            },
+            autopilotAllSymbols: this.autopilotAllSymbols,
+            enabledSymbols: Array.from(this.enabledSymbols),
+            liveSymbols: Array.from(this.liveCandlesBySymbol.keys()),
+            portfolio,
+            accounts: this.execution.getAccounts(),
+            riskConfig,
+            candles: candles.slice(-110),
+            technical,
+            playbook,
+            newsShield: {
+                blackoutActive: newsStatus.blackoutActive,
+                preNewsDefense: newsStatus.preNewsDefense,
+                minutesToNextHighImpact: newsStatus.minutesToNextHighImpact,
+                nextEventTitle: newsStatus.nextEvent?.title ?? null,
+                nextEventCurrency: newsStatus.nextEvent?.currency ?? null,
+                summary: newsStatus.summary,
+                upcomingEvents: newsStatus.upcomingEvents,
+            },
+            clusterExposure,
+            aria,
+            sentinel,
+            oracle,
+            scanner: this.scanAllMarkets(),
+            latestDecision,
+            pendingApproval: this.pendingApprovals[0] ?? null,
+            pendingApprovals: this.pendingApprovals,
+            pendingOrders: this.execution.getPendingOrders(),
+            recentDecisions: this.recentDecisions.slice(0, 15),
+            activityFeed: this.activityFeed.slice(0, 50),
+            positions,
+            journal: this.journal.getEntries().slice(0, 40),
+            analytics: this.journal.computeAnalytics(),
+            brain: this.brain.computeBrainState(this.journal.getEntries(), riskConfig.autoOptimizeEnabled),
+            brainChat: this.brain.getChatHistory(),
+            scenarios: SCENARIO_PRESETS,
+        };
+    }
+    pushActivity(symbol, type, headline, detail) {
+        this.activityFeed.unshift({
+            id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            timestamp: Date.now(),
+            symbol,
+            type,
+            headline,
+            detail,
+        });
+        if (this.activityFeed.length > 60) {
+            this.activityFeed = this.activityFeed.slice(0, 60);
+        }
+    }
+    scheduleBroadcast() {
+        if (this.broadcastTimer)
+            return;
+        this.broadcastTimer = setTimeout(() => {
+            this.broadcastTimer = null;
+            this.broadcastUpdate();
+        }, 220);
+    }
+    broadcastUpdate() {
+        if (this.broadcastTimer) {
+            clearTimeout(this.broadcastTimer);
+            this.broadcastTimer = null;
+        }
+        this.emit('snapshot', this.getSnapshot());
+    }
+    getEnvFilePath() {
+        const dir = path.dirname(fileURLToPath(import.meta.url));
+        return path.resolve(dir, '../../../.env.local');
+    }
+    loadLocalEnv() {
+        const out = {};
+        try {
+            const p = this.getEnvFilePath();
+            if (!fs.existsSync(p))
+                return out;
+            const lines = fs.readFileSync(p, 'utf8').split('\n');
+            for (const line of lines) {
+                const idx = line.indexOf('=');
+                if (idx > 0) {
+                    const k = line.slice(0, idx).trim();
+                    const v = line.slice(idx + 1).trim();
+                    if (k)
+                        out[k] = v;
+                }
+            }
+        }
+        catch {
+            // ignore
+        }
+        return out;
+    }
+    saveLocalEnv(data) {
+        try {
+            const p = this.getEnvFilePath();
+            const content = Object.entries(data)
+                .filter(([, v]) => v.length > 0)
+                .map(([k, v]) => `${k}=${v}`)
+                .join('\n');
+            fs.writeFileSync(p, content + '\n', { mode: 0o600 });
+        }
+        catch {
+            // ignore
+        }
+    }
+}
+//# sourceMappingURL=apexCoordinator.js.map

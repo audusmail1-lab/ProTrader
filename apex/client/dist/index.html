@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PROTrader APEX — Autonomous Trading Workspace</title>
+    <script>
+      (function () {
+        var params = new URLSearchParams(window.location.search);
+        var urlTheme = params.get('theme');
+        var saved = null;
+        try {
+          saved = localStorage.getItem('protrader.theme.v1');
+        } catch (_) {}
+        var t =
+          urlTheme === 'light' || urlTheme === 'dark'
+            ? urlTheme
+            : saved === 'light' || saved === 'dark'
+              ? saved
+              : 'light';
+        document.documentElement.setAttribute('data-theme', t);
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@300..700&display=swap"
+      rel="stylesheet"
+    />
+    <script type="module" crossorigin src="./assets/index-CbJX84lE.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DesNK68a.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

@@ -2899,7 +2899,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   }
 }
 </style>
-<link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/static/lesson-practice.css?v=v140-apex-dock" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
@@ -2910,8 +2910,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/day-v1.css?v=v137-20261223"/>
 <link rel="stylesheet" href="/static/trade-review-v1.css?v=v136-20261223"/>
-<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v136-20261223"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223"/></noscript>
-<script defer src="/static/lesson-practice.js?v=no-blank-save-20261207"></script>
+<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=v140-apex-dock"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v136-20261223"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223"/></noscript>
+<script defer src="/static/lesson-practice.js?v=v140-apex-dock"></script>
 </head>
 <body>
 <div class="app">
@@ -2978,7 +2978,6 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
     <button class="voice-btn" id="voiceBtn" onclick="VOICE.toggle()" title="Voice assistant: talk to your terminal (V)" aria-label="ARIA voice assistant"><svg class="ico" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg><span class="vb-txt">ARIA</span></button>
     <button class="icon-btn acct-me" onclick="ACCOUNT.open()" id="acctBtn" title="Account: guest (this browser only)" aria-label="Account"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/></svg><span class="acct-initials" hidden></span></button>
     <button class="icon-btn" onclick="NOTIFY.open()" id="notifyBtn" title="Notifications" aria-label="Notifications"><svg class="ico" viewBox="0 0 24 24"><path d="M18 16v-5a6 6 0 10-12 0v5l-2 2h16zM10 20a2 2 0 004 0"/></svg></button>
-    <button class="icon-btn" onclick="toggleTheme()" id="themeBtn" title="Toggle light/dark mode" aria-label="Toggle light and dark mode"><svg class="ico" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/></svg></button>
     <button class="icon-btn" onclick="toggleShortcutsHelp()" title="Keyboard shortcuts (press ?)" aria-label="Help and support" style="font-weight:600">?</button>
     <button class="icon-btn" onclick="toggleShortcutsHelp()" title="Help and support" style="display:none;font-size:12px;font-weight:600" id="menuBtn" aria-label="Help and support">?</button>
   </div>
@@ -3000,8 +2999,38 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   <span class="ws-sep ws-rail-only" aria-hidden="true"></span>
   <button type="button" class="ws-rail-only ws-go" data-go="portfolio" onclick="WS.go('portfolio')" title="Portfolio" aria-label="Open Portfolio"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 109 9h-9z"/><path d="M15 3.5A9 9 0 0120.5 9H15z"/></svg><span class="ws-lbl">Portfolio</span></button>
   <button type="button" class="ws-rail-only ws-go" data-go="mtf" onclick="WS.go('mtf')" title="Timeframes" aria-label="Open Timeframes"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/></svg><span class="ws-lbl">Timeframes</span></button>
-  <button type="button" class="ws-rail-only ws-go" data-go="learn" onclick="WS.go('learn')" title="Learn" aria-label="Open Learn"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-4 10 4-10 4z"/><path d="M6 9v5c0 1.7 2.7 3 6 3s6-1.3 6-3V9"/></svg><span class="ws-lbl">Learn</span></button>
-  <button type="button" class="ws-rail-only ws-go" data-go="laws" onclick="WS.go('laws')" title="Rules" aria-label="Open Rules"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/><path d="M9 8h6M9 12h4"/></svg><span class="ws-lbl">Rules</span></button>
+  <button type="button" class="ws-rail-only ws-go" data-go="learn" onclick="WS.go('learn')" title="Learn &amp; Trading Rules" aria-label="Open Learn and Rules"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-4 10 4-10 4z"/><path d="M6 9v5c0 1.7 2.7 3 6 3s6-1.3 6-3V9"/></svg><span class="ws-lbl">Learn</span></button>
+  <button type="button" class="ws-rail-only ws-go" id="wsGoApex" style="position:relative;color:var(--blue)" onclick="window.__openApexMode && window.__openApexMode(event)" title="Switch to PROTrader APEX — Autonomous AI Desk &amp; Second Brain" aria-label="Switch to APEX Mode"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span class="ws-lbl">APEX</span><span class="prop-rail-badge" id="apexRailBadge" style="background:var(--green);color:#fff" hidden>AI</span></button>
+  <script>
+    window.__openApexMode = function(ev) {
+      try {
+        const theme = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+        const lbl = (document.getElementById('acctLbl')?.textContent || 'Paper').trim();
+        const balTxt = (document.getElementById('balDisplay')?.textContent || '').replace(/[^0-9.]/g, '');
+        const low = lbl.toLowerCase();
+        const kind = low.includes('live') ? 'ctrader_live' : (low.includes('ctrader') || low.includes('demo')) ? 'ctrader_demo' : 'paper';
+        const q = new URLSearchParams({ theme, acctKind: kind, acctLabel: lbl });
+        if (balTxt) q.set('balance', balTxt);
+        window.location.href = '/apex/?' + q.toString();
+        if (ev) ev.preventDefault();
+        return false;
+      } catch (_) { window.location.href = '/apex/'; return false; }
+    };
+    (function pollApexRail(){
+      fetch('/api/apex/status').then(r=>r.ok?r.json():null).then(d=>{
+        const b = document.getElementById('apexRailBadge');
+        if(!b) return;
+        if(d && d.online){
+          b.hidden = false;
+          b.textContent = d.openPositions > 0 ? String(d.openPositions) : 'ON';
+          b.style.background = 'var(--green)';
+        } else {
+          b.hidden = true;
+        }
+      }).catch(()=>{});
+      setTimeout(pollApexRail, 20000);
+    })();
+  </script>
   <button type="button" class="ws-rail-only ws-go" id="wsGoCommunity" style="position:relative" onclick="window.COMMUNITY&&COMMUNITY.openHub('popular')" title="Community &amp; Feature Requests" aria-label="Open Community"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="ws-lbl">Community</span><span class="cm-rail-badge" id="cmRailBadge" hidden>0</span></button>
   <button type="button" class="ws-rail-only ws-go" id="wsGoProp" style="position:relative" onclick="window.PROP&&PROP.open('overview')" title="Prop Mode Guardrails &amp; Command Center" aria-label="Open Prop Mode"><svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l7 4v6c0 5-3.5 9-7 10-3.5-1-7-5-7-10V6l7-4z"/><path d="M9 12l2 2 4-4"/></svg><span class="ws-lbl">Prop</span><span class="prop-rail-badge" id="propRailBadge" hidden>ON</span></button>
   <span class="ws-spacer"></span>
@@ -18118,6 +18147,7 @@ function updateGarden(won, pnl) {
    LAWS PANEL
 ════════════════════════════════════════════════════════════ */
 function renderLaws() {
+  window.ARIA_LAWS = ARIA_LAWS;
   const el = document.getElementById('laws-panel'); if (!el) return;
   el.innerHTML = `<div class="laws-header">14 Iron Laws — ARIA v7.1</div>` +
     ARIA_LAWS.map(l => `
@@ -19282,7 +19312,8 @@ const WS = {
     if ((typeof window !== 'undefined' ? window.innerWidth : 1440) < 1120) this._narrowPrefer = 'analysis';
     if (!this.st.analysis) { this.st.analysis = true; this.save(); }
     this.apply();
-    if (tab === 'learn') { if (typeof LessonPractice !== 'undefined') LessonPractice.open(); return; }
+    if (tab === 'learn') { if (typeof LessonPractice !== 'undefined') LessonPractice.open('lesson'); return; }
+    if (tab === 'laws') { if (typeof LessonPractice !== 'undefined') { LessonPractice.open('rules'); return; } }
     setRTab(tab);
   },
   toggle(k) {

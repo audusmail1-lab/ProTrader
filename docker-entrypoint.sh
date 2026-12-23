@@ -11,8 +11,12 @@ if [ "$(id -u)" = "0" ]; then
   # files an earlier root-run deploy may have left behind
   find /var/data -maxdepth 1 -type f ! -user app -exec chown app:app {} + 2>/dev/null || true
   if command -v setpriv >/dev/null 2>&1; then
-    exec setpriv --reuid=app --regid=app --init-groups "$@"
+    exec setpriv --reuid=app --regid=app --init-groups "$0" "$@"
   fi
-  exec su -s /bin/sh app -c 'exec "$0" "$@"' -- "$@"
+  exec su -s /bin/sh app -c 'exec "$0" "$@"' -- "$0" "$@"
+fi
+# Start bundled PROTrader APEX engine on private loopback 127.0.0.1:4177 (persisting to /var/data)
+if [ -f /app/apex/server/dist/index.js ] && command -v node >/dev/null 2>&1; then
+  PORT=4177 APEX_DATA_DIR=/var/data node /app/apex/server/dist/index.js &
 fi
 exec "$@"

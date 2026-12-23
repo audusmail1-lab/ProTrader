@@ -2,15 +2,15 @@
    Caches the app shell (page + chart library + icons) so the terminal opens
    instantly and even offline; market data always goes to the network.
    Bump CACHE_VERSION whenever the shell changes to evict the old copy. */
-const CACHE_VERSION = 'protrader-shell-v139-phone-labels';
+const CACHE_VERSION = 'protrader-shell-v140-apex-dock';
 const VENDOR = '/vendor/lightweight-charts.standalone.production.js?v=5.0.9';
 const DRAWING = '/vendor/lightweight-charts-drawing.umd.js?v=0.2.5';
 const SCREENSHOT_LIB = '/vendor/modern-screenshot.umd.js?v=4.6.6';
 const REVIEW_ASSETS = [
-  '/static/lesson-practice.css?v=readiness-20261022-stylefix', '/static/oracle-workspace.css?v=readiness-20261022-stylefix', '/static/oracle-analyst.css?v=oracle-md-20261207', '/static/community-v1.css?v=v119-20261216', '/static/patterns-v1.css?v=v110-20261215', '/static/prop-mode-v1.css?v=v119-20261216', '/static/pro-indicators-v1.css?v=v133-20261222', '/static/mobile-parity-v1.css?v=v136-20261223', '/static/journal-pro-v1.css?v=v136-20261223',
+  '/static/lesson-practice.css?v=v140-apex-dock', '/static/oracle-workspace.css?v=readiness-20261022-stylefix', '/static/oracle-analyst.css?v=oracle-md-20261207', '/static/community-v1.css?v=v119-20261216', '/static/patterns-v1.css?v=v110-20261215', '/static/prop-mode-v1.css?v=v119-20261216', '/static/pro-indicators-v1.css?v=v133-20261222', '/static/mobile-parity-v1.css?v=v136-20261223', '/static/journal-pro-v1.css?v=v136-20261223',
   '/static/candle-store.js?v=v100-20261214', '/static/alert-engine.js?v=v124-20261216', '/static/decision-dna.js?v=v118-20261216', '/static/support-privacy.js?v=v136-20261223',
   '/static/academy-catalog.json',
-  '/static/lesson-practice.js?v=no-blank-save-20261207', '/static/mtf-analysis.js?v=readiness-20261022-final',
+  '/static/lesson-practice.js?v=v140-apex-dock', '/static/mtf-analysis.js?v=readiness-20261022-final',
   '/static/oracle-market.js?v=candle-cache-20261207', '/static/oracle-review.js?v=1',
   '/static/oracle-workspace.js?v=v118-20261216', '/static/oracle-evidence.js?v=v84-20261209',
   '/static/oracle-conversation.js?v=candle-cache-20261207', '/static/oracle-analyst.js?v=v84-20261209',
@@ -38,6 +38,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;            // live data: network only
+  if (url.pathname === '/apex' || url.pathname.startsWith('/apex/')) return; // PROTrader APEX autonomous workspace: network only
   if (url.pathname === '/broker-connections' || url.pathname.startsWith('/broker-connections/')) return; // private broker pages: network only
   if (url.pathname.startsWith('/auth/')) return;           // sign-in redirects: never cached
   if (url.pathname.startsWith('/s/') || url.pathname.startsWith('/i/')) return; // public community share pages: network only

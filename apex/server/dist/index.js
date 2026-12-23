@@ -1,0 +1,247 @@
+import http from 'node:http';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import cors from 'cors';
+import { WebSocket, WebSocketServer } from 'ws';
+import { ApexCoordinator } from './engine/apexCoordinator.js';
+import { runScenarioBacktest } from './engine/executionEngine.js';
+import { runWalkForwardQuantLab } from './engine/quantLab.js';
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PORT = Number(process.env.PORT || 4177);
+async function bootstrap() {
+    const app = express();
+    app.use(cors());
+    app.use(express.json({ limit: '2mb' }));
+    const coordinator = new ApexCoordinator();
+    await coordinator.init();
+    // --- Core War Room & PROTrader Bridge REST API ---
+    app.get('/api/health', (_req, res) => {
+        res.json({
+            ok: true,
+            service: 'PROTrader APEX Engine',
+            version: '1.0.0',
+            timestamp: Date.now(),
+        });
+    });
+    app.get('/api/snapshot', (_req, res) => {
+        res.json(coordinator.getSnapshot());
+    });
+    app.get('/api/scanner', (_req, res) => {
+        res.json({ candidates: coordinator.scanAllMarkets() });
+    });
+    app.post('/api/symbol', (req, res) => {
+        const { symbol } = req.body;
+        if (!symbol)
+            return res.status(400).json({ error: 'symbol required' });
+        coordinator.selectSymbol(symbol);
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/scenario', async (req, res) => {
+        const { scenarioId, resetPaper } = req.body;
+        await coordinator.loadScenario(scenarioId || 'xau-bos-ob-continuation', resetPaper !== false);
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/replay/playback', (req, res) => {
+        const { playing, speed } = req.body;
+        coordinator.setReplayPlayback(Boolean(playing), speed);
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/replay/step', async (req, res) => {
+        const { bars } = req.body;
+        const snap = await coordinator.stepReplay(Math.max(1, Math.min(20, bars || 1)));
+        res.json(snap);
+    });
+    app.post('/api/desk/convene', async (req, res) => {
+        const { allowAutoExecute, forceLlm } = req.body;
+        const decision = await coordinator.evaluateDeskOnCurrentState(Boolean(allowAutoExecute), forceLlm !== false);
+        res.json({ decision, snapshot: coordinator.getSnapshot() });
+    });
+    // --- Managed Accounts & Rights Management API ---
+    app.post('/api/accounts/select', async (req, res) => {
+        const { accountId } = req.body;
+        if (!accountId)
+            return res.status(400).json({ error: 'accountId required' });
+        const ok = coordinator.selectManagedAccount(accountId);
+        if (ok)
+            await coordinator.evaluateDeskOnCurrentState(false, false, true);
+        res.json({ ok, snapshot: coordinator.getSnapshot() });
+    });
+    app.post('/api/accounts/rights', async (req, res) => {
+        const { accountId, rights } = req.body;
+        if (!accountId || !rights)
+            return res.status(400).json({ error: 'accountId and rights required' });
+        coordinator.updateManagedAccountRights(accountId, rights);
+        await coordinator.evaluateDeskOnCurrentState(false, false, true);
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/accounts/sync-from-protrader', (req, res) => {
+        const { kind, label, balance } = req.body;
+        coordinator.syncAccountFromProTrader({
+            kind: kind || 'paper',
+            label: label || 'Paper Primary',
+            balance,
+        });
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/mode', (req, res) => {
+        const { mode } = req.body;
+        if (!['AUTOPILOT', 'COPILOT', 'SHADOW'].includes(mode)) {
+            return res.status(400).json({ error: 'Invalid mode' });
+        }
+        coordinator.setExecutionMode(mode);
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/killswitch', (req, res) => {
+        const { engaged, reason } = req.body;
+        coordinator.setKillSwitch(Boolean(engaged), reason);
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/risk', (req, res) => {
+        const patch = req.body;
+        coordinator.updateRiskConfig(patch);
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/session/reset', (_req, res) => {
+        coordinator.resetSession();
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/positions/:id/close', (req, res) => {
+        coordinator.closePosition(req.params.id);
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/orders/:id/cancel', (req, res) => {
+        coordinator.cancelLimitOrder(req.params.id);
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/news/blackout', (req, res) => {
+        const { active, minutes } = req.body;
+        coordinator.setManualNewsBlackout(Boolean(active), minutes || 30);
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/quant/walk-forward', async (req, res) => {
+        const { symbol, useLiveDerivHistory, riskConfig } = req.body;
+        const report = await runWalkForwardQuantLab({
+            symbol: symbol || coordinator.getSnapshot().activeSymbol,
+            useLiveDerivHistory: useLiveDerivHistory !== false,
+            riskOverride: riskConfig,
+        });
+        res.json(report);
+    });
+    app.post('/api/autopilot/config', (req, res) => {
+        const { autopilotAllSymbols, enabledSymbols, toggleSymbol } = req.body;
+        coordinator.setAutopilotConfig({ autopilotAllSymbols, enabledSymbols, toggleSymbol });
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/autopilot/sweep', async (req, res) => {
+        const { allowAutoExecute, forceLlm } = req.body;
+        const decisions = await coordinator.sweepAllSymbols(allowAutoExecute !== false, forceLlm !== false);
+        res.json({ decisions, snapshot: coordinator.getSnapshot() });
+    });
+    app.post('/api/copilot/approve', (req, res) => {
+        const { decisionId } = (req.body || {});
+        const ok = coordinator.approvePendingCoPilot(decisionId);
+        res.json({ ok, snapshot: coordinator.getSnapshot() });
+    });
+    app.post('/api/copilot/reject', (req, res) => {
+        const { decisionId } = (req.body || {});
+        coordinator.rejectPendingCoPilot(decisionId);
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/feed', (req, res) => {
+        const { source, derivAppId, derivToken } = req.body;
+        coordinator.setFeedSource(source, derivAppId, derivToken);
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/settings/integrations', async (req, res) => {
+        const { geminiApiKey, geminiModel, derivAppId, derivToken } = req.body;
+        await coordinator.configureIntegrations({ geminiApiKey, geminiModel, derivAppId, derivToken });
+        res.json(coordinator.getSnapshot());
+    });
+    // --- APEX CORTEX Persistent Second Brain API ---
+    app.post('/api/brain/rules', (req, res) => {
+        const { title, rule, scope } = req.body;
+        if (!rule || !rule.trim())
+            return res.status(400).json({ error: 'rule text required' });
+        coordinator.addBrainRule({ title: title || 'Custom Trading Rule', rule, scope });
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/brain/rules/:id/toggle', (req, res) => {
+        coordinator.toggleBrainRule(req.params.id);
+        res.json(coordinator.getSnapshot());
+    });
+    app.delete('/api/brain/rules/:id', (req, res) => {
+        coordinator.deleteBrainRule(req.params.id);
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/brain/ask', async (req, res) => {
+        const { question } = req.body;
+        if (!question || !question.trim())
+            return res.status(400).json({ error: 'question required' });
+        const reply = await coordinator.askSecondBrain(question);
+        res.json({ reply, snapshot: coordinator.getSnapshot() });
+    });
+    app.post('/api/brain/optimize', (_req, res) => {
+        coordinator.runAutoOptimizeIfEnabled(true);
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/brain/locks/:id/unlock', (req, res) => {
+        coordinator.unlockDirectionalLock(req.params.id);
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/backtest', async (req, res) => {
+        const { scenarioId, riskConfig } = req.body;
+        const report = await runScenarioBacktest(scenarioId || 'xau-bos-ob-continuation', riskConfig);
+        res.json(report);
+    });
+    // External PROTrader webhook adapter — accepts live signal payloads from app.protraderacademy.company
+    app.post('/api/bridge/protrader-evaluate', async (req, res) => {
+        const { symbol } = req.body;
+        if (symbol)
+            coordinator.selectSymbol(symbol);
+        const decision = await coordinator.evaluateDeskOnCurrentState(false, true);
+        res.json({
+            source: 'PROTrader-APEX-Bridge',
+            verdict: decision.verdict,
+            confidence: decision.confidence,
+            firewallApproved: decision.firewallResult?.approved ?? false,
+            blockedBy: decision.firewallResult?.blockedBy ?? [],
+            plan: decision.plan,
+            summary: decision.summary,
+        });
+    });
+    // Serve built frontend when available
+    const clientDist = path.resolve(__dirname, '../../client/dist');
+    if (fs.existsSync(clientDist)) {
+        app.use(express.static(clientDist, { dotfiles: 'allow' }));
+        app.get(/^(?!\/api|\/ws).*/, (_req, res) => {
+            res.sendFile('index.html', { root: clientDist, dotfiles: 'allow' });
+        });
+    }
+    const server = http.createServer(app);
+    const wss = new WebSocketServer({ server, path: '/ws' });
+    wss.on('connection', (ws) => {
+        ws.send(JSON.stringify({ type: 'snapshot', data: coordinator.getSnapshot() }));
+    });
+    coordinator.on('snapshot', (snap) => {
+        const payload = JSON.stringify({ type: 'snapshot', data: snap });
+        for (const client of wss.clients) {
+            if (client.readyState === WebSocket.OPEN) {
+                client.send(payload);
+            }
+        }
+    });
+    server.listen(PORT, '127.0.0.1', () => {
+        console.log(`🚀 PROTrader APEX Engine online at http://127.0.0.1:${PORT}`);
+        if (coordinator.getSnapshot().portfolio.geminiEnabled) {
+            void coordinator.evaluateDeskOnCurrentState(false, true);
+        }
+    });
+}
+bootstrap().catch((err) => {
+    console.error('Failed to start PROTrader APEX:', err);
+    process.exit(1);
+});
+//# sourceMappingURL=index.js.map

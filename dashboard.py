@@ -1808,6 +1808,14 @@ def dashboard() -> str:
     return DASHBOARD_HTML
 
 
+# Mount isolated PROTrader APEX Autonomous Mode bridge (/apex, /api/apex/status, /apex-api/*)
+try:
+    from apex_bridge import router as _apex_router
+    app.include_router(_apex_router)
+except Exception as _apex_err:
+    print(f"[ProTrader] APEX bridge unavailable: {_apex_err}")
+
+
 # ── HTML ───────────────────────────────────────────────────────────────────────
 
 DASHBOARD_HTML = """<!DOCTYPE html>
