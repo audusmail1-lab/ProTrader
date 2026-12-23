@@ -85,7 +85,7 @@ def main():
         page.evaluate(f"localStorage.setItem('protrader.sentinelKey', '{OWNER}')")
         page.reload(wait_until="domcontentloaded")
         page.wait_for_function("typeof SENT !== 'undefined'")
-        page.evaluate("setRTab('sentinel')")
+        page.evaluate("openMobilePanel('sentinel')")
         # Since 9 Dec Sentinel opens in Student view; Drift lives in Research view.
         page.wait_for_selector("#sentinelPane [data-sn-act='toggleView']", state="attached", timeout=20000)
         page.evaluate("document.querySelector(\"#sentinelPane [data-sn-act='toggleView']\").click()")   # the panel re-renders while it loads

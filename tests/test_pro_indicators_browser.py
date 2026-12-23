@@ -259,7 +259,7 @@ def main():
     url = f"http://127.0.0.1:{port}/protrader_mobile.html"
     launch_kw = {"headless": True}
     if PROXY:
-        launch_kw["proxy"] = {"server": PROXY}
+        launch_kw["proxy"] = {"server": PROXY, "bypass": "127.0.0.1,localhost"}          # the page itself is served from here
     with sync_playwright() as p:
         browser = p.chromium.launch(**launch_kw)
         try:

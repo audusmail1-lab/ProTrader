@@ -142,6 +142,7 @@ def check_desktop(page, port, shots):
     page.evaluate("clearTimeout(VOICE._recT)")                       # a person still talking: no 12-second silence stop
     rec_n = page.evaluate("window.__recs.length")
     page.mouse.click(600, 300)                                      # the chart
+    page.evaluate("WS.st.watch || WS.toggle('watch')")               # the markets list starts closed since v134
     page.click("#pairSearch"); page.keyboard.type("GBP")            # a field outside ARIA
     page.locator(".rtab", has_text="Trade").first.click()           # the order ticket
     page.wait_for_timeout(250)

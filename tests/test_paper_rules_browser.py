@@ -97,7 +97,7 @@ def check_rules(page):
     run(page, f"""(() => {{ TR.positions = [{{id: 91, symbol:'R_75', label:'Vol 75', side:'buy', volume: {lots} * 1.5, entry: 44000, sl: 44000 - 1705, tp: null, margin: 1, openTime: Date.now()}}];
         TK.auto = false; OT.status(''); OT.render(); }})()""")     # manual lot: automatic sizing would shrink it to fit
     shown = run(page, "(() => { const c = document.getElementById('otCoach'); return {coach: c.style.display !== 'none' && c.textContent, status: document.getElementById('otStatus').textContent}; })()")
-    assert shown["coach"] and "2% of your account" in shown["coach"] and not shown["status"], shown
+    assert shown["coach"] and "2% of your account" in shown["coach"] and not shown["status"], (shown, run(page, "JSON.stringify([OT.validate(), TK, S.sym, S.balance])"))
     run(page, "TK.auto = true; OT.render();")
     # 4. an open trade without a stop blocks new trades
     e = run(page, "(() => { TR.positions[0].sl = null; return OT.validate(); })()")

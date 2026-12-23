@@ -108,6 +108,7 @@ def main() -> None:
 
             # 2. Click Double Bottom card in Scanner -> selects on chart & shows floating toolbar!
             db = next(x for x in pats if x["type"] == "dbot")
+            page.evaluate("WS.st.dock || WS.toggle('dock')")               # the bottom panel starts closed since v134
             page.locator(f"#scannerPane [data-pat-id='{db['id']}']").click()
             page.locator("#patFloatBar:not([hidden])").wait_for(state="visible", timeout=5000)
             assert "Double Bottom" in page.locator("#patFloatBar").inner_text()

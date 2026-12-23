@@ -15674,8 +15674,8 @@ const OT = {
       const posRisk = held.filter(h => h.kind === 'position').reduce((a, h) => a + h.risk, 0);
       const ordRisk = held.filter(h => h.kind === 'order').reduce((a, h) => a + h.risk, 0);
       const nPos = held.filter(h => h.kind === 'position').length, nOrd = held.filter(h => h.kind === 'order').length;
-      const where = [nOrd ? `your ${nOrd} pending order${nOrd === 1 ? '' : 's'} hold ${otMoney(ordRisk)}` : '',
-                     nPos ? `your ${nPos} open trade${nPos === 1 ? '' : 's'} ${nOrd ? '' : 'hold '}${otMoney(posRisk)}` : ''].filter(Boolean).join(' and ');
+      const where = [nOrd ? `your ${nOrd} pending order${nOrd === 1 ? ' holds' : 's hold'} ${otMoney(ordRisk)}` : '',
+                     nPos ? `your ${nPos} open trade${nPos === 1 ? '' : 's'} ${nPos === 1 ? 'holds ' : 'hold '}${otMoney(posRisk)}` : ''].filter(Boolean).join(' and ');
       const fitLots = r ? Math.floor(room / r.riskPerLot / (otSpec(id).lotStep || 0.01) + 1e-9) * (otSpec(id).lotStep || 0.01) : 0;
       const fits = r && fitLots >= r.min - 1e-9;
       const acts = [];

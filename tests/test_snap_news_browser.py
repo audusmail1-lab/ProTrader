@@ -256,12 +256,12 @@ def main() -> None:
                 con = sqlite3.connect(econ_db)
                 with con:
                     con.execute(
-                        "UPDATE events SET forecast=-0.1, forecast_by='FairEconomy consensus', prev=0.3, prev_by='BLS data API', actual=-0.1, actual_by='BLS data API', updated=? WHERE id='us-ppi-20261215'",
-                        (float(now_i + 10),),
+                        "UPDATE events SET forecast=-0.1, forecast_by='FairEconomy consensus', prev=0.3, prev_by='BLS data API', actual=-0.1, actual_by='BLS data API', updated=?, t=? WHERE id='us-ppi-20261215'",      # moved to tomorrow, so the test does not go stale
+                        (float(now_i + 10), now_i + 86400),
                     )
                     con.execute(
-                        "UPDATE events SET forecast=-0.4, forecast_by='FairEconomy consensus', prev=1.1, prev_by='FairEconomy calendar', updated=? WHERE id='us-impx-20261217'",
-                        (float(now_i + 10),),
+                        "UPDATE events SET forecast=-0.4, forecast_by='FairEconomy consensus', prev=1.1, prev_by='FairEconomy calendar', updated=?, t=? WHERE id='us-impx-20261217'",
+                        (float(now_i + 10), now_i + 2 * 86400),
                     )
                 con.close()
                 page.evaluate("EVX.checkPulse()")

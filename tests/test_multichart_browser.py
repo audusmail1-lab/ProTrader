@@ -294,7 +294,7 @@ def main():
             mpg.add_init_script(ISOLATE_FEED)
             mpg.goto(url, wait_until="domcontentloaded")
             mpg.wait_for_function("typeof CH !== 'undefined' && CH.ready && typeof MULTICHART !== 'undefined'", timeout=25000)
-            assert mpg.evaluate("document.documentElement.dataset.theme") == "forest"
+            assert mpg.evaluate("document.documentElement.dataset.theme") == "dark"       # the phone opens dark since v120; green is a choice
             assert mpg.evaluate("getComputedStyle(document.getElementById('mcLayoutBtn')).display === 'none'")
             assert not merrs, f"Mobile page errors: {merrs}"
             print("ok  phone forest shell hides split controls and stays untouched")
