@@ -81,6 +81,7 @@
       .pt-trust-btn.danger{border-color:rgba(239,68,68,.55);background:rgba(239,68,68,.16);color:#fca5a5}
       .pt-trust-btn.quiet{border-color:rgba(148,163,184,.35);background:transparent}
       .pt-trust-btn:disabled{opacity:.5;cursor:default}
+      [data-theme="light"] .pt-trust-pill.ok{color:#166534}[data-theme="light"] .pt-trust-pill.bad,[data-theme="light"] .pt-trust-btn.danger{color:#991b1b}
       .pt-trust-in,.pt-trust-ta,.pt-trust-sel{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid var(--bd,rgba(148,163,184,.3));background:var(--bg-1,#0f172a);color:inherit;font-size:13px}
       .pt-trust-msg{font-size:12px;padding:7px 9px;border-radius:8px;background:rgba(59,130,246,.12)}
       .pt-trust-msg.err{background:rgba(239,68,68,.14);color:#fca5a5}

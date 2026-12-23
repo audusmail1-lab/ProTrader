@@ -215,6 +215,8 @@
     box-shadow: var(--m-inset-hi) !important;
     z-index: 260;
   }
+  /* The header row is as tall as its content (day stats open, or a second line): never over the toolbar. */
+  [data-theme="forest"] .app { grid-template-rows: auto 0 minmax(0, 1fr) !important; }
   [data-theme="forest"] .topbar {
     background: #03362e !important;
     border-bottom-color: rgba(201, 242, 220, 0.14) !important;
@@ -404,6 +406,15 @@
     cursor: pointer;
     flex-shrink: 0;
   }
+  [data-theme="forest"] .qx-tbm { height: 30px; padding: 0 7px; gap: 3px; font-size: 11px; }
+  /* MOB.fitHeader() adds these one at a time until everything sits on one line. */
+  .topbar.fit1 .qx-tbm span { display: none; }
+  .topbar.fit1 .qx-tbm, [data-theme="forest"] .topbar.fit1 .qx-tbm { width: 30px; padding: 0; }
+  .topbar.fit2 { gap: 5px 4px !important; }
+  .topbar.fit2 .live-price { font-size: 13px !important; letter-spacing: -.2px; }
+  .topbar.fit2 .sym-chip { padding: 0 6px !important; font-size: 12px !important; }
+  .topbar.fit3 #mTelBtn { display: none !important; }
+  .topbar.fit4 .sym-chip { max-width: 84px; }
   .qx-tbm svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; flex-shrink: 0; }
   .qx-tbm[aria-pressed="true"] {
     background: rgba(242, 179, 61, 0.22);
@@ -788,6 +799,7 @@
     border-color: var(--m-border-strong) !important;
     color: var(--m-accent-text) !important;
   }
+  .bstab { display: inline-flex; align-items: center; justify-content: center; line-height: 1.2; }
   #bsInsights { display: inline-flex !important; }
   .bs-cnt[hidden] { display: none !important; }
   #tradeDock .bstrip-body {
@@ -855,6 +867,20 @@
   [data-theme="light"] .mi-bd.down { background: var(--red); color: #FFFFFF; }
   [data-theme="light"] .mi-bd.neut,
   [data-theme="light"] .mi-bd.oracle.mut { background: var(--m-surface-3); color: var(--m-ink-1); }
+  [data-theme="light"] .mi-tag.buy { background: rgba(4, 120, 87, .12); color: #065F46; }
+  [data-theme="light"] .mi-tag.sell { background: rgba(185, 28, 28, .10); color: #991B1B; }
+  [data-theme="light"] .mi-tag.warn { background: rgba(180, 83, 9, .12); color: #92400E; }
+  [data-theme="light"] .mi-meter i { background: var(--m-hairline); }
+  [data-theme="light"] .mi-meter.buy i.f { background: var(--green); }
+  /* scanner: each pattern gets the full width, so its name, status and buttons are readable */
+  #tradeDock #scannerPane.active, [data-theme="forest"] #tradeDock #scannerPane.active { display: block; padding: 8px 12px 12px; }
+  #scannerPane .pat-scan-bar { margin-bottom: 8px; }
+  #scannerPane .pat-scan-chip { min-height: 30px; padding: 4px 11px; }
+  #scannerPane .pattern-card { display: flex; flex-wrap: wrap; width: 100%; min-width: 0; max-width: none; margin: 0 0 8px; gap: 8px; }
+  #scannerPane .pattern-card > div:first-child { flex: 1 1 100% !important; }
+  #scannerPane .pattern-card > div:last-child { flex: 1 1 100%; justify-content: space-between; }
+  #scannerPane .pat-mini-btn { width: 36px; height: 32px; }
+  #scannerPane .pat-card-acts { gap: 6px; }
   [data-theme="light"] .mi-tag.mut { background: var(--m-surface-2); color: var(--m-ink-2); }
   body.m-expanded #tradeDock,
   body.m-expanded .mobile-nav { display: none !important; }

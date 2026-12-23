@@ -296,6 +296,8 @@ body{font-variant-numeric:tabular-nums;font-feature-settings:'tnum' 1}
 .vx-glide{transition:left .22s cubic-bezier(.2,.9,.3,1),top .22s cubic-bezier(.2,.9,.3,1)}
 /* minimised: the card hides (the conversation, the microphone and the voice keep running) and a bubble stands in */
 .vx-wrap.min .vx-sheet{display:none}
+/* the minimised button waits under windows and sheets instead of sitting on their buttons */
+.vx-wrap.min{z-index:385}
 /* a dialog (the MT5 confirmation, a deposit, the terms) always sits above ARIA, which waits underneath */
 body:has(.modal-backdrop.open) .vx-wrap,body:has(dialog[open]) .vx-wrap{z-index:499}
 /* the header, the mode bar and the footer (status · chips · mic + field) always show; only the body scrolls */
@@ -2149,7 +2151,17 @@ button.qx-chip{cursor:pointer}.qx-short{display:none}
 .ws-tabs button.is-on{color:var(--tx-1);border-bottom-color:var(--blue)}
 .ws-object.is-selected .ws-object-name{color:var(--blue-lt)}.ws-object-name{flex:1;text-align:left;border:0;background:none;color:var(--tx-1);font:500 var(--fs-2) var(--font-display);cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .ws-object-meta{font:var(--fs-1) var(--font-mono);color:var(--tx-3)}
-.ws-dialog-body{display:contents}.ws-dialog .ws-object{padding:9px 18px}.ws-dialog .ws-notice{margin:0 18px 18px}
+.ws-dialog-body{display:contents}.ws-dialog .ws-object{padding:9px 18px}
+.ws-object-meta .pat-st{margin-right:4px;font-family:var(--font-display)}
+.ws-object-group{font-size:12px;font-weight:600;color:var(--tx-2);padding:14px 18px 4px;border-top:1px solid var(--bd-1)}
+#installChip{position:fixed;left:50%;transform:translateX(-50%);top:calc(60px + env(safe-area-inset-top));z-index:60;display:flex;align-items:center;border-radius:999px;border:1px solid var(--bd-3);background:var(--bg-2);color:var(--tx-1);box-shadow:var(--sh-card);animation:vxFade .2s ease}
+#installChip button{border:0;background:none;color:inherit;font:600 13px/1 var(--font-display);min-height:38px;padding:0 6px 0 14px;cursor:pointer}#installChip [data-x]{padding:0 13px 0 7px;color:var(--tx-3);font-size:16px}
+@media (max-width:560px){
+  .ws-dialog .ws-object{display:grid;grid-template-columns:minmax(0,1fr);grid-auto-columns:auto;gap:2px 4px;padding:9px 12px 9px 18px}
+  .ws-dialog .ws-object>.ws-object-name{grid-column:1;grid-row:1;white-space:nowrap}
+  .ws-dialog .ws-object>.ws-object-meta{grid-column:1;grid-row:2}
+  .ws-dialog .ws-object>.ws-button{grid-row:1/span 2;padding-inline:6px;min-width:34px}
+}.ws-dialog .ws-notice{margin:0 18px 18px}
 #lvlLayer{position:absolute;inset:0;z-index:22;pointer-events:none}#lvlLayer>*{pointer-events:auto}
 
 /* favourites */
@@ -2489,12 +2501,14 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   .mi-bd.aria{background:var(--f-ema);color:#fff;font-size:12px}
   .mi-bd.oracle{background:var(--amber);color:#3b2a06}.mi-bd.oracle.ok{background:var(--f-up);color:#fff}.mi-bd.oracle.bad{background:var(--f-down);color:#fff}.mi-bd.oracle.mut{background:rgba(255,255,255,.22);color:#fff}
   .mi-t{flex:1;min-width:0}
-  .mi-t .mi-h{display:flex;align-items:center;gap:7px;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .mi-tag{font-size:12px;font-weight:600;letter-spacing:.4px;padding:2px 6px;border-radius:6px;text-transform:uppercase;flex:none}
+  .mi-t .mi-h{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden}
+  .mi-h .mi-ht{min-width:0;overflow:hidden;text-overflow:ellipsis}
+  @media (max-width:430px){.mi-tag.mi-dup{display:none}}   /* the row's button already says it */
+  .mi-tag{font-size:12px;font-weight:600;letter-spacing:.1px;padding:2px 5px;border-radius:6px;text-transform:uppercase;flex:none}
   .mi-tag.sell{background:rgba(242,54,69,.2);color:var(--red-lt)}.mi-tag.buy{background:rgba(8,153,129,.25);color:#7ff0cf}.mi-tag.warn{background:rgba(245,182,58,.2);color:#ffd387}.mi-tag.mut{background:rgba(255,255,255,.12);color:var(--tx-2)}
   .mi-t .mi-p{display:block;margin:2px 0 0;font-size:12px;color:var(--tx-3);font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .mi-meter{display:flex;gap:3px;margin-top:5px}.mi-meter i{width:15px;height:3px;border-radius:2px;background:rgba(255,255,255,.14)}.mi-meter i.f{background:var(--red-lt)}.mi-meter.buy i.f{background:#7ff0cf}
-  .mi-act{height:34px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,255,255,.22);background:transparent;color:#fff;font:600 12px var(--font-display);display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;cursor:pointer;white-space:nowrap}
+  .mi-act{height:34px;padding:0 10px;border-radius:10px;border:1px solid rgba(255,255,255,.22);background:transparent;color:#fff;font:600 12px var(--font-display);display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;cursor:pointer;white-space:nowrap}
   .mi-act.pri{background:#c9f2dc;color:var(--f-brand);border-color:#c9f2dc;height:40px;border-radius:12px;font-size:14px;font-weight:600;padding:0 14px}
   .mi-act.pri svg{width:15px;height:15px;stroke:var(--f-brand);fill:none;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
   .mi-empty{padding:12px 16px 6px;font-size:12px;color:var(--tx-3)}
@@ -2667,6 +2681,19 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   .pattern-card,[data-theme] .pattern-card{flex-direction:column;align-items:stretch;min-width:240px}
   .pattern-card>div:last-child{justify-content:space-between}
   .pattern-card .pat-dir{order:-1;margin-right:auto}
+  /* the scanner: filters on top, then compact cards that fit the panel's height and never cut a button */
+  #scannerPane.active{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));align-content:start;gap:8px;padding:8px 14px 12px;height:auto;overflow:visible}
+  #scannerPane .pat-scan-bar,#scannerPane .pos-empty{grid-column:1/-1;margin:0}
+  #scannerPane .pattern-card{flex-direction:row;align-items:center;gap:10px;padding:8px 12px;min-width:0;max-width:none;width:auto}
+  #scannerPane .pattern-card .pat-name{font-size:14px;overflow:visible}
+  #scannerPane .pattern-card>div:last-child{justify-content:flex-end}
+  #scannerPane .pattern-card .pat-dir{order:0;margin:0}
+  /* fitToolbar() adds these when the row would break in two (Markets list open on a laptop) */
+  .chart-toolbar.tb1{gap:1px;padding-inline:10px}
+  .chart-toolbar.tb1 .tf-btn{padding-inline:8px}
+  .chart-toolbar.tb1 .m-tf+.tf-btn{padding-left:12px}.chart-toolbar.tb1 .tf-btn:has(+.ws-draw-menu){padding-right:12px;margin-right:4px}
+  .chart-toolbar.tb1 .ws-button,.chart-toolbar.tb1 .ws-menu>summary{padding-inline:7px}
+  .chart-toolbar.tb2 #chartTools span,.chart-toolbar.tb2 #mcLayoutBtn span,.chart-toolbar.tb2 #qxToggle span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   .ws-bar .ws-lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
   .ws-bar button{min-height:48px}
   .ws-bar .ws-ico{width:22px;height:22px}
@@ -2709,7 +2736,11 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   .ws-bar .ws-rail-only{display:flex}
   /* Portfolio, Timeframes, Learn and Rules open from the left bar; the panel keeps five tabs on one row */
   .ws-bar .ws-sep{display:block;width:24px;height:1px;min-height:1px;background:rgba(255,255,255,.1);margin:4px auto;padding:0}
-  @media (max-height:780px){.ws-bar button{min-height:42px}}
+  /* the whole rail fits: Workspace settings at the foot used to be cut off on a 900 px screen */
+  .ws-bar button{flex:0 1 48px;min-height:34px}
+  .ws-bar .ws-sep{flex:none}
+  @media (max-height:940px){.app>.ws-bar{gap:1px;padding-block:6px}.ws-bar .ws-sep{margin:2px auto}}
+  .sidebar .psym .feed-status.stale{display:inline-block;margin:2px 0 0 38px;padding:0 6px;font-size:10px;line-height:15px;letter-spacing:.03em}
   .ws-bar .ws-go.ws-go-on{background:rgba(79,140,255,.16);color:#8DB4FF;box-shadow:inset 2px 0 0 #4F8CFF}
   .rpanel-tabs .rtab[data-tab=portfolio],.rpanel-tabs .rtab[data-tab=mtf],.rpanel-tabs #lessonEntry,.rpanel-tabs .rtab[data-tab=laws]{display:none}
   .topbar .logo-app{display:block;width:30px;height:30px;border-radius:8px;filter:none;margin-right:0}
@@ -3885,7 +3916,8 @@ function renderChartStatusBanner() {
     msg = `cTrader Feed Stale · ${CTR.err}`;
     cls = 'err';
   } else if (!S.wsConnected && S.candles.length) {
-    msg = 'Market Feed Reconnecting…';
+    if (!S.wsSeen && performance.now() < 8000) { b.hidden = true; b.textContent = ''; return; }
+    msg = S.wsSeen ? 'Reconnecting to live prices…' : 'Connecting to live prices…';
     cls = 'err';
   } else if (S.candles.length && S.candleProvenance?.needsRefresh && typeof NEXUS !== 'undefined' && NEXUS.errors && (NEXUS.errors.get(id) || (typeof derivSym === 'function' && NEXUS.errors.get(derivSym(id))))) {
     const errTxt = String(NEXUS.errors.get(id) || NEXUS.errors.get(derivSym(id)) || '').replace(/\s*Market will open at \.$/, '');
@@ -4063,8 +4095,21 @@ let ws = null, wsRetry = 0;
 // ticks / ticks_history / active_symbols.
 const DERIV_WS_URL = 'wss://api.derivws.com/trading/v1/options/ws/public';
 
+/* Chart toolbar on one row when it can be: tighter first, then the three buttons that have an icon drop their word. */
+function fitToolbar() {
+  const t = document.querySelector('.chart-toolbar'); if (!t) return;
+  t.classList.remove('tb1', 'tb2');
+  if (window.matchMedia('(max-width:820px)').matches || !t.clientWidth) return;
+  const broken = () => { const a = t.querySelector('.tf-btn'), b = t.querySelector('.cm-tb-group'); return !!a && !!b && b.offsetTop > a.offsetTop + a.offsetHeight; };
+  for (const c of ['tb1', 'tb2']) { if (!broken()) return; t.classList.add(c); }
+  if (broken()) t.classList.remove('tb1', 'tb2');                      // two rows either way: keep the words
+}
+if (typeof ResizeObserver === 'function') document.addEventListener('DOMContentLoaded', () => {
+  const c = document.querySelector('.center'); let w = 0; if (!c) return;
+  new ResizeObserver(() => { if (c.clientWidth !== w) { w = c.clientWidth; fitToolbar(); } }).observe(c);
+});
 function setWsBadge(connected) {
-  S.wsConnected = connected;
+  S.wsConnected = connected; if (connected) S.wsSeen = true;
   setFeedBadge();   // bot feed outranks the Deriv socket
 }
 
@@ -4179,6 +4224,17 @@ const MAX_HISTORY_BARS = 20000;   // ceiling so a long back-scroll can't grow fo
    further ceiling of about 550 a minute shared by every socket from the same
    address — the desktop app, a browser tab and the phone on the house Wi-Fi
    draw on one pool, which is why a phone could be refused while idle. */
+/* Deriv counts closed-market time inside `count`: 260 one-hour bars of NAS100 came back as 116, gold as
+   about 180, so checks that need 200 never had them. An explicit start makes it return the last `count`
+   bars that really traded. Measured 23 Dec 2026: starts up to 60 days back cost the same as before, but
+   older ones fall in a strict class (10 a minute), so longer spans keep the plain request. */
+function histWindow(payload, now = Date.now()) {
+  const g = +payload.granularity, n = +payload.count;
+  if (payload.style !== 'candles' || payload.end !== 'latest' || payload.start != null || !(g > 0) || !(n > 10)) return payload;
+  if (/^(cry|R_|1HZ|BOOM|CRASH|JD|stpRNG|RB|RD)/.test(String(payload.ticks_history))) return payload;   // these never close
+  const max = 60 * 86400, span = n * g; if (span >= max) return payload;
+  return Object.assign({}, payload, { start: Math.floor(now / 1000) - Math.min(max, Math.max(span * 3, 5 * 86400)) });
+}
 const FEEDQ = (() => {
   const CAP = 180, WINDOW = 61000, RESERVE = 40, MAX_TRIES = 4;   // the window is a second longer than Deriv's: its clock stamps arrivals, not our sends
   const LOW_RATE = 2, CAP_MIN = 60, CAP_KEY = 'protrader.feedcap.v1', CAP_TTL = 6 * 3600000;   // list work: two a second — the budget is shared by every PROTrader open on the same network
@@ -4226,7 +4282,7 @@ const FEEDQ = (() => {
       const i = q.findIndex(x => x.key === opts.key);
       if (i >= 0) { if (opts.replace) q.splice(i, 1); else return 'twin'; }
     }
-    const item = { p, payload: Object.assign({}, payload), key: opts.key || null, group: opts.group || null, waitFor: opts.waitFor || null, wanted: opts.wanted || null, serial: !!opts.serial, onSent: opts.onSent || null, tries: 0, sentAt: 0 };
+    const item = { p, payload: Object.assign({}, histWindow(payload)), key: opts.key || null, group: opts.group || null, waitFor: opts.waitFor || null, wanted: opts.wanted || null, serial: !!opts.serial, onSent: opts.onSent || null, tries: 0, sentAt: 0 };
     if (item.payload.req_id == null) item.payload.req_id = 1000000 + (++seq);
     insert(item); drain();
     return true;
@@ -4512,16 +4568,19 @@ function updateTopbar() {
   chgEl.textContent = formatPct(S.sym, chgPct);
   chgEl.className = 'live-chg ' + chgDir(S.sym, chgPct);
   // Today's high and low (Deriv's UTC day), kept current with every tick;
-  // until the daily bar arrives, the loaded candles stand in.
-  const ds = DAY.st[S.sym];
-  const hi = ds ? Math.max(ds.high, refPrice) : Math.max(refPrice, ...S.candles.map(c => c.high));
-  const lo = ds ? Math.min(ds.low, refPrice) : Math.min(refPrice, ...S.candles.map(c => c.low));
-  document.getElementById('topH').textContent = hi.toFixed(dp);
-  document.getElementById('topL').textContent = lo.toFixed(dp);
+  // until the daily bar arrives, the candles that opened today stand in, and a daily
+  // or weekly chart (which has none) shows a dash instead of its whole history.
+  const ds = DAY.st[S.sym], today = utcDay(Date.now() / 1000);
+  const part = ds ? [] : (TF_SEC[tfBase(S.tf)] || 900) < 86400 ? S.candles.filter(c => utcDay(c.time) === today) : [];
+  const known = !!ds || part.length > 0;
+  const hi = ds ? Math.max(ds.high, refPrice) : Math.max(refPrice, ...part.map(c => c.high));
+  const lo = ds ? Math.min(ds.low, refPrice) : Math.min(refPrice, ...part.map(c => c.low));
+  document.getElementById('topH').textContent = known ? hi.toFixed(dp) : '—';
+  document.getElementById('topL').textContent = known ? lo.toFixed(dp) : '—';
   // Forex ranges read in pips (how traders measure them); other markets in price.
   const rng = Math.max(hi - lo, 0);
   let sp = null; try { sp = otSpec(S.sym); } catch (_) {}
-  document.getElementById('topSpread').textContent = sp && sp.isForex && sp.pip > sp.tick
+  document.getElementById('topSpread').textContent = !known ? '—' : sp && sp.isForex && sp.pip > sp.tick
     ? (rng / sp.pip).toFixed(1) + ' pips' : rng.toFixed(dp);
   // Session
   const sess = getSession();
@@ -9357,7 +9416,7 @@ function mtfEscape(value) {
 async function fetchMTFRow(context, tf, signal = new AbortController().signal) {
   if(signal.aborted)throw new Error('Request cancelled');
   if(context.provider!=='Deriv'||!context.ticker||!TF_SEC[tf])throw new Error('History unavailable for this instrument or interval');
-  const message=await FEEDX.request({ticks_history:context.ticker,count:260,end:'latest',granularity:TF_SEC[tf],style:'candles',adjust_start_time:1},15000,2,{signal});
+  const message=await FEEDX.request({ticks_history:context.ticker,count:tf==='4h'?600:260,end:'latest',granularity:TF_SEC[tf],style:'candles',adjust_start_time:1},15000,2,{signal});
   if(signal.aborted)throw new Error('Request cancelled');
   if(message.echo_req?.ticks_history!==context.ticker || Number(message.echo_req?.granularity)!==TF_SEC[tf])throw new Error('History response did not match the requested interval');
   if(!Array.isArray(message.candles))throw new Error('No candle history from feed');
@@ -19331,7 +19390,7 @@ const WS = {
       <label class="ws-check"><input type="checkbox" data-lowbw ${window._lowBandwidth ? 'checked' : ''}><span>Low-bandwidth mode<small>Reduces background polling &amp; saves mobile data</small></span></label>
       <label class="ws-check"><input type="checkbox" data-paperconfirm ${window._paperConfirmOn ? 'checked' : ''}><span>Confirm Paper orders<small>Ask before sending simulated Paper tickets</small></span></label>
       <label class="ws-check"><input type="checkbox" data-dnapre ${window._dnaPreTradeOn ? 'checked' : ''}><span>Pre-trade Decision DNA check<small>Show optional &lt;20s chip sheet before orders</small></span></label>
-      </div><footer><button type="button" class="ws-button" data-restore>Restore default layout</button><button type="button" class="ws-button ws-primary" data-done>Done</button></footer>`);
+      </div><footer><button type="button" class="ws-button" data-install onclick="INSTALL.go()"${INSTALL.ready()?'':' hidden'}>Install app</button><button type="button" class="ws-button" data-restore>Restore default layout</button><button type="button" class="ws-button ws-primary" data-done>Done</button></footer>`);
     d.querySelectorAll('input[data-k]').forEach(i => i.addEventListener('change', () => { s[i.dataset.k] = i.checked; this.saved = null; this.apply(); this.save(); }));
     d.querySelector('[data-theme]').addEventListener('change', () => toggleTheme());
     d.querySelector('[data-lowbw]').addEventListener('change', e => { window._lowBandwidth = !!e.target.checked; try { localStorage.setItem('protrader.lowbw.v1', window._lowBandwidth ? '1' : '0'); } catch (_) {} });
@@ -20701,7 +20760,7 @@ const MOB = {
     this.syncTelemetry();
     document.addEventListener('click', e => { if (this._tfMenu && !this._tfMenu.hidden && !e.target.closest('#mTfMenu,#mTf')) this.tfMenu(false); });
     document.addEventListener('keydown', e => { if (e.key === 'Escape') { this.toolsSheet(false); } });
-    window.addEventListener('resize', () => { if (this._tfMenu && !this._tfMenu.hidden) this.tfMenu(false); this.safeBottom(); });
+    window.addEventListener('resize', () => { if (this._tfMenu && !this._tfMenu.hidden) this.tfMenu(false); this.safeBottom(); this.fitHeader(); });
     window.addEventListener('orientationchange', () => setTimeout(() => this.safeBottom(), 150));
     setInterval(() => {
       if (!document.hidden && this.on()) {
@@ -20721,7 +20780,23 @@ const MOB = {
     btn.setAttribute('aria-expanded', String(next));
     if (next) this.syncTelemetry();
   },
+  /* Phone header on one line whatever the price: a long one (Bitcoin, gold) used to push the
+     account and Quick buttons onto a second line. Re-measured only when its width can change. */
+  _fitKey: '',
+  fitHeader(force) {
+    const bar = document.querySelector('.topbar'), logo = bar?.querySelector('.logo'), right = bar?.querySelector('.topbar-right');
+    if (!right || !logo) return;
+    const phone = this.on();
+    const len = id => (document.getElementById(id)?.textContent || '').length;
+    const key = [phone, innerWidth, document.documentElement.dataset.theme, len('symLabel'), len('livePrice'), len('acctLbl')].join();
+    if (!force && key === this._fitKey) return; this._fitKey = key;
+    const steps = ['fit1', 'fit2', 'fit3', 'fit4']; bar.classList.remove(...steps);
+    if (!phone) return;
+    const wrapped = () => { const a = logo.getBoundingClientRect(), b = right.getBoundingClientRect(); return b.top >= a.bottom || b.right > innerWidth; };
+    for (const k of steps) { if (!wrapped()) break; bar.classList.add(k); }
+  },
   syncTelemetry() {
+    this.fitHeader();
     const bar = document.getElementById('mTelemetryBar');
     if (!bar || bar.hidden) return;
     const set = (id, srcId) => { const a = document.getElementById(id), b = document.getElementById(srcId); if (a && b) a.textContent = b.textContent || '—'; };
@@ -20793,6 +20868,7 @@ const MOB = {
         <button type="button" class="m-hub-row" onclick="MOB.hubSheet(false);openDeposit()"><span>💳 Trading Accounts (Paper / cTrader)</span><span>Switch ›</span></button>
         <button type="button" class="m-hub-row" onclick="MOB.hubSheet(false);window.EVX&&EVX.open('events')"><span>📰 Economic News &amp; Calendar</span><span>Open ›</span></button>
         <button type="button" class="m-hub-row" onclick="MOB.hubSheet(false);WS.openSettings()"><span>⚙ Workspace Settings</span><span>Configure ›</span></button>
+        <button type="button" class="m-hub-row" data-install onclick="MOB.hubSheet(false);INSTALL.go()"${INSTALL.ready() ? '' : ' hidden'}><span>⬇ Install app</span><span>Add ›</span></button>
         <button type="button" class="m-hub-row" onclick="MOB.hubSheet(false);toggleShortcutsHelp()"><span>❓ Help, Shortcuts &amp; Support</span><span>${e(this.build().split('·')[0] || 'v120')} ›</span></button>
       </div>`;
   },
@@ -20919,15 +20995,15 @@ const MOB = {
       const e = MOB.esc;
       return `<button type="button" class="mi-row ${o.muted ? 'muted' : ''}" onclick="${o.on}"${o.id != null ? ` data-id="${e(o.id)}"` : ''}>
         <span class="mi-bd ${o.bd}">${e(o.badge)}</span>
-        <span class="mi-t"><span class="mi-h">${e(o.head)}${o.tag ? `<span class="mi-tag ${o.tagCls}">${e(o.tag)}</span>` : ''}</span><span class="mi-p">${e(o.sub)}</span>${o.meter || ''}</span>
+        <span class="mi-t"><span class="mi-h"><span class="mi-ht">${e(o.head)}</span>${o.tag ? `<span class="mi-tag ${o.tagCls}${o.dup ? ' mi-dup' : ''}">${e(o.tag)}</span>` : ''}</span><span class="mi-p">${e(o.sub)}</span>${o.meter || ''}</span>
         ${o.act ? `<span class="mi-act ${o.pri ? 'pri' : ''}">${e(o.act)}${o.pri ? '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>' : ''}</span>` : ''}
       </button>`;
     },
     rows(d) {
       const R=[],tf=String(S.tf).toUpperCase();
-      if(d.aria)R.push({src:'aria',badge:'A',bd:'aria',head:d.aria.head,tag:d.aria.percentage==null?'Unavailable':`${d.aria.percentage}% · ${d.aria.pass}/10`,tagCls:d.aria.tag,sub:d.aria.sub,
+      if(d.aria)R.push({src:'aria',badge:'A',bd:'aria',head:d.aria.head,tag:d.aria.percentage==null?'Unavailable':`${d.aria.percentage}% · ${d.aria.pass}/10`,dup:d.aria.percentage==null,tagCls:d.aria.tag,sub:d.aria.sub,
         meter:d.aria.segs.length?`<span class="mi-meter ${d.aria.dir}">${d.aria.segs.map(p=>`<i class="${p===true?'f':''}"></i>`).join('')}</span>`:'',act:'See checks',on:"openMobilePanel('check')"});
-      if(d.oracle)R.push({src:'oracle',badge:'O',bd:'oracle',head:d.oracle.head,tag:d.oracle.tag,tagCls:d.oracle.tagCls,sub:d.oracle.sub,act:'Open review',on:"openMobilePanel('oracle')"});
+      if(d.oracle)R.push({src:'oracle',badge:'O',bd:'oracle',head:d.oracle.head,tag:d.oracle.tag,dup:d.oracle.tag==='Open Oracle',tagCls:d.oracle.tagCls,sub:d.oracle.sub,act:'Open review',on:"openMobilePanel('oracle')"});
       d.sentinel.forEach(t => R.push({ src: 'sentinel', badge: t.dir === 'buy' ? '▲' : '▼', bd: (t.dir === 'buy' ? 'up' : 'down'), head: `${t.dir === 'buy' ? 'Buy' : 'Sell'} setup${t.grade ? ' · ' + t.grade : ''}`,
         tag: 'Sentinel', tagCls: 'mut', sub: `${String(t.tf || '').toUpperCase()} · entry ${Number.isFinite(+t.entry) ? (+t.entry).toFixed(Number.isFinite(S.dp) ? S.dp : 2) : '—'} · stop filled on load`, act: 'Load', on: 'MOB.loadSetup(this)', id: String(t.id || '') }));
       d.patterns.forEach((p, i) => {
@@ -21274,7 +21350,7 @@ const FAV = {
   },
 };
 FAV.load();
-buildPairList=function(filter=''){const el=safeEl('pairList');if(!el)return;if(typeof ensureAllQuotes==='function'&&S.wsConnected&&!_allQuotesWanted&&!(typeof OT!=='undefined'&&OT._quotesDeferred)&&marketListVisible())ensureAllQuotes();const f=String(filter).toLowerCase();let h='';FAV.groups().forEach(g=>{const items=g.items.filter(p=>!f||p.label.toLowerCase().includes(f)||p.sym.toLowerCase().includes(f)||p.id.toLowerCase().includes(f)||g.g.toLowerCase().includes(f));if(!items.length)return;h+=`<div class="group-lbl ${g.fav?'fav':''}">${g.fav?'★ ':''}${g.g}</div>`;items.forEach(p=>{const pp=pairPrices[p.id]||{},age=pp.ts?Date.now()-pp.ts:Infinity,stale=age>NEXUS.staleMs,px=(pp.ts&&Number.isFinite(pp.price))?pp.price.toFixed(p.dp):'—',chg=normalizeChg(p.id,Number.isFinite(pp.chg)?pp.chg:0),chgStr=pp.ts?formatPct(p.id,chg,2):'<span class="pq-none">No quote</span>',srcCls=stale?'sim':(pp.src==='Deriv'?'deriv':pp.live?'live':'sim');h+=`<div class="pair-row ${p.id===S.sym?'active':''}" data-id="${g.fav?'fav:':''}${p.id}" onclick="selectPair('${p.id}')" title="${pp.src||'Waiting'} ${pp.ts?('· '+Math.round(age/1000)+'s ago'):''}"><div><div class="pname">${pairIcon(p)}${p.label}</div><div class="psym">${p.sym!==p.label?p.sym:''} ${stale&&pp.ts?'<span class="feed-status stale">STALE</span>':''}</div></div><div style="text-align:right"><div class="pprice">${px}</div><div class="pchg ${pp.ts?chgDir(p.id,chg):'flat'}">${chgStr} <span class="ws-indicator ${srcCls}" style="display:inline-block"></span></div></div>${FAV.star(p.id)}</div>`})});patchRows(el,h||'<div style="padding:16px;color:var(--tx-3);font-size:12px">No instruments found.</div>')};
+buildPairList=function(filter=''){const el=safeEl('pairList');if(!el)return;if(typeof ensureAllQuotes==='function'&&S.wsConnected&&!_allQuotesWanted&&!(typeof OT!=='undefined'&&OT._quotesDeferred)&&marketListVisible())ensureAllQuotes();const f=String(filter).toLowerCase();let h='';FAV.groups().forEach(g=>{const items=g.items.filter(p=>!f||p.label.toLowerCase().includes(f)||p.sym.toLowerCase().includes(f)||p.id.toLowerCase().includes(f)||g.g.toLowerCase().includes(f));if(!items.length)return;h+=`<div class="group-lbl ${g.fav?'fav':''}">${g.fav?'★ ':''}${g.g}</div>`;items.forEach(p=>{const pp=pairPrices[p.id]||{},age=pp.ts?Date.now()-pp.ts:Infinity,stale=age>NEXUS.staleMs&&performance.now()>10000,px=(pp.ts&&Number.isFinite(pp.price))?pp.price.toFixed(p.dp):'—',chg=normalizeChg(p.id,Number.isFinite(pp.chg)?pp.chg:0),chgStr=pp.ts?formatPct(p.id,chg,2):'<span class="pq-none">No quote</span>',srcCls=stale?'sim':(pp.src==='Deriv'?'deriv':pp.live?'live':'sim');h+=`<div class="pair-row ${p.id===S.sym?'active':''}" data-id="${g.fav?'fav:':''}${p.id}" onclick="selectPair('${p.id}')" title="${pp.src||'Waiting'} ${pp.ts?('· '+Math.round(age/1000)+'s ago'):''}"><div><div class="pname">${pairIcon(p)}${p.label}</div><div class="psym">${p.sym!==p.label?p.sym:''} ${stale&&pp.ts?'<span class="feed-status stale">STALE</span>':''}</div></div><div style="text-align:right"><div class="pprice">${px}</div><div class="pchg ${pp.ts?chgDir(p.id,chg):'flat'}">${chgStr} <span class="ws-indicator ${srcCls}" style="display:inline-block"></span></div></div>${FAV.star(p.id)}</div>`})});patchRows(el,h||'<div style="padding:16px;color:var(--tx-3);font-size:12px">No instruments found.</div>')};
 buildTickerData=function(){tickerItems=[];TICKER_IDS.forEach(id=>{const p=PAIR_MAP[id],pp=pairPrices[id];if(!p||!pp||!pp.ts||!Number.isFinite(pp.price))return;tickerItems.push({id,name:p.label,price:pp.price.toFixed(p.dp),chg:normalizeChg(id,pp.chg||0)})});renderTicker()};
 
 const _initOriginal=init;init=function(){loadQuoteCache();_initOriginal();const chip=safeEl('symChip');if(chip)chip.title='Click to switch instruments. Vol 50 (1s) now uses 1HZ50V live Deriv ticks.';const wsBadge=safeEl('wsBadge');if(wsBadge)wsBadge.insertAdjacentHTML('afterend','<span class="feed-status" id="feedHealth">RT</span>');setInterval(()=>{if(document.hidden)return;updateFeedBadge();updateTimestamp();if(!isMobile()){const fh=safeEl('feedHealth'),q=pairPrices[S.sym];if(fh){const age=q?.ts?Date.now()-q.ts:Infinity;fh.className='feed-status '+(age>NEXUS.staleMs?'stale':'');fh.textContent=age>NEXUS.staleMs?'STALE GUARD':'RT'}}},1000)};
@@ -22133,22 +22209,27 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
     });
   });
 }
-// Surface the browser's install prompt as an "Install app" chip when available.
+// The browser's install prompt: kept for Settings and the phone Hub, and offered once a month as a
+// small chip that leaves by itself. It used to stay on top of the plan and ticket buttons.
 let _installEvt = null;
-window.addEventListener('beforeinstallprompt', e => {
-  e.preventDefault(); _installEvt = e;
-  let chip = document.getElementById('installChip');
-  if (!chip) {
-    chip = document.createElement('button');
-    chip.id = 'installChip'; chip.textContent = '⬇ Install app';
-    chip.style.cssText = 'position:fixed;right:12px;bottom:84px;z-index:60;padding:8px 12px;border-radius:999px;'
-      + 'border:1px solid var(--bd-3);background:var(--bg-2);color:var(--tx-1);font-size:12px;'
-      + 'font-weight:600;letter-spacing:.3px;cursor:pointer;box-shadow:var(--sh-card)';
-    chip.onclick = async () => { chip.remove(); if (_installEvt) { _installEvt.prompt(); _installEvt = null; } };
-    document.body.appendChild(chip);
-  }
-});
-window.addEventListener('appinstalled', () => document.getElementById('installChip')?.remove());
+const INSTALL = {
+  KEY: 'protrader.install.seen.v1',
+  ready() { return !!_installEvt; },
+  sync() { document.querySelectorAll('[data-install]').forEach(b => { b.hidden = !_installEvt; }); },
+  go() { document.getElementById('installChip')?.remove(); const e = _installEvt; _installEvt = null; this.sync(); if (e) e.prompt(); },
+  offer() {
+    let last = 0; try { last = +localStorage.getItem(this.KEY) || 0; } catch (_) {}
+    if (document.getElementById('installChip') || Date.now() - last < 30 * 864e5) return;
+    try { localStorage.setItem(this.KEY, String(Date.now())); } catch (_) {}
+    const chip = document.createElement('div'); chip.id = 'installChip'; chip.setAttribute('role', 'status');
+    chip.innerHTML = '<button type="button" data-go>⬇ Install app</button><button type="button" data-x aria-label="Not now">×</button>';
+    chip.querySelector('[data-go]').onclick = () => INSTALL.go();
+    chip.querySelector('[data-x]').onclick = () => chip.remove();
+    document.body.appendChild(chip); setTimeout(() => chip.remove(), 15000);
+  },
+};
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); _installEvt = e; INSTALL.sync(); INSTALL.offer(); });
+window.addEventListener('appinstalled', () => { _installEvt = null; INSTALL.sync(); document.getElementById('installChip')?.remove(); });
 </script>
 </body>
 </html>

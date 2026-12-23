@@ -1073,7 +1073,16 @@
     const pw = Math.round(tw + padX * 2);
     const align = (opts && opts.align) || 'center';
     const rx = align === 'right' ? Math.round(cx * hpr) - pw : (align === 'left' ? Math.round(cx * hpr) : Math.round(cx * hpr - pw / 2));
-    const ry = Math.round(cy * vpr - ph / 2);
+    let ry = Math.round(cy * vpr - ph / 2);
+    // opts.taken: the pills already on the chart. A pill that would cover one steps up or down to the next free line.
+    const taken = opts && opts.taken;
+    if (taken) {
+      const step = ph + Math.round(2 * dpr), maxY = ctx.canvas ? ctx.canvas.height - ph : Infinity;
+      const hits = y => taken.some(r => rx < r.x + r.w && rx + pw > r.x && y < r.y + r.h && y + ph > r.y);
+      const free = [0, 1, -1, 2, -2, 3, -3, 4, -4].map(k => ry + k * step).find(y => y >= 0 && y <= maxY && !hits(y));
+      if (free != null) ry = free;
+      taken.push({ x: rx, y: ry, w: pw, h: ph });
+    }
     drawRoundedRect(ctx, rx, ry, pw, ph, Math.round(5 * dpr));
     ctx.fillStyle = bgColor;
     ctx.fill();
@@ -1109,6 +1118,7 @@
         .filter(isVisibleByFilter)
         .sort((a, b) => (a.id === state.selectedId ? 1 : 0) - (b.id === state.selectedId ? 1 : 0));
 
+      const taken = []; state.badgeAt = {};
       for (const pat of ordered) {
         const g = projectPattern(pat, ts, state.series, candles, mediaW);
         if (!g) continue;
@@ -1279,8 +1289,8 @@
           const sLabel = pat.status === 'invalidated'
             ? `✕ Invalidated ${fmtPx(pat.stop)}`
             : `Stop ${fmtPx(pat.stop)}`;
-          drawPill(ctx, ex, g.targetY, tLabel, tCol, '#FFFFFF', hpr, vpr, { align: 'right', size: 10.5 });
-          drawPill(ctx, ex, g.stopY, sLabel, sCol, '#FFFFFF', hpr, vpr, { align: 'right', size: 10.5 });
+          drawPill(ctx, ex, g.targetY, tLabel, tCol, '#FFFFFF', hpr, vpr, { align: 'right', size: 10.5, taken });
+          drawPill(ctx, ex, g.stopY, sLabel, sCol, '#FFFFFF', hpr, vpr, { align: 'right', size: 10.5, taken });
         }
 
         // 7. Vertex labels on structural chart patterns (LS, Head, RS, P1, P2)
@@ -1302,9 +1312,10 @@
         const stShort = pat.status === 'forming' ? ' · Forming' : (pat.status === 'reached' ? ' · Hit' : (pat.status === 'invalidated' ? ' · Failed' : ''));
         const badgeText = `${dirArrow}${pat.name}${stShort}${pat.locked ? ' 🔒' : ''}`;
         const safeLabelY = Math.max(16, Math.min(mediaH - 16, g.labelY));
-        drawPill(ctx, g.labelX, safeLabelY, badgeText, baseCol, '#FFFFFF', hpr, vpr, {
-          align: 'center', size: 11, border: isSel ? '#FFFFFF' : null,
+        const at = drawPill(ctx, g.labelX, safeLabelY, badgeText, baseCol, '#FFFFFF', hpr, vpr, {
+          align: 'center', size: 11, border: isSel ? '#FFFFFF' : null, taken,
         });
+        state.badgeAt[pat.id] = at;                                        // where it can be tapped
 
         // 9. Interactive Circular Anchor Handles when Selected (or Hovered)
         if (isSel || isHov) {
@@ -1378,7 +1389,8 @@
       }
 
       // 3. Primary label badge
-      if (Math.abs(mx - g.labelX) <= 78 && Math.abs(my - g.labelY) <= 14) {
+      const at = state.badgeAt && state.badgeAt[pat.id];
+      if (at ? mx >= at.x - 6 && mx <= at.x + at.w + 6 && my >= at.y - 5 && my <= at.y + at.h + 5 : Math.abs(mx - g.labelX) <= 78 && Math.abs(my - g.labelY) <= 14) {
         return { pat, kind: 'body' };
       }
 
@@ -1947,16 +1959,16 @@
     const active = state.patterns.filter(p => !p.dismissed);
     if (!active.length) return;
     const hdr = document.createElement('div');
-    hdr.style.cssText = 'font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--tx-3);margin:14px 0 6px;padding-top:10px;border-top:1px solid var(--bd-1)';
-    hdr.textContent = `Auto-Detected Patterns (${active.length})`;
+    hdr.className = 'ws-object-group';
+    hdr.textContent = `Auto-detected patterns (${active.length})`;
     wrapEl.appendChild(hdr);
 
     active.forEach(p => {
       const row = document.createElement('div');
       row.className = 'ws-object' + (p.id === state.selectedId ? ' is-selected' : '');
       row.innerHTML = `
-        <button type="button" class="ws-object-name">${esc(p.name)} <span class="pat-st pat-st-${esc(p.status)}">${esc(statusLabel(p.status))}</span></button>
-        <span class="ws-object-meta">Tgt ${fmtPx(p.target)}${p.rr ? ' · ' + p.rr + 'R' : ''}</span>
+        <button type="button" class="ws-object-name">${esc(p.name)}</button>
+        <span class="ws-object-meta"><span class="pat-st pat-st-${esc(p.status)}">${esc(statusLabel(p.status))}</span>Tgt ${fmtPx(p.target)}${p.rr ? ' · ' + p.rr + 'R' : ''}</span>
         <button type="button" class="ws-button dt-ib" data-peye title="${p.hidden ? 'Show' : 'Hide'}">${p.hidden ? '🙈' : '👁'}</button>
         <button type="button" class="ws-button dt-ib" data-plock title="${p.locked ? 'Unlock' : 'Lock'}">${p.locked ? '🔒' : '🔓'}</button>
         <button type="button" class="ws-button dt-ib" data-pedit title="Edit">✎</button>

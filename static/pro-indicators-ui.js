@@ -387,7 +387,20 @@
         ctx.font = `600 ${fontPx}px Geist, system-ui, sans-serif`;
         ctx.textBaseline = 'middle';
 
-        const drawBox = (t0, t1, topP, botP, fillCol, borderCol, label, extend, midline) => {
+        /* Labels never print over each other: a taken spot moves the label a line up or down, and when
+           there is no free line within two steps it is left out (its box or line still shows). */
+        const taken = [];
+        const label = (txt, x, y, away = 1) => {
+          const w = ctx.measureText(txt).width, h = fontPx * 1.15;
+          for (const k of [0, 1, 2, -1]) {
+            const yy = y + away * k * h;
+            if (taken.some(r => x < r.x + r.w + px(3) && x + w + px(3) > r.x && yy - h / 2 < r.y + r.h && yy + h / 2 > r.y)) continue;
+            taken.push({ x, y: yy - h / 2, w, h }); ctx.fillText(txt, x, yy); return true;
+          }
+          return false;
+        };
+
+        const drawBox = (t0, t1, topP, botP, fillCol, borderCol, name, extend, midline) => {
           const y1 = yOf(topP), y2 = yOf(botP);
           if (y1 == null || y2 == null) return;
           const x0raw = xOf(t0);
@@ -410,15 +423,15 @@
             ctx.stroke();
             ctx.restore();
           }
-          if (label) {
-            const tw = ctx.measureText(label).width;
+          if (name) {
+            const tw = ctx.measureText(name).width;
             const lx = Math.max(x0 + px(4), Math.min(x1 - tw - px(4), rightEdge - tw - px(4)));
             ctx.fillStyle = borderCol;
-            ctx.fillText(label, lx, top + Math.min(h / 2, fontPx * 0.8 + py(2)));
+            label(name, lx, top + Math.min(h / 2, fontPx * 0.8 + py(2)));
           }
         };
 
-        const drawHLine = (t0, price, col, label, dashed, endTime) => {
+        const drawHLine = (t0, price, col, name, dashed, endTime) => {
           const y = yOf(price);
           if (y == null) return;
           const x0 = Math.max(0, xOf(t0) != null ? xOf(t0) : 0);
@@ -432,10 +445,10 @@
           ctx.moveTo(x0, y);
           ctx.lineTo(x1, y);
           ctx.stroke();
-          if (label) {
+          if (name) {
             ctx.fillStyle = col;
-            const tw = ctx.measureText(label).width;
-            ctx.fillText(label, Math.max(x0 + px(3), x1 - tw - px(4)), y - fontPx * 0.75);
+            const tw = ctx.measureText(name).width;
+            label(name, Math.max(x0 + px(3), x1 - tw - px(4)), y - fontPx * 0.75, -1);
           }
           ctx.restore();
         };
@@ -563,7 +576,7 @@
               const tw = ctx.measureText(lbl).width;
               const lx = Math.max(x0 + px(7), Math.min(x1 - tw - px(5), rightEdge - tw - px(5)));
               ctx.fillStyle = ob.mitigated ? hexToRgba(col, 0.55) : col;
-              ctx.fillText(lbl, lx, top + Math.min(h / 2, fontPx * 0.78 + py(2)));
+              label(lbl, lx, top + Math.min(h / 2, fontPx * 0.78 + py(2)));
             }
             ctx.restore();
           }
@@ -587,7 +600,7 @@
                 const lbl = `${bb.tf} ${bb.dir === 'bull' ? '+BB' : '-BB'}`;
                 const tw = ctx.measureText(lbl).width;
                 ctx.fillStyle = brkC;
-                ctx.fillText(lbl, Math.max(x0 + px(4), x1 - tw - px(5)), top + Math.min(h / 2, fontPx * 0.78 + py(2)));
+                label(lbl, Math.max(x0 + px(4), x1 - tw - px(5)), top + Math.min(h / 2, fontPx * 0.78 + py(2)));
               }
               ctx.restore();
             }
@@ -642,11 +655,12 @@
               drawBox(b.startTime, b.confirmedTime, b.top, b.bottom, hexToRgba(c, 0.1), c, 'L-FVG', true, false);
             }
           }
+          // The same level broken at both scales is one event: the swing's name stands, not two names on top of each other.
+          const shown = b => !((b.kind.startsWith('BOS') && m.inputs.showBos === false) || (b.kind.startsWith('CHoCH') && m.inputs.showChoch === false) || (b.kind.startsWith('MSB') && m.inputs.showMsb === false));
+          const swings = new Set(res.structure.breaks.filter(b => b.scope === 'swing' && shown(b)).map(b => `${b.dir}|${b.pivotTime}`));
           for (const br of res.structure.breaks) {
-            if (br.scope === 'internal' && m.style.showInternalLines === false) continue;
-            if (br.kind.startsWith('BOS') && m.inputs.showBos === false) continue;
-            if (br.kind.startsWith('CHoCH') && m.inputs.showChoch === false) continue;
-            if (br.kind.startsWith('MSB') && m.inputs.showMsb === false) continue;
+            if (br.scope === 'internal' && (m.style.showInternalLines === false || swings.has(`${br.dir}|${br.pivotTime}`))) continue;
+            if (!shown(br)) continue;
             const y = yOf(br.price);
             const x0 = xOf(br.pivotTime), x1 = xOf(br.confirmedTime);
             if (y == null || x0 == null || x1 == null) continue;
@@ -661,7 +675,7 @@
             ctx.stroke();
             ctx.fillStyle = col;
             const tw = ctx.measureText(br.kind).width;
-            ctx.fillText(br.kind, Math.round((x0 + x1 - tw) / 2), y + (br.dir === 'bull' ? -fontPx * 0.75 : fontPx * 0.75));
+            label(br.kind, Math.round((x0 + x1 - tw) / 2), y + (br.dir === 'bull' ? -fontPx * 0.75 : fontPx * 0.75), br.dir === 'bull' ? -1 : 1);
             ctx.restore();
           }
         }
@@ -909,6 +923,9 @@
                 const tw = ctx.measureText(txt).width;
                 const pw = tw + px(8), ph = badgeFont + py(6);
                 const rx = Math.round(x - pw / 2), ry = Math.round(pyLabel - ph / 2);
+                // solid underneath, so a structure label behind it does not show through
+                ctx.fillStyle = themePal().canvasBg || (isLight() ? '#FFFFFF' : '#0C1018');
+                if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(rx, ry, pw, ph, px(4)); ctx.fill(); } else ctx.fillRect(rx, ry, pw, ph);
                 ctx.fillStyle = hexToRgba(col, isLight() ? 0.16 : 0.22);
                 ctx.strokeStyle = col;
                 ctx.lineWidth = Math.max(1, Math.round(hpr));
