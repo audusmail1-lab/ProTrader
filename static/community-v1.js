@@ -341,6 +341,7 @@
                     el.appendChild(wrap);
                   }
                 });
+                cloned.querySelectorAll('.rpanel-body,.rpane,.bstrip-body,.bpane,.ws-bar').forEach(n => { n.style.overflow = 'hidden'; });   // no scrollbars in the picture
                 // Hide any floating install app button if rendered inside appEl
                 cloned.querySelectorAll('button,a').forEach(btn => {
                   if (/install\s+app/i.test((btn.textContent || '').trim()) && btn.offsetParent !== null) {

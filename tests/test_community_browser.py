@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import secrets
 import socket
 import sqlite3
@@ -172,6 +173,25 @@ def main() -> None:
                 # Verify live position lines exist BEFORE snapshot
                 lines_before = page.evaluate("CH.lines.length")
                 assert lines_before >= 3, f"Expected live position price lines before snapshot, got {lines_before}"
+
+                # 1b. What the shared picture is made of: no trade label, balance or money amount survives in it.
+                # (23 Dec 2026: pictures marked "order labels stripped" still showed lots, profit, stop and target.)
+                seen = page.evaluate("""async () => {
+                    const real = window.modernScreenshot.domToCanvas, out = {};
+                    WS.st.dock || WS.toggle('dock'); setBTab('positions', document.querySelector('.bstab[data-tab=positions]'));
+                    const extra = document.createElement('p'); extra.textContent = 'Added next year: up +$1,234.50 or 99.10 USD'; document.querySelector('.center').append(extra);
+                    await new Promise(r => setTimeout(r, 500));
+                    out.live = document.querySelector('.app').innerText;
+                    window.modernScreenshot.domToCanvas = async (el, o) => {
+                        const copy = n => { if (n.nodeType !== 1) return n.cloneNode(false); if (!o.filter(n)) return null; const c = n.cloneNode(false); n.childNodes.forEach(k => { const d = copy(k); if (d) c.append(d); }); return c; };
+                        const c = copy(el); o.onCloneNode(c); out.text = c.textContent; out.labels = c.querySelectorAll('.ws-trade-label, .lvl-pill').length; throw new Error('looked');
+                    };
+                    try { await COMMUNITY.captureChartSnapshot({fullWorkspace: true, stripOrders: true}); } catch (_) {}
+                    window.modernScreenshot.domToCanvas = real; extra.remove(); setBTab('scanner', document.querySelector('.bstab[data-tab=scanner]'));
+                    return out; }""")
+                money = re.compile(r"\$\s?\d|\d\s?USD\b")
+                assert money.search(seen["live"]), "the live page should show money for this check to mean anything"
+                assert not money.search(seen["text"]) and seen["labels"] == 0, (money.findall(seen["text"]), seen["labels"])
 
                 # 2. One-click clean Snapshot -> Privacy Stripper runs AND restores live order lines!
                 page.locator("#cmSnapBtn").click()

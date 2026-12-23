@@ -2740,6 +2740,12 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   .ws-bar button{flex:0 1 48px;min-height:34px}
   .ws-bar .ws-sep{flex:none}
   @media (max-height:940px){.app>.ws-bar{gap:1px;padding-block:6px}.ws-bar .ws-sep{margin:2px auto}}
+  /* names stay on the flag's line; a narrow list tightens its gaps before it cuts a name */
+  .sidebar .pname{display:flex;align-items:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:24px}
+  .sidebar .pair-row .pprice{white-space:nowrap}
+  @media (max-width:1400px){.sidebar .pair-row,[data-theme] .sidebar .pair-row{padding-inline:8px;gap:6px}.sidebar .pair-row .pico{margin-right:5px}.sidebar .pair-row .pico-f{width:16px;height:16px}.sidebar .fav-btn{width:20px;margin-left:0;font-size:14px}}
+  @media (max-width:1300px){.sidebar .pair-row .pname,.sidebar .pair-row .pprice{font-size:11.5px;letter-spacing:0}.sidebar .pair-row .pico-f{width:15px;height:15px}}
+  @media (min-width:1401px){.sidebar .fav-btn{margin-left:2px;width:26px}}
   .sidebar .psym .feed-status.stale{display:inline-block;margin:2px 0 0 38px;padding:0 6px;font-size:10px;line-height:15px;letter-spacing:.03em}
   .ws-bar .ws-go.ws-go-on{background:rgba(79,140,255,.16);color:#8DB4FF;box-shadow:inset 2px 0 0 #4F8CFF}
   .rpanel-tabs .rtab[data-tab=portfolio],.rpanel-tabs .rtab[data-tab=mtf],.rpanel-tabs #lessonEntry,.rpanel-tabs .rtab[data-tab=laws]{display:none}
@@ -2900,10 +2906,10 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v125-20261221"/>
-<link rel="stylesheet" href="/static/journal-pro-v1.css?v=v135-20261223" media="print" onload="this.media='all'"/>
-<link rel="stylesheet" href="/static/day-v1.css?v=v135-20261223"/>
-<link rel="stylesheet" href="/static/trade-review-v1.css?v=v135-20261223"/>
-<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v125-20261221"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v135-20261223"/></noscript>
+<link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/static/day-v1.css?v=v136-20261223"/>
+<link rel="stylesheet" href="/static/trade-review-v1.css?v=v136-20261223"/>
+<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v125-20261221"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223"/></noscript>
 <script defer src="/static/lesson-practice.js?v=no-blank-save-20261207"></script>
 </head>
 <body>
@@ -3620,17 +3626,17 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/oracle-evidence.js?v=v84-20261209"></script>
 <script defer src="/static/oracle-conversation.js?v=candle-cache-20261207"></script>
 <script defer src="/static/oracle-analyst.js?v=v84-20261209"></script>
-<script defer src="/static/ctrader-trade.js?v=v135-20261223"></script>
+<script defer src="/static/ctrader-trade.js?v=v136-20261223"></script>
 <script defer src="/static/decision-dna.js?v=v118-20261216"></script>
-<script src="/static/paper-sync.js?v=v135-20261223"></script>
-<script defer src="/static/day-core.js?v=v135-20261223"></script>
-<script defer src="/static/journal-pro-v1.js?v=v135-20261223"></script>
-<script defer src="/static/journal-v3.js?v=v135-20261223"></script>
-<script defer src="/static/events-v1.js?v=v135-20261223"></script>
+<script src="/static/paper-sync.js?v=v136-20261223"></script>
+<script defer src="/static/day-core.js?v=v136-20261223"></script>
+<script defer src="/static/journal-pro-v1.js?v=v136-20261223"></script>
+<script defer src="/static/journal-v3.js?v=v136-20261223"></script>
+<script defer src="/static/events-v1.js?v=v136-20261223"></script>
 <script defer src="/static/sessions-v1.js?v=v103-20261215"></script>
-<script defer src="/static/replay-core.js?v=v135-20261223"></script>
-<script defer src="/static/trade-review-v1.js?v=v135-20261223"></script>
-<script defer src="/static/day-v1.js?v=v135-20261223"></script>
+<script defer src="/static/replay-core.js?v=v136-20261223"></script>
+<script defer src="/static/trade-review-v1.js?v=v136-20261223"></script>
+<script defer src="/static/day-v1.js?v=v136-20261223"></script>
 <script defer src="/static/support-privacy.js?v=v84-20261209"></script>
 
 <script defer src="/vendor/lightweight-charts-drawing.umd.js?v=0.2.5"></script>
@@ -20705,7 +20711,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v135-trade-review';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v136-app-check';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },

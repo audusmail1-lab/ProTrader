@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v135-trade-review', () => {
-  assert.match(html, /const SHELL_BUILD = 'v135-trade-review';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v135-trade-review';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v136-app-check', () => {
+  assert.match(html, /const SHELL_BUILD = 'v136-app-check';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v136-app-check';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -28,17 +28,18 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v135
     '/static/support-privacy.js?v=v84-20261209',
     '/static/oracle-evidence.js?v=v84-20261209',
     '/static/oracle-analyst.js?v=v84-20261209',
-    '/static/ctrader-trade.js?v=v135-20261223',
-    '/static/journal-pro-v1.css?v=v135-20261223',
-    '/static/journal-pro-v1.js?v=v135-20261223',
-    '/static/journal-v3.js?v=v135-20261223',
-    '/static/events-v1.js?v=v135-20261223',
-    '/static/day-core.js?v=v135-20261223',
-    '/static/day-v1.js?v=v135-20261223',
-    '/static/replay-core.js?v=v135-20261223',
-    '/static/trade-review-v1.js?v=v135-20261223',
-    '/static/trade-review-v1.css?v=v135-20261223',
-    '/static/day-v1.css?v=v135-20261223',
+    '/static/ctrader-trade.js?v=v136-20261223',
+    '/static/journal-pro-v1.css?v=v136-20261223',
+    '/static/journal-pro-v1.js?v=v136-20261223',
+    '/static/journal-v3.js?v=v136-20261223',
+    '/static/events-v1.js?v=v136-20261223',
+    '/static/paper-sync.js?v=v136-20261223',
+    '/static/day-core.js?v=v136-20261223',
+    '/static/day-v1.js?v=v136-20261223',
+    '/static/replay-core.js?v=v136-20261223',
+    '/static/trade-review-v1.js?v=v136-20261223',
+    '/static/trade-review-v1.css?v=v136-20261223',
+    '/static/day-v1.css?v=v136-20261223',
     '/static/sessions-v1.js?v=v103-20261215',
     '/static/multichart-v1.js?v=v131-20261222',
     '/static/mobile-parity-v1.css?v=v125-20261221',
