@@ -972,7 +972,8 @@ body:has(.modal-backdrop.open) .vx-wrap,body:has(dialog[open]) .vx-wrap{z-index:
   background:var(--bg-glass);backdrop-filter:blur(20px);
   border:1px solid var(--bd-2);border-radius:var(--r-md);
   padding:8px 16px;font-size:12px;color:var(--tx-1);font-weight:600;
-  z-index:1000;opacity:0;transition:all var(--t2);white-space:nowrap;
+  z-index:1000;opacity:0;transition:all var(--t2);
+  width:max-content;max-width:min(640px,calc(100vw - 24px));line-height:1.4;text-align:center;text-wrap:balance;   /* the whole sentence, on as many lines as it needs */
   box-shadow:var(--sh-card);pointer-events:none;   /* words only: faded out it must not swallow the tap beneath it */
 }
 .voice-toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
@@ -1383,7 +1384,7 @@ kbd{
   [data-theme="light"] .mobile-nav-btn.active{background:rgba(59,130,246,.08);color:#1D4ED8;border-color:rgba(59,130,246,.28)}
   [data-theme="light"] .bstab{background:#fff;color:#64748B;border-color:rgba(148,163,184,.22)}
   [data-theme="light"] .bstab.active{background:rgba(59,130,246,.08);color:#1D4ED8;border-color:rgba(59,130,246,.28)}
-  .voice-toast{bottom:calc(var(--mobile-nav-h) + var(--safe-bottom) + 12px);max-width:calc(100vw - 24px);overflow:hidden;text-overflow:ellipsis}
+  .voice-toast{bottom:calc(var(--mobile-nav-h) + var(--safe-bottom) + 12px)}
 }
 
 @media(max-width:420px){
@@ -3637,7 +3638,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/replay-core.js?v=v136-20261223"></script>
 <script defer src="/static/trade-review-v1.js?v=v136-20261223"></script>
 <script defer src="/static/plan-watch.js?v=v137-20261223"></script>
-<script defer src="/static/plan-watch-v1.js?v=v138-20261223"></script>
+<script defer src="/static/plan-watch-v1.js?v=v139-20261223"></script>
 <script defer src="/static/day-v1.js?v=v137-20261223"></script>
 <script defer src="/static/support-privacy.js?v=v136-20261223"></script>
 
@@ -20718,7 +20719,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v138-clean-chart';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v139-phone-labels';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },

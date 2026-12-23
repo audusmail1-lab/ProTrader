@@ -191,33 +191,64 @@
   function xAt(ts, t) {
     const L = S.candles; if (!L.length) return null; let a = 0, b = L.length - 1; if (t <= L[0].time) return ts.timeToCoordinate(L[0].time); while (a < b) { const m = (a + b + 1) >> 1; if (L[m].time <= t) a = m; else b = m - 1; } return ts.timeToCoordinate(L[a].time);
   }
+  /* Where a label may go. spots: [x, y, how far that is from the thing it names]. The best one covers the fewest candles
+     (the newest count most), no other label, and is close by. It keeps its place unless another is clearly better. */
+  function place(spots, w, h, bars, used, area, was) {
+    let best = null;
+    spots.forEach(([x0, y, far], i) => {
+      const x = Math.max(area.left, Math.min(x0, area.right - w)); let cost = far + Math.abs(x - x0) - (i === was ? 14 : 0);
+      if (y - h / 2 < area.top || y + h / 2 > area.bottom) cost += 5000;
+      for (const u of used) if (x < u.x + u.w + 2 && x + w + 2 > u.x && Math.abs(y - u.y) < h + 1) cost += 3000;
+      for (const b of bars) if (b.x > x - b.r && b.x < x + w + b.r) cost += Math.max(0, Math.min(b.low, y + h / 2 + 1) - Math.max(b.high, y - h / 2 - 1)) * b.k;
+      if (!best || cost < best.cost) best = {x, y, i, cost};
+    });
+    return best;
+  }
   function paint(target) {
     const pb = book(); if (!pb || !P.on || !P.marks || !safe(() => CH.ready && CH.chart, false) || !watchable(pb) || safe(() => REPLAY.active, false)) return;
     const v = read(pb, S.sym); if (!v.setup) return;
     const T = safe(() => CHART_THEME.get(), {}), blue = safe(() => getComputedStyle(document.documentElement).getPropertyValue('--blue').trim(), '') || '#3B82F6', amber = '#D97706', red = T.positionStop || '#DC2626', green = T.positionTarget || '#059669', ts = CH.chart.timeScale(), Y = p => CH.candle.priceToCoordinate(p);
     target.useMediaCoordinateSpace(({context: g, mediaSize: {width, height}}) => {
-      const right = width - 4, used = []; g.save(); g.font = '600 11px Geist, system-ui, sans-serif'; g.textBaseline = 'middle';
-      const tag = (txt, x, y, col, up) => { const w = g.measureText(txt).width + 12, h = 17; let yy = y; x = Math.max(4, Math.min(x, right - w)); for (const k of [0, up ? -1 : 1, up ? -2 : 2, up ? 1 : -1]) { yy = y + k * (h + 2); if (yy > 10 && yy < height - 10 && !used.some(u => x < u.x + u.w && x + w > u.x && Math.abs(yy - u.y) < h)) break; } used.push({x, y: yy, w}); g.globalAlpha = 1; g.fillStyle = col; g.beginPath(); if (g.roundRect) g.roundRect(x, yy - h / 2, w, h, 5); else g.rect(x, yy - h / 2, w, h); g.fill(); g.fillStyle = '#fff'; g.fillText(txt, x + 6, yy + .5); };
+      const right = width - 4, H = 17, tags = []; g.save(); g.font = '600 11px Geist, system-ui, sans-serif'; g.textBaseline = 'middle';
+      const tag = (id, txt, col, spots, to) => tags.push({id, txt, col, spots, to, w: g.measureText(txt).width + 12});
       const line = (x0, x1, y, col, dash, w) => { g.strokeStyle = col; g.lineWidth = w || 1.5; g.setLineDash(dash || []); g.beginPath(); g.moveTo(x0, Math.round(y) + .5); g.lineTo(x1, Math.round(y) + .5); g.stroke(); g.setLineDash([]); };
-      const lit = id => st.flash && st.flash.id === id && Date.now() < st.flash.until;
+      const lit = id => st.flash && st.flash.id === id && Date.now() < st.flash.until; st.tags = [];
       v.spec.market.forEach(r => {
         const c = v.checks[r.id], m = c && c.mark; if (!m || (r.kind === 'blockback' && v.spec.market.some(q => q.kind === 'block')) || (r.kind === 'gapback' && v.spec.market.some(q => q.kind === 'gap'))) return;
         const hot = lit(r.id), x0 = xAt(ts, m.t0); if (x0 == null) return;
         if (m.type === 'box') {
           const a = Y(m.top), b = Y(m.bottom); if (a == null || b == null) return; const col = m.soft ? amber : r.kind === 'gap' || r.kind === 'gapback' ? '#7C3AED' : blue, xs = Math.max(0, x0), y = Math.min(a, b), h = Math.max(3, Math.abs(b - a));
           g.globalAlpha = hot ? .28 : m.soft ? .07 : .13; g.fillStyle = col; g.fillRect(xs, y, right - xs, h); g.globalAlpha = c.ok || hot ? 1 : .55; g.strokeStyle = col; g.lineWidth = hot ? 2.5 : 1; g.setLineDash(m.soft ? [5, 4] : []); g.strokeRect(xs + .5, Math.round(y) + .5, right - xs, h); g.setLineDash([]);
-          const name = COL[r.kind] + (c.ok ? ' ✓' : ''); tag(name, Math.max(6, right - g.measureText(name).width - 18), y + (m.soft ? 11 : h - 11 > 10 ? h - 11 : h / 2), col, m.dir > 0);
+          const name = COL[r.kind] + (c.ok ? ' ✓' : ''), w = g.measureText(name).width + 12, spots = [];
+          for (const x of [right - w, xs + 3, xs - w - 5]) { spots.push([x, y + (m.soft ? 11 : h - 11 > 10 ? h - 11 : h / 2), 0], [x, y + (m.soft && h > 22 ? h - 11 : 11), 2]); for (let k = 0; k < 6; k++) spots.push([x, y - 11 - k * 19, 6 + k * 19], [x, y + h + 11 + k * 19, 6 + k * 19]); }
+          tag(r.id, name, col, spots, {x0: xs, x1: right, y0: y, y1: y + h});
         } else {
           const y = Y(m.price), x1 = xAt(ts, m.t1); if (y == null || x1 == null) return; const e = m.extreme != null ? Y(m.extreme) : null; g.globalAlpha = 1; line(Math.max(0, x0), Math.max(x1, x0 + 24), y, blue, hot ? [] : [2, 3], hot ? 3 : 1.6);
           if (e != null) { g.fillStyle = blue; g.beginPath(); g.arc(x1, e, hot ? 6 : 4, 0, 7); g.fill(); }
-          tag(COL[r.kind] + ' ✓', Math.max(6, Math.min(x0, x1) + 4), y + (m.dir > 0 ? -13 : 13), blue, m.dir > 0);
+          const name = COL[r.kind] + ' ✓', w = g.measureText(name).width + 12, s = m.dir > 0 ? -1 : 1, spots = [], xa = Math.max(0, Math.min(x0, x1));
+          for (const x of [xa + 4, xa - w - 5, (xa + x1 - w) / 2, x1 + 6]) for (let k = 0; k < 6; k++) spots.push([x, y + s * (13 + k * 19), k * 19], [x, y - s * (13 + k * 19), 5 + k * 19]);
+          tag(r.id, name, blue, spots, {x0: xa, x1: Math.max(x1, x0 + 24), y0: y, y1: y});
         }
       });
       const mine = ticketStop(), set = mine != null && !leftOver(v) && W.stopCheck(v.setup, side(), mine, String).ok;
       if ((v.setup.complete || lit((v.spec.stop || {}).id)) && !(set && safe(() => OT.ticketVisible(), false))) {          // an open ticket draws its own stop and target
         const y = Y(set ? mine : v.setup.stop), x = xAt(ts, v.setup.since);
-        if (y != null && x != null) { g.globalAlpha = .9; line(Math.max(0, x), right, y, red, [6, 4], 1.4); tag(set ? 'Your stop' : 'Stop goes here', Math.max(6, x + 6), y, red, v.setup.dir < 0); }
-        const t = set ? safe(() => TK.tpOn && Number.isFinite(TK.tp) && v.setup.dir * (TK.tp - v.price) > 0 ? Y(TK.tp) : null, null) : null; if (t != null && x != null) { g.globalAlpha = .9; line(Math.max(0, x), right, t, green, [6, 4], 1.4); tag('Your target', Math.max(6, x + 6), t, green, v.setup.dir > 0); }
+        const onLine = (id, txt, x, y, col, away) => { const w = g.measureText(txt).width + 12, spots = []; for (const q of [right - w, x + 6, x - w - 5]) { spots.push([q, y, 0]); for (let k = 0; k < 5; k++) spots.push([q, y + away * (13 + k * 19), 6 + k * 19], [q, y - away * (13 + k * 19), 9 + k * 19]); } tag(id, txt, col, spots, {x0: Math.max(0, x), x1: right, y0: y, y1: y}); };
+        if (y != null && x != null) { g.globalAlpha = .9; line(Math.max(0, x), right, y, red, [6, 4], 1.4); onLine('stop', set ? 'Your stop' : 'Stop goes here', x, y, red, v.setup.dir > 0 ? 1 : -1); }
+        const t = set ? safe(() => TK.tpOn && Number.isFinite(TK.tp) && v.setup.dir * (TK.tp - v.price) > 0 ? Y(TK.tp) : null, null) : null; if (t != null && x != null) { g.globalAlpha = .9; line(Math.max(0, x), right, t, green, [6, 4], 1.4); onLine('target', 'Your target', x, t, green, v.setup.dir > 0 ? -1 : 1); }
+      }
+      if (tags.length) {
+        const L = S.candles, gap = safe(() => ts.options().barSpacing, 6), bars = [], used = [], area = {left: 4, right, top: 48, bottom: height - 4}, held = st.spots && st.spots.key === v.setup.key ? st.spots.at : {}, at = {};
+        for (let i = L.length - 1, n = 0; i >= 0 && n < 400; i--, n++) { const x = ts.timeToCoordinate(L[i].time); if (x == null) continue; if (x < -gap) break; if (x > right + gap) continue; bars.push({x, r: gap * .45, high: Y(L[i].high), low: Y(L[i].low), k: n < 14 ? 2.5 : 1}); }
+        tags.sort((a, b) => (b.id === 'stop') - (a.id === 'stop') || (b.id === 'target') - (a.id === 'target'));      // the levels that cost money get the first pick
+        tags.forEach(q => { const p = place(q.spots, q.w, H, bars, used, area, held[q.id]); at[q.id] = p.i; used.push({x: p.x, y: p.y, w: q.w}); q.x = p.x; q.y = p.y; });
+        st.spots = {key: v.setup.key, at}; st.tags = tags.map(q => ({id: q.id, txt: q.txt, x: q.x, y: q.y, w: q.w, h: H}));
+        g.font = '600 11px Geist, system-ui, sans-serif'; g.globalAlpha = 1;
+        tags.forEach(q => {      // a label that had to step away points back at what it names
+          const t = q.to, ny = Math.max(t.y0, Math.min(q.y, t.y1)), nx = Math.max(t.x0, Math.min(q.x + q.w / 2, t.x1)); if (Math.abs(ny - q.y) < H && nx > q.x - 9 && nx < q.x + q.w + 9) return;
+          g.strokeStyle = q.col; g.lineWidth = 1; g.beginPath(); g.moveTo(Math.max(q.x, Math.min(nx, q.x + q.w)), q.y); g.lineTo(nx, ny); g.stroke();
+        });
+        tags.forEach(q => { g.fillStyle = q.col; g.beginPath(); if (g.roundRect) g.roundRect(q.x, q.y - H / 2, q.w, H, 5); else g.rect(q.x, q.y - H / 2, q.w, H); g.fill(); g.fillStyle = '#fff'; g.fillText(q.txt, q.x + 6, q.y + .5); });
       }
       g.restore();
     });

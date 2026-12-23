@@ -62,6 +62,14 @@ def drawn(pg):
       for (let i = 0; i < d.length; i += 4) if (d[i] === 217 && d[i + 1] === 119 && d[i + 2] === 6) n++; return n; })()""")
 
 
+LABELS = """(() => { const T = PLANW._state().st.tags || [], ts = CH.chart.timeScale(), L = S.candles, g = ts.options().barSpacing; let clash = 0, covered = 0;
+  T.forEach((t, i) => { T.slice(i + 1).forEach(u => { if (t.x < u.x + u.w && t.x + t.w > u.x && Math.abs(t.y - u.y) < t.h) clash++; });
+    L.slice(-14).forEach(c => { const x = ts.timeToCoordinate(c.time); if (x > t.x - g * .45 && x < t.x + t.w + g * .45) covered += Math.max(0, Math.min(CH.candle.priceToCoordinate(c.low), t.y + t.h / 2) - Math.max(CH.candle.priceToCoordinate(c.high), t.y - t.h / 2)); }); });
+  return {names: T.map(t => t.txt), clash, covered: Math.round(covered)}; })()"""
+STRIP = """t => { showToast(t, 4000); const e = document.getElementById('voiceToast'), r = e.getBoundingClientRect(), nav = document.getElementById('mobileNav') || document.querySelector('.mobile-nav');
+  return {whole: e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1, left: r.left, right: innerWidth - r.right, top: r.top, bottom: innerHeight - r.bottom, lines: Math.round(r.height / 17)}; }"""
+
+
 def run(pg, phone):
     who = "phone" if phone else "desktop"
     pg.evaluate(BOOT)
@@ -91,6 +99,8 @@ def run(pg, phone):
     pg.evaluate("TDAY.hush(); PLANW.tick()"); check(pg.evaluate("!document.getElementById('dxSay')"), f"{who}: and only once")
     pg.evaluate(back); pg.wait_for_timeout(500)
     check(drawn(pg) > 0, f"{who}: the entry zone is drawn on the chart")
+    lb = pg.evaluate(LABELS)                # covered: pixels of the last 14 candles under a label. Two label heights at most; fixed spots gave 123 here and one label on another
+    check(len(lb["names"]) == 4 and lb["clash"] == 0 and lb["covered"] <= 34, f"{who}: the labels keep off each other and off the newest candles", lb)
     check(pg.evaluate("TK.slOn") is False, f"{who}: the ticket is untouched until asked")
 
     pg.click("#planPane [data-dx=pwfill]"); pg.wait_for_timeout(500)
@@ -130,6 +140,8 @@ def run(pg, phone):
     check(pg.evaluate("document.querySelector('.pw-live').textContent") == "Not watching" and pg.evaluate("TDAY.ticketCtx().watch") is None, f"{who}: it can be switched off")
     dead = pg.evaluate("(() => { showToast('A message as wide as the ones the app really shows here.', 50); const r = document.getElementById('voiceToast').getBoundingClientRect(), e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !!(e && e.closest('#voiceToast')); })()")
     check(not dead, f"{who}: a message strip never swallows a tap")
+    long = pg.evaluate(STRIP, "These records are saved in this browser but exceed the account sync limit. Export a copy, then remove older records to resume sync."); pg.wait_for_timeout(400)
+    check(long["whole"] and long["left"] >= 8 and long["right"] >= 8 and long["top"] > 0 and long["bottom"] > 0, f"{who}: a long message is shown whole", long)
     check(pg.evaluate("PWSENT") == 0, f"{who}: no order was ever sent")
     check(not pg.errs, f"{who}: no page errors", pg.errs[:3])
 
