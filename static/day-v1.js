@@ -798,7 +798,7 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden && signed) load(); });
   }
 
-  window.TDAY = {review, process, flagNames, acctName: id => safe(() => byEng.acctShort(id), ''), endDay: () => { ACT.endday(); open('today'); }, open, close, gate, mark, onOrder, onPaperClose, onCtrClose, renderTicket, ticketCtx, reason: () => st.why.trim(), activePlaybook: () => (active() ? P.active : null), paint, reload: load, view: d => view(d || today()), broke, rulesOf,
+  window.TDAY = {hush, review, process, flagNames, acctName: id => safe(() => byEng.acctShort(id), ''), endDay: () => { ACT.endday(); open('today'); }, open, close, gate, mark, onOrder, onPaperClose, onCtrClose, renderTicket, ticketCtx, reason: () => st.why.trim(), activePlaybook: () => (active() ? P.active : null), paint, reload: load, view: d => view(d || today()), broke, rulesOf,
     _state: () => ({P, DAYS, st, TZ, signed, ready}), _facts: () => { fcAt = 0; return facts(); }};
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(boot, 0)); else setTimeout(boot, 0);
 })();

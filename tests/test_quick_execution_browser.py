@@ -381,6 +381,9 @@ def check_quick_label_drag_and_min_lot(page):
     """Quick label is visible, bar drags freely & persists clamped position, and Min lot works."""
     fresh(page)
     turn_on(page)
+    # 0. A message card that is up when Quick is switched on leaves at once: it sat over the bar on a phone and took the taps.
+    run(page, "QX.setOn(false); document.getElementById('dxSay')?.remove(); const c = document.createElement('section'); c.id = 'dxSay'; c.className = 'dx-pop'; c.textContent = 'Good morning'; document.body.append(c); QX.setOn(true)")
+    assert run(page, "!document.getElementById('dxSay')"), "a message card is still over the Quick bar"
     # 1. Quick text label visible in the active header button
     t_sel = toggle(page)
     lbl_info = run(page, """(() => {

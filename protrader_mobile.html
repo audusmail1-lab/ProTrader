@@ -17685,7 +17685,7 @@ const QX = {
   },
   setOn(v) {
     this.st.on = !!v && this.ready(); this.save(); this.render();
-    if (this.st.on) this.applyPos();
+    if (this.st.on) { this.applyPos(); try { window.TDAY?.hush?.(); } catch (_) {} }   // a message card must never sit on the Quick buttons
     showToast(this.st.on ? '⚡ Quick Execution on: one-tap Buy, Sell and Close are on the chart.' : 'Quick Execution off: back to the guided ARIA flow.', 2800);
   },
 
