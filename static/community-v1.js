@@ -232,6 +232,16 @@
    *   masks account balance/equity on the clone when stripOrders is enabled).
    * - Also serializes the complete restorable `workspace_state` JSON.
    */
+  /* What never leaves the trader's screen in a shared picture. Order labels and trade panels are taken out, and
+     whatever money amount is left anywhere (a card added next year) is masked by its shape, not by its name. */
+  const PRIVATE_NODES = '.ws-trade-label,.ws-trade-editor,.ot-level-pill,.lvl-pill,.qx-bar,.prop-hud,#propHudBar,#dxBar,.dx-pop,.m-dock-sum';
+  const PRIVATE_PANES = '#positionsPane,#ordersPane,#journalPane,#learningJournalPane,#tradePane,#portfolioPane';
+  const MONEY = /(?:[-+−–]\s?)?\$\s?\d[\d,]*(?:\.\d+)?|(?:[-+−–]\s?)?\d[\d,]*(?:\.\d+)?\s?(?:USD|EUR|GBP|NGN)\b/g;
+  function maskMoney(root) {
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), hits = [];
+    while (walk.nextNode()) { MONEY.lastIndex = 0; if (MONEY.test(walk.currentNode.nodeValue || '')) hits.push(walk.currentNode); }
+    hits.forEach(t => { t.nodeValue = t.nodeValue.replace(MONEY, '••••'); });
+  }
   async function captureChartSnapshot(options) {
     const stripOrders = options && options.stripOrders !== undefined ? !!options.stripOrders : true;
     const fullWorkspace = options && options.fullWorkspace !== undefined ? !!options.fullWorkspace : true;
@@ -304,7 +314,13 @@
               if (id === 'cmOverlay' || id === 'evx' || id === 'pwaInstallBtn' || id === 'installAppBtn' || id === 'installBtn') return false;
               const cls = node.classList;
               if (cls && (cls.contains('cm-modal') || cls.contains('cm-toast') || cls.contains('cm-pub-menu') || cls.contains('toast') || cls.contains('pwa-install-pill') || cls.contains('install-app-btn'))) return false;
-              if (stripOrders && cls && (cls.contains('ot-level-pill') || cls.contains('lvl-pill'))) return false;
+              if (stripOrders && node.matches && node.matches(PRIVATE_NODES)) return false;
+              // Closed panels and rows below the fold are not in the picture: copying them took most of the time.
+              if (!node.ownerSVGElement && !/^(OPTION|OPTGROUP|BR|WBR|SOURCE|STYLE)$/i.test(node.tagName)) {
+                const box = node.getBoundingClientRect();
+                if (!box.width && !box.height && !node.getClientRects().length && getComputedStyle(node).display === 'none') return false;
+                if ((box.width || box.height) && (box.top > appRect.bottom + 4 || box.left > appRect.right + 4)) return false;
+              }
               return true;
             },
             onCloneNode: cloned => {
@@ -341,6 +357,8 @@
                   mask('#wsEquity', '••••');
                   mask('#wsPnl', '—');
                   mask('#wsCount', '0');
+                  cloned.querySelectorAll(PRIVATE_PANES).forEach(n => { n.textContent = 'Trades and account details are left out of shared pictures.'; n.style.padding = '18px'; n.style.fontSize = '13px'; n.style.color = 'inherit'; });
+                  maskMoney(cloned);
                 }
               } catch (_) {}
             },

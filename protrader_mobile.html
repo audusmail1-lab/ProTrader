@@ -3916,7 +3916,7 @@ function renderChartStatusBanner() {
   } else if (route.kind === 'ctr' && typeof CTR !== 'undefined' && CTR.err) {
     msg = `cTrader Feed Stale · ${CTR.err}`;
     cls = 'err';
-  } else if (!S.wsConnected && S.candles.length) {
+  } else if (!S.wsConnected && (S.candles.length || S.wsSeen || performance.now() > 8000)) {
     if (!S.wsSeen && performance.now() < 8000) { b.hidden = true; b.textContent = ''; return; }
     msg = S.wsSeen ? 'Reconnecting to live prices…' : 'Connecting to live prices…';
     cls = 'err';
