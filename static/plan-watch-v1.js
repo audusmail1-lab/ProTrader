@@ -213,8 +213,9 @@
           tag(COL[r.kind] + ' ✓', Math.max(6, Math.min(x0, x1) + 4), y + (m.dir > 0 ? -13 : 13), blue, m.dir > 0);
         }
       });
-      if (v.setup.complete || lit((v.spec.stop || {}).id)) {
-        const mine = ticketStop(), set = mine != null && !leftOver(v) && W.stopCheck(v.setup, side(), mine, String).ok, y = Y(set ? mine : v.setup.stop), x = xAt(ts, v.setup.since);
+      const mine = ticketStop(), set = mine != null && !leftOver(v) && W.stopCheck(v.setup, side(), mine, String).ok;
+      if ((v.setup.complete || lit((v.spec.stop || {}).id)) && !(set && safe(() => OT.ticketVisible(), false))) {          // an open ticket draws its own stop and target
+        const y = Y(set ? mine : v.setup.stop), x = xAt(ts, v.setup.since);
         if (y != null && x != null) { g.globalAlpha = .9; line(Math.max(0, x), right, y, red, [6, 4], 1.4); tag(set ? 'Your stop' : 'Stop goes here', Math.max(6, x + 6), y, red, v.setup.dir < 0); }
         const t = set ? safe(() => TK.tpOn && Number.isFinite(TK.tp) && v.setup.dir * (TK.tp - v.price) > 0 ? Y(TK.tp) : null, null) : null; if (t != null && x != null) { g.globalAlpha = .9; line(Math.max(0, x), right, t, green, [6, 4], 1.4); tag('Your target', Math.max(6, x + 6), t, green, v.setup.dir > 0); }
       }
