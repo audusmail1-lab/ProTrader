@@ -568,7 +568,7 @@ export class ExecutionEngine {
             Number.isFinite(params.balance)) {
             this.portfolio.balance = Number(params.balance.toFixed(2));
         }
-        const isSameUtcDay = !params.tradingDayUtc || params.tradingDayUtc === todayUtc;
+        const isSameUtcDay = Boolean(params.tradingDayUtc && params.tradingDayUtc === todayUtc);
         if (isSameUtcDay && typeof params.todayPnl === 'number' && Number.isFinite(params.todayPnl)) {
             this.portfolio.todayPnl = Number(params.todayPnl.toFixed(2));
         }
