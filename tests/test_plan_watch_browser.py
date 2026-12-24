@@ -93,7 +93,8 @@ def run(pg, phone):
     pg.evaluate("PLANW._state().DB.get('frxEURUSD|1h').same = true"); t = pg.evaluate(beat); check("looks closed" in t, f"{who}: and only a market that answers with the same candle looks closed", t)
     pg.evaluate("Date.now = DN; feedPath('frxEURUSD', PATH.start)"); pg.wait_for_timeout(300)
     t = pg.evaluate("""(() => { const pb = JPRO.getPlaybooksLocal()[0], keep = JSON.stringify(pb); const sw = JSON.parse(keep); sw.rules = [{id: 'a', text: 'Equal highs/lows or PDH/PDL swept', required: true}, {id: 'b', text: 'CHoCH confirms rejection', required: true}];
-      JPRO.savePlaybooksLocal([sw]); PLANW.tick(); const v = PLANW.state(sw), was = BID, say = p => { BID = p; PLANW.pulse(); return document.querySelector('.pw-beat').textContent; }, N = v.next, mid = (N.up + N.down) / 2;
+      JPRO.savePlaybooksLocal([sw]); PLANW.tick(); const v = PLANW.state(sw), was = BID; Object.assign(v.next, {up: 1.0700, down: 1.0900});          // the levels move with the time of day: set here
+      const say = p => { BID = p; PLANW.pulse(); return document.querySelector('.pw-beat').textContent; }, N = v.next, mid = (N.up + N.down) / 2;
       const r = {set: !!v.setup, up: N.up, down: N.down, mid: say(mid), low: say(N.up - .0001)}; BID = was; JPRO.savePlaybooksLocal([JSON.parse(keep)]); PLANW.tick(); TDAY.paint(); return r; })()""")
     check(not t["set"] and t["up"] < t["down"] and "away from what it waits for" in t["mid"] and "the close decides" in t["low"], f"{who}: waiting for a sweep it measures to the low below or the high above", t)
 

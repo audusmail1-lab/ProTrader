@@ -17931,7 +17931,6 @@ const QX = {
       if (rb.includes('one-time approval')) chips.push(`<button type="button" class="qx-chip lock" onclick="QX.openSetup()">Approve Live Quick</button>`);
       else chips.push(`<span class="qx-chip lock" title="${checkEscape(rb)}">${r.kind === 'ctchart' ? 'Switch acct' : 'Offline'}</span>`);
     } else if (lk) chips.push(`<span class="qx-chip lock" title="${checkEscape(lk.text)}">🔒 ${checkEscape(lk.short)}</span>`);
-    else if (dayUsdHit) chips.push(`<span class="qx-chip lock">Daily cap hit</span>`);
     chips.push(`<span class="qx-chip">${checkEscape(size)}</span>`);
     if (direct) {
       chips.push(`<span class="qx-chip">${s.slOn ? `SL ${otMoney(+s.slMoney, 0)}` : 'No SL · set yourself'}</span>`);
