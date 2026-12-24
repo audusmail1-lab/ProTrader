@@ -75,6 +75,11 @@
   }
 
   const side = () => safe(() => TK.side, 'buy') === 'sell' ? -1 : 1, ticketStop = () => safe(() => TK.slOn && Number.isFinite(TK.sl) ? TK.sl : null, null);
+  /* Everything needed to tell this plan's story in one market: its candles, rules and bigger picture (plan-story-v1.js). */
+  function data(pb, sym) {
+    const tf = tfFor(pb), s = spec(pb), d = feed(sym, tf), htf = {}; s.htf.forEach(t => { const v = trend(sym, t); if (v) htf[t] = v; });
+    return {sym, tf, tfSec: W.TF[tf], spec: s, bars: d.bars && d.bars.length >= 60 ? d.bars : null, htf, waiting: s.htf.some(t => !htf[t]), err: d.err, fmt: x => px(sym, x), label: label(sym)};
+  }
   /* ── ticks for the checklist (day-core.js checklist reads ctx.watch) ── */
   function ctx(pb, sym) {
     if (!P.on || !watchable(pb)) return null;
@@ -204,6 +209,12 @@
     });
     return best;
   }
+  /* Words on a coloured label: white on a dark colour, dark on a pale one (the green theme's accent is pale). */
+  const INKS = new Map();
+  function ink(col) {
+    if (INKS.has(col)) return INKS.get(col); const m = /^#([0-9a-f]{6})$/i.exec(col), c = m ? [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16) / 255).map(x => x <= .03928 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4)) : [0, 0, 0];
+    const v = .2126 * c[0] + .7152 * c[1] + .0722 * c[2] > .36 ? '#0b1f1a' : '#fff'; INKS.set(col, v); return v;
+  }
   function paint(target) {
     const pb = book(); if (!pb || !P.on || !P.marks || !safe(() => CH.ready && CH.chart, false) || !watchable(pb) || safe(() => REPLAY.active, false)) return;
     const v = read(pb, S.sym); if (!v.setup) return;
@@ -248,7 +259,7 @@
           const t = q.to, ny = Math.max(t.y0, Math.min(q.y, t.y1)), nx = Math.max(t.x0, Math.min(q.x + q.w / 2, t.x1)); if (Math.abs(ny - q.y) < H && nx > q.x - 9 && nx < q.x + q.w + 9) return;
           g.strokeStyle = q.col; g.lineWidth = 1; g.beginPath(); g.moveTo(Math.max(q.x, Math.min(nx, q.x + q.w)), q.y); g.lineTo(nx, ny); g.stroke();
         });
-        tags.forEach(q => { g.fillStyle = q.col; g.beginPath(); if (g.roundRect) g.roundRect(q.x, q.y - H / 2, q.w, H, 5); else g.rect(q.x, q.y - H / 2, q.w, H); g.fill(); g.fillStyle = '#fff'; g.fillText(q.txt, q.x + 6, q.y + .5); });
+        tags.forEach(q => { g.fillStyle = q.col; g.beginPath(); if (g.roundRect) g.roundRect(q.x, q.y - H / 2, q.w, H, 5); else g.rect(q.x, q.y - H / 2, q.w, H); g.fill(); g.fillStyle = ink(q.col); g.fillText(q.txt, q.x + 6, q.y + .5); });
       }
       g.restore();
     });
@@ -289,5 +300,5 @@
     const sig = pb.id + L.map(v => [v.sym, v.tf, v.sig, v.loading, v.err].join()).join('/'); if (sig !== st.sig) { st.sig = sig; draw(); TOUR(); }
   }
   setInterval(tick, 2000);
-  window.PLANW = {act, tick, ctx, headline, headHtml, fillHtml, rowHtml, termHtml, moreHtml, noteHand, state: pb => P.on && watchable(pb) ? read(pb, S.sym) : null, _state: () => ({P, DB, RES, st, read, levels, spec})};
+  window.PLANW = {act, tick, ctx, data, markets, place, ink, watchable, headline, headHtml, fillHtml, rowHtml, termHtml, moreHtml, noteHand, state: pb => P.on && watchable(pb) ? read(pb, S.sym) : null, _state: () => ({P, DB, RES, st, read, levels, spec})};
 })();

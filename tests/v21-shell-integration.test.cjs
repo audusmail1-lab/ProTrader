@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v145-frvp-poc', () => {
-  assert.match(html, /const SHELL_BUILD = 'v145-frvp-poc';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v145-frvp-poc';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v146-plan-story', () => {
+  assert.match(html, /const SHELL_BUILD = 'v146-plan-story';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v146-plan-story';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -35,13 +35,15 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v145
     '/static/events-v1.js?v=v136-20261223',
     '/static/paper-sync.js?v=v136-20261223',
     '/static/day-core.js?v=v137-20261223',
-    '/static/plan-watch.js?v=v137-20261223',
-    '/static/plan-watch-v1.js?v=v139-20261223',
-    '/static/day-v1.js?v=v137-20261223',
+    '/static/plan-watch.js?v=v146-20261224',
+    '/static/plan-watch-v1.js?v=v146-20261224',
+    '/static/plan-story.js?v=v146-20261224',
+    '/static/plan-story-v1.js?v=v146-20261224',
+    '/static/day-v1.js?v=v146-20261224',
     '/static/replay-core.js?v=v136-20261223',
     '/static/trade-review-v1.js?v=v136-20261223',
     '/static/trade-review-v1.css?v=v136-20261223',
-    '/static/day-v1.css?v=v137-20261223',
+    '/static/day-v1.css?v=v146-20261224',
     '/static/sessions-v1.js?v=v103-20261215',
     '/static/frvp-poc-v1.js?v=v145-20261224',
     '/static/multichart-v1.js?v=v145-20261224',

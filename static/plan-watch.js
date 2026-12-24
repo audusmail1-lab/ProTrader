@@ -73,12 +73,14 @@
 
   /* ── follow the plan ── */
   /* o: {tfSec, htf: {'1h': trendLine, …}, fmt: price → text, clock: epoch → text} */
-  function follow(spec, B, o) {
-    const opt = o || {}, tf = opt.tfSec || 900, f = opt.fmt || (x => String(+(+x).toFixed(5))), at = i => B[i].time + tf, n = B.length;
+  function follow(spec, bars, o) { const w = follower(spec, o); for (const b of bars) w.step(b); return w.read(); }
+  /* The same, one candle at a time: step(candle) as each one closes, read() for the plan as it stands. */
+  function follower(spec, o) {
+    const B = [], opt = o || {}, tf = opt.tfSec || 900, f = opt.fmt || (x => String(+(+x).toFixed(5))), at = i => B[i].time + tf;
     const big = structure(SWING), small = structure(MINOR), log = [], done = [], ema = {}, need = k => spec.rules.some(r => r.kind === k);
     let atr = 0, body = 0, S = null, ended = null, levels = [], day = null, prev = null, asia = null, pend = [], marks = {};
     const write = (i, on, text, id) => { log.push({t: at(i), on, text, id: id || null}); if (log.length > 60) log.shift(); };
-    const side = (d, a, b) => d > 0 ? a : b;
+    const side = (d, a, b) => d > 0 ? a : b, mid = (hi, lo, d) => d > 0 ? hi - .35 * (hi - lo) : lo + .35 * (hi - lo);
 
     function newSetup(i, d, from) {
       // where the move began: the furthest candle against it, then the last opposite candle there is the order block
@@ -101,14 +103,14 @@
       if (r.kind === 'block') return s.ob ? {ok: true, why: `${f(s.ob.bottom)} to ${f(s.ob.top)}, ${s.ob.touched ? 'touched and still holding' : 'not touched since'}`, mark: {type: 'box', top: s.ob.top, bottom: s.ob.bottom, t0: B[s.ob.i].time, dir: d}} : {ok: false, wait: 'No clear block at the start of this move'};
       if (r.kind === 'zone') {
         const len = Math.abs(s.ext - s.org), back = len ? (up ? s.ext - b.close : b.close - s.ext) / len : 0, p1 = s.ext - d * len * r.lo, p2 = s.ext - d * len * r.hi, lo = Math.min(p1, p2), hi = Math.max(p1, p2), mark = {type: 'box', top: hi, bottom: lo, t0: B[s.start].time, dir: d, soft: true};
-        return back >= r.lo - 1e-9 && back <= r.hi + 1e-9 ? {ok: true, why: `Pulled back ${Math.round(back * 100)}% of the move`, mark} : {ok: false, mark, wait: back > r.hi ? `Went past the zone: ${Math.round(back * 100)}% back` : `Waits for a close between ${f(lo)} and ${f(hi)}`};
+        return back >= r.lo - 1e-9 && back <= r.hi + 1e-9 ? {ok: true, why: `Pulled back ${Math.round(back * 100)}% of the move`, mark} : {ok: false, mark, to: mid(hi, lo, d), wait: back > r.hi ? `Went past the zone: ${Math.round(back * 100)}% back` : `Waits for a close between ${f(lo)} and ${f(hi)}`};
       }
       if (r.kind === 'gap') return s.gap ? {ok: true, why: `Strong candle left a gap, ${f(s.gap.bottom)} to ${f(s.gap.top)}`, mark: {type: 'box', top: s.gap.top, bottom: s.gap.bottom, t0: B[s.gap.i - 2].time, dir: d}} : {ok: false, wait: `Waits for a strong candle ${up ? 'up' : 'down'} that leaves a gap`};
       if (r.kind === 'gapback' || r.kind === 'blockback') {
         const z = r.kind === 'gapback' ? s.gap : s.ob, what = r.kind === 'gapback' ? 'gap' : 'block';
         if (!z) return {ok: false, wait: `Waits for the ${what}`};
         const from = Math.max(r.kind === 'gapback' ? z.i + 1 : s.i + 1, i - 2); let hit = false; for (let k = from; k <= i; k++) if (B[k].low <= z.top && B[k].high >= z.bottom) hit = true;
-        return hit ? {ok: true, why: `Price came back to the ${what}`} : {ok: false, wait: `Waits for price to come back to ${f(up ? z.top : z.bottom)}`};
+        return hit ? {ok: true, why: `Price came back to the ${what}`} : {ok: false, to: up ? z.top - .2 * (z.top - z.bottom) : z.bottom + .2 * (z.top - z.bottom), wait: `Waits for price to come back to ${f(up ? z.top : z.bottom)}`};
       }
       if (r.kind === 'htf') {
         const T = r.tfs.map(x => [x.toUpperCase(), opt.htf && opt.htf[x] ? dirAt(opt.htf[x], at(i)) : null]);
@@ -117,16 +119,16 @@
       }
       if (r.kind === 'chase') {
         const ref = s.gap ? side(d, s.gap.top, s.gap.bottom) : s.brk ? s.brk.level : s.sweep ? s.sweep.level : s.org, far = Math.abs(b.close - ref), wide = b.high - b.low;
-        return wide <= 1.5 * atr && far <= 1.5 * atr ? {ok: true, why: `A normal candle, close to ${f(ref)}`} : {ok: false, wait: wide > 1.5 * atr ? 'The last candle is too big. Wait for a calmer one' : `Price ran away from ${f(ref)}. Wait for it to come back`};
+        return wide <= 1.5 * atr && far <= 1.5 * atr ? {ok: true, why: `A normal candle, close to ${f(ref)}`} : {ok: false, to: ref, wait: wide > 1.5 * atr ? 'The last candle is too big. Wait for a calmer one' : `Price ran away from ${f(ref)}. Wait for it to come back`};
       }
-      if (r.kind === 'ema') { const e = ema[r.n], ok = i >= r.n && (up ? b.close > e : b.close < e); return i < r.n ? {ok: null, wait: `Needs ${r.n} candles`} : ok ? {ok: true, why: `Price is ${up ? 'above' : 'below'} the ${r.n} EMA at ${f(e)}`} : {ok: false, wait: `Price is on the wrong side of the ${r.n} EMA at ${f(e)}`}; }
+      if (r.kind === 'ema') { const e = ema[r.n], ok = i >= r.n && (up ? b.close > e : b.close < e); return i < r.n ? {ok: null, wait: `Needs ${r.n} candles`} : ok ? {ok: true, why: `Price is ${up ? 'above' : 'below'} the ${r.n} EMA at ${f(e)}`} : {ok: false, to: e, wait: `Price is on the wrong side of the ${r.n} EMA at ${f(e)}`}; }
       return was || {ok: null};
     }
     const NAMES = {bos: 'Break confirmed', choch: 'Change of direction confirmed', sweep: 'Sweep confirmed', block: 'Order block found', zone: 'Price is in the entry zone', gap: 'Strong candle with a gap', gapback: 'Price is back at the gap', blockback: 'Price is back at the block', htf: 'Higher timeframes agree', chase: 'Not chasing', ema: 'Right side of the EMA'};
     const OFF = {zone: 'Price left the entry zone', gap: 'The gap was closed through', gapback: 'Price moved away from the gap', blockback: 'Price moved away from the block', htf: 'Higher timeframes no longer agree', chase: 'The last candle ran too far', ema: 'Price crossed the EMA'};
 
-    for (let i = 0; i < n; i++) {
-      const b = B[i], pc = i ? B[i - 1].close : b.open, tr = Math.max(b.high - b.low, Math.abs(b.high - pc), Math.abs(b.low - pc)), bod = Math.abs(b.close - b.open);
+    function step(bar) {
+      const i = B.push(bar) - 1, b = bar, pc = i ? B[i - 1].close : b.open, tr = Math.max(b.high - b.low, Math.abs(b.high - pc), Math.abs(b.low - pc)), bod = Math.abs(b.close - b.open);
       atr = i < 14 ? (atr * i + tr) / (i + 1) : (atr * 13 + tr) / 14;
       const avgBody = body; body = i < 14 ? (body * i + bod) / (i + 1) : (body * 13 + bod) / 14;
       spec.rules.forEach(r => { if (r.kind === 'ema') ema[r.n] = i ? ema[r.n] + (b.close - ema[r.n]) * 2 / (r.n + 1) : b.close; });
@@ -169,7 +171,7 @@
       else if (spec.anchor && L.brk && (spec.anchor === 'break' || L.brk.kind === spec.anchor)) start = {d: L.brk.dir, start: L.brk.from, brk: L.brk};
       let fresh = false;
       if (start) { const again = !!S; S = newSetup(i, start.d, start); fresh = true; ended = null; write(i, true, `${again ? 'A newer' : 'New'} ${S.d > 0 ? 'buy' : 'sell'} setup: ${S.sweep ? `${S.sweep.name} was swept` : S.brk ? `closed ${S.d > 0 ? 'above' : 'below'} ${f(S.brk.level)}` : 'strong candle with a gap'}`); }
-      if (!S) continue;
+      if (!S) return;
       // 3. carry it forward
       if (!fresh) {
         S.ext = S.d > 0 ? Math.max(S.ext, b.high) : Math.min(S.ext, b.low);
@@ -196,17 +198,18 @@
       }
     }
 
-    const last = n ? B[n - 1] : null, out = {spec, n, at: last ? at(n - 1) : null, price: last ? last.close : null, atr, log, done, ended, setup: null, checks: {}, met: 0, total: spec.market.filter(r => r.required).length};
+    function read() {
+    const n = B.length, last = n ? B[n - 1] : null, out = {spec, n, at: last ? at(n - 1) : null, price: last ? last.close : null, atr, log, done, ended, setup: null, checks: {}, met: 0, total: spec.market.filter(r => r.required).length};
     if (S) {
       const stop = stopOf(S), risk = Math.abs(last.close - stop);
-      out.setup = {dir: S.d, since: at(S.i), key: `${S.d}@${B[S.i].time}`, complete: S.met === out.total && out.total > 0, completedAt: S.doneAt || null, fresh: S.done && n - 1 - S.doneI <= 1, stop, kill: killOf(S), last: S.ext, risk, room: risk ? Math.max(0, (S.d > 0 ? S.ext - last.close : last.close - S.ext) / risk) : 0};
+      out.setup = {dir: S.d, since: at(S.i), key: `${S.d}@${B[S.i].time}`, complete: S.met === out.total && out.total > 0, completedAt: S.doneAt || null, fresh: S.done && n - 1 - S.doneI <= 1, stop, kill: killOf(S), minor: S.minor, last: S.ext, risk, room: risk ? Math.max(0, (S.d > 0 ? S.ext - last.close : last.close - S.ext) / risk) : 0};
       out.checks = S.chk; out.met = S.met;
     } else if (spec.anchor && n) {
       const T = big.trend, h = big.hi && big.hi.open ? big.hi.price : null, l = big.lo && big.lo.open ? big.lo.price : null, any = [h != null && `above ${f(h)}`, l != null && `below ${f(l)}`];
-      let wait = 'Waits for the next clear swing';
-      if (spec.anchor === 'sweep') { const near = up => levels.filter(x => x.up === up && x.src !== 'pivot').sort((a, c) => Math.abs(a.price - last.close) - Math.abs(c.price - last.close))[0], a = near(true), c = near(false); if (!a && !c && spec.src.length === 1 && spec.src[0] === 'asia') wait = asia && asia.set ? 'No Asian high or low left to sweep today' : 'Waits for the Asian session to finish'; if (!a && !c && spec.src.length === 1 && spec.src[0] === 'asia' && asia && asia.set && asia.n * tf < 3 * 3600) wait = 'This market has no Asian session today, so this plan cannot start here'; if (a || c) wait = `Waits for a wick ${[a && `above ${f(a.price)}`, c && `below ${f(c.price)}`].filter(Boolean).join(' or ')} that closes back inside`; }
+      let wait = 'Waits for the next clear swing'; const next = out.next = {up: null, down: null};      // the price that would start a setup, each way
+      if (spec.anchor === 'sweep') { const near = up => levels.filter(x => x.up === up && x.src !== 'pivot').sort((a, c) => Math.abs(a.price - last.close) - Math.abs(c.price - last.close))[0], a = near(true), c = near(false); next.up = c ? c.price : null; next.down = a ? a.price : null; if (!a && !c && spec.src.length === 1 && spec.src[0] === 'asia') wait = asia && asia.set ? 'No Asian high or low left to sweep today' : 'Waits for the Asian session to finish'; if (!a && !c && spec.src.length === 1 && spec.src[0] === 'asia' && asia && asia.set && asia.n * tf < 3 * 3600) wait = 'This market has no Asian session today, so this plan cannot start here'; if (a || c) wait = `Waits for a wick ${[a && `above ${f(a.price)}`, c && `below ${f(c.price)}`].filter(Boolean).join(' or ')} that closes back inside`; }
       else if (spec.anchor === 'gap') wait = 'Waits for a strong candle that leaves a gap';
-      else { const w = spec.anchor === 'bos' ? (T > 0 ? any[0] : T < 0 ? any[1] : any.filter(Boolean).join(' or ')) : spec.anchor === 'choch' ? (T > 0 ? any[1] : T < 0 ? any[0] : null) : any.filter(Boolean).join(' or '); if (w) wait = `Waits for a candle to close ${w}`; }
+      else { const up = spec.anchor === 'bos' ? T >= 0 : spec.anchor === 'choch' ? T <= 0 : true, down = spec.anchor === 'bos' ? T <= 0 : spec.anchor === 'choch' ? T >= 0 : true; if (up) next.up = h; if (down) next.down = l; const w = spec.anchor === 'bos' ? (T > 0 ? any[0] : T < 0 ? any[1] : any.filter(Boolean).join(' or ')) : spec.anchor === 'choch' ? (T > 0 ? any[1] : T < 0 ? any[0] : null) : any.filter(Boolean).join(' or '); if (w) wait = `Waits for a candle to close ${w}`; }
       const a = spec.market.find(r => r.kind === spec.anchor) || spec.market.find(r => ['gap', 'gapback', 'block', 'zone', 'blockback'].includes(r.kind));
       spec.market.forEach(r => { out.checks[r.id] = {ok: r.kind === 'htf' && !(r.tfs || []).every(x => opt.htf && opt.htf[x]) ? null : false, wait: a && r.id === a.id ? wait : r.kind === 'htf' ? r.tfs.map(x => `${x.toUpperCase()} ${opt.htf && opt.htf[x] ? ({'1': 'up', '-1': 'down', 0: 'unclear'})[dirAt(opt.htf[x], at(n - 1))] : 'loading'}`).join(', ') : 'Comes after the first check'}; });
       out.wait = wait;
@@ -216,6 +219,8 @@
       spec.market.forEach(r => { out.checks[r.id] = Object.assign(check(r, s, n - 1), {at: at(n - 1)}); }); out.met = spec.market.filter(r => r.required && out.checks[r.id].ok).length;
     }
     return out;
+    }
+    return {step, read};
   }
 
   /* What became of each time the whole plan lined up: target or stop first, the stop when one candle holds both. */
@@ -235,5 +240,5 @@
     if (dir !== setup.dir) return {ok: false, wait: `The ticket is set to ${dir > 0 ? 'buy' : 'sell'}, this setup is a ${setup.dir > 0 ? 'buy' : 'sell'}`};
     return (setup.dir > 0 ? sl <= setup.kill : sl >= setup.kill) ? {ok: true, why: `Your stop is past ${f(setup.kill)}`} : {ok: false, wait: `Your stop is inside the setup. It belongs past ${f(setup.kill)}`};
   }
-  return {TF, readRule, compile, follow, trendLine, dirAt, outcomes, stopCheck};
+  return {TF, readRule, compile, follow, follower, trendLine, dirAt, outcomes, stopCheck};
 });

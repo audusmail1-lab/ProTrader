@@ -414,7 +414,7 @@
     return `<div class="dxp-hd">${all.length > 1 ? `<select data-dxc="planbook" aria-label="Trading plan">${all.map(b => `<option value="${esc(b.id)}" ${b.id === pb.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>` : `<h3>${esc(pb.name)}</h3>`}<button type="button" class="dx-link" data-dx="planedit" data-v="${esc(pb.id)}">Edit</button></div>${window.PLANW ? window.PLANW.headHtml(pb) : ''}
       <div class="dxp-score ${p.all ? 'ok' : ''}"><div class="dxp-ring">${ring(p, 62)}<b>${p.total ? `${p.met}<small>/${p.total}</small>` : '–'}</b></div><div class="grow">${p.inIt ? `<b>You are in ${esc(p.name)}</b><span>${p.total ? p.all ? 'Every rule was met when you entered. ' : `${p.met} of ${p.total} rules were met when you entered. ` : ''}Now manage it by the plan.</span>` : p.watch ? `<b>${esc(p.head)}</b><span>${p.now}</span>` : `<b>${p.all ? 'Matches your plan' : p.met === 0 ? 'Not checked yet' : 'Not yet'}</b><span>${p.all ? `Every step and rule is met on ${esc(p.name)}.` : `${p.now} on ${esc(p.name)}`}</span>`}</div></div>${W ? W.fillHtml(pb, p) : ''}
       ${p.proc.length ? part('read', 'Read the chart', p.inIt ? 'for the next one' : `${p.done.length} of ${p.proc.length}`, `<ul class="dxp-list">${p.proc.map(step).join('')}</ul>`, !p.inIt) : ''}
-      ${part('rules', 'Before you enter', p.inIt ? 'for the next one' : `${c.met} of ${c.total}`, `<ul class="dxp-list">${c.rows.map(rule).join('')}</ul><p class="dxp-hint">${W ? 'Ticks come and go when a candle closes. All of them means “this is my setup”, not “this will win”. Tap a check to correct it.' : 'The app checks what it can measure from the order on your ticket. Tap to correct it.'}</p>`, !p.inIt)}${W ? W.moreHtml(pb, part) : ''}
+      ${part('rules', 'Before you enter', p.inIt ? 'for the next one' : `${c.met} of ${c.total}`, `<ul class="dxp-list">${c.rows.map(rule).join('')}</ul><p class="dxp-hint">${W ? 'Ticks come and go when a candle closes. All of them means “this is my setup”, not “this will win”. Tap a check to correct it.' : 'The app checks what it can measure from the order on your ticket. Tap to correct it.'}</p>`, !p.inIt)}${W ? W.moreHtml(pb, part) : ''}${window.PSTORY && !p.inIt ? part('story', 'How it plays out', '', '<div class="ps-slot" data-pstory="plan"></div>', false) : ''}
       ${(pb.manage || []).length ? part('manage', 'Once you are in', p.inIt ? 'now' : '', text(pb.manage), !!p.inIt) : ''}${(pb.exit || []).length ? part('exit', 'When to get out', '', text(pb.exit), !!p.inIt) : ''}
       <div class="dxp-ft">${p.watch && p.all && p.read ? btn('Open my ticket', 'pwticket', null, 'pri') : ''}${p.read ? `<span class="dxp-read">✓ Plan read ${ago(p.read)}</span>${btn('Read it again', 'planread', null, 'ghost')}` : btn('I have read my plan', 'planread', null, 'pri')}${p.done.length || c.rows.some(r => r.byHand) ? btn('Clear ticks', 'planclear', null, 'ghost') : ''}</div>`;
   }
@@ -422,7 +422,7 @@
     const el = $('planPane'); if (!el || !el.classList.contains('active') || !ready) return;
     const f = document.activeElement; if (f && el.contains(f) && f.tagName === 'SELECT') return;
     const h = planHtml(); if (el._h === h) return;
-    const keep = f && el.contains(f) ? [f.dataset.dx, f.dataset.v] : null; el.innerHTML = h; el._h = h;
+    const keep = f && el.contains(f) ? [f.dataset.dx, f.dataset.v] : null; el.innerHTML = h; el._h = h; safe(() => window.PSTORY.mount());
     if (!el._wired) { el._wired = true; el.addEventListener('click', e => { const m = e.target.closest('summary'), d = m && m.parentNode; if (d) { st.planOpen = Object.assign({}, st.planOpen, {[d.dataset.part]: !d.open}); el._h = ''; } }); }
     if (keep) { const b = [...el.querySelectorAll(`[data-dx="${keep[0]}"]`)].find(x => x.dataset.v === keep[1]); if (b) b.focus({preventScroll: true}); }
   }
@@ -491,7 +491,7 @@
       const off = p.kind === 'news' && !(window.EVX && EVX.on), none = p.kind === 'playbook' && !active();
       return row(p.at ? 'done' : '', esc(p.text), at ? at + ', seen by the app' : off ? 'The news calendar is off right now: tick this by hand' : none ? 'Choose your playbook first' : p.kind === 'htf' ? 'Ticks itself after five seconds on 1H or higher' : 'Ticks itself when you open it', p.at ? '' : off ? btn('Done', 'own', p.id) : btn(ACT[p.kind], 'do', p.kind));
     }).join('');
-    if (!st.routineEdit) return `${rows}<div class="dx-foot"><span class="dx-dim">${v.ready ? 'You are prepared.' : 'Nothing here blocks a trade. It only decides whether today counts as prepared.'}</span>${btn('Change steps', 'redit', null, 'ghost')}</div>`;
+    if (!st.routineEdit) return `${rows}${active() && window.PSTORY ? '<div class="ps-slot" data-pstory="today"></div>' : ''}<div class="dx-foot"><span class="dx-dim">${v.ready ? 'You are prepared.' : 'Nothing here blocks a trade. It only decides whether today counts as prepared.'}</span>${btn('Change steps', 'redit', null, 'ghost')}</div>`;
     return `<div class="dx-edit">${P.routine.map((x, i) => `<div class="dx-row"><input type="text" maxlength="80" data-dxr="${i}" value="${esc(x.text)}" aria-label="Step ${i + 1}">${btn('Remove', 'rdel', i, 'ghost')}</div>`).join('')}
       ${P.routine.length < 6 ? `<div class="dx-row"><input type="text" maxlength="80" id="dxNewStep" placeholder="Add your own step" aria-label="New step">${btn('Add', 'radd')}</div>` : '<p class="dx-dim">Six steps is the most. Short routines get done.</p>'}
       <div class="dx-foot">${btn('Back to the standard four', 'rstd', null, 'ghost')}${btn('Finished', 'redit', null, 'pri')}</div></div>`;
@@ -571,7 +571,7 @@
     const card = b => {
       const s = sc.find(x => x.pb.id === b.id) || {count: 0}, on = a && a.id === b.id, c = on ? C.checklist(b, safe(() => window.JPRO.ticketHand(b.id), {}), ticketCtx()) : null;
       return `<section class="dx-card ${on ? 'on' : ''}"><div class="dx-hd"><div class="grow"><h3>${esc(b.name)}</h3><small>${esc(b.timeframe || '')}${b.minRR ? ` · at least ${b.minRR}R` : ''}${(b.sessions || []).length ? ' · ' + esc(b.sessions.join(', ')) : ''}</small></div>${on ? '<span class="dx-tag ok">In use</span>' : btn('Use this one', 'use', b.id)}${btn('Edit', 'edit', b.id, 'ghost')}</div>
-        ${b.description && on ? `<p class="dx-dim">${esc(b.description)}</p>` : ''}
+        ${b.description && on ? `<p class="dx-dim">${esc(b.description)}</p>` : ''}${on && window.PSTORY ? '<div class="ps-slot" data-pstory="playbook"></div>' : ''}
         ${s.count ? `<div class="dx-tiles"><div><span>Trades</span><b>${s.count}</b></div><div><span>Won</span><b>${s.winRate}%</b></div><div><span>Average</span><b class="${tone(s.avgR)}">${s.avgR == null ? '—' : rTxt(s.avgR)}</b></div><div><span>Rules met</span><b>${s.avgCompliance == null ? '—' : s.avgCompliance + '%'}</b></div></div>${s.count < 30 ? `<p class="dx-dim">${30 - s.count} more trades before these numbers mean much.</p>` : ''}` : on ? '<p class="dx-dim">No trades on it yet. New ticket trades are linked to it for you.</p>' : ''}
         ${on ? `${lines('How to read the chart', b.process)}<h4>Entry rules, against ${esc(safe(() => otSpec(S.sym).label, 'the chart'))} now</h4><ul class="dx-rules">${c.rows.map(r => `<li class="${r.on ? 'ok' : r.measured && r.measured.ok === false ? 'no' : ''}"><i aria-hidden="true">${r.on ? '✓' : r.measured && r.measured.ok === false ? '✕' : '○'}</i><span>${esc(r.text)}<small>${r.measured ? 'Checked by the app: ' + esc(r.measured.why) : 'You tick this one'}</small></span></li>`).join('')}</ul>${lines('Once you are in', b.manage)}${lines('When to get out', b.exit)}` : ''}</section>`;
     };
@@ -640,7 +640,7 @@
       <nav class="dx-tabs" role="tablist">${TABS.map(([k, t]) => `<button type="button" role="tab" aria-selected="${st.tab === k}" data-dx="tab" data-v="${k}">${t}</button>`).join('')}</nav><main>${body}</main></div>`;
     if (r._h === h) return;
     const keep = f && r.contains(f) ? (f.dataset.dx || '') + '|' + (f.dataset.v || '') + '|' + (f.dataset.dxl || '') + '|' + (f.value || '') : null;
-    r.innerHTML = h; r._h = h;
+    const top = r.scrollTop; r.innerHTML = h; r._h = h; safe(() => window.PSTORY.mount()); if (r.scrollTop !== top) r.scrollTop = top;      // the story card moves over whole, so the page keeps its place
     if (keep) { const [dx, v, dl, val] = keep.split('|'), t = [...r.querySelectorAll(dx ? `[data-dx="${dx}"]` : dl ? `[data-dxl="${dl}"]` : 'none')].find(e => dx ? (e.dataset.v || '') === v : e.type !== 'radio' || e.value === val); if (t) t.focus({preventScroll: true}); }
   }
 
@@ -806,7 +806,7 @@
   /* A setup is news only while a trade could follow it: not past a limit, and not in a market already open. */
   const wantsSetup = sym => !hits().length && !openTrades().some(p => p.sym === sym);
   const bookScore = pb => { trades(); return byEng && window.JPRO ? safe(() => window.JPRO.scorePlaybooks(books(), byEng.POS, []).find(x => x.pb.id === pb.id), null) : null; };
-  window.TDAY = {hush, tell, wantsSetup, bookScore, activeBook: active, review, process, flagNames, acctName: id => safe(() => byEng.acctShort(id), ''), endDay: () => { ACT.endday(); open('today'); }, open, close, gate, mark, onOrder, onPaperClose, onCtrClose, renderTicket, ticketCtx, reason: () => st.why.trim(), activePlaybook: () => (active() ? P.active : null), paint, reload: load, view: d => view(d || today()), broke, rulesOf,
+  window.TDAY = {hush, tell, wantsSetup, did, isOpen, bookScore, activeBook: active, review, process, flagNames, acctName: id => safe(() => byEng.acctShort(id), ''), endDay: () => { ACT.endday(); open('today'); }, open, close, gate, mark, onOrder, onPaperClose, onCtrClose, renderTicket, ticketCtx, reason: () => st.why.trim(), activePlaybook: () => (active() ? P.active : null), paint, reload: load, view: d => view(d || today()), broke, rulesOf,
     _state: () => ({P, DAYS, st, TZ, signed, ready}), _facts: () => { fcAt = 0; return facts(); }};
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(boot, 0)); else setTimeout(boot, 0);
 })();
