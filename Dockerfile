@@ -33,7 +33,7 @@ COPY requirements.txt .
 RUN pip install --upgrade pip && pip install -r requirements.txt
 
 # App source. .dockerignore keeps logs, venv and pid files out.
-COPY dashboard.py apex_bridge.py oracle_api.py accounts.py risk_policy.py decision_dna.py journal_store.py trading_day.py econ_events.py econ_calendar.json aria_ai.py claude_credits.py aria_voice.py mt5_bridge.py notify.py community_rules.py community_store.py community_api.py grok_quantum_bot.py protrader_mobile.html landing.html chart_lab.html ./
+COPY dashboard.py apex_bridge.py apex_follow.py oracle_api.py accounts.py risk_policy.py decision_dna.py journal_store.py trading_day.py econ_events.py econ_calendar.json aria_ai.py claude_credits.py aria_voice.py mt5_bridge.py notify.py community_rules.py community_store.py community_api.py grok_quantum_bot.py protrader_mobile.html landing.html chart_lab.html ./
 COPY prop_presets.py prop_engine.py prop_store.py prop_worker.py prop_api.py ./
 COPY ctrader_trade.py ctrader_link.py ctrader_demo_risk.py ctrader_demo_orders.py ctrader_demo_wire.py ctrader_workspace_preview.py ctrader_hosted_preview.py ctrader_production.py ./
 COPY ctrader_proto ./ctrader_proto
@@ -51,6 +51,10 @@ COPY --from=apex-runtime /apex/node_modules /app/apex/node_modules
 COPY apex/package.json /app/apex/package.json
 COPY apex/server/dist /app/apex/server/dist
 COPY apex/client/dist /app/apex/client/dist
+# Our repairs to it, the APEX that members follow, and the file that starts both
+COPY apex/run.mjs /app/apex/run.mjs
+COPY apex/fixes /app/apex/fixes
+COPY apex/members /app/apex/members
 
 # Run as a non-root user. The entrypoint starts as root only long enough to
 # make the persistent disk at /var/data writable by that user (a host mounts
