@@ -64,6 +64,8 @@ def review(b, phone):
     ev(f"{PL}.do_out()"); live, real = pg.inner_text(".trp-live"), ev("TREV._v.p.r")
     check(live.startswith("Closed") and f"{abs(real):.2f}R" in live, f"{n}: the replay ends on the real result", [live, real])
     view = f"JSON.stringify({PL}.chart.timeScale().getVisibleLogicalRange())"
+    pg.wait_for_timeout(200); v0 = ev(view); ev(f"(() => {{ const P = {PL}, n = P.rows.length; [.2, .7, .4, .9, .3].forEach(q => P.seek(n * q)); }})()"); pg.wait_for_timeout(200)
+    check(ev(view) == v0, f"{n}: a fast drag along the replay does not push the picture away", [v0, ev(view)]); ev(f"{PL}.do_out()")
     ev(f"{PL}.do_play()"); v0 = ev(view); pg.wait_for_timeout(1500); k1 = ev(f"{PL}.k"); pg.wait_for_timeout(500)
     check(ev(f"{PL}.k") > k1 and ev(view) == v0, f"{n}: it plays, and the picture stays still while it does", [k1, ev(f"{PL}.k")])
     pg.click("#rvRp [data-rp=play]"); k2 = ev(f"{PL}.k"); pg.wait_for_timeout(400); check(ev(f"{PL}.k") == k2, f"{n}: pause holds it")

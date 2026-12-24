@@ -41,7 +41,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v146
     '/static/plan-story-v1.js?v=v146-20261224',
     '/static/day-v1.js?v=v146-20261224',
     '/static/replay-core.js?v=v136-20261223',
-    '/static/trade-review-v1.js?v=v136-20261223',
+    '/static/trade-review-v1.js?v=v147-20261224',
     '/static/trade-review-v1.css?v=v136-20261223',
     '/static/day-v1.css?v=v146-20261224',
     '/static/sessions-v1.js?v=v103-20261215',

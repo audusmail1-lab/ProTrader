@@ -173,7 +173,7 @@
       this.marks = new Marks(this); this.candle.attachPrimitive(this.marks);
       const last = p.fills[p.fills.length - 1], line = (price, color, title) => price == null ? null : this.candle.createPriceLine({price, color, title, lineVisible: false, axisLabelVisible: false, axisLabelTextColor: '#fff', lineWidth: 1});
       this.lv = {tp: line(p.tp0, c.positionTarget, 'Target'), sl: line(p.sl0, c.positionStop, 'Stop'), entry: line(p.entry, '#1D6FB8', 'Entry'), exit: line(last.exit, (R.rOf(p) ?? p.c) >= 0 ? '#128569' : '#C93A34', 'Exit')};
-      this.ro = new ResizeObserver(() => { if (!this.touched && this.bars.length) requestAnimationFrame(() => this.dead || this.chart.timeScale().fitContent()); }); this.ro.observe(el);
+      this.ro = new ResizeObserver(() => { if (!this.touched && this.bars.length) requestAnimationFrame(() => { if (!this.dead) { this.hold = null; this.chart.timeScale().fitContent(); } }); }); this.ro.observe(el);
     }
     async load(tf) {
       const at = this.full ? null : this.now, id = this.job = {}; this.pause(); this.want = tf; this.tabs(); this.$('.trp-wait').hidden = false;
@@ -194,7 +194,7 @@
       bar.style.setProperty('--a', a.toFixed(2)); bar.style.setProperty('--b', b.toFixed(2)); bar.dataset.tone = tone(R.rOf(this.p) ?? this.p.c);
       this.chart.applyOptions({timeScale: {secondsVisible: d.tf < 60}});
       this.seek(at == null || !Number.isFinite(at) ? N : Math.max(1, R.at(d.rows, at, d.base)), true);
-      this.chart.timeScale().fitContent();
+      this.hold = null; this.chart.timeScale().fitContent();
       if (this.o.onFacts) this.o.onFacts({ex: R.excursion(d.rows, this.p, d.base), src: d.src});
     }
     /* The whole picture stays still while it plays: candles, fills, and the stop and target when they fit. */
@@ -210,9 +210,12 @@
       if (same) return;
       const {p, rows, base, tf} = this, part = this.full ? this.bars : R.bars(rows, tf, k), L = R.live(p, rows, k, base);
       this.now = this.full ? Infinity : (rows[k - 1].t + base) * 1000;
-      const ts = this.chart.timeScale(), view = this.drawn ? ts.getVisibleLogicalRange() : null; this.drawn = true;
+      const ts = this.chart.timeScale(), view = this.drawn ? this.hold || ts.getVisibleLogicalRange() : null; this.drawn = true;
       this.candle.setData(this.full ? part : part.concat(this.bars.slice(part.length).map(b => ({time: b.time}))));
-      if (view) ts.setVisibleLogicalRange(view);                     // the library follows the newest candle: here the picture stays put
+      if (view) {                     // the library follows the newest candle: here the picture stays put
+        ts.setVisibleLogicalRange(view); this.hold = view;           // it moves at the next frame, so a second jump before that must keep this view, not read the one in between
+        requestAnimationFrame(() => requestAnimationFrame(() => { if (this.hold === view) this.hold = null; }));
+      }
       const on = {entry: L.phase !== 'before' || this.full, exit: L.phase === 'after' || this.full}, atExit = v => on.exit && v != null && Math.abs(v - p.fills[p.fills.length - 1].exit) < (this.range[1] - this.range[0]) * 0.012; on.sl = on.entry && !atExit(p.sl0); on.tp = on.entry && !atExit(p.tp0);      // one label where the exit is the stop or the target
       Object.entries(this.lv).forEach(([key, l]) => { if (l) l.applyOptions({axisLabelVisible: !!on[key]}); });
       this.candle.applyOptions({lastValueVisible: !this.full, priceLineVisible: false});
