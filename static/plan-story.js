@@ -137,6 +137,7 @@
   function scene(spec, before, added, states, x, o) {
     const f = o.fmt, name = o.name || 'Price', tf = o.tfName || '', up = x.dir > 0, beats = [], first = states[0], end = states[states.length - 1], past = x.kind === 'real', K = states.length - 1, now = past ? K : x.now || 0;
     const say = (k, id, text, part) => beats.push({k, id: id || null, text, part: part || null}), A = spec.anchor, chart = spec.market.filter(q => q.required), ruleOf = k => spec.market.find(q => q.kind === k);
+    const key = end.setup ? end.setup.key : null, ours = v => !!(v.setup && v.setup.key === key);       // one setup, start to finish: an earlier one on the chart is not part of this story
     const won = {}, open = added.length ? added[0].time : Infinity, am = ruleOf(A), mk = am && end.checks[am.id] && end.checks[am.id].mark, nx = first.next && (up ? first.next.up : first.next.down);
     const lv = mk && mk.price != null && mk.t0 < open ? mk.price : nx;                          // the level that really breaks, when it was already on the chart
     const side = up ? 'above' : 'below', cap = t => t.charAt(0).toLowerCase() + t.slice(1);
@@ -150,7 +151,7 @@
     const got = {bos: 'Break of structure', choch: 'Change of character', sweep: 'Sweep', block: 'Order block', zone: 'Entry zone', gapback: 'Back at the gap', blockback: 'Back at the block', htf: 'Bigger picture', chase: 'Not chasing', ema: 'Average'};
     const told = (q, c) => q.kind === 'gap' ? `A ${cap(c.why)}` : `${got[q.kind]}: ${cap(c.why)}`;
     const asked = {}, askFor = (k, st) => {                                                      // the next thing it waits for, said once
-      const q = !st.setup || st.setup.dir !== x.dir ? am || {kind: A, id: '_'} : chart.filter(z => !won[z.id] && !['htf', 'block'].includes(z.kind)).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind))[0];
+      const q = !ours(st) ? am || {kind: A, id: '_'} : chart.filter(z => !won[z.id] && !['htf', 'block'].includes(z.kind)).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind))[0];
       if (!q || asked[q.id] || !need[q.kind]) return; asked[q.id] = 1; say(k, null, need[q.kind](st.checks[q.id]), 'ask');
     };
     const here = k => { say(k, null, x.kind === 'now' ? `That is now. ${name} is at ${f(states[k].price)}, and the chart part of your plan is complete.` : `That is where ${name} is now: ${f(states[k].price)}.`, 'now'); };
@@ -158,9 +159,9 @@
     else say(0, null, `${name} ${past ? 'was' : 'is'} at ${f(first.price)}. ${past ? 'Nothing had happened yet.' : 'Nothing has happened yet, so there is nothing to trade.'}`, 'start');
     if (!now || past) askFor(0, first);
     for (let k = 1; k <= K; k++) {
-      const st = states[k], mine = st.setup && st.setup.dir === x.dir, hit = mine ? spec.market.filter(q => st.checks[q.id] && st.checks[q.id].ok && !won[q.id]) : [], off = Object.keys(won).filter(id => !(mine && st.checks[id] && st.checks[id].ok));
+      const st = states[k], mine = ours(st), hit = mine ? spec.market.filter(q => st.checks[q.id] && st.checks[q.id].ok && !won[q.id]) : [], off = Object.keys(won).filter(id => !(mine && st.checks[id] && st.checks[id].ok));
       off.forEach(id => { delete won[id]; delete asked[id]; });
-      const upto = k <= now ? now : K, stays = q => { for (let i = k; i <= upto; i++) if (!(states[i].checks[q.id] && states[i].checks[q.id].ok)) return false; return true; };      // in and out of a zone is not a story: only the tick that holds is told
+      const upto = k <= now ? now : K, stays = q => { for (let i = k; i <= upto; i++) if (!(ours(states[i]) && states[i].checks[q.id] && states[i].checks[q.id].ok)) return false; return true; };      // in and out of a zone is not a story: only the tick that holds is told
       const seen = off.map(id => spec.market.find(q => q.id === id)).filter(q => !['htf', 'chase'].includes(q.kind));
       if (seen.length && (seen.length > 1 || k > now)) say(k, seen[0].id, seen.length > 1 ? 'That setup failed, so its ticks come off.' : `${got[seen[0].kind] || 'The gap'}: no longer true, so that tick comes off.`, 'off');
       if (hit.length) { hit.forEach(q => { won[q.id] = true; }); const main = hit.filter(q => q.kind !== 'htf' && q.kind !== 'chase' && stays(q)), show = main.length ? main.concat(hit.filter(q => q.kind === 'htf')) : hit; if (main.length || (k === K && hit.length)) say(k, show[0].id, show.map(q => told(q, st.checks[q.id])).join('. ') + '.', 'tick'); }
@@ -176,7 +177,7 @@
     else say(K, null, past ? `That ${tf ? tf + ' ' : ''}close completed the plan. A trader following it could enter here.` : x.kind === 'now' ? 'Read your plan once more. If you agree with it, you can enter.' : 'If exactly this happens, your plan is complete, and you can enter.', 'enter');
     if (past) say(K, null, x.r > 0 ? `This one reached the target: +${spec.need}R.` : 'This one hit the stop: −1R. A complete plan can still lose. That is why the risk stays small.', 'end');
     else if (!miss.length) say(K, null, `Then it goes one of two ways: the target, +${spec.need}R, or the stop, −1R.`, 'ends');
-    return Object.assign({before, added, states, beats, rules: spec.rules}, x, {now});
+    return Object.assign({before, added, states, beats, rules: spec.rules, key}, x, {now});
   }
   return {today, replay, biasOf};
 });

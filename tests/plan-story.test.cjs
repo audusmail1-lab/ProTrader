@@ -40,6 +40,14 @@ test('the sentences come in order and say what has to happen before it happens',
   assert.ok(seen >= 6);
 });
 
+test('every number in a story belongs to the one setup it tells', () => {
+  const pb = PLANS.find(p => p.name.startsWith('BOS')), s = spec(pb), ob = s.market.find(q => q.kind === 'block').id, bos = s.market.find(q => q.kind === 'bos').id; let n = 0, renewed = 0;
+  const same = x => { const end = x.states[x.states.length - 1], said = x.beats.filter(b => b.part === 'tick').map(b => b.text).join(' '); assert.equal(x.key, end.setup.key);
+    assert.ok(said.includes(end.checks[bos].why.slice(1)), `the break it tells is the one that counts: ${end.checks[bos].why} / ${said}`); assert.ok(said.includes(end.checks[ob].why.split(',')[0]), `and so is the order block: ${end.checks[ob].why} / ${said}`); if (x.states[0].setup && x.states[0].setup.key !== x.key) renewed++; n++; };
+  for (let k = 1; k < 90; k++) { const B = market(500 + k * 7, 3600, 40 + k), o = opt(B, 3600), x = T.today(s, B, o); if (x && x.beats && !x.missing.length) same(x); const R = T.replay(s, B, o, 0); for (let i = 0; i < Math.min(3, R.n); i++) same(R.at(i)); }
+  assert.ok(n > 150 && renewed > 5, `${n} stories, ${renewed} where an earlier setup was still on the chart`);
+});
+
 test('a setup that has started is told from its real beginning', () => {
   const pb = PLANS.find(p => p.name.startsWith('BOS')), s = spec(pb); let n = 0;
   for (let k = 1; k < 60 && n < 4; k++) { const B = market(500 + k * 7, 3600, 40 + k), v = W.follow(s, B, opt(B, 3600)), x = T.today(s, B, opt(B, 3600)); if (!v.setup || !x || !x.now) continue; n++; assert.equal(x.beats[0].text.startsWith('This one has already started.'), true); const now = x.beats.find(b => b.part === 'now'); assert.equal(now.k, x.now); assert.equal(x.kind === 'now', v.setup.complete); }

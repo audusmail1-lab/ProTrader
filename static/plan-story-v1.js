@@ -82,7 +82,7 @@
     else t = cur.text;
     set(q('.ps-say'), esc(t).replace(/&amp;/g, '&amp;'));
     const S = sc ? sc.states[map ? sc.states.length - 1 : Math.min(st.k, sc.states.length - 1)] : null, P = map ? 9 : i, has = p => map || B.slice(0, i + 1).some(b => b.part === p);
-    const on = c => !S ? false : c.by === 'chart' ? !!(S.setup && S.setup.dir === sc.dir && S.checks[c.id] && S.checks[c.id].ok) : c.by === 'day' ? false : has(c.by); void P;
+    const on = c => !S ? false : c.by === 'chart' ? !!(S.setup && S.setup.key === sc.key && S.checks[c.id] && S.checks[c.id].ok) : c.by === 'day' ? false : has(c.by); void P;
     const L = sc ? X.checks : [], n = map ? 0 : L.filter(on).length;
     set(q('.ps-checks'), sc ? `<b>${n}<small>/${L.length}</small></b>${L.map(c => `<span class="${!map && on(c) ? 'on' : c.by === 'day' ? 'day' : ''}" title="${esc(c.text)}"><i aria-hidden="true">${!map && on(c) ? '✓' : ''}</i>${esc(c.by === 'day' ? (c.text.length > 22 ? c.text.slice(0, 20).trim() + '…' : c.text) : c.name)}</span>`).join('')}` : '');
     const fin = i === B.length - 1; set(q('.ps-ctl .pri'), st.on ? ICON.pause + 'Pause' : ICON.play + (map ? 'Play' : fin ? 'Play again' : 'Carry on')); q('.ps-big').hidden = !map || !sc;
@@ -133,8 +133,8 @@
     // the price window follows the story and never jumps
     let lo = Infinity, hi = -Infinity; const see = (...L) => L.forEach(v => { if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
     for (let i = start; i < Math.min(bars.length, shown + (sc && st.part < 1 ? 1 : 0)); i++) see(bars[i].low, bars[i].high);
-    const lv = sc && !sc.now && sc.kind === 'today' && !(S && S.setup && S.setup.dir === sc.dir) ? trigger(sc) : !sc && X.today && X.today.level != null && X.today.times < 14 ? X.today.level : null; see(lv);
-    if (sc && S && S.setup && S.setup.dir === sc.dir) Object.values(S.checks).forEach(c => { const m = c && c.mark; if (m && m.type === 'box') see(m.top, m.bottom); });
+    const lv = sc && !sc.now && sc.kind === 'today' && !(S && S.setup && S.setup.key === sc.key) ? trigger(sc) : !sc && X.today && X.today.level != null && X.today.times < 14 ? X.today.level : null; see(lv);
+    if (sc && S && S.setup && S.setup.key === sc.key) Object.values(S.checks).forEach(c => { const m = c && c.mark; if (m && m.type === 'box') see(m.top, m.bottom); });
     if (sc && has('stop')) see(sc.stop); if (sc && has('target')) see(sc.target); if (sc && tail && sc.kind === 'real') sc.after.slice(0, endN).forEach(b => see(b.low, b.high));
     if (!(hi > lo)) return; const pad = (hi - lo) * .1; lo -= pad; hi += pad; const v = st.view; if (!v || !st.on) st.view = {lo, hi}; else { const e = 1 - Math.pow(.001, Math.min(60, now - (st.tick || now)) / 420); v.lo += (lo - v.lo) * e; v.hi += (hi - v.hi) * e; } st.tick = now;
     const y = P => top + (st.view.hi - P) / (st.view.hi - st.view.lo) * (h - top - bot), f = X.d.fmt;
@@ -148,7 +148,7 @@
     const at = t => { let a = 0, b = bars.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (bars[m].time <= t) a = m; else b = m - 1; } return x(a); }, fresh = st.pulse && now - st.pulse < 900 ? 1 - (now - st.pulse) / 900 : 0, cur = st.beat >= 0 && sc ? sc.beats[st.beat] : null;
     const around = (Y, w0, xs, first) => { const L = []; for (const X1 of xs) { L.push([X1, Y + first * 13, 0], [X1, Y - first * 13, 4]); for (let j = 1; j < 6; j++) L.push([X1, Y + first * (13 + j * 19), j * 19], [X1, Y - first * (13 + j * 19), 4 + j * 19]); } return L; };
     if (lv != null) { flat(0, pw, lv, blue, [6, 4], 1.5); const sweep = X.d.spec.anchor === 'sweep', over = sc ? (sc.dir > 0) !== sweep : lv > X.today.price, txt = sweep ? 'Wick past here' : over ? 'Close above here' : 'Close below here', tw = (g.font = F, g.measureText(txt).width + 12); tag('lv', txt, blue, around(y(lv), tw, [Math.min(pw - tw - 6, x(n0) + 4), 8, pw - tw - 6], over ? -1 : 1), {x0: 0, x1: pw, y0: y(lv), y1: y(lv)}); }
-    if (sc && S && S.setup && S.setup.dir === sc.dir) X.d.spec.market.forEach(r => {
+    if (sc && S && S.setup && S.setup.key === sc.key) X.d.spec.market.forEach(r => {
       const m = S.checks[r.id] && S.checks[r.id].mark, ok = S.checks[r.id] && S.checks[r.id].ok; if (!m || (r.kind === 'blockback' && X.d.spec.market.some(z => z.kind === 'block')) || (r.kind === 'gapback' && X.d.spec.market.some(z => z.kind === 'gap'))) return; const hot = cur && cur.part === 'tick' && (cur.ids || [cur.id]).includes(r.id) ? fresh : 0, nm = SHORT[r.kind] + (ok ? ' ✓' : ''); g.font = F; const tw = g.measureText(nm).width + 12;
       if (m.type === 'box') { const col = m.soft ? amber : r.kind === 'gap' ? '#7C3AED' : blue, X0 = Math.max(0, at(m.t0)), Y0 = y(m.top), H = Math.max(3, y(m.bottom) - Y0); g.globalAlpha = (m.soft ? .09 : .15) + hot * .25; g.fillStyle = col; g.fillRect(X0, Y0, pw - X0, H); g.globalAlpha = ok ? 1 : .6; g.strokeStyle = col; g.lineWidth = 1 + hot * 2; g.setLineDash(m.soft ? [5, 4] : []); g.strokeRect(X0 + .5, Math.round(Y0) + .5, pw - X0 - 1, H); g.setLineDash([]); g.globalAlpha = 1; const sp = []; for (const X1 of [pw - tw - 4, X0 + 3, X0 - tw - 5]) { sp.push([X1, Y0 + 11, 0], [X1, Y0 + H - 11, 1]); for (let j = 0; j < 6; j++) sp.push([X1, Y0 - 11 - j * 19, 6 + j * 19], [X1, Y0 + H + 11 + j * 19, 6 + j * 19]); } tag(r.id, nm, col, sp, {x0: X0, x1: pw, y0: Y0, y1: Y0 + H}); }
       else { const X0 = at(m.t0), X1 = Math.max(at(m.t1), X0 + 20), Y0 = y(m.price); flat(X0, X1, m.price, blue, hot ? [] : [2, 3], 1.6 + hot * 2); if (m.extreme != null) { g.fillStyle = blue; g.beginPath(); g.arc(at(m.t1), y(m.extreme), 4 + hot * 3, 0, 7); g.fill(); } tag(r.id, nm, blue, around(Y0, tw, [X0 + 4, X0 - tw - 5, X1 + 6], m.dir > 0 ? -1 : 1), {x0: Math.max(0, X0), x1: X1, y0: Y0, y1: Y0}); }
