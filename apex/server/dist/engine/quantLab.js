@@ -1,12 +1,13 @@
 import WebSocket from 'ws';
 import { SYMBOL_TO_DERIV } from './derivFeed.js';
-import { analyzeSmc, computeAtr14 } from './smcEngine.js';
+import { analyzeSmc } from './smcEngine.js';
 import { evaluateAriaChecklist, evaluateOracle, evaluateSentinel } from './protraderTools.js';
 import { DEFAULT_RISK_CONFIG } from './riskFirewall.js';
 import { JournalLearner } from './journalLearner.js';
 import { ExecutionEngine } from './executionEngine.js';
 import { MultiAgentTradingDesk } from '../agents/tradingDesk.js';
 import { generateScenarioSeries } from './replayEngine.js';
+import { selectBestPlaybook } from './playbooks.js';
 /**
  * Fetches real 15m historical candles directly from Deriv's public WS endpoint
  * (up to 600 candles = ~6.25 full trading days of live tick-derived OHLCV!).
@@ -200,11 +201,12 @@ export async function runWalkForwardQuantLab(params) {
         const windowStart = Math.max(0, i - 140);
         const slice = candles.slice(windowStart, i + 1).map((c) => ({ ...c, isClosed: true }));
         const currCandle = slice[slice.length - 1];
-        btExec.processMarketCandle(symbol, currCandle, computeAtr14(slice));
         const tech = analyzeSmc(symbol, slice);
+        btExec.processMarketCandle(symbol, currCandle, tech.atr14, tech, true);
         const aria = evaluateAriaChecklist(tech);
         const sentinel = evaluateSentinel(tech);
         const oracle = evaluateOracle(tech, aria, sentinel);
+        const playbook = selectBestPlaybook(slice, tech, sentinel);
         const decision = await btDesk.conveneDesk({
             tech,
             aria,
@@ -214,6 +216,7 @@ export async function runWalkForwardQuantLab(params) {
             openPositions: btExec.getPositions(),
             riskConfig: btExec.getRiskConfig(),
             journal: btJournal,
+            playbook,
             allowLlm: false,
         });
         if (decision.verdict === 'EXECUTE' && decision.plan && decision.firewallResult?.approved) {

@@ -66,7 +66,7 @@ export class ApexCoordinator extends EventEmitter {
                 ? { minAriaScore: persisted.preferences.minAriaScore }
                 : {}),
             ...(persisted?.preferences?.slAtrBuffer !== undefined
-                ? { slAtrBuffer: persisted.preferences.slAtrBuffer }
+                ? { slAtrBuffer: Math.max(1.35, persisted.preferences.slAtrBuffer) }
                 : {}),
             ...(persisted?.preferences?.requireOracleAlignment !== undefined
                 ? { requireOracleAlignment: persisted.preferences.requireOracleAlignment }
@@ -78,7 +78,7 @@ export class ApexCoordinator extends EventEmitter {
                 ? { trailingStopEnabled: persisted.preferences.trailingStopEnabled }
                 : {}),
             ...(persisted?.preferences?.trailingAtrMultiple !== undefined
-                ? { trailingAtrMultiple: persisted.preferences.trailingAtrMultiple }
+                ? { trailingAtrMultiple: Math.max(1.25, persisted.preferences.trailingAtrMultiple) }
                 : {}),
             ...(persisted?.preferences?.autoOptimizeEnabled !== undefined
                 ? { autoOptimizeEnabled: persisted.preferences.autoOptimizeEnabled }
