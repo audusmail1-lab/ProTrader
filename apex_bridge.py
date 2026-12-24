@@ -24,6 +24,7 @@ import time
 import urllib.error
 import urllib.request
 from typing import Any
+from urllib.parse import urlsplit
 from fastapi import APIRouter, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
@@ -37,7 +38,12 @@ PROTRADER_PORT = os.getenv("PORT", "8000")
 PROTRADER_LOCAL_URL = os.getenv(
     "PROTRADER_INTERNAL_URL", f"http://127.0.0.1:{PROTRADER_PORT}"
 ).rstrip("/")
-APEX_INTERNAL_TOKEN = os.getenv("APEX_INTERNAL_TOKEN", "apex-local-loopback-bridge")
+# The engine and this bridge share a per-boot secret from docker-entrypoint.sh. The old built-in values are in the
+# repository, so they are not secrets: without a real one the internal order routes stay shut.
+_KNOWN_TOKENS = {"apex-local-loopback-bridge", "apex-loopback-secret"}
+APEX_INTERNAL_TOKEN = os.getenv("APEX_INTERNAL_TOKEN", "")
+if APEX_INTERNAL_TOKEN in _KNOWN_TOKENS:
+    APEX_INTERNAL_TOKEN = ""
 
 _ACCOUNTS_MOD: Any = None
 _CTRADER_GRANT: dict[str, Any] | None = None
@@ -59,6 +65,67 @@ def _current_user(request: Request) -> dict[str, Any] | None:
         except Exception:
             return None
     return None
+
+
+# ── Who may use APEX ──
+# There is one engine, one set of positions and one broker grant behind these routes: whoever gets in controls all of it.
+# So only the owner's signed-in account is let through. Everyone else gets the locked page or a refusal, and nothing is
+# passed on to the engine for them.
+LOCK_RECHECK_S = 30.0          # an open live connection is asked again this often, so signing out closes it
+
+
+def _is_owner(conn: Any) -> bool:
+    user = _current_user(conn)
+    return bool(user) and user.get("role") == "teacher"
+
+
+def _refusal(conn: Any) -> tuple[int, str]:
+    if _current_user(conn):
+        return 403, "APEX is locked. Only its owner can use it."
+    return 401, "Sign in with the owner's account to use APEX."
+
+
+def _same_site(conn: Any) -> bool:
+    """A change must come from this site's own pages, not from another site using the owner's sign-in."""
+    site = (conn.headers.get("sec-fetch-site") or "").strip().lower()
+    if site and site not in ("same-origin", "none"):
+        return False
+    origin = (conn.headers.get("origin") or "").strip()
+    if not origin:
+        return True
+    host = (conn.headers.get("host") or "").strip().lower()
+    parsed = urlsplit(origin)
+    return parsed.scheme in ("http", "https") and bool(host) and parsed.netloc.lower() == host
+
+
+async def _guard(request: Request) -> JSONResponse | None:
+    """None when the owner is asking; otherwise the answer to give instead."""
+    if not await asyncio.to_thread(_is_owner, request):
+        code, text = await asyncio.to_thread(_refusal, request)
+        return JSONResponse(status_code=code, content={"error": text, "locked": True}, headers={"Cache-Control": "no-store"})
+    if request.method not in ("GET", "HEAD", "OPTIONS") and not _same_site(request):
+        return JSONResponse(status_code=403, content={"error": "This request must come from the PROTrader app."})
+    return None
+
+
+def _locked_page(signed_in: bool) -> str:
+    text = ("This account cannot open it. APEX trades on one account, so only its owner has the key."
+            if signed_in else "Only its owner can open it. If that is you, sign in first.")
+    button = "" if signed_in else '<a class="pri" href="/auth/academy/start">Sign in</a>'
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex"><title>APEX is locked</title>
+<style>
+:root{{color-scheme:light dark;--bg:#eef2f8;--card:#fff;--tx:#0f172a;--mut:#56627a;--bd:#d9e0ec;--pri:#1e3a8a;--on:#fff}}
+@media (prefers-color-scheme:dark){{:root{{--bg:#070b14;--card:#0d1320;--tx:#eef2f7;--mut:#a9b6c8;--bd:#1b2536;--pri:#2f6bdc}}}}
+*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:20px;background:var(--bg);color:var(--tx);font:16px/1.5 Geist,system-ui,-apple-system,sans-serif}}
+main{{width:min(420px,100%);padding:28px 24px;border:1px solid var(--bd);border-radius:18px;background:var(--card)}}
+svg{{width:34px;height:34px;color:var(--mut)}}h1{{margin:14px 0 6px;font-size:22px;line-height:1.25}}p{{margin:0 0 20px;color:var(--mut)}}
+.b{{display:flex;flex-wrap:wrap;gap:10px}}a{{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border:1px solid var(--bd);border-radius:12px;color:var(--tx);font-weight:600;text-decoration:none}}a.pri{{background:var(--pri);border-color:var(--pri);color:var(--on)}}a:focus-visible{{outline:3px solid var(--pri);outline-offset:2px}}
+</style></head><body><main>
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>
+<h1>APEX is locked</h1><p>{text}</p><div class="b">{button}<a href="/mobile">Back to PROTrader</a></div>
+</main></body></html>"""
 
 
 def _verify_internal_token(request: Request) -> bool:
@@ -160,8 +227,10 @@ def _grant_summary() -> dict[str, Any]:
 
 
 @router.get("/api/apex/status")
-def apex_status():
-    """Lightweight live status for the APEX icon in ProTrader's left dock."""
+def apex_status(request: Request):
+    """Lightweight live status for the APEX icon in ProTrader's left dock. Money, mode and positions are the owner's."""
+    if not _is_owner(request):
+        return JSONResponse({"online": False, "locked": True}, headers={"Cache-Control": "no-store"})
     snap = _fetch_apex_json("/api/snapshot", timeout=1.5)
     if not snap:
         return JSONResponse(
@@ -199,6 +268,8 @@ def apex_status():
 @router.get("/api/apex/ctrader/status")
 async def apex_ctrader_bridge_status(request: Request):
     """Returns real connected cTrader accounts for the signed-in ProTrader user + APEX grant state."""
+    if (no := await _guard(request)) is not None:
+        return no
     user = _current_user(request)
     cookie = request.headers.get("cookie", "")
     host, origin = _derive_host_origin(request)
@@ -273,6 +344,8 @@ async def apex_ctrader_bridge_status(request: Request):
 async def apex_ctrader_authorize(request: Request):
     """Explicitly authorizes APEX to execute & manage real orders on a connected cTrader account."""
     global _CTRADER_GRANT
+    if (no := await _guard(request)) is not None:
+        return no
     user = _current_user(request)
     if not user:
         return JSONResponse(status_code=401, content={"error": "Sign in to ProTrader first."})
@@ -423,9 +496,8 @@ async def apex_ctrader_authorize(request: Request):
 async def apex_ctrader_revoke(request: Request):
     """Immediately revokes APEX live broker execution and returns cTrader accounts to Read-Only."""
     global _CTRADER_GRANT
-    user = _current_user(request)
-    if not user and _CTRADER_GRANT is not None:
-        return JSONResponse(status_code=401, content={"error": "Sign in to ProTrader first."})
+    if (no := await _guard(request)) is not None:
+        return no
 
     prev_live = bool(_CTRADER_GRANT.get("live")) if _CTRADER_GRANT else False
     _CTRADER_GRANT = None
@@ -620,13 +692,16 @@ def apex_redirect(request: Request):
 
 
 @router.get("/apex/", response_class=HTMLResponse)
-async def apex_index():
+async def apex_index(request: Request):
     """Serves PROTrader APEX SPA natively on the same origin as ProTrader."""
+    if not await asyncio.to_thread(_is_owner, request):
+        code, _ = await asyncio.to_thread(_refusal, request)
+        return HTMLResponse(_locked_page(code == 403), status_code=code, headers={"Cache-Control": "no-store"})
     try:
         status, raw, ctype = await asyncio.to_thread(
             _proxy_http_sync, f"{APEX_ENGINE_URL}/", "GET", None, None, None, 4.0
         )
-        return Response(content=raw, status_code=status, media_type=ctype.split(";")[0])
+        return Response(content=raw, status_code=status, media_type=ctype.split(";")[0], headers={"Cache-Control": "no-store"})
     except Exception:
         return HTMLResponse(
             f"""<!doctype html>
@@ -658,8 +733,10 @@ async def apex_index():
 
 
 @router.get("/apex/assets/{subpath:path}")
-async def apex_assets_proxy(subpath: str):
+async def apex_assets_proxy(subpath: str, request: Request):
     """Proxies compiled JS/CSS assets from PROTrader APEX."""
+    if (no := await _guard(request)) is not None:
+        return no
     try:
         status, raw, ctype = await asyncio.to_thread(
             _proxy_http_sync, f"{APEX_ENGINE_URL}/assets/{subpath}", "GET", None, None, None, 10.0
@@ -672,7 +749,9 @@ async def apex_assets_proxy(subpath: str):
 @router.api_route("/apex/api/{subpath:path}", methods=["GET", "POST", "PUT", "DELETE"])
 @router.api_route("/apex-api/{subpath:path}", methods=["GET", "POST", "PUT", "DELETE"])
 async def apex_api_proxy(subpath: str, request: Request):
-    """Same-origin REST proxy from ProTrader to PROTrader APEX."""
+    """Same-origin REST proxy from ProTrader to PROTrader APEX. The owner only: these routes set the mode, the risk and the trades."""
+    if (no := await _guard(request)) is not None:
+        return no
     target = f"{APEX_ENGINE_URL}/api/{subpath}"
     if request.url.query:
         target = f"{target}?{request.url.query}"
@@ -693,6 +772,9 @@ async def apex_api_proxy(subpath: str, request: Request):
 @router.websocket("/apex/ws")
 async def apex_ws_proxy(websocket: WebSocket):
     """Bidirectional WebSocket proxy so live Deriv ticks & 4-Agent updates stream over HTTPS."""
+    if not _same_site(websocket) or not await asyncio.to_thread(_is_owner, websocket):
+        await websocket.close(code=1008)          # refused before anything is sent
+        return
     await websocket.accept()
     try:
         import websockets  # type: ignore
@@ -717,11 +799,18 @@ async def apex_ws_proxy(websocket: WebSocket):
                 except Exception:
                     pass
 
+            async def still_the_owner():
+                while await asyncio.to_thread(_is_owner, websocket):
+                    await asyncio.sleep(LOCK_RECHECK_S)
+
             t1 = asyncio.create_task(client_to_upstream())
             t2 = asyncio.create_task(upstream_to_client())
-            done, pending = await asyncio.wait({t1, t2}, return_when=asyncio.FIRST_COMPLETED)
+            t3 = asyncio.create_task(still_the_owner())
+            done, pending = await asyncio.wait({t1, t2, t3}, return_when=asyncio.FIRST_COMPLETED)
             for p in pending:
                 p.cancel()
+            if t3 in done:
+                await websocket.close(code=1008)
     except Exception:
         try:
             await websocket.close()
