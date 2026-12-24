@@ -138,17 +138,17 @@ function detectPivots(candles, left = 3, right = 3) {
 export function getTypicalSpread(symbol) {
     switch (symbol) {
         case 'XAU/USD':
-            return 0.35;
+            return 0.22;
         case 'EUR/USD':
-            return 0.00012;
+            return 0.00008;
         case 'GBP/USD':
-            return 0.00016;
+            return 0.00011;
         case 'USD/JPY':
-            return 0.015;
+            return 0.008;
         case 'BTC/USD':
-            return 18.0;
+            return 14.0;
         case 'R_100':
-            return 0.45;
+            return 0.3;
     }
 }
 export function analyzeSmc(symbol, candles) {

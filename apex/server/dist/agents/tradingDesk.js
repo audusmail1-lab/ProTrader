@@ -62,9 +62,9 @@ export class MultiAgentTradingDesk {
     async conveneDesk(params) {
         const { tech, aria, sentinel, oracle, portfolio, openPositions, riskConfig, journal, cortexContext, playbook, newsShield, activeDirectionalLock, symbolPolicy, allowLlm = true, } = params;
         const now = Date.now();
-        const plan = buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, playbook);
+        const plan = buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, playbook, symbolPolicy);
         const firewallResult = plan
-            ? evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfolio, openPositions, riskConfig, newsShield, activeDirectionalLock, symbolPolicy)
+            ? evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfolio, openPositions, riskConfig, newsShield, activeDirectionalLock, symbolPolicy, playbook)
             : null;
         const edge = journal.getEdgeAdjustment({
             session: tech.session,
@@ -81,13 +81,13 @@ export class MultiAgentTradingDesk {
             : riskConfig.riskProfile === 'SNIPER'
                 ? 70
                 : 60;
-        // Intelligent Desk Verdict: Hard Safety Rails have absolute veto; once clear & Desk spots a setup, EXECUTE!
+        // Intelligent Desk Verdict: Hard Safety Rails have absolute veto; once clear & Desk spots a setup, EXECUTE or SET_LIMIT!
         let verdict = 'REJECT';
         if (!plan || aria.status === 'NO_SETUP') {
             verdict = 'REJECT';
         }
         else if (firewallResult?.approved && baseConfidence >= executeFloor) {
-            verdict = 'EXECUTE';
+            verdict = plan.entryType === 'LIMIT' ? 'SET_LIMIT' : 'EXECUTE';
         }
         else if (aria.scorePct >= 60 &&
             firewallResult &&
@@ -114,8 +114,8 @@ export class MultiAgentTradingDesk {
                 ? `Risk Firewall PASSED all 10 hard-coded gates (${plan?.lotSize} lots / $${plan?.riskDollars} risk).`
                 : `Risk Firewall BLOCKED execution on: ${firewallResult.blockedBy.join(', ')}.`
             : 'No actionable plan submitted to firewall.';
-        const governorMsg = verdict === 'EXECUTE'
-            ? `APPROVED FOR EXECUTION (Conviction ${baseConfidence}%, Journal Edge ${edge.adjustment >= 0 ? '+' : ''}${edge.adjustment}). ${firewallNote} Auto-BE armed at TP1.`
+        const governorMsg = verdict === 'EXECUTE' || verdict === 'SET_LIMIT'
+            ? `${verdict === 'SET_LIMIT' ? 'APPROVED FOR SNIPER PULLBACK LIMIT' : 'APPROVED FOR EXECUTION'} (Conviction ${baseConfidence}%, Journal Edge ${edge.adjustment >= 0 ? '+' : ''}${edge.adjustment}). ${firewallNote} 2-Stage Profit Shield armed.`
             : verdict === 'WAIT_CONFIRMATION'
                 ? `HOLD / AWAIT CONFIRMATION (Conviction ${baseConfidence}%). Setup structure is compelling, but discipline requires clearing blocked gates first. ${firewallNote}`
                 : `REJECTED (Conviction ${baseConfidence}%). Capital preservation prioritized. ${firewallNote}`;

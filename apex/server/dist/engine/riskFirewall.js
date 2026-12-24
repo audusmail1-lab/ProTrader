@@ -48,7 +48,7 @@ export const RISK_PROFILES = {
     },
     BALANCED: {
         riskProfile: 'BALANCED',
-        maxDailyTrades: 5,
+        maxDailyTrades: 8,
         minRiskReward: 1.4,
         minAriaScore: 80,
         slAtrBuffer: 1.25,
@@ -77,7 +77,7 @@ export const DEFAULT_RISK_CONFIG = {
     riskProfile: 'BALANCED',
     startingEquity: 9602.62,
     maxDailyLossDollars: 192.05,
-    maxDailyTrades: 5,
+    maxDailyTrades: 8,
     riskPerTradePct: 0.75,
     minRiskReward: 1.4,
     minAriaScore: 80,
@@ -117,14 +117,52 @@ export function getContractMultiplier(symbol) {
             return 10;
     }
 }
-export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, playbook) {
+export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, playbook, symbolPolicy) {
     if (aria.candidateDirection === 'NEUTRAL')
         return null;
     const dir = aria.candidateDirection;
     const isSell = dir === 'SELL';
     const atr = Math.max(tech.atr14, 1e-4);
-    const useLimitEq = playbook?.entryStyle === 'LIMIT_EQ' && playbook.direction === dir;
-    const price = useLimitEq ? playbook.preferredEntryPrice : tech.price;
+    // Detect overextended trend (RSI stretched or price extended beyond EMA20 pullback cap)
+    // Instead of chasing at market OR throwing away a strong 3/4-4/4 trend, auto-stage an institutional LIMIT pullback order at EMA20 / FVG / OB!
+    const ema20ExtAtr = (tech.price - tech.ema20) / atr;
+    const maxExt = symbolPolicy?.maxEmaExtensionAtr ?? 1.15;
+    const isOverextendedTrend = tech.htfBias === dir &&
+        tech.ltfBias === dir &&
+        ((isSell && (tech.rsi14 < 34 || ema20ExtAtr < -maxExt)) ||
+            (!isSell && (tech.rsi14 > 66 || ema20ExtAtr > maxExt)));
+    const alignedFvg = tech.fvgs.find((f) => isSell
+        ? f.type === 'L-FVG' && f.mid > tech.price + atr * 0.15 && f.mid <= tech.price + atr * 2.2
+        : f.type === 'B-FVG' && f.mid < tech.price - atr * 0.15 && f.mid >= tech.price - atr * 2.2);
+    const alignedOb = tech.orderBlocks.find((o) => (o.mitigationPct ?? 0) < 90 &&
+        (isSell
+            ? o.type === '-OB' && o.low > tech.price + atr * 0.15 && o.mid <= tech.price + atr * 2.4
+            : o.type === '+OB' && o.high < tech.price - atr * 0.15 && o.mid >= tech.price - atr * 2.4));
+    const maxPullbackBand = atr * Math.min(0.65, maxExt * 0.6);
+    let useLimitEq = playbook?.entryStyle === 'LIMIT_EQ' && playbook.direction === dir;
+    let price = useLimitEq ? playbook.preferredEntryPrice : tech.price;
+    if (useLimitEq) {
+        // Clamp ANY playbook LIMIT_EQ strictly inside EMA20 institutional value so it never chases an upper/lower extension!
+        price = isSell
+            ? Math.max(price, tech.ema20 - maxPullbackBand)
+            : Math.min(price, tech.ema20 + maxPullbackBand);
+    }
+    else if (isOverextendedTrend) {
+        // Compute pullback limit price anchored strictly inside EMA20 institutional value (never chasing upper/lower extension!)
+        const rawCandidate = alignedFvg
+            ? alignedFvg.mid
+            : alignedOb
+                ? alignedOb.mid
+                : tech.ema20;
+        const rawLimit = isSell
+            ? Math.max(rawCandidate, tech.ema20 - maxPullbackBand)
+            : Math.min(rawCandidate, tech.ema20 + maxPullbackBand);
+        const validPullback = isSell ? rawLimit > tech.price + atr * 0.12 : rawLimit < tech.price - atr * 0.12;
+        if (validPullback) {
+            useLimitEq = true;
+            price = rawLimit;
+        }
+    }
     // Determine structural stop loss anchored above/below EMA50 & nearest aligned FVG/OB with ATR buffer
     const nearestAlignedFvg = tech.fvgs.find((f) => isSell ? f.type === 'L-FVG' && f.high >= price - atr * 0.5 : f.type === 'B-FVG' && f.low <= price + atr * 0.5);
     const nearestOpposingOB = tech.orderBlocks.find((o) => isSell ? o.type === '+OB' && o.high < price : o.type === '-OB' && o.low > price);
@@ -205,7 +243,7 @@ export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, p
  * Separates 5 Non-Negotiable Capital Safety Rails (which physically block execution)
  * from Advisory Strategy Signals (which inform the 4-Agent Desk's conviction without paralyzing it).
  */
-export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfolio, openPositions, config, newsShield, activeDirectionalLock, symbolPolicy) {
+export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfolio, openPositions, config, newsShield, activeDirectionalLock, symbolPolicy, playbook) {
     const checks = [];
     // --- NON-NEGOTIABLE CAPITAL SAFETY RAILS ---
     // 0. Explicit Account Management Authorization Rail
@@ -254,13 +292,13 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
     });
     // 5. Spread & ATR Stop Sanity
     const spreadInAtr = tech.spread / Math.max(tech.atr14, 1e-6);
-    const stopSanity = plan.atrMultipleSl >= 0.6 && plan.atrMultipleSl <= 3.0 && spreadInAtr < 0.3;
+    const stopSanity = plan.atrMultipleSl >= 0.6 && plan.atrMultipleSl <= 3.0 && spreadInAtr < 0.38;
     checks.push({
         rule: 'Spread & ATR Stop-Loss Hygiene',
         passed: stopSanity,
         severity: 'HARD_RAIL',
         actual: `SL ${plan.atrMultipleSl}× ATR · Spread ${tech.spread}`,
-        limit: '0.6–3.0× ATR · Spread < 30% ATR',
+        limit: '0.6–3.0× ATR · Spread < 38% ATR',
     });
     // 5B. Portfolio Correlation Cluster Risk Guard (prevents stacked hidden USD double-risk!)
     const clusters = computeClusterExposure(openPositions, portfolio.equity, config.maxClusterRiskPct || 1.35);
@@ -317,30 +355,39 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
             : `Clear (${plan.symbol} ${plan.direction})`,
         limit: 'No quarantined losing direction',
     });
-    // 5F. Anti-Exhaustion & Pullback Value Guard (Prevents chasing oversold bottoms on SELL & overbought tops on BUY!)
+    // 5F. Anti-Exhaustion & Pullback Value Guard (Blocks chasing MARKET tops/bottoms; approves institutional LIMIT pullback orders at EMA20/OB/FVG!)
     const atrSafe = Math.max(tech.atr14, 1e-6);
-    const ema20ExtAtr = Number(((tech.price - tech.ema20) / atrSafe).toFixed(2));
+    const isPullbackLimit = plan.entryType === 'LIMIT';
+    const evalPrice = isPullbackLimit ? plan.entryPrice : tech.price;
+    const ema20ExtAtr = Number(((evalPrice - tech.ema20) / atrSafe).toFixed(2));
     const maxExtAtr = symbolPolicy?.maxEmaExtensionAtr ?? 1.15;
     const freshOpposingOb = tech.orderBlocks.find((ob) => {
         if (ob.mitigationPct >= 95)
             return false;
         if (!isBuy && ob.type === '+OB') {
-            return tech.price <= ob.high + atrSafe * 0.2 && tech.price >= ob.low - atrSafe * 0.3;
+            return evalPrice <= ob.high + atrSafe * 0.2 && evalPrice >= ob.low - atrSafe * 0.3;
         }
         if (isBuy && ob.type === '-OB') {
-            return tech.price >= ob.low - atrSafe * 0.2 && tech.price <= ob.high + atrSafe * 0.3;
+            return evalPrice >= ob.low - atrSafe * 0.2 && evalPrice <= ob.high + atrSafe * 0.3;
         }
         return false;
     });
     const majorOppLiq = tech.liquidityPools.find((l) => !isBuy ? l.id === 'liq-major-low' : l.id === 'liq-major-high');
-    const nearOppLiq = Boolean(majorOppLiq && Math.abs(tech.price - majorOppLiq.price) <= atrSafe * 0.38);
+    const nearOppLiq = Boolean(majorOppLiq && Math.abs(evalPrice - majorOppLiq.price) <= atrSafe * 0.38);
+    // Resting LIMIT pullback orders explicitly wait for RSI/price to mean-revert into EMA20/OB/FVG value!
     const exhaustedSell = !isBuy &&
-        (tech.rsi14 < 32 || ema20ExtAtr < -maxExtAtr || Boolean(freshOpposingOb) || nearOppLiq);
+        ((!isPullbackLimit && tech.rsi14 < 32) ||
+            ema20ExtAtr < -maxExtAtr ||
+            Boolean(freshOpposingOb) ||
+            nearOppLiq);
     const exhaustedBuy = isBuy &&
-        (tech.rsi14 > 68 || ema20ExtAtr > maxExtAtr || Boolean(freshOpposingOb) || nearOppLiq);
+        ((!isPullbackLimit && tech.rsi14 > 68) ||
+            ema20ExtAtr > maxExtAtr ||
+            Boolean(freshOpposingOb) ||
+            nearOppLiq);
     const pullbackValueOk = !exhaustedSell && !exhaustedBuy;
     const exhaustionDetail = exhaustedSell
-        ? tech.rsi14 < 32
+        ? !isPullbackLimit && tech.rsi14 < 32
             ? `Oversold Bottom Chase (RSI ${tech.rsi14} < 32)`
             : ema20ExtAtr < -maxExtAtr
                 ? `Stretched ${ema20ExtAtr}× ATR below E20 (limit -${maxExtAtr}×)`
@@ -348,29 +395,39 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
                     ? `Selling directly into fresh +OB demand`
                     : `Selling directly on major SSL bottom`
         : exhaustedBuy
-            ? tech.rsi14 > 68
+            ? !isPullbackLimit && tech.rsi14 > 68
                 ? `Overbought Top Chase (RSI ${tech.rsi14} > 68)`
                 : ema20ExtAtr > maxExtAtr
                     ? `Stretched +${ema20ExtAtr}× ATR above E20 (limit +${maxExtAtr}×)`
                     : freshOpposingOb
                         ? `Buying directly into fresh -OB supply`
                         : `Buying directly on major BSL top`
-            : `Value Pullback OK (E20 ${ema20ExtAtr >= 0 ? '+' : ''}${ema20ExtAtr}× ATR · RSI ${tech.rsi14})`;
+            : isPullbackLimit
+                ? `Sniper Pullback LIMIT @ ${plan.entryPrice} (E20 ${ema20ExtAtr >= 0 ? '+' : ''}${ema20ExtAtr}× ATR)`
+                : `Value Pullback OK (E20 ${ema20ExtAtr >= 0 ? '+' : ''}${ema20ExtAtr}× ATR · RSI ${tech.rsi14})`;
     checks.push({
         rule: 'Anti-Exhaustion & Pullback Value Guard',
         passed: pullbackValueOk,
         severity: 'HARD_RAIL',
         actual: exhaustionDetail,
-        limit: `Within ±${maxExtAtr}× ATR of E20 · RSI 32–68 · Clear of opposing OB/SSL`,
+        limit: `Within ±${maxExtAtr}× ATR of E20 · RSI 32–68 or Pullback LIMIT`,
     });
     // --- QUALITY FLOOR (HARD RAIL) ---
-    // 6. ARIA minimum score (incorporates CORTEX v2 Per-Symbol Adaptive Cutoff!)
-    const effectiveMinAria = Math.max(config.minAriaScore, symbolPolicy?.minAriaScore ?? config.minAriaScore);
+    // 6. ARIA minimum score (Market keeps strict 80%+; Sniper Pullback LIMIT with 3/4-4/4 TF Lock + Oracle unlocks 70-75% tier!)
+    const baseAdaptiveAria = Math.max(config.minAriaScore, symbolPolicy?.minAriaScore ?? config.minAriaScore);
+    const fractalAligned = playbook?.fractal?.alignedCount ?? 0;
+    const qualifiesLimitTier = isPullbackLimit &&
+        oracle.agreesWithAria &&
+        symbolPolicy?.status !== 'RESTRICTED' &&
+        fractalAligned >= 3;
+    const effectiveMinAria = qualifiesLimitTier
+        ? Math.max(70, baseAdaptiveAria - (fractalAligned === 4 ? 10 : 5))
+        : baseAdaptiveAria;
     checks.push({
         rule: 'ARIA Confluence Floor',
         passed: aria.scorePct >= effectiveMinAria,
         severity: 'HARD_RAIL',
-        actual: `${aria.scorePct}% (${aria.passedCount}/${aria.totalCount})${effectiveMinAria > config.minAriaScore ? ` · ${plan.symbol} tightened` : ''}`,
+        actual: `${aria.scorePct}% (${aria.passedCount}/${aria.totalCount})${qualifiesLimitTier ? ` · ${fractalAligned}/4 TF Limit Tier` : effectiveMinAria > config.minAriaScore ? ` · ${plan.symbol} tightened` : ''}`,
         limit: `≥ ${effectiveMinAria}%`,
     });
     // 7. Minimum Risk:Reward (using TP2 primary target)

@@ -669,11 +669,11 @@ export class ApexCoordinator extends EventEmitter {
             }
             const mode = this.execution.getPortfolio().executionMode;
             if (allowAutoExecute &&
-                decision.verdict === 'EXECUTE' &&
+                (decision.verdict === 'EXECUTE' || decision.verdict === 'SET_LIMIT') &&
                 decision.plan &&
                 decision.firewallResult?.approved) {
                 if (mode === 'AUTOPILOT') {
-                    if (decision.plan.entryType === 'LIMIT' && this.execution.getPortfolio().activeAccountKind === 'paper') {
+                    if (decision.plan.entryType === 'LIMIT') {
                         const ord = this.execution.placeLimitOrder({
                             plan: decision.plan,
                             decision,
@@ -682,7 +682,7 @@ export class ApexCoordinator extends EventEmitter {
                             oracleAgreed: oracle.agreesWithAria,
                             candleTime: technical.latestCandle.time,
                         });
-                        this.pushActivity(symbol, 'EXECUTED', `LIMIT ORDER SET ${ord.direction} ${symbol} @ ${ord.limitPrice} (FVG 50% EQ)`, `Expires in ${ord.expiresInBars} bars · SL ${ord.stopLoss} · TP2 ${ord.takeProfit2}`);
+                        this.pushActivity(symbol, 'EXECUTED', `SNIPER PULLBACK LIMIT SET ${ord.direction} ${symbol} @ ${ord.limitPrice}`, `Waiting for pullback to E20/OB/FVG (${playbook.fractal.alignedCount}/4 TF) · Expires in ${ord.expiresInBars} bars · SL ${ord.stopLoss} · TP2 ${ord.takeProfit2}`);
                     }
                     else {
                         await this.dispatchPlanExecution({

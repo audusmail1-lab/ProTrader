@@ -237,7 +237,7 @@ export function evaluateSentinel(tech) {
         liquiditySweepRisk += 12;
     }
     liquiditySweepRisk = Math.min(95, liquiditySweepRisk);
-    const spreadHealthy = tech.spread < tech.atr14 * 0.25;
+    const spreadHealthy = tech.spread < tech.atr14 * 0.38;
     if (!spreadHealthy) {
         warnings.push(`Spread (${tech.spread}) is wide relative to ATR (${tech.atr14.toFixed(2)}).`);
     }

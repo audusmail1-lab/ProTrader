@@ -535,9 +535,44 @@ export class ExecutionEngine {
         return this.accounts.get(this.activeAccountId)?.tradingDayUtc ?? new Date().toISOString().slice(0, 10);
     }
     /**
-     * Automatically rolls daily trade count & daily PnL cleanly at 00:00 UTC so yesterday's
-     * trade cap (e.g. 5 of 5 trades) NEVER locks APEX out on a fresh trading day!
+     * Computes todayTrades & todayPnl directly from real timestamped trades (>= 00:00 UTC today)
+     * so yesterday's trade cap (e.g. 5/5) can MATHEMATICALLY NEVER carry over or lock out a new day!
      */
+    syncDailyStatsFromJournal(nowMs = Date.now()) {
+        const todayStartSec = Math.floor(Date.UTC(new Date(nowMs).getUTCFullYear(), new Date(nowMs).getUTCMonth(), new Date(nowMs).getUTCDate()) / 1000);
+        const entries = this.journal.getEntries();
+        let closedTodayCount = 0;
+        let closedTodayPnl = 0;
+        for (const e of entries) {
+            if (e.id.startsWith('jrn-seed-'))
+                continue;
+            if (e.action !== 'EXECUTED')
+                continue;
+            const t = e.closedAt ?? e.timestamp;
+            const tSec = t > 1e12 ? Math.floor(t / 1000) : t;
+            if (tSec >= todayStartSec) {
+                closedTodayCount += 1;
+                closedTodayPnl += e.pnlDollars ?? 0;
+            }
+        }
+        const openTodayCount = this.positions.filter((p) => {
+            const tSec = p.openedAt > 1e12 ? Math.floor(p.openedAt / 1000) : p.openedAt;
+            return tSec >= todayStartSec;
+        }).length;
+        const openRealizedToday = this.positions.reduce((acc, p) => {
+            const tSec = p.openedAt > 1e12 ? Math.floor(p.openedAt / 1000) : p.openedAt;
+            return acc + (tSec >= todayStartSec ? p.realizedPnl : 0);
+        }, 0);
+        this.portfolio.todayTrades = closedTodayCount + openTodayCount;
+        this.portfolio.todayPnl = Number((closedTodayPnl + openRealizedToday).toFixed(2));
+        const ledger = this.accounts.get(this.activeAccountId);
+        if (ledger) {
+            ledger.todayTrades = this.portfolio.todayTrades;
+            ledger.todayPnl = this.portfolio.todayPnl;
+            ledger.tradingDayUtc = new Date(nowMs).toISOString().slice(0, 10);
+        }
+        this.recomputePortfolio();
+    }
     ensureUtcDayFresh(nowMs = Date.now()) {
         const curUtc = new Date(nowMs).toISOString().slice(0, 10);
         let rolled = false;
@@ -550,14 +585,11 @@ export class ExecutionEngine {
             }
         }
         if (rolled) {
-            this.portfolio.todayTrades = 0;
-            this.portfolio.todayPnl = 0;
-            this.recomputePortfolio();
+            this.syncDailyStatsFromJournal(nowMs);
         }
         return rolled;
     }
     hydrateState(params) {
-        const todayUtc = new Date().toISOString().slice(0, 10);
         // CRITICAL: Never hydrate broker-tagged cTrader positions into paper-primary fallback storage!
         if (Array.isArray(params.positions) && params.positions.length > 0) {
             this.positions = params.positions
@@ -568,23 +600,8 @@ export class ExecutionEngine {
             Number.isFinite(params.balance)) {
             this.portfolio.balance = Number(params.balance.toFixed(2));
         }
-        const isSameUtcDay = Boolean(params.tradingDayUtc && params.tradingDayUtc === todayUtc);
-        if (isSameUtcDay && typeof params.todayPnl === 'number' && Number.isFinite(params.todayPnl)) {
-            this.portfolio.todayPnl = Number(params.todayPnl.toFixed(2));
-        }
-        else {
-            this.portfolio.todayPnl = 0;
-        }
-        if (isSameUtcDay && typeof params.todayTrades === 'number' && Number.isFinite(params.todayTrades)) {
-            this.portfolio.todayTrades = params.todayTrades;
-        }
-        else {
-            this.portfolio.todayTrades = 0;
-        }
-        const ledger = this.accounts.get(this.activeAccountId);
-        if (ledger) {
-            ledger.tradingDayUtc = todayUtc;
-        }
+        // Always derive todayTrades & todayPnl from real >= 00:00 UTC trades — never trust stale persisted counts!
+        this.syncDailyStatsFromJournal();
         this.saveCurrentToLedger();
         this.recomputePortfolio();
     }
