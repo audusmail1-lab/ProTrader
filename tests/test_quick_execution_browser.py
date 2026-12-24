@@ -74,9 +74,10 @@ def toggle(page):
 
 def turn_on(page, **over):
     """Set up through the real dialog: fixed 0.10 lots, 1% max loss, 3% daily cap, 3 losses / 15 min."""
-    page.click(toggle(page))
+    run(page, "QX.openSetup()")                    # since v143 the button switches Quick on at once; Settings is one tap further
     page.wait_for_selector("dialog.qx-dialog[open]")
-    for sel, v in over.items():
+    page.click('dialog.qx-dialog [data-qmode="protected"]')
+    for sel, v in {"#qxsLots": 0.1, **over}.items():
         page.fill(sel, str(v))
     page.check("#qxsAck")
     page.click('[data-qx="save"]')
@@ -94,31 +95,66 @@ def today_loss(page, n, pnl, ago_ms=1000):
       S.balance += {n} * {pnl}; QX.render(); }})()""")
 
 
-def check_off_by_default(page):
-    """Nothing quick is on the chart until the trader sets it up; the toggle opens the setup."""
+def check_one_tap_turns_it_on(page):
+    """Off until asked for. The owner's rule since v143: the button switches it on at once, with no setup in the way, and sends nothing by itself."""
     fresh(page)
-    r = run(page, "({ hidden: document.getElementById('qxBar').hidden, pressed: document.querySelector('%s').getAttribute('aria-pressed'), ready: QX.ready(), active: QX.active() })" % toggle(page))
-    assert r == {"hidden": True, "pressed": "false", "ready": False, "active": False}, r
-    # a tap that reaches trade() while off sends nothing
-    run(page, "QX.trade('buy')")
-    page.wait_for_timeout(100)
-    assert run(page, "TR.positions.length") == 0
+    run(page, "localStorage.removeItem(QX.KEY); QX.load(); QX.render()")
+    assert run(page, "({ hidden: document.getElementById('qxBar').hidden, active: QX.active() })") == {"hidden": True, "active": False}
     page.click(toggle(page))
+    page.wait_for_timeout(200)
+    r = run(page, "({ hidden: document.getElementById('qxBar').hidden, active: QX.active(), direct: QX.isDirect(), lots: QX.st.setup.lots, dialog: !!document.querySelector('dialog.qx-dialog[open]'), strip: document.getElementById('qxMeta').textContent, sent: TR.positions.length })")
+    assert r["active"] and not r["hidden"] and r["direct"] and r["lots"] == 0.01 and not r["dialog"] and r["sent"] == 0, r
+    assert "DIRECT" in r["strip"] and "No SL" in r["strip"] and "Settings" in r["strip"], r          # the strip, and the way into Settings, are really drawn
+    page.click("#qxBuy")
+    page.wait_for_timeout(200)
+    r = run(page, "({ n: TR.positions.length, sl: TR.positions[0]?.sl ?? null, busy: QX.busy, off: document.getElementById('qxBuy').disabled })")
+    assert r == {"n": 1, "sl": None, "busy": False, "off": False}, r                                # v143 sent nothing and froze here
+    page.click(toggle(page))
+    page.wait_for_timeout(100)
+    assert run(page, "!QX.active() && document.getElementById('qxBar').hidden")
+
+
+def check_directs_own_switches_do_what_they_say(page):
+    """Direct has no limits of its own. A max lot, a daily cap and a safety stop work when the trader switches them on, and only then."""
+    fresh(page)
+    run(page, "localStorage.removeItem(QX.KEY); QX.load(); QX.setOn(true); QX._last = 0")
+    today_loss(page, 4, -100)                                                                       # four losses, 4% down: Direct still trades
+    assert run(page, "!document.getElementById('qxBuy').disabled && !QX.check('buy').err")
+    run(page, "QX.openSetup()")
     page.wait_for_selector("dialog.qx-dialog[open]")
-    assert "Set up Quick Execution" in page.text_content("dialog.qx-dialog h2")
-    assert not run(page, "document.getElementById('qxsAck').checked"), "the acknowledgement starts unticked"
+    page.fill("#qxsLots", "0.2")
+    page.fill("#qxsMaxLot", "0.3")
+    page.check("#qxsSafeOn")
+    page.fill("#qxsSafePct", "10")
+    page.click('[data-qx="save"]')
+    page.wait_for_timeout(150)
+    assert not run(page, "!!document.querySelector('dialog.qx-dialog[open]')"), page.text_content("#qxsErr")
+    r = run(page, "({ pl: QX.plan('buy'), eq: otAccount().equity, strip: document.getElementById('qxMeta').textContent })")
+    assert r["pl"]["sl"] and abs((r["pl"]["entry"] - r["pl"]["sl"]) * 100000 * 0.2 - r["eq"] * 0.1) < 5 and "Safety stop 10%" in r["strip"], r
+    for _ in range(12):
+        run(page, "document.getElementById('qxLotUp').click()")
+    assert run(page, "QX.st.setup.lots") == 0.3, "the picker stops at the trader's own max"
+    run(page, "QX.st.setup.lots = 0.5")
+    assert "your own max" in run(page, "QX.plan('buy').err")
+    run(page, "QX.st.setup.lots = 0.1; QX.st.setup.dayUsdOn = true; QX.st.setup.dayUsd = 300; QX.save(); QX.render()")
+    assert run(page, "document.getElementById('qxBuy').disabled") and "daily cap" in run(page, "document.getElementById('qxMeta').textContent") and "daily loss cap" in run(page, "QX.check('buy').err")
+    run(page, "QX.st.setup.dayUsdOn = false; QX.render()")
+    assert run(page, "!document.getElementById('qxBuy').disabled")
+    run(page, "localStorage.removeItem(QX.KEY); QX.load(); QX.render()")
 
 
 def check_setup_needs_acknowledgement_and_sane_limits(page):
     """The limits are percentages of the account and can't be set looser than 1% a trade, 3% a day."""
     fresh(page)
-    page.click(toggle(page))
+    run(page, "localStorage.removeItem(QX.KEY); QX.load(); QX.render(); QX.openSetup()")
     page.wait_for_selector("dialog.qx-dialog[open]")
+    page.click('dialog.qx-dialog [data-qmode="protected"]')
+    page.uncheck("#qxsAck")
     d = run(page, "({ max: document.getElementById('qxsMax').value, cap: document.getElementById('qxsCap').value, money: [...document.querySelectorAll('[data-qx-money]')].map(e => e.textContent) })")
     assert d["max"] == "1" and d["cap"] == "3" and d["money"] == ["= $100.00 now", "= $300.00 today"], d
     page.click('[data-qx="save"]')
     assert "skips the guided checks" in page.text_content("#qxsErr"), page.text_content("#qxsErr")
-    assert not run(page, "QX.ready()")
+    assert not run(page, "QX.active()")
     page.check("#qxsAck")
     page.fill("#qxsMax", "2")            # looser than the 1% rule
     page.click('[data-qx="save"]')
@@ -138,13 +174,13 @@ def check_setup_needs_acknowledgement_and_sane_limits(page):
     assert r["active"] and not r["hidden"], r
     assert r["stored"]["ack"] is True and r["stored"]["setup"]["maxLossPct"] == 0.5 and r["stored"]["setup"]["dailyCapPct"] == 2, r
     assert r["lim"]["maxLoss"] == 50 and r["lim"]["dailyCap"] == 200, r
-    # a setup stored looser than the rules (edited by hand, or the old dollar setup) is not loaded
+    # a setup stored looser than the rules (edited by hand, or the old dollar setup) is not loaded: the plain defaults are
     for bad in ('{"maxLossPct": 5, "dailyCapPct": 3}', '{"maxLoss": 500, "dailyCap": 1500}'):
         run(page, """(() => { const st = JSON.parse(localStorage.getItem(QX.KEY)); Object.assign(st.setup, %s);
             if (st.setup.maxLoss) { delete st.setup.maxLossPct; delete st.setup.dailyCapPct; }
             localStorage.setItem(QX.KEY, JSON.stringify(st)); QX.load(); QX.render(); })()""" % bad)
-        assert run(page, "({ ready: QX.ready(), on: QX.active() })") == {"ready": False, "on": False}, bad
-        run(page, "localStorage.setItem(QX.KEY, JSON.stringify({ setup: Object.assign({}, QX.DEF), ack: true, on: true })); QX.load()")
+        assert run(page, "({ max: QX.st.setup.maxLossPct, cap: QX.st.setup.dailyCapPct })") == {"max": 1, "cap": 3}, bad
+        run(page, "localStorage.setItem(QX.KEY, JSON.stringify({ setup: Object.assign({}, QX.DEF, { mode: 'protected' }), ack: true, on: true, _unrestrictedV2: true })); QX.load()")
 
 
 def check_limits_follow_the_account(page):
@@ -591,7 +627,7 @@ def main():
             page.wait_for_function("typeof QX !== 'undefined' && typeof OT !== 'undefined' && CH.ready")
             page.wait_for_timeout(1500)
             checks = [
-                ("off by default", check_off_by_default),
+                ("one tap turns it on, and one tap trades", check_one_tap_turns_it_on),
                 ("setup needs the acknowledgement and sane limits", check_setup_needs_acknowledgement_and_sane_limits),
                 ("buy carries an emergency stop at the max loss", check_buy_has_an_emergency_stop_at_the_max_loss),
                 ("limits follow the account: 1% a trade, 3% a day", check_limits_follow_the_account),
@@ -601,6 +637,7 @@ def main():
                 ("cooldown after losses in a row", check_cooldown_after_losses_in_a_row),
                 ("MT5 and cTrader live Quick approval + one-tap", check_live_routes_stay_locked),
                 ("MT5 Direct Quick mode: inline lots, SL off, maxLots cap", check_mt5_direct_quick_mode),
+                ("Direct's own switches do what they say", check_directs_own_switches_do_what_they_say),
                 ("Quick label, drag persistence, and Min lot", check_quick_label_drag_and_min_lot),
                 ("risk % sizes to a wide stop", check_risk_percent_sizes_to_a_wide_stop),
                 ("indicator and pattern scanner choices persist", check_indicator_and_pattern_persistence),
