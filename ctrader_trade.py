@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, InvalidOperation
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlencode, urlsplit
 
 import requests
@@ -51,7 +52,7 @@ PROD_HOST = "app.protraderacademy.company"
 DEMO_HOST = "demo.ctraderapi.com"
 LIVE_HOST = "live.ctraderapi.com"
 ATTEMPT_COOKIE = "pt_ctrader_trade_attempt"
-RETURN_PATHS = ("/mobile", "/", "/app")
+RETURN_PATHS = ("/mobile", "/", "/app", "/apex/", "/apex/follow")
 
 MAX_RISK_PCT = D("1")        # per trade, % of equity
 OPEN_RISK_PCT = D("2")       # every open position and working order together
@@ -1409,6 +1410,20 @@ def public(acct: dict) -> dict:
 
 
 # ── The routes ──────────────────────────────────────────────────────────────
+class ServerRequest:
+    """A request the server makes for one member (apex_follow.py), so that a trade placed for them goes through the same
+    checks as one they place themselves. It is made here only: nothing a browser sends can become one. It is pinned to the
+    demo account the member chose, whatever account their app shows now, and real-money accounts are refused."""
+
+    def __init__(self, app, host, origin, user, account, data=None, query=None):
+        self.app, self.user, self.account = app, user, str(account)
+        self.headers, self.cookies, self.query_params = {"host": host, "origin": origin}, {}, dict(query or {})
+        self.state, self._data = SimpleNamespace(), dict(data or {})
+
+    async def json(self):
+        return self._data
+
+
 def install(app, session_user, env, *, data=Path("/var/data"), require_mount=True, gateway=None):
     cfg = Config.read(env, data, require_mount=require_mount)
     if cfg is None:
@@ -1426,12 +1441,13 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
     def who(req: Request, *, write=False):
         if req.headers.get("host", "").lower() != host:
             return None, reply({"error": "Wrong address for cTrader trading."}, 403)
-        user = session_user(req)
+        ours = isinstance(req, ServerRequest)
+        user = req.user if ours else session_user(req)
         if not user or not user.get("id"):
             return None, reply({"error": "Sign in to PROTrader first."}, 401)
         if write and req.headers.get("origin") != cfg.origin:
             return None, reply({"error": "Request refused."}, 403)
-        req.state.ctr_live_owner = cfg.is_live_owner(user)      # decided per request, never cached
+        req.state.ctr_live_owner = not ours and cfg.is_live_owner(user)      # decided per request, never cached
         return str(user["id"]), None
 
     def limited(uid, kind, per_minute):
@@ -1443,6 +1459,10 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
         q.append(now)
         hits[(uid, kind)] = q
         return False
+
+    def rate(req, kind):
+        """APEX's work for a member has its own allowance, so it never uses up theirs."""
+        return "apex_" + kind if isinstance(req, ServerRequest) else kind
 
     async def body(req):
         try:
@@ -1457,18 +1477,23 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
         return next((a for a in json.loads(row["accounts"]) if a["id"] == account), None)
 
     async def _ensure_fresh_access(uid_str: str, row) -> str:
-        tokens = store.tokens(row)
-        if row["expires"] - time.time() < 3 * 86400:
-            try:
-                fresh = await asyncio.to_thread(gw.refresh, tokens["refresh"])
-            except Blocked:
-                if row["expires"] <= time.time():
-                    store.invalidate(uid_str)
-                    raise Reconnect("Your cTrader permission expired. Connect again.") from None
-            else:
-                store.replace_tokens(uid_str, row["encrypted"], fresh)
-                tokens = fresh
-        return tokens["access"]
+        if row["expires"] - time.time() >= 3 * 86400:
+            return store.tokens(row)["access"]
+        async with locks.setdefault("refresh:" + uid_str, asyncio.Lock()):      # a refresh token is used once
+            now_row = store.grant(uid_str)
+            row = now_row if now_row and not now_row["invalid"] else row
+            tokens = store.tokens(row)
+            if row["expires"] - time.time() < 3 * 86400:
+                try:
+                    fresh = await asyncio.to_thread(gw.refresh, tokens["refresh"])
+                except Blocked:
+                    if row["expires"] <= time.time():
+                        store.invalidate(uid_str)
+                        raise Reconnect("Your cTrader permission expired. Connect again.") from None
+                else:
+                    store.replace_tokens(uid_str, row["encrypted"], fresh)
+                    tokens = fresh
+            return tokens["access"]
 
     async def access_for(uid, req):
         """Access token, selected account and whether it is live; refreshes the token when near expiry.
@@ -1476,17 +1501,21 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
         row = store.grant(uid)
         if not row or row["invalid"]:
             raise Reconnect("Connect your cTrader account first.")
-        if not row["selected"]:
+        account = req.account if isinstance(req, ServerRequest) else row["selected"]
+        if not account:
             raise Blocked("Choose which cTrader account to trade.")
-        entry = account_entry(row, row["selected"]) or {}
-        live = bool(entry.get("live"))
+        entry = account_entry(row, account)
+        if entry is None and isinstance(req, ServerRequest):
+            raise Blocked("That demo account is no longer connected.")
+        live = bool((entry or {}).get("live"))
         if live and not getattr(req.state, "ctr_live_owner", False):
             raise Blocked("Live cTrader accounts are not available on this PROTrader account.")
         access = await _ensure_fresh_access(uid, row)
-        return access, row["selected"], live
+        return access, account, live
 
-    async def guarded(uid, fn):
-        lock = locks.setdefault(uid, asyncio.Lock())
+    async def guarded(uid, fn, req=None):
+        # APEX's work for a member has a line of its own, so the member's own order (Direct above all) never waits for it.
+        lock = locks.setdefault("apex:" + uid if isinstance(req, ServerRequest) else uid, asyncio.Lock())
         async with lock:
             try:
                 return await fn()
@@ -1605,7 +1634,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
         uid, bad = who(req)
         if bad:
             return bad
-        if limited(uid, "state", 40):
+        if limited(uid, rate(req, "state"), 40):
             return reply({"error": "Refreshing too often."}, 429)
         history = req.query_params.get("day") == "1"
 
@@ -1655,7 +1684,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                     except Exception:
                         pass
                 return reply(out)
-        return await guarded(uid, run)
+        return await guarded(uid, run, req)
 
     async def settle(uid, account, s, acct, pending):
         """Look up orders whose send had no conclusive answer, in cTrader's records only."""
@@ -1694,7 +1723,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
         uid, bad = who(req)
         if bad:
             return bad
-        if limited(uid, "history", 10):
+        if limited(uid, rate(req, "history"), 10):
             return reply({"error": "Refreshing too often."}, 429)
         raw_days = req.query_params.get("days", "7")
         try:
@@ -1724,7 +1753,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                     if tf_v:
                         row["tf"] = tf_v
                 return reply({"deals": rows, "more": more})
-        return await guarded(uid, run)
+        return await guarded(uid, run, req)
 
     async def deal_rows(s, table, start, end):
         from ctrader_proto import OpenApiMessages_pb2 as p
@@ -1805,7 +1834,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                     "decisionId": fields.get("decision_id"),
                 }
             return reply({"account_id": acct, "deals": store.deals(uid, acct), "positions": plans, "live": bool(live), "more": more, "days": days})
-        return await guarded(uid, run)
+        return await guarded(uid, run, req)
 
     @app.get(API + "/bars", include_in_schema=False)
     async def bars(req: Request):
@@ -1860,7 +1889,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                     if upto <= start:
                         break
                 return reply({"bars": [got[t] for t in sorted(got)], "digits": digits, "gran": int(gran)})
-        return await guarded(uid, run)
+        return await guarded(uid, run, req)
 
     # ── trading ──
     async def risk_view(s, intent=None):
@@ -1873,10 +1902,13 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                        acct["lossesToday"], risk, bare, acct["currency"])
         return acct, snap, cache
 
-    async def size_intent(s, intent):
+    async def size_intent(s, intent, alone=False):
         acct, snap, cache = await risk_view(s)
         table = acct["_raw"][2]
         sym_row = resolve_symbol(intent.app_symbol, intent.label, table)
+        if alone and any(x["symbolId"] == sym_row["id"] for x in acct["positions"] + acct["orders"]):
+            # On a netting account a second trade would mix with the first, and closing one would close part of the other.
+            raise Blocked(f"There is already a trade or order on {intent.label or sym_row['name']} in this account.")
         sym = (await gw.details(s, [sym_row["id"]]))[sym_row["id"]]
         prices = await s.quotes([sym_row["id"]])
         bid, ask = prices[sym_row["id"]]
@@ -1925,7 +1957,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
         uid, bad = who(req, write=True)
         if bad:
             return bad
-        if limited(uid, "review", 20):
+        if limited(uid, rate(req, "review"), 20):
             return reply({"error": "Too many order checks. Wait a moment."}, 429)
 
         async def run():
@@ -1945,7 +1977,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                            account_mode=mode_str)
                 raise Blocked(nw_block)
             async with gw.open(access, account, live=live) as s:
-                plan = await size_intent(s, intent)
+                plan = await size_intent(s, intent, alone=isinstance(req, ServerRequest))
             snap = plan.pop("_snap", None)
             day_reason = str(data.get("dayReason") or "").strip()[:200]
             day_hit = _ask_day(req, uid, account, plan.pop("_day", None), day_reason)
@@ -1977,14 +2009,14 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             if day_hit:
                 out["day"] = {"ids": day_hit.get("ids") or []}
             return reply(out)
-        return await guarded(uid, run)
+        return await guarded(uid, run, req)
 
     @app.post(API + "/send", include_in_schema=False)
     async def send(req: Request):
         uid, bad = who(req, write=True)
         if bad:
             return bad
-        if limited(uid, "send", 12):
+        if limited(uid, rate(req, "send"), 12):
             return reply({"error": "Too many orders. Wait a moment."}, 429)
 
         async def run():
@@ -2025,7 +2057,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                     raise Blocked(nw_block)
                 async with gw.open(access, account, live=live, check_scope=True) as s:
                     # Re-check against the account as it is now; never send more than was reviewed.
-                    plan = await size_intent(s, intent)
+                    plan = await size_intent(s, intent, alone=isinstance(req, ServerRequest))
                     snap = plan.pop("_snap", None)
                     try:
                         day_hit = _ask_day(req, uid, account, plan.pop("_day", None), str(fields.get("day_reason") or ""))
@@ -2043,7 +2075,8 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                     cid = "pt" + rid[:24]
                     side = m.BUY if intent.side == "buy" else m.SELL
                     common = dict(ctidTraderAccountId=s.account, symbolId=plan["symbol_id"], tradeSide=side,
-                                  volume=plan["volume"], label=cid, clientOrderId=cid, comment=COMMENT)
+                                  volume=plan["volume"], label=cid, clientOrderId=cid,
+                                  comment=COMMENT + " APEX" if isinstance(req, ServerRequest) else COMMENT)
                     if intent.kind == "market":
                         extra = {"relativeTakeProfit": plan["relative_target"]} if plan["relative_target"] else {}
                         order = p.ProtoOANewOrderReq(**common, orderType=m.MARKET_RANGE,
@@ -2114,7 +2147,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                     except Exception:
                         pass
             return reply(result)
-        return await guarded(uid, run)
+        return await guarded(uid, run, req)
 
     @app.post(API + "/quick", include_in_schema=False)
     async def quick(req: Request):
@@ -2124,7 +2157,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
         uid, bad = who(req, write=True)
         if bad:
             return bad
-        if limited(uid, "send", 20):
+        if limited(uid, rate(req, "send"), 20):
             return reply({"error": "Too many orders. Wait a moment."}, 429)
 
         async def run():
@@ -2293,7 +2326,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                 safety_tasks.add(task)
                 task.add_done_callback(safety_tasks.discard)
             return reply(result)
-        return await guarded(uid, run)
+        return await guarded(uid, run, req)
 
     safety_tasks: set = set()
 
@@ -2377,7 +2410,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
         uid, bad = who(req, write=True)
         if bad:
             return bad
-        if limited(uid, "close", 30):
+        if limited(uid, rate(req, "close"), 30):
             return reply({"error": "Too many requests. Wait a moment."}, 429)
 
         async def run():
@@ -2492,14 +2525,14 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             if out["state"] == "closed":
                 _fire_prop_exec(req, uid, account, out)
             return reply(out)
-        return await guarded(uid, run)
+        return await guarded(uid, run, req)
 
     @app.post(API + "/close-all", include_in_schema=False)
     async def close_all(req: Request):
         uid, bad = who(req, write=True)
         if bad:
             return bad
-        if limited(uid, "close", 30):
+        if limited(uid, rate(req, "close"), 30):
             return reply({"error": "Too many requests. Wait a moment."}, 429)
 
         async def run():
@@ -2567,14 +2600,14 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                 store.finish_action(uid, "close_all", caid, out)
             store.audit(uid, account, "close_all_result", f"{n_closed}/{len(results)}")
             return reply(out)
-        return await guarded(uid, run)
+        return await guarded(uid, run, req)
 
     @app.post(API + "/breakeven", include_in_schema=False)
     async def breakeven(req: Request):
         uid, bad = who(req, write=True)
         if bad:
             return bad
-        if limited(uid, "amend", 30):
+        if limited(uid, rate(req, "amend"), 30):
             return reply({"error": "Too many requests. Wait a moment."}, 429)
 
         async def run():
@@ -2653,14 +2686,14 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             if out["state"] == "amended":
                 _fire_prop_exec(req, uid, account, out)
             return reply(out)
-        return await guarded(uid, run)
+        return await guarded(uid, run, req)
 
     @app.post(API + "/trail", include_in_schema=False)
     async def trail(req: Request):
         uid, bad = who(req, write=True)
         if bad:
             return bad
-        if limited(uid, "amend", 30):
+        if limited(uid, rate(req, "amend"), 30):
             return reply({"error": "Too many requests. Wait a moment."}, 429)
 
         async def run():
@@ -2728,14 +2761,14 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             if out["state"] == "amended":
                 _fire_prop_exec(req, uid, account, out)
             return reply(out)
-        return await guarded(uid, run)
+        return await guarded(uid, run, req)
 
     @app.post(API + "/amend", include_in_schema=False)
     async def amend(req: Request):
         uid, bad = who(req, write=True)
         if bad:
             return bad
-        if limited(uid, "amend", 30):
+        if limited(uid, rate(req, "amend"), 30):
             return reply({"error": "Too many requests. Wait a moment."}, 429)
 
         async def run():
@@ -2871,14 +2904,14 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             if out["state"] == "amended":
                 _fire_prop_exec(req, uid, account, out)
             return reply(out)
-        return await guarded(uid, run)
+        return await guarded(uid, run, req)
 
     @app.post(API + "/amend-order", include_in_schema=False)
     async def amend_order(req: Request):
         uid, bad = who(req, write=True)
         if bad:
             return bad
-        if limited(uid, "amend", 30):
+        if limited(uid, rate(req, "amend"), 30):
             return reply({"error": "Too many requests. Wait a moment."}, 429)
 
         async def run():
@@ -2981,7 +3014,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             if out["state"] == "amended":
                 _fire_prop_exec(req, uid, account, out)
             return reply(out)
-        return await guarded(uid, run)
+        return await guarded(uid, run, req)
 
     @app.post(API + "/cancel", include_in_schema=False)
     async def cancel(req: Request):
@@ -3045,7 +3078,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             if out["state"] == "cancelled":
                 _fire_prop_exec(req, uid, account, out)
             return reply(out)
-        return await guarded(uid, run)
+        return await guarded(uid, run, req)
 
     async def _fetch_live_state(uid: Any, broker_account_id: Optional[str] = None, user: Optional[dict] = None) -> dict:
         """Fetch live balance, equity, and open positions for one linked cTrader account."""
@@ -3083,7 +3116,24 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                 acct = await read_account(gw, s, with_history=False)
                 return {"broker_account_id": target, "live": live, "state": public(acct)}
 
+    routes = {"state": state, "history": history, "review": review, "send": send, "amend": amend, "close": close}
+
+    async def server_call(route: str, user: dict, account: str, data=None, query=None) -> tuple[int, dict]:
+        """One step for one member, through the route they would use themselves. Never raises for a refusal."""
+        res = await routes[route](ServerRequest(app, host, cfg.origin, {"id": user["id"]}, account, data, query))
+        return res.status_code, json.loads(res.body)
+
+    def demo_accounts(uid) -> dict:
+        """What this person has connected, for the APEX page: demo accounts only."""
+        row = store.grant(str(uid))
+        if not row:
+            return {"connected": False, "reconnect": False, "accounts": []}
+        rows = [] if row["invalid"] else [a for a in json.loads(row["accounts"]) if not a.get("live")]
+        return {"connected": not row["invalid"], "reconnect": bool(row["invalid"]), "accounts": rows}
+
     store.fetch_live_state = _fetch_live_state
+    store.server_call = server_call
+    store.demo_accounts = demo_accounts
     store.ctrader_config = cfg
     return store
 

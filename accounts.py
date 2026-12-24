@@ -69,7 +69,7 @@ MORE_COOKIE = "pt_more"          # other accounts signed in on this browser (swi
 MAX_ACCOUNTS = 5                 # per browser, including the active one
 SESSION_DAYS = 30
 SESSION_IDLE_S = int(os.getenv("SESSION_IDLE_S", str(7 * 86400)))
-IDLE_IGNORE_PATHS = frozenset({"/api/account/workspace", "/api/notify/paper/sync", "/api/apex/status", "/apex/ws"})     # polled by an open page: not a sign of life
+IDLE_IGNORE_PATHS = frozenset({"/api/account/workspace", "/api/notify/paper/sync", "/api/apex/status", "/apex/ws", "/api/apex/follow/me", "/api/apex/follow/members"})     # polled by an open page: not a sign of life
 WORKSPACE_KEYS = {"trade", "mgmt", "autoprotect", "favorites", "drawings", "learning", "oracleAnalyst", "oracleReviews", "lessonPractice"}
 HISTORY_KEEP = 20                    # replaced copies kept per document
 DOC_MAX = 1_500_000
@@ -1245,6 +1245,11 @@ async def account_delete_data(request: Request):
         db.execute("DELETE FROM users WHERE id=?", (uid,))
 
     # Cascade across peer subsystems safely
+    try:
+        import apex_follow as _apex_follow
+        _apex_follow.delete_user_data(uid)
+    except Exception as e:
+        log.warning("apex_follow.delete_user_data failed for %s: %s", uid, e)
     try:
         import notify as _notify
         if hasattr(_notify, "delete_user_data"):

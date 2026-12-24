@@ -1811,7 +1811,7 @@ def dashboard() -> str:
 # Mount isolated PROTrader APEX Autonomous Mode & Real cTrader Execution Bridge
 try:
     import apex_bridge as _apex_bridge
-    _apex_bridge.mount(app, accounts_mod=_accounts)
+    _apex_bridge.mount(app, accounts_mod=_accounts, ctrader_store=_ctrader_store)
 except Exception as _apex_err:
     print(f"[ProTrader] APEX bridge unavailable: {_apex_err}")
 

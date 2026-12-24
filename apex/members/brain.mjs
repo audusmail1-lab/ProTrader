@@ -6,6 +6,7 @@
    what it closed. PROTrader places and manages the trade on each member's own account.
 
    The whole book goes over every time, so a lost message is repaired by the next one. */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -48,11 +49,18 @@ export function buildMembersApex({ ApexCoordinator, dir, closedOnly = true }) {
 
 const side = (d) => (d === 'SELL' ? 'sell' : 'buy');
 
+/** Names the build that decides the trades. The members' page only quotes a test result for the build it was made with. */
+export function buildId(dist = new URL('../server/dist/', import.meta.url)) {
+  const h = crypto.createHash('sha256');
+  for (const d of ['agents', 'engine']) for (const f of fs.readdirSync(new URL(`${d}/`, dist)).filter((n) => n.endsWith('.js')).sort()) h.update(f).update(fs.readFileSync(new URL(`${d}/${f}`, dist), 'utf8').replace(/\n\/\/# sourceMappingURL.*$/, ''));
+  return h.digest('hex').slice(0, 12);
+}
+
 /** What PROTrader needs to know, and nothing else. */
-export function book(apex, prices = new Map()) {
+export function book(apex, prices = new Map(), build = '') {
   const x = apex.execution, p = x.portfolio, now = Date.now();
   return {
-    at: now, live: Boolean(p.derivConnected) && p.feedSource === 'DERIV_LIVE', closedOnly: Boolean(x.riskConfig.requireClosedCandle),
+    at: now, build, live: Boolean(p.derivConnected) && p.feedSource === 'DERIV_LIVE', closedOnly: Boolean(x.riskConfig.requireClosedCandle),
     stopped: p.killSwitchEngaged ? 'day' : '', tradesToday: p.todayTrades,
     open: x.positions.map((q) => ({ id: q.id, symbol: q.symbol, side: side(q.direction), entry: q.entryPrice, stop0: q.originalStopLoss, stop: q.stopLoss,
       tp1: q.takeProfit1, tp2: q.takeProfit2, half: Boolean(q.tp1Hit), opened: q.openedMs ?? q.openedAt * 1000, r: q.rMultiple, setup: String(q.setupName ?? '').replace(' (Limit Fill)', '') })),
@@ -68,10 +76,11 @@ const mark = (b) => JSON.stringify([b.live, b.stopped, b.open.map((p) => [p.id, 
 
 export async function startMembers({ ApexCoordinator, dir, send, beatMs = BEAT_MS, log = console }) {
   const apex = buildMembersApex({ ApexCoordinator, dir, closedOnly: process.env.APEX_MEMBERS_OPEN_CANDLE !== '1' }), prices = new Map();
+  const build = buildId();
   let last = '', busy = false, again = false, stopped = false;
   async function push(force) {
     if (busy) { again = true; return; }
-    const b = book(apex, prices), m = mark(b);
+    const b = book(apex, prices, build), m = mark(b);
     if (!force && m === last) return;
     busy = true;
     try { await send(b); last = m; } catch (e) { last = ''; if (!push.said) { push.said = true; log.error?.('APEX for members: PROTrader did not take the book', e?.message ?? e); } }

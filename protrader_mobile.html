@@ -3030,6 +3030,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
     };
     (function pollApexRail(){
       fetch('/api/apex/status').then(r=>r.ok?r.json():null).then(d=>{
+        window.__apexHere = !!(d && (d.members || !d.locked));      // the phone's menu shows APEX only to those who can open it
         const b = document.getElementById('apexRailBadge');
         if(!b) return;
         if(d && d.online){
@@ -20901,7 +20902,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v147-quick-fixes';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v148-apex-members';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -21071,6 +21072,7 @@ const MOB = {
       </div>
       <div class="m-hub-list">
         <button type="button" class="m-hub-row" onclick="MOB.hubSheet(false);window.TDAY&&TDAY.open('today')"><span>✅ Your trading day</span><span>Open ›</span></button>
+        ${window.__apexHere ? '<button type="button" class="m-hub-row" onclick="MOB.hubSheet(false);window.__openApexMode()"><span>⚡ APEX</span><span>Open ›</span></button>' : ''}
         <button type="button" class="m-hub-row" onclick="MOB.hubSheet(false);openMobilePanel('plan')"><span>🧭 Trading plan</span><span>Open ›</span></button>
         <button type="button" class="m-hub-row" onclick="MOB.hubSheet(false);openMobilePanel('portfolio')"><span>📊 Portfolio &amp; Allocation</span><span>Open ›</span></button>
         <button type="button" class="m-hub-row" onclick="MOB.hubSheet(false);openDeposit()"><span>💳 Trading Accounts (Paper / cTrader)</span><span>Switch ›</span></button>
@@ -22351,6 +22353,7 @@ const ACCOUNT = (() => {
       <p>Your paper account, trade journal, auto-protect, favourites, drawings and notification settings follow this account in Telegram, Safari, the installed app and on your other devices.${user.owner ? ' As the instructor you are also the Sentinel owner here, without typing the owner key.' : ''}</p>
       ${tgRow}
       <h3 class="ac-h">Accounts on this browser</h3>
+      ${user.owner ? '<div class="ac-row"><div><strong>APEX for members</strong><small>Open it to students, see how it does, and stop it.</small></div><a class="ws-button" href="/apex/members" style="display:grid;place-items:center;text-decoration:none">Open</a></div>' : ''}
       <div class="ac-row ac-current"><div><strong>${esc(user.name || user.email)}</strong><small>In use</small></div></div>
       ${list}
       <div class="ac-actions">
@@ -22430,6 +22433,7 @@ const ACCOUNT = (() => {
       if (typeof LIVE !== 'undefined' && LIVE.recheck) LIVE.recheck();
       if (!user) return;
       if (meta.owner !== !!user.owner) { meta.owner = !!user.owner; saveMeta(); if (typeof LIVE !== 'undefined' && LIVE.recheck) LIVE.recheck(); }
+      if (result === 'ok') { try { const back = sessionStorage.getItem('pt.return'); sessionStorage.removeItem('pt.return'); if (back === '/apex/') { location.replace(back); return; } } catch (_) {} }      // signed in from the APEX page: go back to it
       if (result === 'ok') showToast(`Signed in as ${user.name || user.email}.`, 3200);
       await pull(true);
       if (typeof NOTIFY !== 'undefined' && NOTIFY.cfg) NOTIFY.register();       // this device now counts for the account

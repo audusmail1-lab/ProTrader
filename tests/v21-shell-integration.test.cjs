@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v147-quick-fixes', () => {
-  assert.match(html, /const SHELL_BUILD = 'v147-quick-fixes';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v147-quick-fixes';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v148-apex-members', () => {
+  assert.match(html, /const SHELL_BUILD = 'v148-apex-members';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v148-apex-members';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',

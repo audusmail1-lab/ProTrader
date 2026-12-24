@@ -91,7 +91,7 @@ const at = f => import(pathToFileURL(path.join(__dirname, '..', 'apex', f)).href
   }
 
   // ── the APEX members follow ──
-  const {MARKETS, book, buildMembersApex, startMembers} = await at('members/brain.mjs'), dir = path.join(home, 'apex-members');
+  const {MARKETS, book, buildId, buildMembersApex, startMembers} = await at('members/brain.mjs'), dir = path.join(home, 'apex-members');
   process.env.GEMINI_API_KEY = 'x'.repeat(30);
   const m = buildMembersApex({ApexCoordinator, dir}); assert.strictEqual(process.env.APEX_DATA_DIR, home); assert.strictEqual(process.env.GEMINI_API_KEY.length, 30);
   assert.strictEqual(m.desk.isGeminiEnabled(), false); assert.deepStrictEqual([...m.enabledSymbols], MARKETS); assert.ok(MARKETS.every(s => m.ctrader.isSymbolSupported(s)));
@@ -103,11 +103,15 @@ const at = f => import(pathToFileURL(path.join(__dirname, '..', 'apex', f)).href
   assert.strictEqual(b.open.length, 0); assert.strictEqual(b.closed[0].id, again.execution.positions[0].id); assert.ok(b.closed[0].r < -1 && b.closed[0].closed >= 111);
   assert.ok(fs.existsSync(path.join(dir, 'apex-brain.json')));
 
+  { // the build has a name, and any change to how it trades changes the name
+    const src = path.join(__dirname, '..', 'apex', 'server', 'dist'), copy = path.join(home, 'dist'); fs.cpSync(src, copy, {recursive: true}); const u = pathToFileURL(copy + '/'), id = buildId(u);
+    assert.match(id, /^[0-9a-f]{12}$/); assert.strictEqual(buildId(), id); fs.appendFileSync(path.join(copy, 'engine', 'riskFirewall.js'), '\n// changed'); assert.notStrictEqual(buildId(u), id);
+  }
   const got = []; let fail = true; const run = await startMembers({ApexCoordinator, dir: path.join(home, 'm2'), log: {}, beatMs: 1e9, send: async v => { if (fail) { fail = false; throw new Error('down'); } got.push(v); }});
   const cb = run.apex.derivFeed.callbacks; run.apex.execution.setFeedStatus('DERIV_LIVE', true, false, '', 5); const bars = Array.from({length: 140}, (_, i) => ({time: i * 900, open: 4000, high: 4002, low: 3998, close: 4000, volume: 1, isClosed: i < 139}));
   cb.onCandlesSnapshot('XAU/USD', bars); const c0 = v => ({time: 139 * 900, open: 4000, high: 4030, low: 3980, close: v, volume: 1, isClosed: false}); cb.onCandleUpdate('XAU/USD', c0(4000)); await tick(); await tick();
   assert.ok(got.length >= 1, 'a lost message is made up for by the next one'); const n0 = got.length; cb.onCandleUpdate('XAU/USD', c0(4000.5)); await tick(); assert.strictEqual(got.length, n0, 'a price alone is not news');
-  enter(run.apex.execution); cb.onCandleUpdate('XAU/USD', c0(4000.6)); await tick(); await tick(); assert.strictEqual(got.at(-1).open.length, 1); assert.ok(got.at(-1).open[0].opened > 1e12);
+  enter(run.apex.execution); cb.onCandleUpdate('XAU/USD', c0(4000.6)); await tick(); await tick(); assert.strictEqual(got.at(-1).open.length, 1); assert.strictEqual(got.at(-1).build, buildId()); assert.ok(got.at(-1).open[0].opened > 1e12);
   cb.onCandleUpdate('R_75', c0(1)); assert.strictEqual(run.prices.has('R_75'), false); run.stop();
   fs.rmSync(home, {recursive: true, force: true}); console.log('apex repairs and members engine: ok'); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

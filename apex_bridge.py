@@ -23,10 +23,13 @@ import secrets
 import time
 import urllib.error
 import urllib.request
+from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import urlsplit
 from fastapi import APIRouter, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+
+import apex_follow
 
 router = APIRouter(tags=["apex"])
 
@@ -49,11 +52,30 @@ _ACCOUNTS_MOD: Any = None
 _CTRADER_GRANT: dict[str, Any] | None = None
 
 
-def mount(app, *, accounts_mod=None) -> None:
+def mount(app, *, accounts_mod=None, ctrader_store=None) -> None:
     """Mounts APEX bridge routes onto ProTrader FastAPI with authenticated user lookup."""
     global _ACCOUNTS_MOD
     _ACCOUNTS_MOD = accounts_mod
     app.include_router(router)
+    if ctrader_store is not None:              # APEX for members needs cTrader trading to be on
+        apex_follow.SELF = apex_follow.Follow(ctrader_store)
+        _attach_follow(app)
+
+
+def _attach_follow(app) -> None:
+    """Runs the members' work while the app runs, without disturbing what already starts with it."""
+    inner = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def lifespan(a):
+        task = asyncio.create_task(apex_follow.SELF.run())
+        try:
+            async with inner(a) as state:
+                yield state
+        finally:
+            task.cancel()
+
+    app.router.lifespan_context = lifespan
 
 
 def _current_user(request: Request) -> dict[str, Any] | None:
@@ -230,7 +252,12 @@ def _grant_summary() -> dict[str, Any]:
 def apex_status(request: Request):
     """Lightweight live status for the APEX icon in ProTrader's left dock. Money, mode and positions are the owner's."""
     if not _is_owner(request):
-        return JSONResponse({"online": False, "locked": True}, headers={"Cache-Control": "no-store"})
+        here = _follow_for(request)
+        user = _current_user(request) if here else None
+        mine = apex_follow.SELF.badge(str(user["id"])) if user else None
+        if mine:                        # their own: APEX on their demo account
+            return JSONResponse({"online": True, "locked": False, "members": True, **mine}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"online": False, "locked": True, **({"members": True} if here else {})}, headers={"Cache-Control": "no-store"})
     snap = _fetch_apex_json("/api/snapshot", timeout=1.5)
     if not snap:
         return JSONResponse(
@@ -683,6 +710,128 @@ async def apex_ctrader_internal_close_all(request: Request):
     return JSONResponse(status_code=code, content=data)
 
 
+# ── APEX on a member's own cTrader demo account (apex_follow.py) ──
+# These routes reach the member's own settings and nothing of the owner's APEX.
+NO_STORE = {"Cache-Control": "no-store"}
+FOLLOW_V = "v148-20261224"
+
+
+def _follow_for(request: Request) -> bool:
+    """Whether this person gets the members' page: it is open, or they still have APEX on or a trade of its to look after."""
+    f = apex_follow.SELF
+    if f is None:
+        return False
+    if f.flag("open"):
+        return True
+    user = _current_user(request)
+    return bool(user) and f.row("SELECT 1 FROM members WHERE uid=?", str(user["id"])) is not None
+
+
+def _follow_page(name: str) -> HTMLResponse:
+    title = {"follow": "APEX trades for you", "members": "APEX members"}[name]
+    return HTMLResponse(f"""<!doctype html>
+<html lang="en" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex"><meta name="referrer" content="same-origin"><title>{title}</title>
+<script>try{{document.documentElement.dataset.theme=({{light:'light'}})[localStorage.getItem('protrader.theme.v1')]||'dark'}}catch(e){{document.documentElement.dataset.theme='dark'}}</script>
+<link rel="icon" href="/static/icon-192.png"><link rel="stylesheet" href="/static/apex-follow.css?v={FOLLOW_V}"></head>
+<body data-page="{name}"><main id="ax"><p class="ax-load">Loading</p></main><script defer src="/static/apex-follow.js?v={FOLLOW_V}"></script></body></html>""",
+                        headers=NO_STORE)
+
+
+def _no_follow() -> JSONResponse:
+    return JSONResponse(status_code=404, content={"error": "APEX for members is not available on this server."}, headers=NO_STORE)
+
+
+async def _small_json(request: Request) -> dict:
+    raw = await request.body()
+    if len(raw) > 4000:
+        raise ValueError("That is too long.")
+    try:
+        body = json.loads(raw or b"{}")
+    except ValueError:
+        raise ValueError("Send JSON.") from None
+    return body if isinstance(body, dict) else {}
+
+
+@router.get("/apex/follow", response_class=HTMLResponse)
+async def apex_follow_page(request: Request):
+    """The members' page. The owner's own way in, too: he can run it on a demo account of his."""
+    if await asyncio.to_thread(_is_owner, request) and apex_follow.SELF is not None:
+        return _follow_page("follow")
+    return RedirectResponse(url="/apex/", status_code=307)
+
+
+@router.get("/apex/members", response_class=HTMLResponse)
+async def apex_members_page(request: Request):
+    if await asyncio.to_thread(_is_owner, request) and apex_follow.SELF is not None:
+        return _follow_page("members")
+    return RedirectResponse(url="/apex/", status_code=307)
+
+
+@router.get("/api/apex/follow/me")
+def apex_follow_me(request: Request):
+    if apex_follow.SELF is None:
+        return _no_follow()
+    return JSONResponse(apex_follow.SELF.me(_current_user(request)), headers=NO_STORE)
+
+
+@router.post("/api/apex/follow/me/{action}")
+async def apex_follow_change(action: str, request: Request):
+    if apex_follow.SELF is None:
+        return _no_follow()
+    user = await asyncio.to_thread(_current_user, request)
+    if not user:
+        return JSONResponse(status_code=401, content={"error": "Sign in first."}, headers=NO_STORE)
+    if not _same_site(request):
+        return JSONResponse(status_code=403, content={"error": "This request must come from the PROTrader app."}, headers=NO_STORE)
+    f = apex_follow.SELF
+    try:
+        body = await _small_json(request)
+        if action == "start":
+            await asyncio.to_thread(f.start, user, body.get("account"), body.get("risk"), body.get("terms"))
+        else:
+            await asyncio.to_thread(f.change, user, action, body)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"error": str(exc)}, headers=NO_STORE)
+    return JSONResponse(await asyncio.to_thread(f.me, user), headers=NO_STORE)
+
+
+@router.get("/api/apex/follow/members")
+async def apex_follow_members(request: Request):
+    if (no := await _guard(request)) is not None:
+        return no
+    if apex_follow.SELF is None:
+        return _no_follow()
+    return JSONResponse(await asyncio.to_thread(apex_follow.SELF.owner_view), headers=NO_STORE)
+
+
+@router.post("/api/apex/follow/members/{action}")
+async def apex_follow_admin(action: str, request: Request):
+    if (no := await _guard(request)) is not None:
+        return no
+    if apex_follow.SELF is None:
+        return _no_follow()
+    try:
+        await asyncio.to_thread(apex_follow.SELF.admin, action, await _small_json(request))
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"error": str(exc)}, headers=NO_STORE)
+    return JSONResponse(await asyncio.to_thread(apex_follow.SELF.owner_view), headers=NO_STORE)
+
+
+@router.post("/api/apex/follow/internal/book")
+async def apex_follow_book(request: Request):
+    """From the APEX that members follow, over the loopback with this boot's secret."""
+    if not _verify_internal_token(request):
+        return JSONResponse(status_code=403, content={"error": "Unauthorized internal bridge token."})
+    if apex_follow.SELF is None:
+        return _no_follow()
+    try:
+        await asyncio.to_thread(apex_follow.SELF.ingest, apex_follow.book_from(await request.body()))
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"error": str(exc)})
+    return JSONResponse({"ok": True})
+
+
 # ── Same-Origin Reverse Proxy for PROTrader APEX SPA, REST & WebSocket ──
 
 @router.get("/apex")
@@ -695,6 +844,8 @@ def apex_redirect(request: Request):
 async def apex_index(request: Request):
     """Serves PROTrader APEX SPA natively on the same origin as ProTrader."""
     if not await asyncio.to_thread(_is_owner, request):
+        if await asyncio.to_thread(_follow_for, request):
+            return _follow_page("follow")
         code, _ = await asyncio.to_thread(_refusal, request)
         return HTMLResponse(_locked_page(code == 403), status_code=code, headers={"Cache-Control": "no-store"})
     try:
