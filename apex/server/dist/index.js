@@ -36,7 +36,20 @@ async function bootstrap() {
         const { symbol } = req.body;
         if (!symbol)
             return res.status(400).json({ error: 'symbol required' });
-        coordinator.selectSymbol(symbol);
+        coordinator.selectSymbol(symbol, true);
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/router/auto-switch', (req, res) => {
+        const { enabled } = req.body;
+        coordinator.setAutoSwitchFocus(Boolean(enabled));
+        res.json(coordinator.getSnapshot());
+    });
+    app.post('/api/router/focus-venue', (req, res) => {
+        const { venue } = req.body;
+        if (venue !== 'SYNTHETIC' && venue !== 'REGULAR') {
+            return res.status(400).json({ error: 'venue must be SYNTHETIC or REGULAR' });
+        }
+        coordinator.focusVenueNow(venue);
         res.json(coordinator.getSnapshot());
     });
     app.post('/api/scenario', async (req, res) => {

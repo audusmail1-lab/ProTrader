@@ -60,11 +60,11 @@ export class MultiAgentTradingDesk {
         return this.lastError;
     }
     async conveneDesk(params) {
-        const { tech, aria, sentinel, oracle, portfolio, openPositions, riskConfig, journal, cortexContext, playbook, newsShield, activeDirectionalLock, symbolPolicy, allowLlm = true, } = params;
+        const { tech, aria, sentinel, oracle, portfolio, openPositions, riskConfig, journal, cortexContext, playbook, newsShield, activeDirectionalLock, symbolPolicy, marketRegime, allowLlm = true, } = params;
         const now = Date.now();
         const plan = buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, playbook, symbolPolicy);
         const firewallResult = plan
-            ? evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfolio, openPositions, riskConfig, newsShield, activeDirectionalLock, symbolPolicy, playbook)
+            ? evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfolio, openPositions, riskConfig, newsShield, activeDirectionalLock, symbolPolicy, playbook, marketRegime)
             : null;
         const edge = journal.getEdgeAdjustment({
             session: tech.session,
@@ -108,7 +108,10 @@ export class MultiAgentTradingDesk {
             ? `${dirLabel} [${pbLabel}] on ${tech.symbol} scoring ${aria.scorePct}% (${aria.passedCount}/10). ${playbook ? playbook.fractal.summary : `HTF=${tech.htfBias}, LTF=${tech.ltfBias}`}. Latest break: ${latestStruct ? `${latestStruct.direction} ${latestStruct.type} @ ${latestStruct.price.toFixed(2)}` : 'pending'}. Proposed ${plan.entryType} @ ${plan.entryPrice}, SL ${plan.stopLoss} (${plan.atrMultipleSl}× ATR), TP1 ${plan.takeProfit1}, TP2 ${plan.takeProfit2} (1:${plan.riskReward2}).`
             : `No directional edge on ${tech.symbol}. Structure neutral (${aria.scorePct}% ARIA). Standing aside.`;
         const oracleAdvMsg = `Adversarial Stress-Test (${oracle.contrarianScenario.probability}% counter-risk): ${oracle.contrarianScenario.title}. ${oracle.trapWarning} Counter-trigger above/below ${oracle.primaryScenario.invalidation} invalidates primary thesis.`;
-        const sentinelMsg = `Regime=${sentinel.regime.replace(/_/g, ' ')} | Session=${tech.session} (${sentinel.sessionQuality}) | Sweep Risk=${sentinel.liquiditySweepRisk}% | Spread=${tech.spread}. ${sentinel.summary}`;
+        const regimeCtxTag = marketRegime
+            ? ` | Router=${marketRegime.mode} (Reg ${marketRegime.regularLiquidityScore} vs Syn ${marketRegime.syntheticsOpportunityScore})`
+            : '';
+        const sentinelMsg = `Regime=${sentinel.regime.replace(/_/g, ' ')} | Session=${tech.session} (${sentinel.sessionQuality}) | Sweep Risk=${sentinel.liquiditySweepRisk}% | Spread=${tech.spread}${regimeCtxTag}. ${sentinel.summary}`;
         const firewallNote = firewallResult
             ? firewallResult.approved
                 ? `Risk Firewall PASSED all 10 hard-coded gates (${plan?.lotSize} lots / $${plan?.riskDollars} risk).`
@@ -170,6 +173,17 @@ export class MultiAgentTradingDesk {
                     trapWarning: oracle.trapWarning,
                 },
                 journalEdge: edge,
+                marketRegimeRouter: marketRegime
+                    ? {
+                        mode: marketRegime.mode,
+                        regularLiquidityScore: marketRegime.regularLiquidityScore,
+                        syntheticsOpportunityScore: marketRegime.syntheticsOpportunityScore,
+                        sessionContext: marketRegime.sessionContext,
+                        calendarNote: marketRegime.calendarNote,
+                        contextReason: marketRegime.contextReason,
+                        recommendedFocusSymbol: marketRegime.recommendedFocusSymbol,
+                    }
+                    : null,
                 cortexSecondBrainDoctrine: cortexContext?.activeRules ?? [],
                 cortexSymbolBias: cortexContext?.symbolBias ?? 0,
                 proposedPlan: plan,

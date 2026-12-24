@@ -1,10 +1,15 @@
+import { isSyntheticSymbol } from './derivFeed.js';
 const SYMBOL_CLUSTER = {
     'EUR/USD': { id: 'USD_CLUSTER', label: 'USD Forex Cluster' },
     'GBP/USD': { id: 'USD_CLUSTER', label: 'USD Forex Cluster' },
     'USD/JPY': { id: 'USD_CLUSTER', label: 'USD Forex Cluster' },
     'XAU/USD': { id: 'METALS', label: 'Precious Metals (Gold)' },
     'BTC/USD': { id: 'CRYPTO', label: 'Crypto Liquidity' },
-    R_100: { id: 'SYNTHETICS', label: 'Deriv Synthetics' },
+    R_100: { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
+    R_75: { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
+    R_50: { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
+    '1HZ100V': { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
+    '1HZ75V': { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
 };
 export function computeClusterExposure(positions, equity, maxClusterRiskPct) {
     const groups = [
@@ -22,13 +27,16 @@ export function computeClusterExposure(positions, equity, maxClusterRiskPct) {
             return acc + (beLocked ? 0 : p.riskDollars);
         }, 0);
         const riskPct = Number(((openRiskDollars / safeEq) * 100).toFixed(2));
+        // Deriv Synthetics use statistically independent RNG feeds (zero inter-index correlation!),
+        // so allow up to 2.25% (~3 uncorrelated synthetic trades) while keeping correlated USD/Metals/Crypto tight!
+        const effectiveMaxPct = g.cluster === 'SYNTHETICS' ? Math.max(maxClusterRiskPct, 2.25) : maxClusterRiskPct;
         return {
             cluster: g.cluster,
             label: g.label,
             symbols: members.map((m) => m.symbol),
             riskPct,
-            maxRiskPct: maxClusterRiskPct,
-            saturated: riskPct >= maxClusterRiskPct,
+            maxRiskPct: effectiveMaxPct,
+            saturated: riskPct >= effectiveMaxPct,
         };
     });
 }
@@ -113,6 +121,13 @@ export function getContractMultiplier(symbol) {
             return 1;
         case 'R_100':
             return 1;
+        case 'R_75':
+            return 1;
+        case 'R_50':
+            return 100;
+        case '1HZ100V':
+        case '1HZ75V':
+            return 10;
         default:
             return 10;
     }
@@ -211,7 +226,13 @@ export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, p
     const rawLots = targetRiskDollars / Math.max(riskDist * multiplier, 1e-6);
     const lotSize = Number(Math.max(0.01, Math.min(5.0, rawLots)).toFixed(2));
     const actualRiskDollars = Number((lotSize * riskDist * multiplier).toFixed(2));
-    const decimals = tech.symbol.includes('JPY') ? 3 : tech.symbol === 'EUR/USD' || tech.symbol === 'GBP/USD' ? 5 : 2;
+    const decimals = tech.symbol.includes('JPY')
+        ? 3
+        : tech.symbol === 'EUR/USD' || tech.symbol === 'GBP/USD'
+            ? 5
+            : tech.symbol === 'R_50'
+                ? 4
+                : 2;
     const r = (v) => Number(v.toFixed(decimals));
     return {
         id: `plan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -243,7 +264,7 @@ export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, p
  * Separates 5 Non-Negotiable Capital Safety Rails (which physically block execution)
  * from Advisory Strategy Signals (which inform the 4-Agent Desk's conviction without paralyzing it).
  */
-export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfolio, openPositions, config, newsShield, activeDirectionalLock, symbolPolicy, playbook) {
+export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfolio, openPositions, config, newsShield, activeDirectionalLock, symbolPolicy, playbook, marketRegime) {
     const checks = [];
     // --- NON-NEGOTIABLE CAPITAL SAFETY RAILS ---
     // 0. Explicit Account Management Authorization Rail
@@ -305,13 +326,14 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
     const symClusterId = SYMBOL_CLUSTER[plan.symbol]?.id;
     const clusterItem = clusters.find((c) => c.cluster === symClusterId);
     const projectedClusterPct = Number(((clusterItem?.riskPct ?? 0) + (plan.riskDollars / Math.max(portfolio.equity, 100)) * 100).toFixed(2));
-    const clusterOk = projectedClusterPct <= (config.maxClusterRiskPct || 1.35) + 0.05;
+    const clusterCap = clusterItem?.maxRiskPct ?? (config.maxClusterRiskPct || 1.35);
+    const clusterOk = projectedClusterPct <= clusterCap + 0.05;
     checks.push({
         rule: 'Correlation Cluster Risk Cap',
         passed: clusterOk,
         severity: 'HARD_RAIL',
         actual: `${clusterItem?.label ?? 'Cluster'}: ${projectedClusterPct}% projected`,
-        limit: `≤ ${config.maxClusterRiskPct || 1.35}% net open risk`,
+        limit: `≤ ${clusterCap}% net open risk`,
     });
     // 5C. Live Macro News Blackout Shield
     const newsBlocked = Boolean(config.newsBlackoutEnabled && newsShield?.blackoutActive);
@@ -412,22 +434,49 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
         actual: exhaustionDetail,
         limit: `Within ±${maxExtAtr}× ATR of E20 · RSI 32–68 or Pullback LIMIT`,
     });
+    // 5G. Dead-Liquidity Stagnation Guard (Skip flat holiday/dead-session Forex chop; route capital to active liquidity / Synthetics!)
+    const isSynSymbol = isSyntheticSymbol(plan.symbol);
+    const isStagnantRegular = !isSynSymbol &&
+        plan.symbol !== 'BTC/USD' &&
+        Math.abs(tech.changePct) < 0.08 &&
+        tech.atrPct < 0.09;
+    checks.push({
+        rule: 'Liquidity Impulse Quality Guard',
+        passed: !isStagnantRegular,
+        severity: 'HARD_RAIL',
+        actual: isStagnantRegular
+            ? `Stagnant Liquidity (${plan.symbol} ${tech.changePct}% / ATR ${tech.atrPct}%) — defer to active liquidity`
+            : `${isSynSymbol ? '24/7 Synthetic Flow' : 'Active Impulse'} (${tech.changePct >= 0 ? '+' : ''}${tech.changePct}% · ATR ${tech.atrPct}%)`,
+        limit: 'Avoid flat dead-range majors',
+    });
     // --- QUALITY FLOOR (HARD RAIL) ---
-    // 6. ARIA minimum score (Market keeps strict 80%+; Sniper Pullback LIMIT with 3/4-4/4 TF Lock + Oracle unlocks 70-75% tier!)
+    // 6. ARIA minimum score:
+    //    - Regular Market entries stay strict (80%+)
+    //    - Sniper Pullback LIMIT with 3/4-4/4 TF Lock + Oracle unlocks 70-75% tier
+    //    - 24/7 Deriv Synthetics with clean 3/4-4/4 Fractal Lock + Oracle + LOW Threat + Pullback Value OK unlock 75% Market / 70% Limit precision!
     const baseAdaptiveAria = Math.max(config.minAriaScore, symbolPolicy?.minAriaScore ?? config.minAriaScore);
     const fractalAligned = playbook?.fractal?.alignedCount ?? 0;
     const qualifiesLimitTier = isPullbackLimit &&
         oracle.agreesWithAria &&
         symbolPolicy?.status !== 'RESTRICTED' &&
         fractalAligned >= 3;
+    const qualifiesSyntheticRotationTier = isSynSymbol &&
+        !isPullbackLimit &&
+        pullbackValueOk &&
+        oracle.agreesWithAria &&
+        sentinel.threatLevel === 'LOW' &&
+        symbolPolicy?.status !== 'RESTRICTED' &&
+        (fractalAligned === 4 || (marketRegime?.mode === 'SYNTHETICS_ROTATION' && fractalAligned >= 3));
     const effectiveMinAria = qualifiesLimitTier
         ? Math.max(70, baseAdaptiveAria - (fractalAligned === 4 ? 10 : 5))
-        : baseAdaptiveAria;
+        : qualifiesSyntheticRotationTier
+            ? Math.max(75, baseAdaptiveAria - 5)
+            : baseAdaptiveAria;
     checks.push({
         rule: 'ARIA Confluence Floor',
         passed: aria.scorePct >= effectiveMinAria,
         severity: 'HARD_RAIL',
-        actual: `${aria.scorePct}% (${aria.passedCount}/${aria.totalCount})${qualifiesLimitTier ? ` · ${fractalAligned}/4 TF Limit Tier` : effectiveMinAria > config.minAriaScore ? ` · ${plan.symbol} tightened` : ''}`,
+        actual: `${aria.scorePct}% (${aria.passedCount}/${aria.totalCount})${qualifiesLimitTier ? ` · ${fractalAligned}/4 TF Limit Tier` : qualifiesSyntheticRotationTier ? ` · ${fractalAligned}/4 TF Synthetic Sniper` : effectiveMinAria > config.minAriaScore ? ` · ${plan.symbol} tightened` : ''}`,
         limit: `≥ ${effectiveMinAria}%`,
     });
     // 7. Minimum Risk:Reward (using TP2 primary target)

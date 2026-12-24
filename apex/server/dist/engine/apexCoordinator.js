@@ -12,7 +12,8 @@ import { selectBestPlaybook } from './playbooks.js';
 import { MacroNewsShield } from './newsShield.js';
 import { MultiAgentTradingDesk } from '../agents/tradingDesk.js';
 import { generateMultiSymbolUniverse, generateScenarioSeries, SCENARIO_PRESETS, } from './replayEngine.js';
-import { ALL_SYMBOLS, DerivLiveFeed } from './derivFeed.js';
+import { ALL_SYMBOLS, DerivLiveFeed, isSyntheticSymbol, REGULAR_SYMBOLS, SYNTHETIC_SYMBOLS, } from './derivFeed.js';
+import { evaluateMarketRegime } from './marketRouter.js';
 import { CTraderBridgeClient } from './ctraderBridge.js';
 export class ApexCoordinator extends EventEmitter {
     journal;
@@ -29,6 +30,10 @@ export class ApexCoordinator extends EventEmitter {
     // Multi-Symbol Simultaneous Autopilot state
     autopilotAllSymbols = true;
     enabledSymbols = new Set(ALL_SYMBOLS);
+    autoSwitchFocus = true;
+    lastManualSelectAt = 0;
+    lastAutoSwitchAt = null;
+    lastRegimeMode = null;
     scenarioCandles = [];
     replayCursor = 80;
     replayPlaying = false;
@@ -92,7 +97,14 @@ export class ApexCoordinator extends EventEmitter {
             this.autopilotAllSymbols = persisted.preferences.autopilotAllSymbols;
         }
         if (persisted?.preferences?.enabledSymbols?.length) {
-            this.enabledSymbols = new Set(persisted.preferences.enabledSymbols);
+            const merged = new Set(persisted.preferences.enabledSymbols.filter((s) => ALL_SYMBOLS.includes(s)));
+            // Automatically arm newly introduced 24/7 Deriv Synthetics so upgrades take effect immediately!
+            for (const syn of SYNTHETIC_SYMBOLS) {
+                if (!persisted.preferences.enabledSymbols.includes(syn) && syn !== 'R_100') {
+                    merged.add(syn);
+                }
+            }
+            this.enabledSymbols = merged.size > 0 ? merged : new Set(ALL_SYMBOLS);
         }
         const saved = options?.disableEnvLoad ? {} : this.loadLocalEnv();
         this.desk = new MultiAgentTradingDesk(options?.disableEnvLoad ? '' : saved.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '', saved.GEMINI_MODEL || process.env.GEMINI_MODEL || 'gemini-4-hydrogen');
@@ -250,13 +262,103 @@ export class ApexCoordinator extends EventEmitter {
         await this.evaluateSymbolDesk(this.activeSymbol, false, false, skipLlm);
         this.broadcastUpdate();
     }
-    selectSymbol(symbol) {
+    selectSymbol(symbol, manual = true) {
         this.activeSymbol = symbol;
-        // Note: in Deriv Live WS we already stream ALL 6 symbols simultaneously, so switching is instant!
+        if (manual) {
+            this.lastManualSelectAt = Date.now();
+        }
+        // Note: in Deriv Live WS we already stream ALL symbols simultaneously, so switching is instant!
         if (!this.decisionsBySymbol.has(symbol)) {
             void this.evaluateSymbolDesk(symbol, false, false, true);
         }
         this.broadcastUpdate();
+    }
+    setAutoSwitchFocus(enabled) {
+        this.autoSwitchFocus = enabled;
+        this.pushActivity(this.activeSymbol, 'SCAN', `Smart Regime Auto-Switch ${enabled ? 'ENABLED' : 'MANUAL ONLY'}`, enabled
+            ? 'APEX will automatically rotate chart focus to Deriv Synthetics when regular liquidity is quiet, or to newly executed trades.'
+            : 'Chart focus stays pinned to your manual symbol selection while background autopilot still scans all 10 markets.');
+        if (enabled) {
+            this.maybeAutoFocusBestVenue(true);
+        }
+        this.broadcastUpdate();
+    }
+    focusVenueNow(venue) {
+        const pool = venue === 'SYNTHETIC' ? SYNTHETIC_SYMBOLS : REGULAR_SYMBOLS;
+        const ranked = pool
+            .map((sym) => ({ sym, ...this.analyzeSymbol(sym) }))
+            .sort((a, b) => b.aria.scorePct - a.aria.scorePct);
+        const target = ranked[0]?.sym ?? (venue === 'SYNTHETIC' ? 'R_100' : 'XAU/USD');
+        this.activeSymbol = target;
+        this.lastManualSelectAt = Date.now();
+        this.pushActivity(target, 'SCAN', `Operator Focused ${venue === 'SYNTHETIC' ? 'Deriv Synthetics (24/7)' : 'Regular Markets'} → ${target}`, `Top setup in ${venue === 'SYNTHETIC' ? 'Synthetics' : 'Regular'} suite (${ranked[0]?.aria.scorePct ?? 0}% ARIA).`);
+        void this.evaluateSymbolDesk(target, false, false, true);
+        this.broadcastUpdate();
+    }
+    computeMarketRegime() {
+        const openPositions = this.execution.getPositions();
+        const members = ALL_SYMBOLS.map((symbol) => {
+            const a = this.analyzeSymbol(symbol);
+            return {
+                symbol,
+                candles: a.candles,
+                technical: a.technical,
+                aria: a.aria,
+                sentinel: a.sentinel,
+                oracle: a.oracle,
+                hasOpenPosition: openPositions.some((p) => p.symbol === symbol),
+            };
+        });
+        const regularNewsBlackout = this.execution.getRiskConfig().newsBlackoutEnabled &&
+            REGULAR_SYMBOLS.some((s) => this.newsShield.evaluateForSymbol(s).blackoutActive);
+        return evaluateMarketRegime({
+            members,
+            activeAccountKind: this.execution.getPortfolio().activeAccountKind,
+            newsBlackoutActiveOnRegular: regularNewsBlackout,
+            autoSwitchEnabled: this.autoSwitchFocus,
+            lastSwitchedAt: this.lastAutoSwitchAt,
+        });
+    }
+    maybeAutoFocusBestVenue(force = false, executedSymbol) {
+        if (!this.autoSwitchFocus)
+            return;
+        const now = Date.now();
+        // Respect operator manual chart selection for 60s unless forced or an execution just fired on a dead chart
+        if (!force && !executedSymbol && now - this.lastManualSelectAt < 60_000)
+            return;
+        const regime = this.computeMarketRegime();
+        const openPositions = this.execution.getPositions();
+        const activeHasPosition = openPositions.some((p) => p.symbol === this.activeSymbol);
+        if (executedSymbol && executedSymbol !== this.activeSymbol && !activeHasPosition) {
+            const prevSym = this.activeSymbol;
+            this.activeSymbol = executedSymbol;
+            this.lastAutoSwitchAt = now;
+            this.pushActivity(executedSymbol, 'SCAN', `AUTO-FOCUSED CHART → ${executedSymbol} (Active Trade)`, `Switched workspace focus from ${prevSym} so you can monitor the live execution & SMC plan in real time.`);
+            return;
+        }
+        if (regime.mode !== this.lastRegimeMode) {
+            const prev = this.lastRegimeMode;
+            this.lastRegimeMode = regime.mode;
+            if (regime.mode === 'SYNTHETICS_ROTATION') {
+                this.pushActivity(regime.recommendedFocusSymbol, 'SCAN', `REGIME ROUTER → DERIV SYNTHETICS (Reg ${regime.regularLiquidityScore} vs Syn ${regime.syntheticsOpportunityScore})`, regime.contextReason);
+            }
+            else if (prev === 'SYNTHETICS_ROTATION' && regime.mode === 'REGULAR_PRIME') {
+                this.pushActivity(regime.recommendedFocusSymbol, 'SCAN', `REGIME ROUTER → REGULAR PRIME (${regime.sessionContext})`, regime.contextReason);
+            }
+        }
+        // Rotate chart focus to top Synthetic when Regular liquidity is quiet & current symbol is non-active regular pair
+        if (regime.mode === 'SYNTHETICS_ROTATION' &&
+            !isSyntheticSymbol(this.activeSymbol) &&
+            !activeHasPosition &&
+            regime.recommendedFocusSymbol !== this.activeSymbol) {
+            const curAnalysis = this.analyzeSymbol(this.activeSymbol);
+            if (force || curAnalysis.aria.scorePct < 75) {
+                const fromSym = this.activeSymbol;
+                this.activeSymbol = regime.recommendedFocusSymbol;
+                this.lastAutoSwitchAt = now;
+                this.pushActivity(this.activeSymbol, 'SCAN', `AUTO-SWITCHED TO DERIV SYNTHETIC → ${this.activeSymbol}`, `${fromSym} liquidity quiet (${curAnalysis.aria.scorePct}% ARIA) · ${regime.headline}`);
+            }
+        }
     }
     setAutopilotConfig(params) {
         if (params.autopilotAllSymbols !== undefined) {
@@ -504,15 +606,36 @@ export class ApexCoordinator extends EventEmitter {
         const symbolsToHunt = this.autopilotAllSymbols
             ? ALL_SYMBOLS.filter((s) => this.enabledSymbols.has(s))
             : [this.activeSymbol];
-        // Step 1: Deterministic fast scan of all watched symbols
+        const marketRegime = this.computeMarketRegime();
+        this.maybeAutoFocusBestVenue(false);
+        // Step 1: Regime-aware fast scan of all watched symbols
+        // When SYNTHETICS_ROTATION is active, prioritize high-liquidity Deriv Synthetics ahead of flat Regular majors!
         const ranked = symbolsToHunt
-            .map((sym) => ({ sym, ...this.analyzeSymbol(sym) }))
+            .map((sym) => ({ sym, isSyn: isSyntheticSymbol(sym), ...this.analyzeSymbol(sym) }))
             .sort((a, b) => {
+            const aVenueBoost = marketRegime.mode === 'SYNTHETICS_ROTATION'
+                ? a.isSyn
+                    ? 12
+                    : 0
+                : marketRegime.mode === 'REGULAR_PRIME'
+                    ? !a.isSyn
+                        ? 8
+                        : 0
+                    : 0;
+            const bVenueBoost = marketRegime.mode === 'SYNTHETICS_ROTATION'
+                ? b.isSyn
+                    ? 12
+                    : 0
+                : marketRegime.mode === 'REGULAR_PRIME'
+                    ? !b.isSyn
+                        ? 8
+                        : 0
+                    : 0;
             const aReady = a.aria.status === 'CONFIRMED' ? 1 : 0;
             const bReady = b.aria.status === 'CONFIRMED' ? 1 : 0;
             if (bReady !== aReady)
                 return bReady - aReady;
-            return b.aria.scorePct - a.aria.scorePct;
+            return b.aria.scorePct + bVenueBoost - (a.aria.scorePct + aVenueBoost);
         });
         const results = [];
         // To protect Gemini free-tier quota, invoke LLM on the single top-ranked actionable symbol or active chart;
@@ -640,6 +763,7 @@ export class ApexCoordinator extends EventEmitter {
                 ? this.brain.getActiveDirectionalLock(symbol, aria.candidateDirection)
                 : null;
             const symbolPolicy = this.brain.getSymbolPolicy(symbol, this.journal.getEntries(), this.execution.getRiskConfig().minAriaScore);
+            const marketRegime = this.computeMarketRegime();
             const decision = await this.desk.conveneDesk({
                 tech: technical,
                 aria,
@@ -654,6 +778,7 @@ export class ApexCoordinator extends EventEmitter {
                 newsShield: newsSummary,
                 activeDirectionalLock: activeLock,
                 symbolPolicy,
+                marketRegime,
                 allowLlm: !skipLlm && (forceLlm || (this.desk.isGeminiEnabled() && candleKey !== prevKey)),
             });
             this.execution.setGeminiStatus(this.desk.isGeminiEnabled(), this.desk.getModelName(), this.desk.getLastError(), decision.poweredBy === 'GEMINI'
@@ -683,9 +808,10 @@ export class ApexCoordinator extends EventEmitter {
                             candleTime: technical.latestCandle.time,
                         });
                         this.pushActivity(symbol, 'EXECUTED', `SNIPER PULLBACK LIMIT SET ${ord.direction} ${symbol} @ ${ord.limitPrice}`, `Waiting for pullback to E20/OB/FVG (${playbook.fractal.alignedCount}/4 TF) · Expires in ${ord.expiresInBars} bars · SL ${ord.stopLoss} · TP2 ${ord.takeProfit2}`);
+                        this.maybeAutoFocusBestVenue(false, symbol);
                     }
                     else {
-                        await this.dispatchPlanExecution({
+                        const executed = await this.dispatchPlanExecution({
                             plan: decision.plan,
                             decision,
                             ariaScore: aria.scorePct,
@@ -695,6 +821,9 @@ export class ApexCoordinator extends EventEmitter {
                             sourceLabel: 'AUTOPILOT',
                             playbookLabel: `${playbook.name} (${playbook.fractal.alignedCount}/4 TF)`,
                         });
+                        if (executed) {
+                            this.maybeAutoFocusBestVenue(false, symbol);
+                        }
                     }
                 }
                 else if (mode === 'COPILOT') {
@@ -1004,6 +1133,7 @@ export class ApexCoordinator extends EventEmitter {
         const riskConfig = this.execution.getRiskConfig();
         const positions = this.execution.getPositions();
         const clusterExposure = computeClusterExposure(positions, portfolio.equity, riskConfig.maxClusterRiskPct || 1.35);
+        const marketRegime = this.computeMarketRegime();
         return {
             timestamp: Date.now(),
             activeSymbol: this.activeSymbol,
@@ -1017,6 +1147,7 @@ export class ApexCoordinator extends EventEmitter {
             autopilotAllSymbols: this.autopilotAllSymbols,
             enabledSymbols: Array.from(this.enabledSymbols),
             liveSymbols: Array.from(this.liveCandlesBySymbol.keys()),
+            marketRegime,
             portfolio,
             accounts: this.execution.getAccounts(),
             riskConfig,

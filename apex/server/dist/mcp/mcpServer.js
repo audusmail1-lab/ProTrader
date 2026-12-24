@@ -3,7 +3,18 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { ApexCoordinator } from '../engine/apexCoordinator.js';
 import { runScenarioBacktest } from '../engine/executionEngine.js';
-const SYMBOL_ENUM = z.enum(['XAU/USD', 'EUR/USD', 'GBP/USD', 'USD/JPY', 'BTC/USD', 'R_100']);
+const SYMBOL_ENUM = z.enum([
+    'XAU/USD',
+    'EUR/USD',
+    'GBP/USD',
+    'USD/JPY',
+    'BTC/USD',
+    'R_100',
+    'R_75',
+    'R_50',
+    '1HZ100V',
+    '1HZ75V',
+]);
 async function main() {
     const coordinator = new ApexCoordinator();
     await coordinator.init();

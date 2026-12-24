@@ -5,6 +5,10 @@ const SYMBOL_TO_CTRADER = {
     'USD/JPY': { symbol: 'USDJPY', label: 'USD/JPY', supported: true },
     'BTC/USD': { symbol: 'BTCUSD', label: 'BTC/USD', supported: true },
     R_100: { symbol: 'R_100', label: 'Volatility 100', supported: false },
+    R_75: { symbol: 'R_75', label: 'Volatility 75', supported: false },
+    R_50: { symbol: 'R_50', label: 'Volatility 50', supported: false },
+    '1HZ100V': { symbol: '1HZ100V', label: 'Volatility 100 (1s)', supported: false },
+    '1HZ75V': { symbol: '1HZ75V', label: 'Volatility 75 (1s)', supported: false },
 };
 export function mapCtraderSymbolToApex(raw) {
     const clean = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');

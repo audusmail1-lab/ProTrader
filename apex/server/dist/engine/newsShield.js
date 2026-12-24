@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isSyntheticSymbol } from './derivFeed.js';
 const SYMBOL_CURRENCIES = {
     'XAU/USD': ['USD', 'ALL'],
     'EUR/USD': ['EUR', 'USD', 'ALL'],
@@ -7,6 +8,10 @@ const SYMBOL_CURRENCIES = {
     'USD/JPY': ['USD', 'JPY', 'ALL'],
     'BTC/USD': ['USD', 'ALL'],
     R_100: [], // Deriv synthetic index — unaffected by macro fiat releases!
+    R_75: [],
+    R_50: [],
+    '1HZ100V': [],
+    '1HZ75V': [],
 };
 /**
  * Live Macro Economic News Blackout Shield.
@@ -191,8 +196,8 @@ export class MacroNewsShield {
             minutesToNextHighImpact: minToNext,
             nextEvent: nextHigh,
             upcomingEvents: upcoming.slice(0, 5),
-            summary: symbol === 'R_100'
-                ? 'Synthetic Index (R_100) — insulated from fiat macro news spikes.'
+            summary: isSyntheticSymbol(symbol)
+                ? `Deriv Synthetic (${symbol}) — 24/7 algorithmic liquidity, insulated from fiat macro news.`
                 : nextHigh && minToNext !== null
                     ? `Clear · Next ${nextHigh.currency} high-impact: ${nextHigh.title} in ${Math.max(0, minToNext)}m.`
                     : 'Macro news rails clear for current session.',

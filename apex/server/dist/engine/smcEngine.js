@@ -149,6 +149,14 @@ export function getTypicalSpread(symbol) {
             return 14.0;
         case 'R_100':
             return 0.3;
+        case 'R_75':
+            return 22.0;
+        case 'R_50':
+            return 0.03;
+        case '1HZ100V':
+            return 1.8;
+        case '1HZ75V':
+            return 1.4;
     }
 }
 export function analyzeSmc(symbol, candles) {

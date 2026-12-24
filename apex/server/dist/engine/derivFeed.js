@@ -1,12 +1,34 @@
 import WebSocket from 'ws';
-export const ALL_SYMBOLS = [
+export const REGULAR_SYMBOLS = [
     'XAU/USD',
     'EUR/USD',
     'GBP/USD',
     'USD/JPY',
     'BTC/USD',
-    'R_100',
 ];
+export const SYNTHETIC_SYMBOLS = [
+    'R_100',
+    'R_75',
+    'R_50',
+    '1HZ100V',
+    '1HZ75V',
+];
+export const ALL_SYMBOLS = [...REGULAR_SYMBOLS, ...SYNTHETIC_SYMBOLS];
+export function isSyntheticSymbol(symbol) {
+    return SYNTHETIC_SYMBOLS.includes(symbol);
+}
+export const SYMBOL_DISPLAY_LABELS = {
+    'XAU/USD': 'XAU/USD (Gold)',
+    'EUR/USD': 'EUR/USD',
+    'GBP/USD': 'GBP/USD',
+    'USD/JPY': 'USD/JPY',
+    'BTC/USD': 'BTC/USD',
+    R_100: 'Vol 100 (R_100)',
+    R_75: 'Vol 75 (R_75)',
+    R_50: 'Vol 50 (R_50)',
+    '1HZ100V': 'Vol 100 1s',
+    '1HZ75V': 'Vol 75 1s',
+};
 export const SYMBOL_TO_DERIV = {
     'XAU/USD': 'frxXAUUSD',
     'EUR/USD': 'frxEURUSD',
@@ -14,6 +36,10 @@ export const SYMBOL_TO_DERIV = {
     'USD/JPY': 'frxUSDJPY',
     'BTC/USD': 'cryBTCUSD',
     R_100: 'R_100',
+    R_75: 'R_75',
+    R_50: 'R_50',
+    '1HZ100V': '1HZ100V',
+    '1HZ75V': '1HZ75V',
 };
 export const DERIV_TO_SYMBOL = {
     frxXAUUSD: 'XAU/USD',
@@ -22,6 +48,10 @@ export const DERIV_TO_SYMBOL = {
     frxUSDJPY: 'USD/JPY',
     cryBTCUSD: 'BTC/USD',
     R_100: 'R_100',
+    R_75: 'R_75',
+    R_50: 'R_50',
+    '1HZ100V': '1HZ100V',
+    '1HZ75V': '1HZ75V',
 };
 /**
  * Simultaneous 6-Symbol Live Deriv WebSocket Client.

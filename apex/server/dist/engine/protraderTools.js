@@ -1,3 +1,4 @@
+import { isSyntheticSymbol } from './derivFeed.js';
 export function evaluateAriaChecklist(tech) {
     const dir = tech.ltfBias !== 'NEUTRAL' ? tech.ltfBias : tech.htfBias !== 'NEUTRAL' ? tech.htfBias : 'NEUTRAL';
     if (dir === 'NEUTRAL') {
@@ -200,23 +201,28 @@ export function evaluateAriaChecklist(tech) {
 }
 export function evaluateSentinel(tech) {
     const warnings = [];
-    // Session quality assessment
+    const isSynthetic = isSyntheticSymbol(tech.symbol);
+    // Session quality assessment — Deriv Synthetics run 24/7 with continuous algorithmic liquidity!
     let sessionQuality = 'MODERATE';
-    if (tech.session === 'LDN' || tech.session === 'NY' || tech.session === 'LDN_NY_OVERLAP') {
+    if (isSynthetic) {
+        sessionQuality = 'OPTIMAL';
+    }
+    else if (tech.session === 'LDN' || tech.session === 'NY' || tech.session === 'LDN_NY_OVERLAP') {
         sessionQuality = 'OPTIMAL';
     }
     else if (tech.session === 'TYO' || tech.session === 'SYD') {
         sessionQuality = 'LOW_LIQUIDITY';
         warnings.push(`${tech.session} session active — lower institutional volume increases fakeout & stop-hunt risk before London open.`);
     }
-    // Volatility / chop detection
+    // Volatility / chop detection (calibrated per market class: Synthetics naturally carry 0.4–1.1% ATR!)
     const recentCrosses = tech.emaCrosses.filter((c) => c.index >= tech.ema20Series.length - 18).length;
+    const volSpikeThreshold = isSynthetic ? 1.85 : tech.symbol === 'BTC/USD' ? 1.25 : 0.42;
     let regime = 'PULLBACK_IN_TREND';
     if (recentCrosses >= 3 || tech.emaStack === 'FLAT') {
         regime = 'CHOP_RANGE';
         warnings.push('Multiple recent 20/50 EMA whipsaws detected — choppy mean-reverting regime.');
     }
-    else if (tech.atrPct > 0.35) {
+    else if (tech.atrPct > volSpikeThreshold) {
         regime = 'VOLATILITY_SPIKE';
         warnings.push(`Elevated ATR volatility (${tech.atrPct}%) — widen stops or reduce size.`);
     }
@@ -371,6 +377,7 @@ export function buildScannerCandidate(tech, aria, sentinel, oracle, meta) {
     }
     return {
         symbol: tech.symbol,
+        marketClass: isSyntheticSymbol(tech.symbol) ? 'SYNTHETIC' : 'REGULAR',
         price: tech.price,
         changePct: tech.changePct,
         bias: aria.candidateDirection,
