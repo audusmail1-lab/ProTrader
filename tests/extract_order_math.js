@@ -43,7 +43,7 @@ function loadOrderMath() {
 globalThis.__orderMath = {
   otSpec, otFmtPx, otMoney, otMoneyAuto, otQuote, otMarketOpen, otClosedNote,
   otMinDist, otConv, otPnl, otPipValue, otMarginFor, otAccount,
-  PAIR_MAP, pairPrices, otBook, otInfo, otDigits, TR, TK, S,
+  PAIR_MAP, pairPrices, otBook, otInfo, otDigits, TR, TK, S, XQ,
   CLASS_SPECS, SPEC_OVERRIDE,
 };
 `;
