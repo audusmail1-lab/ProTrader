@@ -22448,11 +22448,13 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
       // (iOS home-screen apps otherwise check at most once a day).
       const check = () => { try { reg.update(); } catch (_) {} };
       document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+      setInterval(() => { if (!document.hidden) check(); }, 10 * 60000);      // a chart left open all day hears about it too
       check();
     }).catch(e => console.info('[pwa] sw not registered:', e.message));
     // The worker serves the cached shell first and revalidates behind it;
     // when it finds a newer deploy it says so, and we offer a one-tap reload.
     const offerUpdate = () => {
+      if (typeof QX !== 'undefined' && QX.active && QX.active()) { clearTimeout(offerUpdate._t); offerUpdate._t = setTimeout(offerUpdate, 60000); return; }      // never over the one-tap buttons
       const t = document.createElement('button');
       t.id = 'updateToast';
       t.textContent = 'Update ready — tap to reload';

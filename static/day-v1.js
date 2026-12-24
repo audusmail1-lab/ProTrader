@@ -240,11 +240,11 @@
     if (!active()) await savePrefs({active: pb.id});
     return pb;
   }
-  let booksIn = false;
+  let booksIn = 0;      // when they were last fetched: a playbook changed on another device arrives when you come back to the page
   async function loadBooks() {
-    if (booksIn || !signed) return;
-    booksIn = true;
-    try { const r = await fetch('/api/journal/playbooks', {credentials: 'same-origin', cache: 'no-store'}); if (r.ok) { const j = await r.json(); if (Array.isArray(j.playbooks)) window.JPRO.savePlaybooksLocal(j.playbooks); } } catch (_) { booksIn = false; }
+    if (!signed || Date.now() - booksIn < 30000) return;
+    booksIn = Date.now();
+    try { const r = await fetch('/api/journal/playbooks', {credentials: 'same-origin', cache: 'no-store'}); if (r.ok) { const j = await r.json(); if (Array.isArray(j.playbooks)) window.JPRO.savePlaybooksLocal(j.playbooks); } } catch (_) { booksIn = 0; }
     paint();
   }
 
@@ -325,7 +325,8 @@
   const quickOn = () => safe(() => QX.active(), false);
   function tell(id, m) {
     const o = told();
-    if (!P.talk || quickOn() || busy() || st.ask.length || $('dxAsk') || $('dxSay') || o.ids.includes(id)) return false;
+    if (!P.talk || quickOn() || busy() || st.ask.length || $('dxAsk') || ($('dxSay') && !(m.now && ['hello', 'wrap'].includes(st.say))) || o.ids.includes(id)) return false;
+    hush();      // m.now: a setup is worth more than a greeting
     o.ids.push(id); try { localStorage.setItem(TOLD, JSON.stringify(o)); } catch (_) {}
     const el = document.createElement('section'); el.id = 'dxSay'; el.className = 'dx-pop'; el.setAttribute('role', 'status');
     el.innerHTML = `<div class="dx-askhd">${m.ico || ''}<div class="grow"><b>${esc(m.t)}</b></div><button type="button" class="dx-x" data-dx="hush" aria-label="Close">✕</button></div><p>${esc(m.s)}</p>${m.act ? `<div class="dx-askft"><button type="button" class="dx-btn pri" data-dx="${m.act[1]}" ${m.act[2] ? `data-v="${esc(m.act[2])}"` : ''}>${esc(m.act[0])}</button><button type="button" class="dx-btn ghost" data-dx="hush">Not now</button></div>` : ''}`;
@@ -405,11 +406,12 @@
   const ago = ms => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? plural(m, 'minute') + ' ago' : 'at ' + clock(ms); };
   function planHtml() {
     const p = planState(), all = books();
-    if (!p) return `<div class="dxp-none"><h3>Your plan, beside the chart</h3><p>Write down what must be true before you enter. The app checks what it can against the chart, you tick the rest, and it tells you when a setup matches.</p>${btn(all.length ? 'Choose my playbook' : 'Set up my plan', 'tab', 'playbook', 'pri')}</div>`;
+    if (!p && all.length) return `<div class="dxp-none"><h3>Nothing is being watched yet</h3><p>${all.length > 1 ? 'You have playbooks, but none of them is switched on.' : 'You have a playbook, but it is not switched on.'} Pick one and the app starts ticking its chart checks here.</p><div class="dxp-pick">${all.slice(0, 6).map(b => `<button type="button" class="dx-btn${all.length > 1 ? '' : ' pri'}" data-dx="use" data-v="${esc(b.id)}">${all.length > 1 ? '' : 'Watch '}${esc(b.name)}</button>`).join('')}</div>${btn('See my playbooks', 'tab', 'playbook', 'txt')}</div>`;
+    if (!p) return `<div class="dxp-none"><h3>Your plan, beside the chart</h3><p>Write down what must be true before you enter. The app checks what it can against the chart, you tick the rest, and it tells you when a setup matches.</p>${btn('Set up my plan', 'tab', 'playbook', 'pri')}</div>`;
     const {pb, c} = p, tick = (on, no) => `<i class="${on ? 'ok' : no ? 'no' : ''}" aria-hidden="true">${on ? '✓' : no ? '✕' : ''}</i>`;
     const step = (t, i) => { const tf = tfOf(t), on = p.done.includes(i), seen = tf && p.seen[tf], here = tf && safe(() => S.tf, '') === tf; return `<li class="${on ? 'on' : ''}"><button type="button" class="dxp-row" data-dx="planstep" data-v="${i}" aria-pressed="${on}">${on ? tick(true) : `<i aria-hidden="true">${i + 1}</i>`}<span>${esc(t)}${seen ? `<small>${tf.toUpperCase()} looked at ${ago(seen)}</small>` : ''}</span></button>${tf && !here && !on ? `<button type="button" class="dxp-tf" data-dx="plantf" data-v="${tf}" title="Show ${tf.toUpperCase()} on the chart">${tf.toUpperCase()}</button>` : ''}</li>`; };
     const W = p.watch && window.PLANW, next = W && !p.inIt ? c.rows.find(r => r.required && !r.on && r.measured && r.measured.watch) : null;
-    const rule = r => { const m = r.measured, no = m && m.ok === false && !r.on; return `<li class="${r.on ? 'on' : no ? 'no' : ''}${r === next ? ' next' : ''}"><button type="button" class="dxp-row" data-dx="planrule" data-v="${esc(r.id)}" aria-pressed="${r.on}">${tick(r.on, no)}<span>${esc(r.text)}${r.required ? '' : ' <em>optional</em>'}${m && !r.byHand ? `<small>${esc(m.why)}${m.at ? ` · ${esc(m.at)}` : ''}</small>` : r.byHand && m ? `<small>${r.on ? 'Ticked' : 'Unticked'} by you. The app reads: ${esc(m.why)}</small>` : W && !m ? '<small>Yours to judge. Tap to tick it.</small>' : ''}</span></button>${W ? W.rowHtml(pb, r) : ''}${W ? W.termHtml(pb, r.id) : ''}</li>`; };
+    const rule = r => { const m = r.measured, no = m && m.ok === false && !r.on; return `<li class="${r.on ? 'on' : no ? 'no' : ''}${r === next ? ' next' : ''}"><button type="button" class="dxp-row" data-dx="planrule" data-v="${esc(r.id)}" aria-pressed="${r.on}">${tick(r.on, no)}<span>${esc(r.text)}${r.required ? '' : ' <em>optional</em>'}${m && !r.byHand ? `<small>${esc(m.why)}${m.at ? ` · ${esc(m.at)}` : ''}</small>` : r.byHand && m ? `<small>${r.on ? 'Ticked' : 'Unticked'} by you. The app reads: ${esc(m.why)}</small>` : W && !m ? '<small>Yours to judge. Tap to tick it.</small>' : ''}${m && m.soon && !r.byHand && !p.inIt ? `<small class="pw-soon ${m.soon[0]}">${m.soon[0] === 'on' ? 'Would tick' : 'Would come off'} if this ${m.soon[1]} candle closed right now</small>` : ''}</span></button>${W ? W.rowHtml(pb, r) : ''}${W ? W.termHtml(pb, r.id) : ''}</li>`; };
     const part = (id, t, note, body, on) => `<details class="dxp-part" data-part="${id}${p.inIt ? '|in' : ''}" ${(st.planOpen || {})[id + (p.inIt ? '|in' : '')] ?? on ? 'open' : ''}><summary><b>${t}</b><span>${note}</span></summary>${body}</details>`, text = L => `<ol class="dxp-txt">${L.map(x => `<li>${esc(x)}</li>`).join('')}</ol>`;
     return `<div class="dxp-hd">${all.length > 1 ? `<select data-dxc="planbook" aria-label="Trading plan">${all.map(b => `<option value="${esc(b.id)}" ${b.id === pb.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>` : `<h3>${esc(pb.name)}</h3>`}<button type="button" class="dx-link" data-dx="planedit" data-v="${esc(pb.id)}">Edit</button></div>${window.PLANW ? window.PLANW.headHtml(pb) : ''}
       <div class="dxp-score ${p.all ? 'ok' : ''}"><div class="dxp-ring">${ring(p, 62)}<b>${p.total ? `${p.met}<small>/${p.total}</small>` : '–'}</b></div><div class="grow">${p.inIt ? `<b>You are in ${esc(p.name)}</b><span>${p.total ? p.all ? 'Every rule was met when you entered. ' : `${p.met} of ${p.total} rules were met when you entered. ` : ''}Now manage it by the plan.</span>` : p.watch ? `<b>${esc(p.head)}</b><span>${p.now}</span>` : `<b>${p.all ? 'Matches your plan' : p.met === 0 ? 'Not checked yet' : 'Not yet'}</b><span>${p.all ? `Every step and rule is met on ${esc(p.name)}.` : `${p.now} on ${esc(p.name)}`}</span>`}</div></div>${W ? W.fillHtml(pb, p) : ''}
@@ -422,7 +424,7 @@
     const el = $('planPane'); if (!el || !el.classList.contains('active') || !ready) return;
     const f = document.activeElement; if (f && el.contains(f) && f.tagName === 'SELECT') return;
     const h = planHtml(); if (el._h === h) return;
-    const keep = f && el.contains(f) ? [f.dataset.dx, f.dataset.v] : null; el.innerHTML = h; el._h = h; safe(() => window.PSTORY.mount());
+    const keep = f && el.contains(f) ? [f.dataset.dx, f.dataset.v] : null; el.innerHTML = h; el._h = h; safe(() => window.PLANW.pulse()); safe(() => window.PSTORY.mount());
     if (!el._wired) { el._wired = true; el.addEventListener('click', e => { const m = e.target.closest('summary'), d = m && m.parentNode; if (d) { st.planOpen = Object.assign({}, st.planOpen, {[d.dataset.part]: !d.open}); el._h = ''; } }); }
     if (keep) { const b = [...el.querySelectorAll(`[data-dx="${keep[0]}"]`)].find(x => x.dataset.v === keep[1]); if (b) b.focus({preventScroll: true}); }
   }
@@ -800,7 +802,7 @@
     if (window.JV3) JV3.onNote = () => { byEng = null; setTimeout(paint, 50); };
     load().then(() => { uid = user() ? String(user().id || user().email || 1) : null; safe(() => window.JV3.dayLoad()).then(() => { fcAt = 0; paint(); }).catch(() => {}); loadBooks(); });
     setInterval(beat, 2000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && signed) load(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && signed) { load(); if (!st.edit) loadBooks(); } });
   }
 
   /* A setup is news only while a trade could follow it: not past a limit, and not in a market already open. */

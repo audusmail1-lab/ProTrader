@@ -36,7 +36,7 @@ BOOT = """
   window.BID = 1.0850; otQuote = id => ({ok: true, stale: false, bid: BID, ask: BID + .00008, last: BID, hasSpread: true, spread: .00008, src: 'test', age: 0, exec: false});
   otMarketOpen = () => true; S.balance = 10000; S.riskPct = 1; S.trades = []; TR.positions = []; TR.orders = []; S.wsConnected = true;
   const pb = Object.assign(JSON.parse(JSON.stringify(JPRO.TEMPLATES.find(t => t.name.startsWith('BOS')))), {id: 'pbx', markets: ['EUR/USD', 'GBP/USD'], timeframe: '1H'});
-  pb.rules.push({id: 'own', text: 'I am calm', required: false}); JPRO.savePlaybooksLocal([pb]); const st = TDAY._state(); st.P.active = 'pbx'; st.P.talk = true;
+  pb.rules.push({id: 'own', text: 'I am calm', required: false}); JPRO.savePlaybooksLocal([pb]); const st = TDAY._state(); st.P.active = 'pbx'; st.P.talk = true; localStorage.setItem('protrader.day.told.v1', JSON.stringify({d: DAYCORE.dayKey(Date.now(), 'Africa/Lagos'), ids: ['hello']}));
   selectPair('frxEURUSD'); S.tf = '1h';
   /* closing prices: flat, a swing high at 110, a pullback to 100, then a break and a pullback into the zone */
   const FLAT = Array.from({length: 60}, (_, i) => 100 + (i % 2)), UP = [102, 104, 106, 108, 110, 108.5, 107, 105, 103, 101.5, 100];
@@ -80,6 +80,23 @@ def run(pg, phone):
     check(v["why"][-1] == "Yours to judge. Tap to tick it.", f"{who}: a rule only a person can judge stays theirs", v["why"])
     check(drawn(pg) == 0, f"{who}: nothing is drawn before there is a setup")
 
+    # between two candles it shows that it is alive, what would change, and never ticks early
+    beat = "(PLANW.pulse(), document.querySelector('.pw-beat').textContent)"
+    t = pg.evaluate(beat); check("Last look" in t and "Next look in" in t and "away from what it waits for" in t, f"{who}: it says when it looked and when it looks again", t)
+    pg.evaluate("(() => { const c = S.candles[S.candles.length - 1]; c.close = c.high = 1.0862; S.candleProvenance = {symbol: S.sym, timeframe: S.tf, source: 'Deriv', observedAt: Date.now() / 1000}; PLANW.tick(); TDAY.paint(); })()"); pg.wait_for_timeout(300)
+    v = pg.evaluate(PLAN); soon = pg.evaluate("[...document.querySelectorAll('.pw-soon')].map(e => e.textContent)")
+    check(v["score"] == "0/5" and not any(v["on"]) and soon and soon[0] == "Would tick if this 1H candle closed right now", f"{who}: a candle still open can only say 'would tick'", (v["score"], soon))
+    check("the close decides" in pg.evaluate(beat), f"{who}: and the line says the close decides")
+    pg.evaluate("S.candleProvenance = null; S.wsConnected = false"); t = pg.evaluate(beat); check("Last look" in t and pg.evaluate("document.querySelector('.pw-bar').classList.contains('lost')") is False, f"{who}: a dropped line does not hide the last look", t)
+    pg.evaluate("window.DN = Date.now; Date.now = () => DN() + 3600e3; 0"); t = pg.evaluate(beat); check("No prices reaching the app" in t and pg.evaluate("document.querySelector('.pw-bar').classList.contains('lost')"), f"{who}: no prices is not the same as a closed market", t)
+    pg.evaluate("S.wsConnected = true"); t = pg.evaluate(beat); check("Catching up" in t, f"{who}: back online it says it is catching up", t)
+    pg.evaluate("PLANW._state().DB.get('frxEURUSD|1h').same = true"); t = pg.evaluate(beat); check("looks closed" in t, f"{who}: and only a market that answers with the same candle looks closed", t)
+    pg.evaluate("Date.now = DN; feedPath('frxEURUSD', PATH.start)"); pg.wait_for_timeout(300)
+    t = pg.evaluate("""(() => { const pb = JPRO.getPlaybooksLocal()[0], keep = JSON.stringify(pb); const sw = JSON.parse(keep); sw.rules = [{id: 'a', text: 'Equal highs/lows or PDH/PDL swept', required: true}, {id: 'b', text: 'CHoCH confirms rejection', required: true}];
+      JPRO.savePlaybooksLocal([sw]); PLANW.tick(); const v = PLANW.state(sw), was = BID, say = p => { BID = p; PLANW.pulse(); return document.querySelector('.pw-beat').textContent; }, N = v.next, mid = (N.up + N.down) / 2;
+      const r = {set: !!v.setup, up: N.up, down: N.down, mid: say(mid), low: say(N.up - .0001)}; BID = was; JPRO.savePlaybooksLocal([JSON.parse(keep)]); PLANW.tick(); TDAY.paint(); return r; })()""")
+    check(not t["set"] and t["up"] < t["down"] and "away from what it waits for" in t["mid"] and "the close decides" in t["low"], f"{who}: waiting for a sweep it measures to the low below or the high above", t)
+
     away, back = ("closeMobilePanel()", "openMobilePanel('plan')") if phone else ("setRTab('trade', null)", "setRTab('plan', null)")
     pg.evaluate(away); pg.wait_for_timeout(400)
     pg.evaluate("feedPath('frxEURUSD', PATH.start.concat(PATH.brk.slice(0, 1)))"); pg.wait_for_timeout(300)
@@ -92,7 +109,9 @@ def run(pg, phone):
     pg.evaluate("window.CHIME = 0; const _f = ALERT_ENGINE.fire; ALERT_ENGINE.fire = e => { CHIME++; return _f(e); }; feedPath('frxEURUSD', PATH.start.concat(PATH.brk, PATH.back)); 0"); pg.wait_for_timeout(500)
     v = pg.evaluate(PLAN)
     check(pg.evaluate("CHIME === 1 && !document.getElementById('dxSay')"), f"{who}: a trader already reading the plan hears it, and no card covers it")
-    pg.evaluate(away); pg.wait_for_timeout(400); pg.evaluate("localStorage.removeItem('protrader.planwatch.told.v1'); PLANW.tick()"); pg.wait_for_timeout(300)
+    pg.evaluate(away); pg.wait_for_timeout(400)
+    pg.evaluate("localStorage.removeItem('protrader.day.told.v1'); TDAY.tell('hello', {t: 'Good morning', s: 'A greeting.'}); localStorage.removeItem('protrader.planwatch.told.v1')"); check("Good morning" in pg.evaluate("document.getElementById('dxSay').innerText"), f"{who}: a greeting is on screen")
+    pg.evaluate("PLANW.tick()"); pg.wait_for_timeout(300)          # the setup is worth more than the greeting
     check(v["score"] == "3/5" and v["head"] == "Your setup is here" and "for a buy" in v["sub"] and v["chips"][0].endswith("Ready"), f"{who}: the chart part completes", v)
     say = pg.evaluate("document.getElementById('dxSay')?.innerText || ''")
     check("Your setup is here: EUR/USD 1H" in say and "not that it will win" in say, f"{who}: a card says so once", say)
@@ -130,13 +149,25 @@ def run(pg, phone):
     check(pg.evaluate("!TK.slOn && !TK.tpOn && !document.querySelector('.pw-fill')"), f"{who}: and takes them off when asked")
     check(v["wide"] <= 0 and pg.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0, f"{who}: nothing runs off the side", v["wide"])
 
+    # a laptop that slept wakes to a half-drawn candle whose time is up: it is not a closed candle until the next one starts
+    t = pg.evaluate("""(() => { const H = 3600, end = Math.floor(Date.now() / 1000 / H) * H, mk = (n, last) => Array.from({length: n}, (_, i) => ({time: last - (n - 1 - i) * H, open: 1.08, high: 1.081, low: 1.079, close: 1.0800 + (i % 3) * .0001, vol: 0}));
+      const db = PLANW._state().DB, keep = [S.candles, S.candleProvenance, db.get('frxEURUSD|1h')], lastRead = () => { db.delete('frxEURUSD|1h'); PLANW.tick(); const d = db.get('frxEURUSD|1h'); return d.bars ? (end - d.bars[d.bars.length - 1].time) / H : null; };
+      S.candleProvenance = {symbol: 'frxEURUSD', timeframe: '1h', source: 'Deriv', observedAt: Date.now() / 1000}; S.candles = mk(100, end - H); const woke = lastRead(); S.candles = mk(100, end); const next = lastRead();
+      [S.candles, S.candleProvenance] = keep; db.set('frxEURUSD|1h', keep[2]); TDAY.hush(); PLANW.tick(); return {woke, next}; })()""")
+    check(t == {"woke": 2, "next": 1}, f"{who}: a half-drawn candle is never read as closed", t)
+
     # another market in the plan completes while this one is on screen; in Quick mode it must not put a card over the buttons
     pg.evaluate("TDAY.hush(); feedPath('frxGBPUSD', PATH.start.concat(PATH.brk, PATH.back))"); pg.wait_for_timeout(300)
     check("GBP/USD 1H" in pg.evaluate("document.getElementById('dxSay')?.innerText || ''"), f"{who}: a setup on another market in the plan is announced")
     pg.click("#dxSay [data-dx=pwopen]"); pg.wait_for_timeout(500); check(pg.evaluate("S.sym") == "frxGBPUSD", f"{who}: one tap goes there")
     pg.evaluate("selectPair('frxEURUSD'); TDAY.hush(); window.QA = QX.active; QX.active = () => true; localStorage.removeItem('protrader.planwatch.told.v1'); PLANW._state().RES.clear(); feedPath('frxGBPUSD', PATH.start.concat(PATH.brk, PATH.back)); QX.active = QA; 0")
     check(pg.evaluate("!document.getElementById('dxSay') && document.getElementById('voiceText').textContent").__str__().startswith("Your setup is here: GBP/USD"), f"{who}: in Quick mode it is one line of text, never a card")
-    pg.evaluate("openMobilePanel('plan')" if phone else "setRTab('plan', null)"); pg.click("#planPane [data-dx=pwon]"); pg.wait_for_timeout(300)
+    pg.evaluate("openMobilePanel('plan')" if phone else "setRTab('plan', null)")
+    # a playbook that is not switched on is never watched: the panel says so and one tap starts it
+    pg.evaluate("TDAY._state().P.active = null; TDAY.paint()"); pg.wait_for_timeout(300); t = pg.evaluate("document.getElementById('planPane').innerText")
+    check("Nothing is being watched yet" in t and "not switched on" in t, f"{who}: no active playbook is said out loud", t[:120])
+    pg.click("#planPane [data-dx=use]"); pg.wait_for_timeout(500); check(pg.evaluate("TDAY._state().P.active") == "pbx" and pg.evaluate("!!document.querySelector('.pw-live')"), f"{who}: and one tap switches it on")
+    pg.click("#planPane [data-dx=pwon]"); pg.wait_for_timeout(300)
     check(pg.evaluate("document.querySelector('.pw-live').textContent") == "Not watching" and pg.evaluate("TDAY.ticketCtx().watch") is None, f"{who}: it can be switched off")
     dead = pg.evaluate("(() => { showToast('A message as wide as the ones the app really shows here.', 50); const r = document.getElementById('voiceToast').getBoundingClientRect(), e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !!(e && e.closest('#voiceToast')); })()")
     check(not dead, f"{who}: a message strip never swallows a tap")

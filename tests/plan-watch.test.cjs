@@ -94,3 +94,18 @@ test('the checklist takes the chart ticks, and a tick by hand still wins', () =>
   const b = C.checklist(OB, {bos: false, zone: true}, ctx); assert.equal(b.rows.find(r => r.id === 'bos').on, false); assert.equal(b.rows.find(r => r.id === 'zone').on, true);
   assert.equal(C.checklist(OB, {}, {rr: 3}).met, 1, 'without the watcher nothing changes');
 });
+
+test('how far back it looks never changes a tick: the last 1000 candles read the same as the whole history', () => {
+  let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, path = []; let x = 1000; for (let i = 0; i < 2600; i++) path.push(x += (rnd() - .5) * 8);
+  const B = bars(path), SW = {id: 's', minRR: 2, rules: [rule('sw', 'Equal highs/lows or PDH/PDL swept'), rule('ch', 'CHoCH confirms rejection'), rule('no', 'Entry taken without chasing candle')]};
+  let alive = 0;
+  for (const pb of [OB, SW]) { const s = spec(pb), all = W.follower(s, {tfSec: 900}); B.forEach((b, i) => { all.step(b); if (i < 1300 || i % 29) return; const a = all.read(), w = W.follow(s, B.slice(i - 998, i + 1), {tfSec: 900}); assert.deepEqual([w.met, w.setup && w.setup.key], [a.met, a.setup && a.setup.key], `candle ${i}`); if (a.setup) alive++; }); }
+  assert.ok(alive > 20, 'the walk really holds setups');
+});
+
+test('while it waits it says what has to happen, in plain words', () => {
+  let seed = 11; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, path = [], said = new Set(); let x = 1000; for (let i = 0; i < 2600; i++) path.push(x += (rnd() - .5) * 8);
+  const w = W.follower(spec(OB), {tfSec: 900}); bars(path).forEach((b, i) => { w.step(b); const v = w.read(); if (i > 60 && !v.setup) said.add(v.wait.replace(/[\d.]+/g, '#').replace(/ +$/, '')); });
+  assert.ok([...said].some(t => /^Waits for price to pause and leave a new (high|low) to break$/.test(t)), [...said].join(' | '));
+  for (const t of said) assert.match(t, /^Waits for (price to pause and leave a (new|clear) (high|low|high or low)( to break)?|a candle to close (above|below) #( or below #)?)$/);
+});

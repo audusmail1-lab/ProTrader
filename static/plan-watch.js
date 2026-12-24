@@ -103,14 +103,14 @@
       if (r.kind === 'block') return s.ob ? {ok: true, why: `${f(s.ob.bottom)} to ${f(s.ob.top)}, ${s.ob.touched ? 'touched and still holding' : 'not touched since'}`, mark: {type: 'box', top: s.ob.top, bottom: s.ob.bottom, t0: B[s.ob.i].time, dir: d}} : {ok: false, wait: 'No clear block at the start of this move'};
       if (r.kind === 'zone') {
         const len = Math.abs(s.ext - s.org), back = len ? (up ? s.ext - b.close : b.close - s.ext) / len : 0, p1 = s.ext - d * len * r.lo, p2 = s.ext - d * len * r.hi, lo = Math.min(p1, p2), hi = Math.max(p1, p2), mark = {type: 'box', top: hi, bottom: lo, t0: B[s.start].time, dir: d, soft: true};
-        return back >= r.lo - 1e-9 && back <= r.hi + 1e-9 ? {ok: true, why: `Pulled back ${Math.round(back * 100)}% of the move`, mark} : {ok: false, mark, to: mid(hi, lo, d), wait: back > r.hi ? `Went past the zone: ${Math.round(back * 100)}% back` : `Waits for a close between ${f(lo)} and ${f(hi)}`};
+        return back >= r.lo - 1e-9 && back <= r.hi + 1e-9 ? {ok: true, why: `Pulled back ${Math.round(back * 100)}% of the move`, mark} : {ok: false, mark, to: mid(hi, lo, d), band: [Math.min(lo, hi), Math.max(lo, hi)], wait: back > r.hi ? `Went past the zone: ${Math.round(back * 100)}% back` : `Waits for a close between ${f(lo)} and ${f(hi)}`};
       }
       if (r.kind === 'gap') return s.gap ? {ok: true, why: `Strong candle left a gap, ${f(s.gap.bottom)} to ${f(s.gap.top)}`, mark: {type: 'box', top: s.gap.top, bottom: s.gap.bottom, t0: B[s.gap.i - 2].time, dir: d}} : {ok: false, wait: `Waits for a strong candle ${up ? 'up' : 'down'} that leaves a gap`};
       if (r.kind === 'gapback' || r.kind === 'blockback') {
         const z = r.kind === 'gapback' ? s.gap : s.ob, what = r.kind === 'gapback' ? 'gap' : 'block';
         if (!z) return {ok: false, wait: `Waits for the ${what}`};
         const from = Math.max(r.kind === 'gapback' ? z.i + 1 : s.i + 1, i - 2); let hit = false; for (let k = from; k <= i; k++) if (B[k].low <= z.top && B[k].high >= z.bottom) hit = true;
-        return hit ? {ok: true, why: `Price came back to the ${what}`} : {ok: false, to: up ? z.top - .2 * (z.top - z.bottom) : z.bottom + .2 * (z.top - z.bottom), wait: `Waits for price to come back to ${f(up ? z.top : z.bottom)}`};
+        return hit ? {ok: true, why: `Price came back to the ${what}`} : {ok: false, to: up ? z.top - .2 * (z.top - z.bottom) : z.bottom + .2 * (z.top - z.bottom), band: [z.bottom, z.top], wait: `Waits for price to come back to ${f(up ? z.top : z.bottom)}`};
       }
       if (r.kind === 'htf') {
         const T = r.tfs.map(x => [x.toUpperCase(), opt.htf && opt.htf[x] ? dirAt(opt.htf[x], at(i)) : null]);
@@ -206,7 +206,7 @@
       out.checks = S.chk; out.met = S.met;
     } else if (spec.anchor && n) {
       const T = big.trend, h = big.hi && big.hi.open ? big.hi.price : null, l = big.lo && big.lo.open ? big.lo.price : null, any = [h != null && `above ${f(h)}`, l != null && `below ${f(l)}`];
-      let wait = 'Waits for the next clear swing'; const next = out.next = {up: null, down: null};      // the price that would start a setup, each way
+      let wait = spec.anchor === 'sweep' ? 'Waits for a new clear high or low to form' : T > 0 ? `Waits for price to pause and leave a new ${spec.anchor === 'choch' ? 'low' : 'high'} to break` : T < 0 ? `Waits for price to pause and leave a new ${spec.anchor === 'choch' ? 'high' : 'low'} to break` : 'Waits for price to pause and leave a clear high or low'; const next = out.next = {up: null, down: null};      // the price that would start a setup, each way
       if (spec.anchor === 'sweep') { const near = up => levels.filter(x => x.up === up && x.src !== 'pivot').sort((a, c) => Math.abs(a.price - last.close) - Math.abs(c.price - last.close))[0], a = near(true), c = near(false); next.up = c ? c.price : null; next.down = a ? a.price : null; if (!a && !c && spec.src.length === 1 && spec.src[0] === 'asia') wait = asia && asia.set ? 'No Asian high or low left to sweep today' : 'Waits for the Asian session to finish'; if (!a && !c && spec.src.length === 1 && spec.src[0] === 'asia' && asia && asia.set && asia.n * tf < 3 * 3600) wait = 'This market has no Asian session today, so this plan cannot start here'; if (a || c) wait = `Waits for a wick ${[a && `above ${f(a.price)}`, c && `below ${f(c.price)}`].filter(Boolean).join(' or ')} that closes back inside`; }
       else if (spec.anchor === 'gap') wait = 'Waits for a strong candle that leaves a gap';
       else { const up = spec.anchor === 'bos' ? T >= 0 : spec.anchor === 'choch' ? T <= 0 : true, down = spec.anchor === 'bos' ? T <= 0 : spec.anchor === 'choch' ? T >= 0 : true; if (up) next.up = h; if (down) next.down = l; const w = spec.anchor === 'bos' ? (T > 0 ? any[0] : T < 0 ? any[1] : any.filter(Boolean).join(' or ')) : spec.anchor === 'choch' ? (T > 0 ? any[1] : T < 0 ? any[0] : null) : any.filter(Boolean).join(' or '); if (w) wait = `Waits for a candle to close ${w}`; }

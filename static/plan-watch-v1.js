@@ -44,9 +44,10 @@
     const k = sym + '|' + tf, sec = W.TF[tf], now = Date.now() / 1000; let d = DB.get(k); if (!d) DB.set(k, d = {bars: null, busy: false, next: 0, err: ''});
     const replay = safe(() => REPLAY.active, false);
     if (!replay && sym === safe(() => S.sym) && tf === safe(() => S.tf) && safe(() => ariaHistoryStatus().available, false) && S.candles.length > 80) {
-      const L = S.candles, a = L[L.length - 1], z = a.time + sec > now ? L[L.length - 2] : a, was = d.bars && d.bars[d.bars.length - 1];
-      if (!was || was.time !== z.time || was.close !== z.close) d.bars = closed(L, sec);
-      d.err = ''; return d;
+      // a chart candle is only finished once the next one has started. The clock alone cannot say so: a laptop that slept wakes to a half-drawn candle.
+      const L = S.candles, z = L[L.length - 2], was = d.bars && d.bars[d.bars.length - 1];
+      if (!was || z.time > was.time || (z.time === was.time && was.close !== z.close)) d.bars = L.slice(Math.max(0, L.length - 1 - BARS), -1);
+      d.err = ''; if (now < d.bars[d.bars.length - 1].time + 2 * sec + 2) return d;
     }
     const last = d.bars && d.bars.length ? d.bars[d.bars.length - 1].time : 0;
     if ((last && now < last + 2 * sec + 2) || d.busy || now < d.next || !safe(() => S.wsConnected, false)) return d;
@@ -55,8 +56,8 @@
     FEEDX.request({ticks_history: t, count: tf === '4h' ? 600 : tf === '1d' ? 400 : BARS, end: 'latest', granularity: sec, style: 'candles', adjust_start_time: 1}, 20000, 2, {key: `plan:${t}:${tf}`}).then(m => {
       const L = closed((m.candles || []).map(c => ({time: +c.epoch, open: +c.open, high: +c.high, low: +c.low, close: +c.close})), sec);
       if (!L.length) throw new Error('no candles');
-      const fresh = L[L.length - 1].time > last; d.bars = L; d.err = ''; d.next = fresh ? 0 : Date.now() / 1000 + Math.min(300, sec / 3);     // a closed market answers with the same candle
-    }).catch(() => { d.err = 'Prices did not load. Trying again.'; d.next = Date.now() / 1000 + 20; }).finally(() => { d.busy = false; setTimeout(tick, 50); });
+      const fresh = L[L.length - 1].time > last; d.bars = L; d.err = ''; d.same = !fresh; d.next = fresh ? 0 : Date.now() / 1000 + Math.min(300, sec / 3);     // a closed market answers with the same candle
+    }).catch(() => { d.err = 'Prices did not load. Trying again.'; d.next = Date.now() / 1000 + (safe(() => S.wsConnected, false) ? 20 : 1); }).finally(() => { d.busy = false; setTimeout(tick, 50); });
     return d;
   }
   function trend(sym, tf) {
@@ -74,6 +75,36 @@
     const v = W.follow(s, d.bars, {tfSec: W.TF[tf], htf, fmt: x => px(sym, x), dir}); Object.assign(v, {sig, sym, tf, bars: d.bars}); RES.set(k, v); return v;
   }
 
+  /* The candle still being drawn, put together from the chart when the chart shows this market in the same or smaller steps. */
+  function forming(sym, tf) {
+    const sec = W.TF[tf], cs = W.TF[safe(() => S.tf, '')], from = Math.floor(Date.now() / 1000 / sec) * sec;
+    if (sym !== safe(() => S.sym) || !cs || cs > sec || sec % cs || safe(() => REPLAY.active, false) || !safe(() => ariaHistoryStatus().available, false)) return null;
+    const L = S.candles, c = []; for (let i = L.length - 1; i >= 0 && L[i].time >= from; i--) c.push(L[i]); if (!c.length || c[c.length - 1].time !== from) return null; c.reverse();
+    return {time: from, open: c[0].open, close: c[c.length - 1].close, high: Math.max(...c.map(b => b.high)), low: Math.min(...c.map(b => b.low))};
+  }
+  /* What would change if that candle closed right now. A look ahead for the trader's eyes only: it never ticks, scores or alerts. */
+  function soon(pb, v) {
+    if (v.loading || v.err || !v.bars) return {}; const f = forming(v.sym, v.tf), last = v.bars[v.bars.length - 1]; if (!f || f.time <= last.time) return {};
+    const k = `${v.sym}|${v.tf}`, s = [v.sig, f.time, f.close, f.high, f.low].join('|'), hit = st.soon; if (hit && hit.k === k && (hit.s === s || (hit.v === v && Date.now() - hit.at < 3000))) return hit.out;
+    const htf = {}; v.spec.htf.forEach(t => { const x = trend(v.sym, t); if (x) htf[t] = x; }); const z = W.follow(v.spec, v.bars.concat(f), {tfSec: W.TF[v.tf], htf, fmt: x => px(v.sym, x), dir: side()}), out = {};
+    v.spec.market.forEach(r => { const a = !!(v.checks[r.id] || {}).ok, b = !!(z.checks[r.id] || {}).ok; if (a !== b && r.kind !== 'chase') out[r.id] = b ? 'on' : 'off'; });
+    st.soon = {k, s, v, out, at: Date.now()}; return out;
+  }
+  /* The line that shows it is alive between candles: when it last looked, when it looks again, how far price is from what it waits for. */
+  function beatText(pb) {
+    const v = read(pb, S.sym); if (v.err) return v.err; if (v.loading) return ''; const sec = W.TF[v.tf], last = v.bars[v.bars.length - 1].time + sec, now = Date.now() / 1000, left = last + sec - now, T = v.tf.toUpperCase();
+    if (left < 0 && lost()) return `No prices reaching the app right now. Last look ${clock(last)}. It catches up by itself.`;
+    if (left < -15) return (DB.get(v.sym + '|' + v.tf) || {}).same || safe(() => v.sym === S.sym && ariaHistoryStatus().marketClosed, false) ? `Last look ${clock(last)}. No new ${T} candle since, so this market looks closed.` : `Last look ${clock(last)}. Catching up on the candles since then.`;
+    const mins = left > 5400 ? `${Math.floor(left / 3600)} h ${Math.round(left % 3600 / 60)} min` : left > 90 ? `${Math.round(left / 60)} min` : left > 0 ? `${Math.max(1, Math.round(left))} sec` : 'a moment';
+    // the price it waits for: a level to close past, a zone to close inside (none away when price is in it), or the level the next check names
+    const q = safe(() => otQuote(v.sym), null), p = q && q.ok ? q.last ?? q.bid : v.price, N = v.next || {}, off = [];
+    if (!v.setup) { const sw = v.spec.anchor === 'sweep'; if (N.up != null) off.push(sw ? p - N.up : N.up - p); if (N.down != null) off.push(sw ? N.down - p : p - N.down); }      // a sweep starts a buy from below
+    else if (!v.setup.complete) { const c = v.spec.market.filter(r => r.required).map(r => v.checks[r.id] || {}).find(x => !x.ok && x.to != null); if (c) off.push(c.band ? Math.max(c.band[0] - p, p - c.band[1]) : Math.abs(c.to - p)); }
+    const gap = off.length && p > 0 ? Math.min(...off) : null, there = Object.values(soon(pb, v)).includes('on') || (gap != null && gap <= 0);
+    return `Last look ${clock(last)}. Next look in ${mins}, when this ${T} candle closes.${there ? ' Price is there now, and the close decides.' : gap != null ? ` Price is ${px(v.sym, gap)} away from what it waits for.` : ''}`;
+  }
+  const lost = () => !safe(() => S.wsConnected, false), behind = () => { const v = lost() && safe(() => read(book(), S.sym), null); return !!(v && v.bars) && Date.now() / 1000 > v.bars[v.bars.length - 1].time + 2 * W.TF[v.tf]; };
+  function pulse() { const e = document.querySelector('#planPane [data-pwbeat]'); if (!e || !e.offsetParent) return; safe(() => e.previousElementSibling.classList.toggle('lost', P.on && behind())); const pb = book(), t = pb && P.on && watchable(pb) ? beatText(pb) : ''; if (e.textContent !== t) e.textContent = t; }
   const side = () => safe(() => TK.side, 'buy') === 'sell' ? -1 : 1, ticketStop = () => safe(() => TK.slOn && Number.isFinite(TK.sl) ? TK.sl : null, null);
   /* Everything needed to tell this plan's story in one market: its candles, rules and bigger picture (plan-story-v1.js). */
   function data(pb, sym) {
@@ -83,9 +114,9 @@
   /* ── ticks for the checklist (day-core.js checklist reads ctx.watch) ── */
   function ctx(pb, sym) {
     if (!P.on || !watchable(pb)) return null;
-    const v = read(pb, sym), out = {};
+    const v = read(pb, sym), out = {}, ahead = sym === safe(() => S.sym) ? soon(pb, v) : {};
     // still to come is not the same as wrong: only a trend against the setup, or a stop in the wrong place, reads as a no
-    v.spec.market.forEach(r => { const c = v.checks[r.id]; out[r.id] = c ? {ok: c.ok ? true : c.ok === false && v.setup && (r.kind === 'htf' || r.kind === 'ema') ? false : null, why: c.ok ? c.why : c.wait || c.why || '', at: c.ok && c.at ? clock(c.at) : null, watch: true, mark: !!c.mark && !!v.setup} : {ok: null, why: v.err || 'Reading the candles', watch: true}; });
+    v.spec.market.forEach(r => { const c = v.checks[r.id]; out[r.id] = c ? {ok: c.ok ? true : c.ok === false && v.setup && (r.kind === 'htf' || r.kind === 'ema') ? false : null, why: c.ok ? c.why : c.wait || c.why || '', at: c.ok && c.at ? clock(c.at) : null, watch: true, mark: !!c.mark && !!v.setup, soon: ahead[r.id] ? [ahead[r.id], v.tf.toUpperCase()] : null} : {ok: null, why: v.err || 'Reading the candles', watch: true}; });
     if (v.spec.stop) { const sl = ticketStop(), q = W.stopCheck(v.loading ? null : v.setup, side(), sl, x => px(sym, x)); out[v.spec.stop.id] = {ok: q.ok ? true : v.setup && sl != null ? false : null, why: q.why || q.wait, watch: true, mark: !!v.setup}; }
     return out;
   }
@@ -117,7 +148,7 @@
     const tf = tfFor(pb), own = planTf(pb), ct = chartTf(), opts = [...new Set([own, ct, W.TF[P.tf[pb.id]] ? P.tf[pb.id] : null].filter(Boolean))], M = markets(pb), here = S.sym;
     const n = (pb.rules || []).filter(r => r.required !== false).length, chips = P.on && M.length > 1 ? `<div class="pw-mk" role="group" aria-label="Markets in this plan">${M.map(m => { const v = read(pb, m), c = v.setup && v.setup.complete ? 'ok' : v.setup ? 'go' : ''; return `<button type="button" class="${c} ${m === here ? 'here' : ''}" data-dx="pwgo" data-v="${esc(m)}" aria-pressed="${m === here}"><i aria-hidden="true"></i>${esc(label(m))}<b>${short(v, n)}</b></button>`; }).join('')}</div>` : '';
     return `<div class="pw-bar ${P.on ? '' : 'off'}"><span class="pw-live"><i aria-hidden="true"></i>${P.on ? 'Watching' : 'Not watching'}</span>${P.on ? `${opts.length > 1 ? `<select data-dxc="pwtf" aria-label="Timeframe to watch">${opts.map(t => `<option value="${t}" ${t === tf ? 'selected' : ''}>${t.toUpperCase()}${t === tf ? '' : t === own ? ', the plan’s' : t === ct ? ', like the chart' : ''}</option>`).join('')}</select>` : `<b class="pw-tf">${tf.toUpperCase()}</b>`}
-      <button type="button" class="pw-t ico" data-dx="pwmarks" aria-pressed="${P.marks}" aria-label="Marks on the chart" title="${P.marks ? 'Hide' : 'Show'} the marks on the chart">${EYE}</button>` : ''}<button type="button" class="pw-t" data-dx="pwon" aria-pressed="${P.on}">${P.on ? 'Stop' : 'Watch my plan'}</button></div>${chips}${P.on && !inPlan(pb, here) ? `<p class="pw-out">${esc(label(here))} is not one of this plan’s markets.</p>` : ''}`;
+      <button type="button" class="pw-t ico" data-dx="pwmarks" aria-pressed="${P.marks}" aria-label="Marks on the chart" title="${P.marks ? 'Hide' : 'Show'} the marks on the chart">${EYE}</button>` : ''}<button type="button" class="pw-t" data-dx="pwon" aria-pressed="${P.on}">${P.on ? 'Stop' : 'Watch my plan'}</button></div>${P.on ? '<p class="pw-beat" data-pwbeat></p>' : ''}${chips}${P.on && !inPlan(pb, here) ? `<p class="pw-out">${esc(label(here))} is not one of this plan’s markets.</p>` : ''}`;
   }
   /* Levels this panel put on the ticket belong to one setup. When that setup is gone they are the wrong levels. */
   const leftOver = v => { const F = st.filled; return !!F && F.sym === v.sym && ticketStop() === F.sl && !v.loading && !v.err && (!v.setup || v.setup.key !== F.key); };
@@ -285,7 +316,7 @@
     const name = `${label(v.sym)} ${v.tf.toUpperCase()}`, base = `${pb.id}|${v.sym}|${v.tf}|${s.key}`, n = v.bars.length;
     if (s.complete && s.fresh) {
       if (told(base)) return; const text = `All ${v.total} chart checks are in, for a ${way(s.dir)}. Read your plan first. It means this is your setup, not that it will win.`;
-      const shown = looking(v.sym) || safe(() => window.TDAY.tell(`pw:${base}`, {t: `Your setup is here: ${name}`, s: text, act: ['Show me', 'pwopen', `${v.sym}|${v.tf}`], ms: 30000}), false); if (!shown) safe(() => showToast(`Your setup is here: ${name}, a ${way(s.dir)}. All ${v.total} chart checks are in.`, 6000));
+      const shown = looking(v.sym) || safe(() => window.TDAY.tell(`pw:${base}`, {t: `Your setup is here: ${name}`, s: text, act: ['Show me', 'pwopen', `${v.sym}|${v.tf}`], ms: 30000, now: true}), false); if (!shown) safe(() => showToast(`Your setup is here: ${name}, a ${way(s.dir)}. All ${v.total} chart checks are in.`, 6000));
       safe(() => window.ALERT_ENGINE.fire({category: 'price', tag: 'plan:' + base, title: `Your setup is here: ${name}`, body: text, sym: v.sym, noBanner: true, noOsNotify: !document.hidden}));
     } else if (!s.complete && v.total > 2 && v.met === v.total - 1) {
       const lastOn = Math.max(...v.spec.market.map(r => (v.checks[r.id] || {}).ok ? v.checks[r.id].at : 0)); if (lastOn < v.bars[n - 1].time + W.TF[v.tf] || told(base + ':a') || looking(v.sym)) return;
@@ -299,6 +330,7 @@
     const L = markets(pb).map(m => read(pb, m)); safe(() => freshHand(pb)); L.forEach(v => safe(() => speak(pb, v)));
     const sig = pb.id + L.map(v => [v.sym, v.tf, v.sig, v.loading, v.err].join()).join('/'); if (sig !== st.sig) { st.sig = sig; draw(); TOUR(); }
   }
-  setInterval(tick, 2000);
-  window.PLANW = {act, tick, ctx, data, markets, place, ink, watchable, headline, headHtml, fillHtml, rowHtml, termHtml, moreHtml, noteHand, state: pb => P.on && watchable(pb) ? read(pb, S.sym) : null, _state: () => ({P, DB, RES, st, read, levels, spec})};
+  setInterval(tick, 2000); setInterval(pulse, 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); pulse(); } });      // back from another app: catch up at once
+  window.PLANW = {act, tick, pulse, ctx, data, markets, place, ink, watchable, headline, headHtml, fillHtml, rowHtml, termHtml, moreHtml, noteHand, state: pb => P.on && watchable(pb) ? read(pb, S.sym) : null, _state: () => ({P, DB, RES, st, read, levels, spec})};
 })();
