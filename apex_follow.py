@@ -1,7 +1,7 @@
 """APEX trades a member's own cTrader DEMO account.
 
-One APEX (apex/members/brain.mjs) keeps a practice book of its own. It sends that book here: what is open, where the stop
-is now, what it closed. This module copies each new trade onto the demo account of every member who switched it on, then
+One APEX (apex_slow.py) keeps a practice book of its own. It hands that book over here: what is open, where the stop is
+now, what it closed. This module copies each new trade onto the demo account of every member who switched it on, then
 keeps those trades in step: moves the stop, takes half off, closes.
 
 What holds here, whatever else changes:
@@ -9,7 +9,8 @@ What holds here, whatever else changes:
   * The server decides the size and the limits: the same review and send a member's own order goes through (at most 1% a
     trade, 2% open, 3% a day, three losses), with the stop on the order itself.
   * An opening order is sent once. The claim is written down before anything is sent, so a restart cannot send it again,
-    and a lost answer is looked up at cTrader. A trade that could not be placed in time is missed, never placed late.
+    and a lost answer is looked up at cTrader. A trade that could not be placed in its time is missed. Only an order that
+    was never sent, because cTrader could not be reached to check it, is tried again within that time.
   * It only ever touches positions it opened, by their number, and a stop only ever moves towards safety.
   * If APEX or PROTrader stops, each trade keeps its stop and its target at cTrader.
 
@@ -28,19 +29,24 @@ import time
 from contextlib import contextmanager
 from typing import Any, Optional
 
+import apex_slow
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TERMS = "2026-12-24"              # the wording of the box a member ticks (static/apex-follow.js); change both together
 PLACES = 25                       # members at once: each trade is a separate order, on a connection of its own
 RISKS = ("0.25", "0.5", "1")      # % of the account a trade may lose
-FRESH_S = 30                      # a trade APEX opened longer ago than this is missed, not chased
+FRESH_S = 30                      # a trade APEX opened longer ago than this is missed, not chased, unless APEX gives it longer
+AGAIN_S = 60                      # how long until an order that could not be checked is tried again
+BUSY = (429, 500, 502, 503, 504)  # answers that say nothing about the order itself
 MOVED = 0.3                       # and so is one whose price has moved this much of the way to its stop
 ENGINE_S = 40                     # no word from APEX for this long: it is not running
 LOOK_S = 20                       # how often a member's open trades are read back from cTrader
 STEP_S = 10                       # a stop is not moved more often than this
 STEP = 0.08                       # nor by less than this share of the first stop distance
 GONE_S = 30                       # a trade missing from APEX's book this long is no longer looked after: close it
-SYMBOLS = {"XAU/USD": "frxXAUUSD", "EUR/USD": "frxEURUSD", "GBP/USD": "frxGBPUSD", "USD/JPY": "frxUSDJPY", "BTC/USD": "cryBTCUSD"}
-NAMES = {"XAU/USD": "Gold", "BTC/USD": "Bitcoin"}
+SYMBOLS = {"XAU/USD": "frxXAUUSD", "EUR/USD": "frxEURUSD", "GBP/USD": "frxGBPUSD", "USD/JPY": "frxUSDJPY", "BTC/USD": "cryBTCUSD",
+           "ETH/USD": "cryETHUSD"}
+NAMES = {"XAU/USD": "Gold", "BTC/USD": "Bitcoin", "ETH/USD": "Ether"}
 OPEN_STATES = ("sending", "checking", "open", "closing")
 
 
@@ -109,7 +115,10 @@ class Follow:
                 CREATE TABLE IF NOT EXISTS log(id INTEGER PRIMARY KEY, uid TEXT NOT NULL, at REAL NOT NULL, text TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS log_uid ON log(uid, id);
             """)
-            # Not sent before the last stop: missed. Sent, answer unknown: looked up.
+            if "window" not in {r["name"] for r in db.execute("PRAGMA table_info(signals)")}:
+                db.execute(f"ALTER TABLE signals ADD COLUMN window REAL NOT NULL DEFAULT {FRESH_S}")
+            # Not sent before the last stop: tried again if APEX gives the trade longer, else missed. Sent, answer unknown: looked up.
+            db.execute("UPDATE trades SET state='later', acted=0 WHERE state='sending' AND review IS NULL AND signal IN (SELECT id FROM signals WHERE window>?)", (FRESH_S,))
             db.execute("UPDATE trades SET state='skipped', why='PROTrader restarted before it was sent.' WHERE state='sending' AND review IS NULL")
             db.execute("UPDATE trades SET state='checking' WHERE state='sending'")
 
@@ -155,7 +164,7 @@ class Follow:
     def engine_state(self) -> dict:
         e, on = self.engine, self.now() - self.engine["at"] < ENGINE_S
         return {"on": on, "live": on and bool(e.get("live")), "stopped": bool(e.get("stopped")) and on, "waiting": e.get("waiting", []) if on else [],
-                "today": e.get("today", 0), "build": e.get("build", "")}
+                "today": e.get("today", 0), "rule": e.get("rule", ""), "watch": e.get("watch", []), "next": (int(self.now()) // 86400 + 1) * 86400}
 
     def ingest(self, book: dict) -> bool:
         """Take in APEX's whole book. Returns whether anything changed that members' accounts must follow."""
@@ -167,7 +176,7 @@ class Follow:
         with self._lock:
             self.engine = {"at": now, "live": book.get("live") is True, "stopped": str(book.get("stopped") or ""), "waiting": waiting,
                            "today": int(_num(book.get("tradesToday")) or 0),
-                           "build": re.sub(r"[^0-9a-f]", "", str(book.get("build") or ""))[:12]}
+                           "rule": re.sub(r"[^\w.-]", "", str(book.get("rule") or ""))[:20], "watch": self._watch(book.get("watch"))}
             with self.db() as db:
                 known = {r["id"]: r for r in db.execute("SELECT * FROM signals ORDER BY opened DESC LIMIT 400")}
                 for p in book["open"][:20]:
@@ -177,8 +186,8 @@ class Follow:
                     here.add(s["id"])
                     old = known.get(s["id"])
                     if old is None:
-                        db.execute("INSERT INTO signals(id, symbol, side, entry, stop0, stop, tp, half, opened, state, setup) VALUES(?,?,?,?,?,?,?,?,?,'open',?)",
-                                   (s["id"], s["symbol"], s["side"], s["entry"], s["stop0"], s["stop"], s["tp"], s["half"], s["opened"], s["setup"]))
+                        db.execute("INSERT INTO signals(id, symbol, side, entry, stop0, stop, tp, half, opened, state, setup, window) VALUES(?,?,?,?,?,?,?,?,?,'open',?,?)",
+                                   (s["id"], s["symbol"], s["side"], s["entry"], s["stop0"], s["stop"], s["tp"], s["half"], s["opened"], s["setup"], s["window"]))
                         changed = True
                     elif old["state"] == "open" and (old["stop"] != s["stop"] or old["half"] != s["half"]):
                         db.execute("UPDATE signals SET stop=?, half=MAX(half, ?) WHERE id=?", (s["stop"], s["half"], s["id"]))
@@ -209,6 +218,15 @@ class Follow:
         return changed
 
     @staticmethod
+    def _watch(rows: Any) -> list[dict]:
+        """What APEX is waiting for in each market, for the page: the price now and the two closes that would make it act."""
+        out = []
+        for w in rows[:6] if isinstance(rows, list) else []:
+            if isinstance(w, dict) and w.get("symbol") in SYMBOLS and _num(w.get("high")) and _num(w.get("low")):
+                out.append({"symbol": w["symbol"], "price": _num(w.get("price")), "high": _num(w["high"]), "low": _num(w["low"]), "in": w.get("in") is True, "resting": w.get("resting") is True})
+        return out
+
+    @staticmethod
     def _signal(p: Any, now: float) -> Optional[dict]:
         if not isinstance(p, dict) or p.get("symbol") not in SYMBOLS or p.get("side") not in ("buy", "sell") or not re.fullmatch(r"[\w.:-]{3,80}", str(p.get("id") or "")):
             return None
@@ -216,7 +234,7 @@ class Follow:
         if not entry or not stop0 or entry <= 0 or stop0 <= 0 or entry == stop0 or (entry > stop0) != (p["side"] == "buy"):
             return None
         return {"id": str(p["id"]), "symbol": p["symbol"], "side": p["side"], "entry": entry, "stop0": stop0, "stop": _num(p.get("stop")) or stop0, "tp": _num(p.get("tp2")),
-                "half": 1 if p.get("half") else 0, "opened": min(now, opened / 1000) if opened else now, "setup": re.sub(r"[^\w +&/-]", "", str(p.get("setup") or ""))[:60]}
+                "window": max(FRESH_S, min(86400.0, _num(p.get("window")) or FRESH_S)), "half": 1 if p.get("half") else 0, "opened": min(now, opened / 1000) if opened else now, "setup": re.sub(r"[^\w +&/-]", "", str(p.get("setup") or ""))[:60]}
 
     # ── the work ──
     async def run(self) -> None:
@@ -241,7 +259,9 @@ class Follow:
         """One pass: new trades first, then the ones that are open. Each member is a piece of work of its own, so one slow
         account never makes another miss a trade."""
         now = self.now()
-        fresh = [] if self.flag("paused") else self.rows("SELECT * FROM signals WHERE state='open' AND opened>? ORDER BY opened", now - FRESH_S)
+        fresh = [] if self.flag("paused") else self.rows("SELECT * FROM signals WHERE state='open' AND opened+window>? ORDER BY opened", now)
+        with self.db() as db:                                # its time ran out before cTrader could be reached
+            db.execute("UPDATE trades SET state='skipped', closed=? WHERE state='later' AND signal NOT IN (SELECT id FROM signals WHERE state='open' AND opened+window>?)", (now, now))
         busy = {t["uid"] for t in self.rows("SELECT DISTINCT uid FROM trades WHERE state IN ('sending','checking','open','closing')")}
         on = {m["uid"]: m for m in self.rows("SELECT * FROM members WHERE status='on'")} if fresh else {}
         self.tasks = {u: task for u, task in self.tasks.items() if not task.done()}
@@ -273,24 +293,33 @@ class Follow:
         with self.db() as db:                                # the claim comes first: after this, this trade is never tried again
             cur = db.execute("INSERT OR IGNORE INTO trades(uid, signal, account, symbol, side, state, made) SELECT ?,?,?,?,?,'sending',? WHERE EXISTS(SELECT 1 FROM members WHERE uid=? AND status='on' AND account=?)",
                              (uid, s["id"], account, s["symbol"], s["side"], now, uid, account))
-            if not cur.rowcount:
-                return
             tid = cur.lastrowid
+            if not cur.rowcount:                              # tried before: only one that was never sent may go again
+                old = db.execute("SELECT id FROM trades WHERE uid=? AND signal=? AND account=? AND state='later' AND acted<=?", (uid, s["id"], account, now - AGAIN_S)).fetchone()
+                if not old or not db.execute("UPDATE trades SET state='sending', why='' WHERE id=? AND state='later'", (old["id"],)).rowcount:
+                    return
+                tid = old["id"]
 
         def skip(why: str) -> None:
             self.put(tid, state="skipped", why=plain(why), closed=self.now())
 
-        order = {"symbol": SYMBOLS[s["symbol"]], "label": s["symbol"], "side": s["side"], "type": "market", "entryRef": repr(s["entry"]), "sl": repr(s["stop0"]),
-                 "tp": repr(s["tp"]) if s["tp"] else "", "riskPct": m["risk"], "tf": "15m"}
+        ref = s["entry"]                                      # a trade with a long time to get in is measured from the price now
+        if s["window"] > FRESH_S and now - s["opened"] > FRESH_S:
+            ref = next((w["price"] for w in self.engine.get("watch", []) if w["symbol"] == s["symbol"] and w["price"]), ref)
+        by = ref - s["entry"]
+        order = {"symbol": SYMBOLS[s["symbol"]], "label": s["symbol"], "side": s["side"], "type": "market", "entryRef": repr(ref), "sl": repr(s["stop0"] + by),
+                 "tp": repr(s["tp"] + by) if s["tp"] else "", "riskPct": m["risk"], "tf": "15m"}
         code, plan = await self.call(uid, "review", account, order)
+        if s["window"] > FRESH_S and (code in BUSY or "did not send a live price" in str(plan.get("error"))):      # nothing was sent: it could not be asked, or was shut
+            return self.put(tid, state="later", why=plain(plan.get("error")), acted=self.now())
         if code != 200:
             return skip(plan.get("error"))
-        price = _num(plan.get("ask" if s["side"] == "buy" else "bid")) or s["entry"]
-        if abs(price - s["entry"]) > MOVED * abs(s["entry"] - s["stop0"]):
+        price = _num(plan.get("ask" if s["side"] == "buy" else "bid")) or ref
+        if abs(price - ref) > MOVED * abs(s["entry"] - s["stop0"]):
             return skip("The price had already moved.")
         still = self.row("SELECT state FROM signals WHERE id=?", s["id"])
         member = self.row("SELECT status, account FROM members WHERE uid=?", uid)
-        if self.now() - s["opened"] > FRESH_S or not still or still["state"] != "open":
+        if self.now() - s["opened"] > s["window"] or not still or still["state"] != "open":
             return skip("It could not be placed in time.")
         if not member or member["status"] != "on" or member["account"] != account or self.flag("paused"):
             return skip("APEX was paused.")
@@ -521,8 +550,9 @@ class Follow:
         self.nudge()
 
     def record(self) -> dict:
-        """APEX's own finished trades in the book members follow, after the spread. Nothing left out."""
-        rs = self.rows("SELECT symbol, side, r, opened, closed FROM signals WHERE state='closed' AND r IS NOT NULL ORDER BY closed DESC")
+        """APEX's own finished trades in the book members follow, after costs. Nothing left out, but another rule's trades are not its own."""
+        rule = self.engine.get("rule") or ("" if self.engine["at"] else apex_slow.RULE)
+        rs = self.rows("SELECT symbol, side, r, opened, closed FROM signals WHERE state='closed' AND r IS NOT NULL AND substr(id, 1, ?)=? ORDER BY closed DESC", len(rule), rule)
         n = len(rs)
         return {"n": n, "won": sum(x["r"] > 0 for x in rs), "lost": sum(x["r"] < 0 for x in rs), "avgR": round(sum(x["r"] for x in rs) / n, 3) if n else None,
                 "totalR": round(sum(x["r"] for x in rs), 2) if n else None, "since": min((x["opened"] for x in rs), default=None), "last": rs[:12]}
@@ -530,7 +560,7 @@ class Follow:
     def me(self, user: Optional[dict]) -> dict:
         owner = bool(user) and user.get("role") == "teacher"
         out: dict[str, Any] = {"signedIn": bool(user), "owner": owner, "open": self.flag("open") or owner, "paused": self.flag("paused"), "engine": self.engine_state(), "record": self.record(),
-                               "risks": list(RISKS), "enabled": self.broker is not None, "me": None}
+                               "risks": list(RISKS), "enabled": self.broker is not None, "me": None, "test": apex_slow.HISTORY}
         if not user:
             return out
         uid = str(user["id"])
@@ -593,11 +623,3 @@ def delete_user_data(uid: Any) -> int:
         return 0
     return Follow(None).forget(uid)
 
-
-def book_from(raw: bytes) -> dict:
-    if len(raw) > 200_000:
-        raise ValueError("That is too long.")
-    try:
-        return json.loads(raw)
-    except ValueError:
-        raise ValueError("Send JSON.") from None

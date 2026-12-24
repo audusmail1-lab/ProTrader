@@ -362,6 +362,83 @@ class PageDataTests(Base):
         out = self.follow.me(None); self.assertIsNone(out["me"]); self.assertNotIn("ctrader", out)
 
 
+class SlowTests(Base):
+    """The slow rule's trades (apex_slow.py): members have hours to get in, so a short outage does not cost them the trade."""
+
+    def slow(self, **kw):
+        return self.sig("slow-1-BTC-1", symbol="BTC/USD", entry=97_010.0, stop0=87_010.0, stop=87_010.0, tp1=None, tp2=None, window=6 * 3600, **kw)
+
+    def watch(self, price=97_010.0):
+        return [{"symbol": "BTC/USD", "price": price, "high": 96_000.0, "low": 90_000.0, "in": True, "resting": False}]
+
+    def setUp(self):
+        super().setUp()
+        self.linked(); self.broker.call(lambda: self.acct(1001).update(balance=50_000_00))
+
+    def away(self, times):
+        """cTrader cannot be reached for the first `times` checks."""
+        real, left = self.follow.call, [times]
+
+        async def call(uid, route, *a, **k):
+            if route == "review" and left[0] > 0:
+                left[0] -= 1
+                return 502, {"error": "cTrader could not be reached. Nothing was changed; try again."}
+            return await real(uid, route, *a, **k)
+        self.follow.call = call
+
+    def test_it_goes_on_with_its_stop_and_no_target(self):
+        self.on(risk="1"); self.book(self.slow()); self.step()
+        t, = self.trades(); (n, r), = self.broker.new_orders
+        self.assertEqual((t["state"], t["tp"]), ("open", None)); self.assertFalse(r.relativeTakeProfit); self.assertEqual(r.relativeStopLoss, 10_000 * 100_000)
+        self.assertEqual(t["risk"], 400)                                                      # 1% of $50,000 less the reserve is $475: 0.04 lots, never rounded up
+        self.book(closed=[self.end(self.slow(), 2.0)]); self.step(3); self.later(3, 2); self.assertEqual(self.trades()[0]["state"], "closed"); self.assertEqual(self.positions(), [])
+
+    def test_two_hours_later_it_still_goes_on_measured_from_the_price_now(self):
+        self.book(self.slow()); self.t += 7200; self.price("101000", "101020", 4); self.on(); self.book(self.slow(opened=(time.time() + self.t - 7200) * 1000), watch=self.watch(101_010.0)); self.step()
+        t, = self.trades(); self.assertEqual(t["state"], "open"); self.assertAlmostEqual(t["entry"] - t["stop"], 10_000, delta=30)
+        self.step(); self.assertAlmostEqual(self.trades()[0]["stop"], t["stop"])              # and following it moves nothing
+
+    def test_an_outage_is_waited_out_and_only_one_order_is_sent(self):
+        self.on(); self.away(2); self.book(self.slow(), watch=self.watch()); self.step(3)
+        self.assertEqual((self.trades()[0]["state"], self.broker.new_orders), ("later", []))
+        self.later(61); self.assertEqual(self.trades()[0]["state"], "later"); self.later(61); self.step(3)
+        self.assertEqual((self.trades()[0]["state"], len(self.trades()), len(self.broker.new_orders)), ("open", 1, 1))
+
+    def test_an_outage_longer_than_its_time_is_told(self):
+        self.on(); self.away(99); s = self.slow(); self.book(s); self.step(); self.later(6 * 3600 + 5)
+        t, = self.trades(); self.assertEqual((t["state"], t["why"], self.broker.new_orders), ("skipped", "cTrader could not be reached.", []))
+        self.away(0); self.later(120); self.assertEqual(self.broker.new_orders, [])
+
+    def test_a_shut_market_is_tried_again_and_a_real_refusal_is_not(self):
+        self.on(); self.broker.call(lambda: self.broker.closed_market.add(4)); self.book(self.slow(), watch=self.watch())
+        with patch("ctrader_trade.Session.quotes.__defaults__", (0.5,)):
+            self.step()
+        self.assertEqual(self.trades()[0]["state"], "later")
+        self.broker.call(lambda: self.broker.closed_market.clear()); self.later(61); self.assertEqual(self.trades()[0]["state"], "open")
+        self.linked("cookie-b", "code-b"); self.broker.call(lambda: self.acct(2002).update(balance=100_00)); self.on(B, "2002", "0.25"); self.step(); self.later(61, 2)
+        t, = self.trades("student-b"); self.assertEqual((t["state"], t["why"]), ("skipped", "The smallest trade in this market is too big for this account."))
+
+    def test_a_restart_before_sending_tries_again_and_after_a_pause_it_does_not(self):
+        self.on(); self.away(1); self.book(self.slow(), watch=self.watch()); self.step()
+        with self.follow.db() as db:
+            db.execute("UPDATE trades SET state='sending'")                                     # stopped between the claim and the check
+        self.follow = self.new(); self.assertEqual(self.trades()[0]["state"], "later")
+        self.follow.change(A, "pause", {}); self.book(self.slow(), watch=self.watch()); self.later(61); self.assertEqual(self.broker.new_orders, [])
+        self.follow.change(A, "resume", {}); self.step(); self.assertEqual((self.trades()[0]["state"], len(self.broker.new_orders)), ("open", 1))
+
+    def test_an_older_database_is_brought_along_and_another_rules_trades_are_not_its_record(self):
+        old = self.sig("pos-1"); self.book(old); self.book(closed=[self.end(old, -1.0)])
+        with self.follow.db() as db:
+            db.execute("ALTER TABLE signals DROP COLUMN window")
+        self.follow = self.new(); self.assertEqual(self.follow.record()["n"], 0)               # also before APEX has spoken
+        self.book(closed=[self.end(self.slow(), 1.5)], rule="slow-1"); r = self.follow.record(); self.assertEqual((r["n"], r["avgR"]), (1, 1.5))
+
+    def test_the_page_gets_what_it_waits_for_and_the_test_with_its_bad_years(self):
+        self.book(watch=self.watch() + [{"symbol": "BTC/USD", "high": "x", "low": 1}, 5], rule="slow-1")
+        e = self.follow.me(A)["engine"]; self.assertEqual((len(e["watch"]), e["watch"][0]["high"], e["next"] % 86400), (1, 96_000.0, 0)); self.assertGreater(e["next"], self.follow.now())
+        self.assertLess(self.follow.me(None)["test"]["years"]["2025"], 0)
+
+
 class ShortNameTests(Base):
     def test_ct_paths(self):
         self.assertIn("/apex/", ct.RETURN_PATHS)

@@ -30,6 +30,8 @@ from fastapi import APIRouter, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 import apex_follow
+import apex_slow
+import sentinel_core
 
 router = APIRouter(tags=["apex"])
 
@@ -68,12 +70,18 @@ def _attach_follow(app) -> None:
 
     @asynccontextmanager
     async def lifespan(a):
-        task = asyncio.create_task(apex_follow.SELF.run())
+        work = [asyncio.create_task(apex_follow.SELF.run())]
+        if os.getenv("APEX_MEMBERS", "1") != "0":
+            try:                                              # its book cannot be read: members see that APEX is not running, the app starts
+                work.append(asyncio.create_task(apex_slow.Slow(apex_follow.SELF.path).run(apex_follow.SELF.ingest, sentinel_core.DERIV_WS_URL)))
+            except Exception as exc:
+                print(f"[ProTrader] APEX for members did not start: {type(exc).__name__}: {exc}")
         try:
             async with inner(a) as state:
                 yield state
         finally:
-            task.cancel()
+            for task in work:
+                task.cancel()
 
     app.router.lifespan_context = lifespan
 
@@ -713,7 +721,7 @@ async def apex_ctrader_internal_close_all(request: Request):
 # ── APEX on a member's own cTrader demo account (apex_follow.py) ──
 # These routes reach the member's own settings and nothing of the owner's APEX.
 NO_STORE = {"Cache-Control": "no-store"}
-FOLLOW_V = "v148-20261224"
+FOLLOW_V = "v149-20261224"
 
 
 def _follow_for(request: Request) -> bool:
@@ -816,20 +824,6 @@ async def apex_follow_admin(action: str, request: Request):
     except ValueError as exc:
         return JSONResponse(status_code=400, content={"error": str(exc)}, headers=NO_STORE)
     return JSONResponse(await asyncio.to_thread(apex_follow.SELF.owner_view), headers=NO_STORE)
-
-
-@router.post("/api/apex/follow/internal/book")
-async def apex_follow_book(request: Request):
-    """From the APEX that members follow, over the loopback with this boot's secret."""
-    if not _verify_internal_token(request):
-        return JSONResponse(status_code=403, content={"error": "Unauthorized internal bridge token."})
-    if apex_follow.SELF is None:
-        return _no_follow()
-    try:
-        await asyncio.to_thread(apex_follow.SELF.ingest, apex_follow.book_from(await request.body()))
-    except ValueError as exc:
-        return JSONResponse(status_code=400, content={"error": str(exc)})
-    return JSONResponse({"ok": True})
 
 
 # ── Same-Origin Reverse Proxy for PROTrader APEX SPA, REST & WebSocket ──

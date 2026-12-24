@@ -35,3 +35,10 @@ def test_every_imported_local_module_is_in_the_image():
     missing = sorted(seen - have)
     assert not missing, f"imported by the server but not copied in the Dockerfile: {missing}"
     assert "contract_book.py" in have and "paper_monitor.py" in have and "joel_twin.py" in have
+
+
+def test_everything_the_image_copies_is_in_the_repository():
+    """A folder that was removed but is still copied stops the build, and with it the launch."""
+    gone = [p for line in open(os.path.join(ROOT, "Dockerfile")) if line.startswith("COPY ") and "--from=" not in line
+            for p in line.split()[1:-1] if not os.path.exists(os.path.join(ROOT, p))]
+    assert not gone, f"copied in the Dockerfile but not in the repository: {gone}"
