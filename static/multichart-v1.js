@@ -494,7 +494,13 @@
           stayInDrawingMode: false,
           interval: TV_INTERVAL[this.tf] || undefined,
           fontFamily: "'Geist',system-ui,sans-serif",
-          bars: () => this.candles.map(b => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.vol || 0 })),
+          bars: () => {
+            if (window.FRVP_POC && window.FRVP_POC.normalizeBarsForVolumeProfile) {
+              return window.FRVP_POC.normalizeBarsForVolumeProfile(this.candles);
+            }
+            const hasVol = this.candles.filter(b => Number(b.vol) > 0).length >= Math.max(3, Math.floor(this.candles.length * 0.1));
+            return this.candles.map(b => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: hasVol ? (b.vol || 0) : Math.max(1e-6, Math.abs(b.high - b.low)) }));
+          },
           timeInfo: () => ({
             timeZone: (typeof TZ !== 'undefined' && TZ.mode === 'utc') ? 'UTC' : (Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'),
             intraday: this.tf !== '1d' && this.tf !== '1w',

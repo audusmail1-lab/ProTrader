@@ -1822,6 +1822,16 @@ svg.ico{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.7;st
 #dtFloat{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:30;display:flex;align-items:center;gap:2px;padding:4px;border:1px solid var(--bd-2);border-radius:10px;background:var(--bg-glass);backdrop-filter:blur(10px);box-shadow:0 10px 30px rgba(0,0,0,.35);max-width:calc(100% - 16px);overflow-x:auto;scrollbar-width:none}
 #dtFloat[hidden]{display:none}#dtFloat::-webkit-scrollbar{display:none}
 .dt-ftitle{font:600 12px var(--font-display);color:var(--tx-2);padding:0 8px 0 6px;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis}
+.dt-vp-poc{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;margin-right:2px;border-radius:6px;background:color-mix(in srgb,var(--red) 16%,transparent);border:1px solid color-mix(in srgb,var(--red) 45%,transparent);color:var(--red-lt,var(--red));font:700 11px var(--font-mono);white-space:nowrap}
+.dt-vp-poc.is-tested{opacity:.72}
+.dt-vp-card{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 14px 4px;padding:8px 10px;border-radius:9px;border:1px solid var(--bd-1);background:var(--bg-3)}
+.dt-vp-stat{display:flex;flex-direction:column;gap:2px;min-width:0}
+.dt-vp-stat small{font:700 9.5px var(--font-display);letter-spacing:.06em;text-transform:uppercase;color:var(--tx-3)}
+.dt-vp-stat b{font:700 11.5px var(--font-mono);color:var(--tx-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dt-vp-stat.is-poc b{color:var(--red-lt,var(--red))}
+.dt-vp-meta{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:6px;padding-top:4px;border-top:1px solid var(--bd-1);font:600 10px var(--font-display);color:var(--tx-3)}
+.dt-vp-num{width:68px;height:26px;padding:0 6px;border-radius:6px;border:1px solid var(--bd-2);background:var(--bg-3);color:var(--tx-1);font:600 12px var(--font-mono);text-align:right}
+.dt-vp-num:focus{outline:none;border-color:var(--blue)}
 .dt-armed{display:flex;flex-direction:column;padding:0 8px 0 6px;font:600 12px var(--font-display);color:var(--blue-lt);white-space:nowrap}.dt-armed small{font-weight:500;color:var(--tx-3)}
 /* the selection toolbar's controls carry their own colours in every theme: foreground, border, pressed, selected, disabled */
 .dt-fbtn{display:flex;align-items:center;justify-content:center;min-width:32px;height:32px;padding:0 6px;border:1px solid rgba(148,163,184,.22);border-radius:8px;background:rgba(148,163,184,.06);color:#e2e8f0;cursor:pointer;font:600 12px var(--font-mono)}
@@ -1952,6 +1962,8 @@ svg.ico{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.7;st
 [data-theme="light"] .dt-seg{background:#F1F5F9}
 [data-theme="light"] .dt-seg button[aria-pressed=true]{background:#FFFFFF;color:#0F172A;box-shadow:0 1px 2px rgba(15,23,42,.12)}
 [data-theme="light"] .dt-tgl input,[data-theme="light"] .dt-settings input[type=checkbox]{background:rgba(15,23,42,.2)}
+[data-theme="light"] .dt-tgl input:checked,[data-theme="light"] .dt-settings input[type=checkbox]:checked{background:var(--blue,#1D4ED8)}
+[data-theme="light"] .dt-pbtn.dt-primary{background:var(--blue,#1D4ED8);border-color:var(--blue,#1D4ED8);color:#FFFFFF}
 [data-theme="light"] .dt-tgl input::after,[data-theme="light"] .dt-settings input[type=checkbox]::after{background:#FFFFFF}
 [data-theme="light"] .dt-sw2{box-shadow:inset 0 0 0 1px rgba(15,23,42,.22)}
 [data-theme="light"] .dt-sw2.is-on{box-shadow:0 0 0 2px #FFFFFF,0 0 0 4px var(--blue)}
@@ -3678,7 +3690,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 
 <script defer src="/vendor/lightweight-charts-drawing.umd.js?v=0.2.5"></script>
 <script defer src="/vendor/modern-screenshot.umd.js?v=4.6.6"></script>
-<script defer src="/static/multichart-v1.js?v=v131-20261222"></script>
+<script defer src="/static/frvp-poc-v1.js?v=v145-20261224"></script>
+<script defer src="/static/multichart-v1.js?v=v145-20261224"></script>
 <script defer src="/static/community-v1.js?v=v136-20261223"></script>
 <script defer src="/static/patterns-v1.js?v=v136-20261223"></script>
 <script defer src="/static/prop-mode-v1.js?v=v117-20261216"></script>
@@ -5097,6 +5110,29 @@ const CHART_THEME = {
     if (kind === 'rectangle' || kind === 'rotated-rectangle' || kind === 'circle' || kind === 'ellipse' || kind === 'triangle' || kind === 'parallel-channel') {
       return Object.assign(base, { backgroundColor: p.drawingDefault, transparency: p.zoneTransparency });
     }
+    if (kind === 'fixed-range-volume-profile' || kind === 'anchored-volume-profile') {
+      return Object.assign(base, {
+        color: p.down,
+        vp: {
+          rowsLayout: 'rows',
+          rows: 24,
+          vaVolume: 70,
+          placement: kind === 'anchored-volume-profile' ? 'right' : 'left',
+          extendRight: false,
+          extendPocRight: true,
+          showValues: false,
+          upColor: p.volUp,
+          downColor: p.volDown,
+          vaUpColor: p.up,
+          vaDownColor: p.down,
+          boxColor: (typeof FRVP_POC !== 'undefined' && FRVP_POC.defaultBoxColor) ? FRVP_POC.defaultBoxColor(p.analysis.bos) : p.grid,
+          valuesColor: p.text,
+          poc: { visible: true, color: p.down, width: 2, style: 'solid' },
+          vah: { visible: true, color: p.analysis.bos, width: 1, style: 'dashed' },
+          val: { visible: true, color: p.analysis.bos, width: 1, style: 'dashed' },
+        },
+      });
+    }
     return base;
   },
   // Re-arms on every monitor/zoom DPR change so 1x -> 2x -> 4K transitions stay razor sharp.
@@ -5305,6 +5341,7 @@ const CH = {
 
     this.markers = LWC.createSeriesMarkers(this.candle, []);
     BADGES.attach(this.chart, this.candle);
+    if (typeof FRVP_POC !== 'undefined') FRVP_POC.attach(this.chart, this.candle);
     if (typeof PATTERNS_V1 !== 'undefined') PATTERNS_V1.attach(this.chart, this.candle);
     if (typeof PRO_INDICATORS !== 'undefined') PRO_INDICATORS.attach(this.chart, this.candle);
 
@@ -5574,6 +5611,7 @@ const CH = {
     if (legend && legend.dataset) legend.dataset.title = `${S.symLabel} · ${S.tf}`;
     this.applyIndicatorVisibility(true);
     if (typeof PRO_INDICATORS !== 'undefined') PRO_INDICATORS.onCandles(cdles);
+    if (typeof FRVP_POC !== 'undefined') FRVP_POC.refresh(true);
   },
 
   // The fast path: one bar changed, so touch one bar.
@@ -5662,6 +5700,7 @@ const CH = {
       this._dirtyInd.rsi = true;
     }
     if (typeof PRO_INDICATORS !== 'undefined' && PRO_INDICATORS.onLiveBar) PRO_INDICATORS.onLiveBar(cdles);
+    if (typeof FRVP_POC !== 'undefined') FRVP_POC.refresh(false);
   },
 
   vwapArr(cdles) {
@@ -6437,6 +6476,7 @@ const DT = (() => {
     st.loading = false;
     if (typeof COPILOT !== 'undefined' && COPILOT.rethemeDrawings) COPILOT.rethemeDrawings();
     st.dm.redraw();
+    if (typeof FRVP_POC !== 'undefined') FRVP_POC.refresh(true);
   }
 
   /* ── undo / redo (one entry per gesture) ──────────────────── */
@@ -6462,9 +6502,16 @@ const DT = (() => {
   /* ── engine ───────────────────────────────────────────────── */
   function barsForEngine() {
     const c = S.candles || [];
-    if (st._barsSrc === c && st._barsN === c.length && st._barsLast === (c.length ? c[c.length - 1].close : 0)) return st._bars;
-    st._barsSrc = c; st._barsN = c.length; st._barsLast = c.length ? c[c.length - 1].close : 0;
-    st._bars = c.map(b => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.vol || 0 }));
+    const last = c.length ? c[c.length - 1] : null;
+    const sig = last ? `${last.time}:${last.high}:${last.low}:${last.close}:${last.vol || 0}` : '0';
+    if (st._barsSrc === c && st._barsN === c.length && st._barsSig === sig) return st._bars;
+    st._barsSrc = c; st._barsN = c.length; st._barsSig = sig;
+    if (typeof FRVP_POC !== 'undefined' && FRVP_POC.normalizeBarsForVolumeProfile) {
+      st._bars = FRVP_POC.normalizeBarsForVolumeProfile(c);
+    } else {
+      const hasVol = c.filter(b => Number(b.vol) > 0).length >= Math.max(3, Math.floor(c.length * 0.1));
+      st._bars = c.map(b => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: hasVol ? (b.vol || 0) : Math.max(1e-6, Math.abs(b.high - b.low)) }));
+    }
     return st._bars;
   }
   function init() {
@@ -6504,15 +6551,16 @@ const DT = (() => {
     dm.on('change', () => {
       if (st.loading) return;
       if (!(dm.gesture && dm.gesture.active) && !st.pullQ) st.pullQ = requestAnimationFrame(() => { st.pullQ = 0; pullFromEngine(); });
+      if (typeof FRVP_POC !== 'undefined') FRVP_POC.refresh(false);
       if (st.textFor) placeTextEditor(); qRead();
     });
-    dm.on('gestureEnd', () => commit());
+    dm.on('gestureEnd', () => { commit(); if (typeof FRVP_POC !== 'undefined') FRVP_POC.refresh(true); });
     dm.on('add', d => {
       if (st.measuring) { st.measureId = d.id; st.measuring = false; pullFromEngine(); ui(); return; }   // a measurement is never saved
-      commit(); positionSync(d); ui();
+      commit(); positionSync(d); if (typeof FRVP_POC !== 'undefined') FRVP_POC.refresh(true); ui();
     });
-    dm.on('remove', () => { commit(); ui(); });
-    dm.on('update', d => { positionSync(d); if (isPos(d)) positionPanel(); });
+    dm.on('remove', () => { commit(); if (typeof FRVP_POC !== 'undefined') FRVP_POC.refresh(true); ui(); });
+    dm.on('update', d => { positionSync(d); if (isPos(d)) positionPanel(); if (typeof FRVP_POC !== 'undefined' && (d.kind === 'fixed-range-volume-profile' || d.kind === 'anchored-volume-profile')) FRVP_POC.refresh(false); });
     dm.on('selection', () => { dropMeasure(); const p = st.els.panel, ids = dm.selection(); if (p && !(ids.length === 1 && ids[0] === p.dataset.id)) { if (ids.length === 1 && !isMobile()) openStyle(ids[0]); else closePanel(); } ui(); });
     dm.on('tool', () => { if (!dm.tool()) st.measuring = false; ui(); });
     try { CH.chart.timeScale().subscribeVisibleLogicalRangeChange(qRead); CH.chart.subscribeCrosshairMove(() => { if (dm.tool() || dm.selection().length) qRead(); }); } catch (_) {}
@@ -6834,7 +6882,7 @@ const DT = (() => {
     ['Eye', G24('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>')],
   ];
   const SHORT = { lines: 'Lines', fib: 'Fib & Gann', shapes: 'Shapes', text: 'Text', patterns: 'Patterns', measure: 'Measure', icons: 'Icons' };
-  const ALIAS = { 'fib-retracement': 'fibonacci golden pocket pullback', 'horizontal-line': 'level support resistance', 'horizontal-ray': 'level support resistance', 'rectangle': 'box zone supply demand order block', 'long-position': 'buy risk reward stop target', 'short-position': 'sell risk reward stop target', 'brush': 'pen freehand draw', 'text': 'label write words', 'date-and-price-range': 'ruler measure distance', 'price-range': 'ruler measure pips', 'trend-line': 'line diagonal', 'parallel-channel': 'channel', 'font-icon': 'icon emoji sticker arrow check', 'anchored-vwap': 'vwap volume' };
+  const ALIAS = { 'fib-retracement': 'fibonacci golden pocket pullback', 'horizontal-line': 'level support resistance', 'horizontal-ray': 'level support resistance', 'rectangle': 'box zone supply demand order block', 'long-position': 'buy risk reward stop target', 'short-position': 'sell risk reward stop target', 'brush': 'pen freehand draw', 'text': 'label write words', 'date-and-price-range': 'ruler measure distance', 'price-range': 'ruler measure pips', 'trend-line': 'line diagonal', 'parallel-channel': 'channel', 'font-icon': 'icon emoji sticker arrow check', 'anchored-vwap': 'vwap volume', 'fixed-range-volume-profile': 'frvp poc vah val volume profile range point of control', 'anchored-volume-profile': 'avp poc vah val volume profile anchored point of control' };
   const LINE_KINDS = new Set(['trend-line', 'ray', 'info-line', 'extended-line', 'trend-angle', 'arrow']);
   const groupOf = k => GROUPS.find(g => g.tools.some(([x]) => x === k));
   const iconFor = k => TI[k] || ((groupOf(k) || {}).icon) || I.lines;
@@ -7130,13 +7178,22 @@ const DT = (() => {
   }
   function closeFloat() { const f = $('dtFloat'); if (f) f.hidden = true; closePop(); }
   function closePop() { if (st.els.pop) { st.els.pop.remove(); st.els.pop = null; } }
-  const ALERTABLE = new Set(['horizontal-line', 'horizontal-ray', 'price-label', 'price-note']);
+  const isVp = d => !!d && (d.kind === 'fixed-range-volume-profile' || d.kind === 'anchored-volume-profile');
+  const ALERTABLE = new Set(['horizontal-line', 'horizontal-ray', 'price-label', 'price-note', 'fixed-range-volume-profile', 'anchored-volume-profile']);
   function alertAt(d) {
     if (typeof PALERT === 'undefined') { toast('Alerts are not available here.', 2000); return; }
-    const p = d.points && d.points[0] && d.points[0].price; if (!Number.isFinite(p)) return;
+    let p = d.points && d.points[0] && d.points[0].price;
+    let lbl = name(d);
+    if (isVp(d)) {
+      const vp = (typeof FRVP_POC !== 'undefined' && FRVP_POC.profileForDrawing) ? FRVP_POC.profileForDrawing(d) : null;
+      if (!vp || !Number.isFinite(vp.poc)) { toast('No POC detected inside this range yet.', 2200); return; }
+      p = vp.poc;
+      lbl = 'FRVP POC';
+    }
+    if (!Number.isFinite(p)) return;
     if (typeof COPILOT !== 'undefined' && COPILOT.src && COPILOT.src().replay) { toast('Alerts are not available during a replay.', 2400); return; }
     const q = typeof otQuote === 'function' ? otQuote(S.sym) : null, cur = q && q.ok ? q.last : (S.candles && S.candles.length ? S.candles[S.candles.length - 1].close : NaN);
-    const a = PALERT.add({ sym: S.sym, price: p, label: name(d), note: 'Set from a drawing', currentPrice: cur });
+    const a = PALERT.add({ sym: S.sym, price: p, label: lbl, note: isVp(d) ? 'Set from Volume Profile POC' : 'Set from a drawing', currentPrice: cur });
     if (!a) { toast('Could not save the alert.', 2000); return; }
     toast(`Alert set: ${S.symLabel || S.sym} ${a.condition === 'above' ? 'rises to' : a.condition === 'below' ? 'falls to' : 'crosses'} ${otFmtPx(S.sym, p)}.`, 3200);
   }
@@ -7152,16 +7209,19 @@ const DT = (() => {
       return;
     }
     const d = sel[0], many = sel.length > 1, c = parseColor(d.style.color);
-    f.innerHTML = `<span class="dt-ftitle">${many ? sel.length + ' drawings' : esc(name(d))}</span>`;
+    const vpInfo = (!many && isVp(d) && typeof FRVP_POC !== 'undefined' && FRVP_POC.profileForDrawing) ? FRVP_POC.profileForDrawing(d) : null;
+    const fmtVp = px => Number.isFinite(px) ? px.toFixed(Number.isFinite(S.dp) ? S.dp : 2) : '—';
+    f.innerHTML = `<span class="dt-ftitle">${many ? sel.length + ' drawings' : esc(name(d))}</span>` +
+      (vpInfo ? `<span class="dt-vp-poc${vpInfo.isNaked ? '' : ' is-tested'}" title="${vpInfo.isNaked ? 'Naked POC (untested)' : 'Tested POC'} · VAH ${fmtVp(vpInfo.vah)} · VAL ${fmtVp(vpInfo.val)}">POC ${fmtVp(vpInfo.poc)}</span>` : '');
     const colorB = btn('dt-fbtn', `<span class="dt-swatch" style="background:${esc(c.hex)};opacity:${Math.max(.25, c.alpha)}"></span>`, 'Colour and opacity', () => openColorPop(colorB));
     const panelOpen = !many && !isMobile() && st.els.panel && st.els.panel.dataset.id === d.id;   // the panel carries colour, width and line
-    if (!panelOpen) f.appendChild(colorB);
+    if (!panelOpen && !vpInfo) f.appendChild(colorB);
     const widthB = btn('dt-fbtn', `<span class="dt-wline" style="height:${Math.min(4, Math.max(1, Math.round(d.style.width || 1)))}px;width:16px"></span><span class="dt-w">${Math.max(1, Math.round(d.style.width || 1))}</span>`, 'Line width', () => openPop(widthB, [1, 2, 3, 4].map(n => ({ label: `<span class="dt-wline" style="height:${n}px"></span> ${n}px`, on: () => styleAll({ width: n }), on_: (d.style.width || 1) === n }))));
-    if (!panelOpen) f.appendChild(widthB);
+    if (!panelOpen && !vpInfo) f.appendChild(widthB);
     const LS = { solid: '<svg viewBox="0 0 24 10"><path d="M1 5h22"/></svg>', dashed: '<svg viewBox="0 0 24 10"><path d="M1 5h22" stroke-dasharray="5 3"/></svg>', dotted: '<svg viewBox="0 0 24 10"><path d="M1 5h22" stroke-dasharray="1.5 3"/></svg>' };
     const curLs = LS[d.style.lineStyle] ? d.style.lineStyle : 'solid';
     const styleB = btn('dt-fbtn dt-lsb', LS[curLs], 'Line style', () => openPop(styleB, Object.keys(LS).map(k => ({ label: `<span class="dt-lsb">${LS[k]}</span> ${k}`, on: () => styleAll({ lineStyle: k }), on_: k === curLs }))));
-    if (!panelOpen) f.appendChild(styleB);
+    if (!panelOpen && !vpInfo) f.appendChild(styleB);
     const fsep = () => { const x = document.createElement('i'); x.className = 'dt-fsep'; x.setAttribute('aria-hidden', 'true'); f.appendChild(x); };
     if (!many && st.specs[d.kind] && st.specs[d.kind].textEditable) f.appendChild(btn('dt-fbtn', I.text, 'Edit text', () => openTextEditor(d, null)));
     if (!many && isPos(d)) f.appendChild(btn('dt-fbtn dt-accent', I.ticket, 'Use in ticket', usePlan));
@@ -7233,6 +7293,71 @@ const DT = (() => {
     const putStyle = (patch, live) => { const x = cur(); if (!x) return; st.dm.update(Object.assign({}, x, { style: Object.assign({}, x.style, patch) })); positionSync(st.dm.get(id)); if (!live) commit(); paint(); renderFloat(); };
     const paint = () => {
       const d = cur(); if (!d) { closePanel(); return; }
+      if (isVp(d)) {
+        const vpStyle = (typeof FRVP_POC !== 'undefined' && FRVP_POC.resolveVpStyle) ? FRVP_POC.resolveVpStyle(d) : Object.assign({ rows: 24, vaVolume: 70, placement: 'left', extendRight: false, extendPocRight: true, showValues: false }, (d.style && d.style.vp) || {});
+        const vpInfo = (typeof FRVP_POC !== 'undefined' && FRVP_POC.profileForDrawing) ? FRVP_POC.profileForDrawing(d) : null;
+        const dp = Number.isFinite(S.dp) ? S.dp : 2;
+        const fmt = x => Number.isFinite(x) ? x.toFixed(dp) : '—';
+        const pocCol = parseColor((vpStyle.poc && vpStyle.poc.color) || d.style.color).hex;
+        const patchVp = (patch, live) => {
+          const x = cur(); if (!x) return;
+          const prevVp = (x.style && x.style.vp) ? JSON.parse(JSON.stringify(x.style.vp)) : JSON.parse(JSON.stringify(vpStyle));
+          const nextVp = Object.assign({}, prevVp, patch);
+          st.dm.update(Object.assign({}, x, { style: Object.assign({}, x.style, { vp: nextVp }) }));
+          if (typeof FRVP_POC !== 'undefined') FRVP_POC.refresh(true);
+          if (!live) commit();
+          paint(); renderFloat();
+        };
+        const seg = (key, opts, val) => `<div class="dt-seg" data-vpseg="${key}">${opts.map(([v, l]) => `<button type="button" data-v="${esc(String(v))}" aria-pressed="${String(v) === String(val)}">${l}</button>`).join('')}</div>`;
+        p.innerHTML = `<header><span class="dt-ic">${iconFor(d.kind)}</span><b>${esc(name(d))}</b><button type="button" class="dt-x" aria-label="Close">${I.close}</button></header>
+          <div class="dt-vp-card">
+            <div class="dt-vp-stat is-poc"><small>POC</small><b>${vpInfo ? fmt(vpInfo.poc) : '—'}</b></div>
+            <div class="dt-vp-stat"><small>VAH</small><b>${vpInfo ? fmt(vpInfo.vah) : '—'}</b></div>
+            <div class="dt-vp-stat"><small>VAL</small><b>${vpInfo ? fmt(vpInfo.val) : '—'}</b></div>
+            <div class="dt-vp-meta"><span>${vpInfo ? (vpInfo.isNaked ? '● Naked (untested)' : '○ Tested') : 'Drag range over bars'}</span><span>${vpInfo ? (vpInfo.isProxy ? 'TPO Activity' : 'Real Volume') : ''}</span></div>
+          </div>
+          <div class="dt-pgrp">Profile</div>
+          <label class="dt-prow"><span>Rows</span><input type="number" class="dt-vp-num" min="10" max="100" step="1" data-vp-num="rows" value="${Math.round(vpStyle.rows || 24)}"></label>
+          <label class="dt-prow"><span>Value Area %</span><input type="number" class="dt-vp-num" min="50" max="90" step="1" data-vp-num="vaVolume" value="${Math.round(vpStyle.vaVolume || 70)}"></label>
+          <div class="dt-prow"><span>Placement</span>${seg('placement', [['left', 'Left'], ['right', 'Right']], vpStyle.placement || 'left')}</div>
+          <div class="dt-pgrp">POC Line</div>
+          <label class="dt-prow dt-tgl"><span>Show POC</span><input type="checkbox" role="switch" data-vp-line="poc"${vpStyle.poc && vpStyle.poc.visible !== false ? ' checked' : ''}></label>
+          <div class="dt-sw-row">${getSwatches().map(h => `<button type="button" class="dt-sw2${h.toLowerCase() === pocCol ? ' is-on' : ''}" style="background:${h}" data-vpc="${h}" title="${h}" aria-label="POC colour ${h}"></button>`).join('')}</div>
+          <div class="dt-prow"><span>POC thickness</span>${seg('pocWidth', [[1, '1'], [2, '2'], [3, '3'], [4, '4']], Math.round((vpStyle.poc && vpStyle.poc.width) || 2))}</div>
+          <label class="dt-prow dt-tgl"><span>Extend POC ray</span><input type="checkbox" role="switch" data-vp-b="extendPocRight"${vpStyle.extendPocRight !== false ? ' checked' : ''}></label>
+          <div class="dt-pgrp">Value Area &amp; Range</div>
+          <label class="dt-prow dt-tgl"><span>Show VAH</span><input type="checkbox" role="switch" data-vp-line="vah"${vpStyle.vah && vpStyle.vah.visible ? ' checked' : ''}></label>
+          <label class="dt-prow dt-tgl"><span>Show VAL</span><input type="checkbox" role="switch" data-vp-line="val"${vpStyle.val && vpStyle.val.visible ? ' checked' : ''}></label>
+          <label class="dt-prow dt-tgl"><span>Extend range right</span><input type="checkbox" role="switch" data-vp-b="extendRight"${vpStyle.extendRight ? ' checked' : ''}></label>
+          <label class="dt-prow dt-tgl"><span>Show values</span><input type="checkbox" role="switch" data-vp-b="showValues"${vpStyle.showValues ? ' checked' : ''}></label>
+          <div class="dt-pfoot"><button type="button" class="dt-pbtn dt-primary" data-vp-alert>Set Alert at POC</button><button type="button" class="dt-pbtn" data-def>Save default</button></div>`;
+        p.querySelector('.dt-x').onclick = closePanel;
+        p.querySelectorAll('[data-vpc]').forEach(b => b.onclick = () => patchVp({ poc: Object.assign({}, vpStyle.poc || { visible: true, width: 2, style: 'solid' }, { color: b.dataset.vpc }) }));
+        p.querySelectorAll('[data-vp-num]').forEach(inp => inp.onchange = () => {
+          const k = inp.dataset.vpNum;
+          const v = Math.max(k === 'vaVolume' ? 50 : 10, Math.min(k === 'vaVolume' ? 90 : 100, Math.round(Number(inp.value) || (k === 'vaVolume' ? 70 : 24))));
+          patchVp({ [k]: v });
+        });
+        p.querySelectorAll('[data-vp-b]').forEach(cb => cb.onchange = () => patchVp({ [cb.dataset.vpB]: cb.checked }));
+        p.querySelectorAll('[data-vp-line]').forEach(cb => cb.onchange = () => {
+          const k = cb.dataset.vpLine;
+          patchVp({ [k]: Object.assign({}, vpStyle[k] || { width: k === 'poc' ? 2 : 1, style: k === 'poc' ? 'solid' : 'dashed' }, { visible: cb.checked }) });
+        });
+        p.querySelectorAll('[data-vpseg]').forEach(g => g.querySelectorAll('button').forEach(b => b.onclick = () => {
+          const k = g.dataset.vpseg, v = b.dataset.v;
+          if (k === 'placement') patchVp({ placement: v });
+          else if (k === 'pocWidth') patchVp({ poc: Object.assign({}, vpStyle.poc || { visible: true, style: 'solid' }, { width: +v }) });
+        }));
+        p.querySelector('[data-vp-alert]').onclick = () => { const x = cur(); if (x) alertAt(x); };
+        p.querySelector('[data-def]').onclick = () => {
+          const x = cur(); if (!x) return;
+          st.prefs.defaults = st.prefs.defaults || {};
+          st.prefs.defaults[x.kind] = { color: x.style.color, vp: JSON.parse(JSON.stringify(vpStyle)) };
+          savePrefs();
+          toast('New volume profiles will use this setup.', 2400);
+        };
+        return;
+      }
       const s = Object.assign({}, OPTIONAL[d.kind] || {}, d.style || {}), c = parseColor(s.color);
       const seg = (key, opts, val) => `<div class="dt-seg" data-seg="${key}">${opts.map(([v, l]) => `<button type="button" data-v="${esc(String(v))}" aria-pressed="${String(v) === String(val)}">${l}</button>`).join('')}</div>`;
       const ext = 'extendLeft' in s || 'extendRight' in s ? (s.extendLeft && s.extendRight ? 'both' : s.extendLeft ? 'left' : s.extendRight ? 'right' : 'none') : null;
@@ -7457,11 +7582,13 @@ const DT = (() => {
 
   function applyTheme() {
     if (st.dm) { try { st.dm.redraw(); } catch (_) {} }
+    if (typeof FRVP_POC !== 'undefined') FRVP_POC.refresh(true);
     if (st.els.panel && st.els.panel.dataset.id) { try { openStyle(st.els.panel.dataset.id); } catch (_) {} }
   }
 
   return { init, setSymbol, setInterval: setInterval_, applyTheme, arm, measure, undo, redo, magnetCycle, setMagnet, stayToggle, lockAllToggle, hideAllToggle, removeAll, toolbarButton, favBar,
     openSettings, openStyle, closePanel, openFlyout, closeFlyout, openObjects, openSheet, closeSheet, usePlan, updatePositionRisk, positionStats, positionLevels, selected, selectedId: () => (st.dm && st.dm.selection()[0]) || null,
+    volumeProfiles: () => (typeof FRVP_POC !== 'undefined' && FRVP_POC.getProfiles ? FRVP_POC.getProfiles() : []),
     deselect: () => { if (st.dm) st.dm.select([]); ui(); },
     drawings: () => st.dm ? st.dm.drawings() : (st.bySym[st.sym] || []), manager: () => st.dm, state: st, GROUPS, LABEL,
     _test: { migrateOld, normalize, visFromTfs, parseColor, withAlpha, KEY, TV_INTERVAL } };
@@ -12908,6 +13035,13 @@ const CTX = {
       if (typeof PALERT !== 'undefined') {
         const als = PALERT.forSym(id);
         if (als.length) chart.priceAlerts = als.slice(-12).map(a => ({ id: a.id, price: r(a.price), condition: a.condition, label: a.label, status: a.triggeredAt ? 'triggered' : 'active', triggeredAt: a.triggeredAt ? new Date(a.triggeredAt).toISOString() : undefined }));
+      }
+      if (typeof FRVP_POC !== 'undefined' && FRVP_POC.getProfiles) {
+        const vps = FRVP_POC.getProfiles();
+        if (vps.length) chart.volumeProfiles = vps.slice(-6).map(v => ({
+          id: v.id, kind: v.kind, poc: r(v.poc), vah: r(v.vah), val: r(v.val),
+          isNaked: !!v.isNaked, source: v.isProxy ? 'TPO activity proxy (zero exchange volume)' : 'exchange volume',
+        }));
       }
       const selId = typeof DT !== 'undefined' ? DT.selectedId() : null, sel = selId && COPILOT.dm() ? COPILOT.dm().get(selId) : null;
       if (sel) chart.selectedDrawing = COPILOT.mine(sel) ? { id: sel.id, by: 'ARIA', label: sel.aria.label, reason: sel.aria.why } : { id: sel.id, by: 'student', kind: sel.kind };
@@ -20752,7 +20886,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v139-phone-labels';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v145-frvp-poc';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
