@@ -112,10 +112,14 @@ export class ApexCortexBrain {
     }
     saveToDisk(journalEntries, runtime) {
         if (runtime?.openPositions !== undefined) {
-            this.persistedPositions = runtime.openPositions;
+            // Never persist broker-tagged cTrader positions into paper-primary fallback storage
+            this.persistedPositions = runtime.openPositions.filter((p) => !p.brokerPositionId);
         }
         if (runtime?.portfolio !== undefined) {
-            this.persistedPortfolio = runtime.portfolio;
+            this.persistedPortfolio = {
+                ...runtime.portfolio,
+                tradingDayUtc: runtime.portfolio.tradingDayUtc ?? new Date().toISOString().slice(0, 10),
+            };
         }
         if (!this.persistToDisk)
             return;
@@ -516,6 +520,111 @@ export class ApexCortexBrain {
         this.rules = this.rules.filter((r) => r.id !== ruleId);
         this.saveToDisk(allEntries);
     }
+    getSymbolPolicy(symbol, journalEntries, baseMinAria = 80) {
+        const all = this.computeSymbolPolicies(journalEntries, baseMinAria);
+        return (all.find((p) => p.symbol === symbol) ?? {
+            symbol,
+            minAriaScore: baseMinAria,
+            maxEmaExtensionAtr: 1.15,
+            riskCutMfeR: 0.6,
+            earlyBeMfeR: 1.0,
+            liveTrades: 0,
+            liveWins: 0,
+            liveLosses: 0,
+            liveWinRate: 0,
+            liveExpectancyR: 0,
+            consecutiveLosses: 0,
+            status: 'ACTIVE',
+            adaptationReason: 'Baseline institutional calibration active.',
+        });
+    }
+    /**
+     * APEX CORTEX v2 — Per-Symbol Autonomous Adaptive Mastery Matrix:
+     * Evaluates REAL live trades (ignoring historical seed data so real losses immediately tighten
+     * that exact symbol's ARIA threshold, EMA20 pullback tightness, and Stage-1/Stage-2 profit shields!).
+     */
+    computeSymbolPolicies(journalEntries, baseMinAria = 80) {
+        const liveClosed = journalEntries.filter((e) => !e.id.startsWith('jrn-seed-') &&
+            e.action === 'EXECUTED' &&
+            (e.outcome === 'WIN' || e.outcome === 'LOSS' || e.outcome === 'BREAKEVEN'));
+        return ALL_SYMBOLS.map((sym) => {
+            const symLive = liveClosed
+                .filter((e) => e.symbol === sym)
+                .sort((a, b) => (b.closedAt ?? b.timestamp) - (a.closedAt ?? a.timestamp));
+            const n = symLive.length;
+            const wins = symLive.filter((e) => e.outcome === 'WIN').length;
+            const losses = symLive.filter((e) => e.outcome === 'LOSS').length;
+            const wr = n > 0 ? Number(((wins / n) * 100).toFixed(1)) : 0;
+            const expR = n > 0
+                ? Number((symLive.reduce((a, e) => a + (e.rMultiple ?? 0), 0) / n).toFixed(2))
+                : 0;
+            let consecutiveLosses = 0;
+            for (const item of symLive) {
+                if (item.outcome === 'LOSS')
+                    consecutiveLosses += 1;
+                else
+                    break;
+            }
+            let consecutiveWins = 0;
+            for (const item of symLive) {
+                if (item.outcome === 'WIN')
+                    consecutiveWins += 1;
+                else
+                    break;
+            }
+            const chasingLosses = symLive.filter((e) => e.outcome === 'LOSS' && (e.mfe ?? 0) < 0.35);
+            const giveBackLosses = symLive.filter((e) => e.outcome === 'LOSS' && (e.mfe ?? 0) >= 0.5);
+            // Adaptive ARIA Floor: +5% per consecutive loss (up to 90%), unlocks back to base on 2 consecutive wins
+            let minAriaScore = baseMinAria;
+            if (consecutiveLosses >= 2)
+                minAriaScore = Math.min(90, baseMinAria + 10);
+            else if (consecutiveLosses === 1)
+                minAriaScore = Math.min(90, baseMinAria + 5);
+            else if (n >= 2 && expR < 0 && consecutiveWins < 2)
+                minAriaScore = Math.min(90, baseMinAria + 5);
+            // Adaptive EMA20 Extension Cap: tightens from 1.15x ATR -> 0.75x ATR after chasing low-MFE losses!
+            const maxEmaExtensionAtr = chasingLosses.length >= 1 && consecutiveWins < 2 ? 0.75 : 1.15;
+            // Adaptive 2-Stage Profit Shield: tightens BE trigger to 0.80R & Risk-Cut to 0.50R after +0.50R+ give-back losses!
+            const riskCutMfeR = giveBackLosses.length >= 1 ? 0.5 : 0.6;
+            const earlyBeMfeR = giveBackLosses.length >= 1 ? 0.8 : 1.0;
+            let status = 'ACTIVE';
+            let adaptationReason = 'Baseline institutional calibration (80% ARIA · 1.15× ATR pullback).';
+            if (consecutiveLosses >= 2) {
+                status = 'RESTRICTED';
+                adaptationReason = `${consecutiveLosses} consecutive live losses → Raised cutoff to ${minAriaScore}% ARIA & forced tight ≤${maxEmaExtensionAtr}× ATR pullback entries.`;
+            }
+            else if (consecutiveLosses === 1 || chasingLosses.length > 0 || giveBackLosses.length > 0) {
+                status = 'TIGHTENED';
+                const parts = [];
+                if (minAriaScore > baseMinAria)
+                    parts.push(`ARIA floor → ${minAriaScore}%`);
+                if (maxEmaExtensionAtr < 1.15)
+                    parts.push(`Pullback cap → ≤${maxEmaExtensionAtr}× ATR`);
+                if (earlyBeMfeR < 1.0)
+                    parts.push(`Early BE → +${earlyBeMfeR}R`);
+                adaptationReason = `Adapted from live autopsy: ${parts.join(' · ') || 'tightened rails'}.`;
+            }
+            else if (wins >= 1 && expR > 0.8) {
+                status = 'ELITE';
+                adaptationReason = `Proven live edge (${wins}W/${losses}L, +${expR}R avg) — full institutional clearance.`;
+            }
+            return {
+                symbol: sym,
+                minAriaScore,
+                maxEmaExtensionAtr,
+                riskCutMfeR,
+                earlyBeMfeR,
+                liveTrades: n,
+                liveWins: wins,
+                liveLosses: losses,
+                liveWinRate: wr,
+                liveExpectancyR: expR,
+                consecutiveLosses,
+                status,
+                adaptationReason,
+            };
+        });
+    }
     computeBrainState(journalEntries, autoOptimizeEnabled = true) {
         const closed = journalEntries.filter((e) => e.action === 'EXECUTED' &&
             (e.outcome === 'WIN' || e.outcome === 'LOSS' || e.outcome === 'BREAKEVEN'));
@@ -603,6 +712,24 @@ export class ApexCortexBrain {
             Math.min(8, this.optimizations.length * 2.5) +
             globalWr * 15)));
         const { winPatterns, lossAutopsies } = this.buildWinLossDiagnostics(wins, losses, closed);
+        // Honest Real-Live-Only Statistics (separated from synthetic seed examples!)
+        const liveClosed = closed.filter((e) => !e.id.startsWith('jrn-seed-'));
+        const liveWins = liveClosed.filter((e) => e.outcome === 'WIN').length;
+        const liveLosses = liveClosed.filter((e) => e.outcome === 'LOSS').length;
+        const liveTotal = liveClosed.length;
+        const liveNetPnl = Number(liveClosed.reduce((a, e) => a + (e.pnlDollars ?? 0), 0).toFixed(2));
+        const liveExpR = liveTotal > 0
+            ? Number((liveClosed.reduce((a, e) => a + (e.rMultiple ?? 0), 0) / liveTotal).toFixed(2))
+            : 0;
+        const liveStats = {
+            totalTrades: liveTotal,
+            wins: liveWins,
+            losses: liveLosses,
+            winRate: liveTotal > 0 ? Number(((liveWins / liveTotal) * 100).toFixed(1)) : 0,
+            netPnl: liveNetPnl,
+            expectancyR: liveExpR,
+        };
+        const symbolPolicies = this.computeSymbolPolicies(journalEntries, 80);
         return {
             generation: this.generation,
             lastUpdated: this.lastUpdated,
@@ -614,9 +741,11 @@ export class ApexCortexBrain {
             storagePath: this.storagePath,
             autoOptimizeEnabled,
             lastOptimizedAt: this.lastOptimizedAt,
+            liveStats,
             rules: this.rules,
             toolWeights,
             symbolSkills,
+            symbolPolicies,
             optimizations: this.optimizations.slice(0, 12),
             directionalLocks: this.directionalLocks.filter((l) => l.active && l.lockedUntil > Date.now()),
             winPatterns,

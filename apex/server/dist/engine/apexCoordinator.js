@@ -85,6 +85,7 @@ export class ApexCoordinator extends EventEmitter {
                 balance: persisted.portfolio?.balance,
                 todayPnl: persisted.portfolio?.todayPnl,
                 todayTrades: persisted.portfolio?.todayTrades,
+                tradingDayUtc: persisted.portfolio?.tradingDayUtc,
             });
         }
         if (persisted?.preferences?.autopilotAllSymbols !== undefined) {
@@ -130,11 +131,16 @@ export class ApexCoordinator extends EventEmitter {
                     if (list.length > 220)
                         list.shift();
                 }
+                if (this.execution.ensureUtcDayFresh()) {
+                    this.pushActivity(sym, 'SCAN', `New UTC Trading Day (${this.execution.getTradingDayUtc()})`, 'Daily trade frequency cap & daily loss circuit breaker automatically refreshed at 00:00 UTC.');
+                    this.persistRuntimeState();
+                }
                 const prevPos = this.execution.getPositions().find((p) => p.symbol === sym);
                 const prevSl = prevPos?.stopLoss;
                 const liveAtr = computeAtr14(list);
                 const techSnap = closedSnapshot ? analyzeSmc(sym, closedSnapshot) : undefined;
-                const closedTrades = this.execution.processMarketCandle(sym, candle, liveAtr, techSnap, Boolean(closedSnapshot));
+                const symPolicy = this.brain.getSymbolPolicy(sym, this.journal.getEntries(), this.execution.getRiskConfig().minAriaScore);
+                const closedTrades = this.execution.processMarketCandle(sym, candle, liveAtr, techSnap, Boolean(closedSnapshot), symPolicy);
                 void this.flushBrokerSyncActions();
                 const nextPos = this.execution.getPositions().find((p) => p.symbol === sym);
                 if (prevPos &&
@@ -219,6 +225,7 @@ export class ApexCoordinator extends EventEmitter {
                 balance: p.balance,
                 todayPnl: p.todayPnl,
                 todayTrades: p.todayTrades,
+                tradingDayUtc: this.execution.getTradingDayUtc(),
             },
         });
     }
@@ -632,6 +639,7 @@ export class ApexCoordinator extends EventEmitter {
             const activeLock = aria.candidateDirection === 'BUY' || aria.candidateDirection === 'SELL'
                 ? this.brain.getActiveDirectionalLock(symbol, aria.candidateDirection)
                 : null;
+            const symbolPolicy = this.brain.getSymbolPolicy(symbol, this.journal.getEntries(), this.execution.getRiskConfig().minAriaScore);
             const decision = await this.desk.conveneDesk({
                 tech: technical,
                 aria,
@@ -645,6 +653,7 @@ export class ApexCoordinator extends EventEmitter {
                 playbook,
                 newsShield: newsSummary,
                 activeDirectionalLock: activeLock,
+                symbolPolicy,
                 allowLlm: !skipLlm && (forceLlm || (this.desk.isGeminiEnabled() && candleKey !== prevKey)),
             });
             this.execution.setGeminiStatus(this.desk.isGeminiEnabled(), this.desk.getModelName(), this.desk.getLastError(), decision.poweredBy === 'GEMINI'

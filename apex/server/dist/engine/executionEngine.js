@@ -17,6 +17,7 @@ export class ExecutionEngine {
     constructor(journal, initialConfig) {
         this.journal = journal;
         this.riskConfig = { ...DEFAULT_RISK_CONFIG, ...initialConfig };
+        const todayUtc = new Date().toISOString().slice(0, 10);
         // Initialize default PROTrader Managed Accounts (each isolated with its own balance, trades, & rights)
         const defaultAccounts = [
             {
@@ -27,6 +28,7 @@ export class ExecutionEngine {
                 balance: this.riskConfig.startingEquity,
                 todayPnl: 0,
                 todayTrades: 0,
+                tradingDayUtc: todayUtc,
                 positions: [],
                 pendingOrders: [],
                 rights: {
@@ -48,6 +50,7 @@ export class ExecutionEngine {
                 balance: 50000,
                 todayPnl: 0,
                 todayTrades: 0,
+                tradingDayUtc: todayUtc,
                 positions: [],
                 pendingOrders: [],
                 rights: {
@@ -69,6 +72,7 @@ export class ExecutionEngine {
                 balance: 10000,
                 todayPnl: 0,
                 todayTrades: 0,
+                tradingDayUtc: todayUtc,
                 positions: [],
                 pendingOrders: [],
                 rights: {
@@ -90,6 +94,7 @@ export class ExecutionEngine {
                 balance: 5000,
                 todayPnl: 0,
                 todayTrades: 0,
+                tradingDayUtc: todayUtc,
                 positions: [],
                 pendingOrders: [],
                 rights: {
@@ -526,19 +531,59 @@ export class ExecutionEngine {
         this.portfolio.killSwitchEngaged = false;
         this.portfolio.killSwitchReason = null;
     }
+    getTradingDayUtc() {
+        return this.accounts.get(this.activeAccountId)?.tradingDayUtc ?? new Date().toISOString().slice(0, 10);
+    }
+    /**
+     * Automatically rolls daily trade count & daily PnL cleanly at 00:00 UTC so yesterday's
+     * trade cap (e.g. 5 of 5 trades) NEVER locks APEX out on a fresh trading day!
+     */
+    ensureUtcDayFresh(nowMs = Date.now()) {
+        const curUtc = new Date(nowMs).toISOString().slice(0, 10);
+        let rolled = false;
+        for (const acc of this.accounts.values()) {
+            if (acc.tradingDayUtc !== curUtc) {
+                acc.tradingDayUtc = curUtc;
+                acc.todayTrades = 0;
+                acc.todayPnl = 0;
+                rolled = true;
+            }
+        }
+        if (rolled) {
+            this.portfolio.todayTrades = 0;
+            this.portfolio.todayPnl = 0;
+            this.recomputePortfolio();
+        }
+        return rolled;
+    }
     hydrateState(params) {
+        const todayUtc = new Date().toISOString().slice(0, 10);
+        // CRITICAL: Never hydrate broker-tagged cTrader positions into paper-primary fallback storage!
         if (Array.isArray(params.positions) && params.positions.length > 0) {
-            this.positions = params.positions.map((p) => ({ ...p }));
+            this.positions = params.positions
+                .filter((p) => !p.brokerPositionId)
+                .map((p) => ({ ...p }));
         }
         if (typeof params.balance === 'number' &&
             Number.isFinite(params.balance)) {
             this.portfolio.balance = Number(params.balance.toFixed(2));
         }
-        if (typeof params.todayPnl === 'number' && Number.isFinite(params.todayPnl)) {
+        const isSameUtcDay = !params.tradingDayUtc || params.tradingDayUtc === todayUtc;
+        if (isSameUtcDay && typeof params.todayPnl === 'number' && Number.isFinite(params.todayPnl)) {
             this.portfolio.todayPnl = Number(params.todayPnl.toFixed(2));
         }
-        if (typeof params.todayTrades === 'number' && Number.isFinite(params.todayTrades)) {
+        else {
+            this.portfolio.todayPnl = 0;
+        }
+        if (isSameUtcDay && typeof params.todayTrades === 'number' && Number.isFinite(params.todayTrades)) {
             this.portfolio.todayTrades = params.todayTrades;
+        }
+        else {
+            this.portfolio.todayTrades = 0;
+        }
+        const ledger = this.accounts.get(this.activeAccountId);
+        if (ledger) {
+            ledger.tradingDayUtc = todayUtc;
         }
         this.saveCurrentToLedger();
         this.recomputePortfolio();
@@ -591,7 +636,7 @@ export class ExecutionEngine {
      * Early 1.0R Breakeven Shield, Monotonic Dynamic ATR Trailing Stop after Breakeven,
      * TP2 (full exit), or Stop Loss, and recording closed trades to the Journal Learner.
      */
-    processMarketCandle(symbol, candle, atr14, techContext, isBarClose = false) {
+    processMarketCandle(symbol, candle, atr14, techContext, isBarClose = false, symbolPolicy) {
         const closedEntries = [];
         const remaining = [];
         const mult = getContractMultiplier(symbol);
@@ -674,8 +719,9 @@ export class ExecutionEngine {
                 : (bestPrice - pos.entryPrice) / initialRiskDist;
             pos.mae = Number(Math.min(pos.mae, adverseR).toFixed(2));
             pos.mfe = Number(Math.max(pos.mfe, favorableR).toFixed(2));
-            // Check SL first (for real cTrader positions, broker servers settle SL/TP and reconcileBrokerState records exact fill!)
-            const isBrokerPos = Boolean(pos.brokerPositionId);
+            // Only defer SL/TP settlement to cTrader when broker reconciliation is actively authorized!
+            const activeLedger = this.accounts.get(this.activeAccountId);
+            const isBrokerPos = Boolean(pos.brokerPositionId && activeLedger?.brokerAuthorized);
             const hitSl = !isBrokerPos && (isSell ? candle.high >= pos.stopLoss : candle.low <= pos.stopLoss);
             const hitTp1 = !pos.tp1Hit && (isSell ? candle.low <= pos.takeProfit1 : candle.high >= pos.takeProfit1);
             const hitTp2 = !isBrokerPos && (isSell ? candle.low <= pos.takeProfit2 : candle.high >= pos.takeProfit2);
@@ -802,9 +848,21 @@ export class ExecutionEngine {
                 closedEntries.push(entry);
                 continue;
             }
-            // Step 1: Early 1.0R Breakeven Profit-Shield
+            // Step 1A: Stage-1 Dynamic Risk-Cut Shield (cuts max drawdown by 65% once trade reaches +0.60R / +0.50R MFE!)
             const prevSlBeforeShield = pos.stopLoss;
-            if (this.riskConfig.earlyBreakevenAt1R && pos.mfe >= 1.0) {
+            const riskCutTrigger = symbolPolicy?.riskCutMfeR ?? 0.6;
+            const earlyBeTrigger = symbolPolicy?.earlyBeMfeR ?? 1.0;
+            if (this.riskConfig.earlyBreakevenAt1R && pos.mfe >= riskCutTrigger && pos.mfe < earlyBeTrigger) {
+                const reducedSl = roundP(isSell
+                    ? pos.entryPrice + initialRiskDist * 0.35
+                    : pos.entryPrice - initialRiskDist * 0.35);
+                const improves = isSell ? reducedSl < pos.stopLoss : reducedSl > pos.stopLoss;
+                if (improves) {
+                    pos.stopLoss = reducedSl;
+                }
+            }
+            // Step 1B: Stage-2 Adaptive Early Breakeven Profit-Shield (0.80R on give-back pairs, 1.0R default!)
+            if (this.riskConfig.earlyBreakevenAt1R && pos.mfe >= earlyBeTrigger) {
                 const alreadyProtected = isSell
                     ? pos.stopLoss <= pos.entryPrice
                     : pos.stopLoss >= pos.entryPrice;

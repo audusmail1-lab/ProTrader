@@ -60,11 +60,11 @@ export class MultiAgentTradingDesk {
         return this.lastError;
     }
     async conveneDesk(params) {
-        const { tech, aria, sentinel, oracle, portfolio, openPositions, riskConfig, journal, cortexContext, playbook, newsShield, activeDirectionalLock, allowLlm = true, } = params;
+        const { tech, aria, sentinel, oracle, portfolio, openPositions, riskConfig, journal, cortexContext, playbook, newsShield, activeDirectionalLock, symbolPolicy, allowLlm = true, } = params;
         const now = Date.now();
         const plan = buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, playbook);
         const firewallResult = plan
-            ? evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfolio, openPositions, riskConfig, newsShield, activeDirectionalLock)
+            ? evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfolio, openPositions, riskConfig, newsShield, activeDirectionalLock, symbolPolicy)
             : null;
         const edge = journal.getEdgeAdjustment({
             session: tech.session,

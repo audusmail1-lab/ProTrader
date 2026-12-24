@@ -205,7 +205,7 @@ export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, p
  * Separates 5 Non-Negotiable Capital Safety Rails (which physically block execution)
  * from Advisory Strategy Signals (which inform the 4-Agent Desk's conviction without paralyzing it).
  */
-export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfolio, openPositions, config, newsShield, activeDirectionalLock) {
+export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfolio, openPositions, config, newsShield, activeDirectionalLock, symbolPolicy) {
     const checks = [];
     // --- NON-NEGOTIABLE CAPITAL SAFETY RAILS ---
     // 0. Explicit Account Management Authorization Rail
@@ -317,14 +317,61 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
             : `Clear (${plan.symbol} ${plan.direction})`,
         limit: 'No quarantined losing direction',
     });
+    // 5F. Anti-Exhaustion & Pullback Value Guard (Prevents chasing oversold bottoms on SELL & overbought tops on BUY!)
+    const atrSafe = Math.max(tech.atr14, 1e-6);
+    const ema20ExtAtr = Number(((tech.price - tech.ema20) / atrSafe).toFixed(2));
+    const maxExtAtr = symbolPolicy?.maxEmaExtensionAtr ?? 1.15;
+    const freshOpposingOb = tech.orderBlocks.find((ob) => {
+        if (ob.mitigationPct >= 95)
+            return false;
+        if (!isBuy && ob.type === '+OB') {
+            return tech.price <= ob.high + atrSafe * 0.2 && tech.price >= ob.low - atrSafe * 0.3;
+        }
+        if (isBuy && ob.type === '-OB') {
+            return tech.price >= ob.low - atrSafe * 0.2 && tech.price <= ob.high + atrSafe * 0.3;
+        }
+        return false;
+    });
+    const majorOppLiq = tech.liquidityPools.find((l) => !isBuy ? l.id === 'liq-major-low' : l.id === 'liq-major-high');
+    const nearOppLiq = Boolean(majorOppLiq && Math.abs(tech.price - majorOppLiq.price) <= atrSafe * 0.38);
+    const exhaustedSell = !isBuy &&
+        (tech.rsi14 < 32 || ema20ExtAtr < -maxExtAtr || Boolean(freshOpposingOb) || nearOppLiq);
+    const exhaustedBuy = isBuy &&
+        (tech.rsi14 > 68 || ema20ExtAtr > maxExtAtr || Boolean(freshOpposingOb) || nearOppLiq);
+    const pullbackValueOk = !exhaustedSell && !exhaustedBuy;
+    const exhaustionDetail = exhaustedSell
+        ? tech.rsi14 < 32
+            ? `Oversold Bottom Chase (RSI ${tech.rsi14} < 32)`
+            : ema20ExtAtr < -maxExtAtr
+                ? `Stretched ${ema20ExtAtr}× ATR below E20 (limit -${maxExtAtr}×)`
+                : freshOpposingOb
+                    ? `Selling directly into fresh +OB demand`
+                    : `Selling directly on major SSL bottom`
+        : exhaustedBuy
+            ? tech.rsi14 > 68
+                ? `Overbought Top Chase (RSI ${tech.rsi14} > 68)`
+                : ema20ExtAtr > maxExtAtr
+                    ? `Stretched +${ema20ExtAtr}× ATR above E20 (limit +${maxExtAtr}×)`
+                    : freshOpposingOb
+                        ? `Buying directly into fresh -OB supply`
+                        : `Buying directly on major BSL top`
+            : `Value Pullback OK (E20 ${ema20ExtAtr >= 0 ? '+' : ''}${ema20ExtAtr}× ATR · RSI ${tech.rsi14})`;
+    checks.push({
+        rule: 'Anti-Exhaustion & Pullback Value Guard',
+        passed: pullbackValueOk,
+        severity: 'HARD_RAIL',
+        actual: exhaustionDetail,
+        limit: `Within ±${maxExtAtr}× ATR of E20 · RSI 32–68 · Clear of opposing OB/SSL`,
+    });
     // --- QUALITY FLOOR (HARD RAIL) ---
-    // 6. ARIA minimum score
+    // 6. ARIA minimum score (incorporates CORTEX v2 Per-Symbol Adaptive Cutoff!)
+    const effectiveMinAria = Math.max(config.minAriaScore, symbolPolicy?.minAriaScore ?? config.minAriaScore);
     checks.push({
         rule: 'ARIA Confluence Floor',
-        passed: aria.scorePct >= config.minAriaScore,
+        passed: aria.scorePct >= effectiveMinAria,
         severity: 'HARD_RAIL',
-        actual: `${aria.scorePct}% (${aria.passedCount}/${aria.totalCount})`,
-        limit: `≥ ${config.minAriaScore}%`,
+        actual: `${aria.scorePct}% (${aria.passedCount}/${aria.totalCount})${effectiveMinAria > config.minAriaScore ? ` · ${plan.symbol} tightened` : ''}`,
+        limit: `≥ ${effectiveMinAria}%`,
     });
     // 7. Minimum Risk:Reward (using TP2 primary target)
     checks.push({
