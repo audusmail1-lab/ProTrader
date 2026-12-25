@@ -2133,7 +2133,8 @@ button.qx-chip{cursor:pointer}.qx-short{display:none}
 .ws-trade-label.is-draft{border-style:dashed}.ws-trade-label.is-draft .c-amt::after{content:'draft';margin-left:6px;font-size:var(--fs-1);letter-spacing:.06em;text-transform:uppercase;color:var(--amber);font-weight:600}
 .ws-trade-label.is-selected .c-x{color:var(--tx-1)}
 .ws-trade-label.is-dragging{box-shadow:0 0 0 1px var(--blue)}
-.ws-trade-label.is-offscreen{opacity:.55}
+.ws-trade-label.is-offscreen{opacity:.75}
+.ws-trade-label.is-offscreen .c-qty::after{content:'▴';margin-left:5px;font-size:11px}.ws-trade-label.is-offscreen.is-below .c-qty::after{content:'▾'}   /* its price is further up, or further down */
 .ws-trade-label.is-faded{opacity:.28}.ws-trade-label.is-faded:hover{opacity:.7}
 .ws-trade-label:focus-visible{outline:2px solid var(--blue-lt);outline-offset:2px}
 .ws-trade-label::before{content:'';position:absolute;right:-3px;top:calc(50% + var(--connector-offset,0px));width:2px;height:var(--connector,0px);border-right:1px solid var(--tx-3);pointer-events:none}
@@ -2444,6 +2445,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   [data-theme="forest"] .qx-chip.mode{background:#fde7bb;border-color:#f2c86a;color:#3b2a06}
   [data-theme="forest"] .qx-chip.lock{background:#ffe1df;border-color:#f23645;color:#8a1219}
   [data-theme="forest"] .qx-chip.warn{background:#fff4dc;border-color:#f2c86a;color:#6b4a05}
+  #lwChart{bottom:var(--under,0px)}
   [data-theme="forest"] #lwChart{top:26px;height:auto}   /* the base rule's height:100% would push the time axis under the card's edge */        /* the legend has its own band above the plot, clear of the top price label */
   [data-theme="forest"] .ohlc-bar{
     left:12px;right:12px;top:7px;gap:0 10px;justify-content:flex-end;padding:0;border:0;background:transparent;backdrop-filter:none;
@@ -2949,11 +2951,11 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222" media="print" onload="this.media='all'"/>
-<link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v136-20261223"/>
+<link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v154-20261225"/>
 <link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/day-v1.css?v=v153-20261225"/>
 <link rel="stylesheet" href="/static/trade-review-v1.css?v=v136-20261223"/>
-<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=v140-apex-dock"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v136-20261223"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223"/></noscript>
+<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=v140-apex-dock"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v154-20261225"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223"/></noscript>
 <script defer src="/static/lesson-practice.js?v=v140-apex-dock"></script>
 </head>
 <body>
@@ -7724,10 +7726,12 @@ const LEVELS = {
     const tkLvls = this.ticketLevels(), ordLvls = this.orders(), gs = this.groups();
     if (!this.els.size && !tkLvls.length && !ordLvls.length && !gs.length) return;
     this.els.forEach(e => e._seen = false);
+    const plot = document.getElementById('lwChart');
+    if (plot && (plot.offsetTop !== this._top || plot.offsetHeight !== this._tall)) { this._top = plot.offsetTop; this._tall = plot.offsetHeight; Object.assign(this.layer.style, { top: this._top + 'px', height: this._tall + 'px', bottom: 'auto' }); }
     let T = 28; try { T = CH.chart.timeScale().height() || T; } catch (_) {}
     const H = this.layer.clientHeight, floor = H - T - 16, placed = [];     // the lowest label ends 4 px above the time scale
     try { const w = CH.chart.priceScale('right').width(); if (w && w !== this._axisW) { this._axisW = w; this.layer.style.setProperty('--axis-w', Math.round(w) + 'px'); } } catch (_) {}
-    const put = (e, y, extra) => { e.hidden = false; const c = Math.max(16, Math.min(floor, y)); e.classList.toggle('is-offscreen', y !== c); placed.push({ e, y: c, want: y }); Object.assign(e.dataset, extra || {}); };
+    const put = (e, y, extra) => { e.hidden = false; const c = Math.max(16, Math.min(floor, y)); e.classList.toggle('is-offscreen', y !== c); e.classList.toggle('is-below', y > c); placed.push({ e, y: c, want: y }); Object.assign(e.dataset, extra || {}); };
     // the ticket being composed
     tkLvls.forEach(t => {
       const e = this.el(t.key, 'ws-trade-label ticket ' + t.which, `<span class="c-qty"></span><strong class="c-amt"></strong>`, el => this.bindDrag(el));
@@ -20883,7 +20887,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v153-steady-prices';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v154-stop-in-view';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -21152,7 +21156,20 @@ const MOB = {
     toggle() { this.isUp() ? this.close() : this.open(); },
     tab(name) { const b = document.querySelector(`.bstab[data-tab="${name}"]`); setBTab(name, b); this.el()?.classList.toggle('journal', name === 'journal'); },
   },
+  /* The panel, pulled up, lies over the chart. The chart then draws in the part above it, so the price, the stop and the times stay in view. */
+  sheetRoom() {
+    const el = this.sheet.el(), wrap = document.getElementById('chartWrap'); if (!el || !wrap) return;
+    const w = wrap.getBoundingClientRect(); let over = this.on() && this.sheet.isUp() ? Math.max(0, Math.round(w.bottom - el.getBoundingClientRect().top)) : 0;
+    if (w.height - over < 176) over = 0;                                             // a long list was pulled right up (the journal, signals): too little is left to draw in, so the chart waits underneath
+    if (over === this._over) return; this._over = over;
+    wrap.style.setProperty('--under', over + 'px');
+    requestAnimationFrame(() => { if (typeof CH !== 'undefined' && CH.ready) { CH.syncOverlay && CH.syncOverlay(); if (typeof LEVELS !== 'undefined') LEVELS.schedule(); } });
+  },
   sheetBind() {
+    if (typeof ResizeObserver === 'function' && this.sheet.el()) {
+      const settle = () => { clearTimeout(this._roomT); if (!this.sheet.isUp()) this.sheetRoom(); else this._roomT = setTimeout(() => this.sheetRoom(), 90); };   // once, when the panel has stopped moving
+      const ro = new ResizeObserver(settle); ro.observe(this.sheet.el()); const w = document.getElementById('chartWrap'); if (w) ro.observe(w);
+    }
     const grip = document.getElementById('tradeDockGrip'), tabs = document.querySelector('#tradeDock .bstrip-tabs');
     if (!grip) return;
     grip.setAttribute('aria-expanded', 'false');
