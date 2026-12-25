@@ -791,7 +791,7 @@
     const dock = $('mDockSum');
     if (dock && !$('dxChip')) { const b = document.createElement('button'); b.type = 'button'; b.id = 'dxChip'; b.className = 'dx-chip'; b.dataset.dx = 'open'; b.textContent = 'Day'; dock.insertBefore(b, dock.querySelector('.m-jnl-btn')); }
     const ws = $('wsBar');
-    if (ws && !$('dxWsBtn')) { const b = document.createElement('button'); b.type = 'button'; b.id = 'dxWsBtn'; b.dataset.dx = 'open'; b.title = 'Your trading day'; b.innerHTML = '<svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="17" rx="2"/><path d="M8 2.5v3M16 2.5v3M8.5 13.5l2.5 2.5 4.5-5"/></svg><span class="ws-lbl">Today</span>'; ws.insertBefore(b, ws.querySelector('.ws-sep') || null); }
+    if (ws && !$('dxWsBtn')) { const b = document.createElement('button'); b.type = 'button'; b.id = 'dxWsBtn'; b.dataset.dx = 'open'; b.title = 'Your trading day'; b.innerHTML = window.PTI.rail('day') + '<span class="ws-lbl">Today</span>'; ws.insertBefore(b, ws.querySelector('.ws-sep') || null); }
     document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-dx]'), f = b && (ACT[b.dataset.dx] || (window.PLANW && window.PLANW.act[b.dataset.dx])); if (!f) return; if (b.tagName === 'BUTTON') e.preventDefault(); f(b.dataset.v, b); });
     document.addEventListener('input', onInput); document.addEventListener('change', onChange);
     document.addEventListener('keydown', e => {

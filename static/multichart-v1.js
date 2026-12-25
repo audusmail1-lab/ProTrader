@@ -17,23 +17,23 @@
 
   const LAYOUTS = [
     { id: '1',  count: 1, label: 'Single chart',       group: '1',
-      svg: '<rect x="2" y="2" width="16" height="12" rx="1.5"/>' },
+      cut: '' },
     { id: '2h', count: 2, label: '2 side by side',     group: '2',
-      svg: '<rect x="2" y="2" width="7" height="12" rx="1.2"/><rect x="11" y="2" width="7" height="12" rx="1.2"/>' },
+      cut: 'M14.5 6.5V22.5' },
     { id: '2v', count: 2, label: '2 stacked',          group: '2',
-      svg: '<rect x="2" y="2" width="16" height="5.2" rx="1.2"/><rect x="2" y="8.8" width="16" height="5.2" rx="1.2"/>' },
+      cut: 'M4.5 14.5H24.5' },
     { id: '3v', count: 3, label: '3 columns',          group: '3',
-      svg: '<rect x="1.5" y="2" width="4.6" height="12" rx="1"/><rect x="7.7" y="2" width="4.6" height="12" rx="1"/><rect x="13.9" y="2" width="4.6" height="12" rx="1"/>' },
+      cut: 'M11.5 6.5V22.5M17.5 6.5V22.5' },
     { id: '3l', count: 3, label: '1 large + 2 right',  group: '3',
-      svg: '<rect x="2" y="2" width="8.5" height="12" rx="1.2"/><rect x="12" y="2" width="6" height="5.2" rx="1"/><rect x="12" y="8.8" width="6" height="5.2" rx="1"/>' },
+      cut: 'M14.5 6.5V22.5M14.5 14.5H24.5' },
     { id: '3t', count: 3, label: '1 top + 2 bottom',   group: '3',
-      svg: '<rect x="2" y="2" width="16" height="5.2" rx="1.2"/><rect x="2" y="8.8" width="7.2" height="5.2" rx="1"/><rect x="10.8" y="8.8" width="7.2" height="5.2" rx="1"/>' },
+      cut: 'M4.5 14.5H24.5M14.5 14.5V22.5' },
     { id: '4',  count: 4, label: '4 grid (2×2)',       group: '4+',
-      svg: '<rect x="2" y="2" width="7" height="5.2" rx="1"/><rect x="11" y="2" width="7" height="5.2" rx="1"/><rect x="2" y="8.8" width="7" height="5.2" rx="1"/><rect x="11" y="8.8" width="7" height="5.2" rx="1"/>' },
+      cut: 'M14.5 6.5V22.5M4.5 14.5H24.5' },
     { id: '6',  count: 6, label: '6 grid (3×2)',       group: '4+',
-      svg: '<rect x="1.5" y="2" width="4.6" height="5.2" rx=".9"/><rect x="7.7" y="2" width="4.6" height="5.2" rx=".9"/><rect x="13.9" y="2" width="4.6" height="5.2" rx=".9"/><rect x="1.5" y="8.8" width="4.6" height="5.2" rx=".9"/><rect x="7.7" y="8.8" width="4.6" height="5.2" rx=".9"/><rect x="13.9" y="8.8" width="4.6" height="5.2" rx=".9"/>' },
+      cut: 'M11.5 6.5V22.5M17.5 6.5V22.5M4.5 14.5H24.5' },
     { id: '8',  count: 8, label: '8 grid (4×2)',       group: '4+',
-      svg: '<rect x="1.2" y="2" width="3.5" height="5.2" rx=".8"/><rect x="5.9" y="2" width="3.5" height="5.2" rx=".8"/><rect x="10.6" y="2" width="3.5" height="5.2" rx=".8"/><rect x="15.3" y="2" width="3.5" height="5.2" rx=".8"/><rect x="1.2" y="8.8" width="3.5" height="5.2" rx=".8"/><rect x="5.9" y="8.8" width="3.5" height="5.2" rx=".8"/><rect x="10.6" y="8.8" width="3.5" height="5.2" rx=".8"/><rect x="15.3" y="8.8" width="3.5" height="5.2" rx=".8"/>' },
+      cut: 'M9.5 6.5V22.5M14.5 6.5V22.5M19.5 6.5V22.5M4.5 14.5H24.5' },
   ];
   const LAYOUT_MAP = Object.fromEntries(LAYOUTS.map(l => [l.id, l]));
 
@@ -950,20 +950,23 @@
     }
   }
 
+  /** The layout as a small picture, on the same 28-pixel grid as every other symbol (static/tool-icons-v1.js). */
+  const layoutPic = l => `<svg class="pti" viewBox="0 0 28 28" aria-hidden="true"><path d="M4.5 6.5H24.5V22.5H4.5z${l.cut}"/></svg>`;
+
   /* ── toolbar button & popover ─────────────────────────────── */
   function updateToolbarBtn() {
     if (!layoutBtn) return;
     const lay = LAYOUT_MAP[state.layout] || LAYOUTS[0];
     layoutBtn.classList.toggle('is-split', state.layout !== '1');
     layoutBtn.setAttribute('aria-expanded', state.popOpen ? 'true' : 'false');
-    layoutBtn.innerHTML = `<svg viewBox="0 0 20 16" aria-hidden="true">${lay.svg}</svg><span>${state.layout === '1' ? 'Layout' : lay.count + ' charts'}</span>`;
+    layoutBtn.innerHTML = `${layoutPic(lay)}<span>${state.layout === '1' ? 'Layout' : lay.count + ' charts'}</span>`;
   }
 
   function renderPopover() {
     if (!popEl) return;
     const layBtns = LAYOUTS.map(l =>
       `<button type="button" class="mc-lay-btn${state.layout === l.id ? ' is-on' : ''}" data-mc-lay="${l.id}" title="${esc(l.label)}">
-        <svg viewBox="0 0 20 16" aria-hidden="true">${l.svg}</svg><span>${esc(l.label)}</span>
+        ${layoutPic(l)}<span>${esc(l.label)}</span>
       </button>`
     ).join('');
     const syncRow = (key, title, desc) =>
