@@ -1512,7 +1512,7 @@ a{color:#4F8CFF;font-weight:500}
   });
 
   /* ── the chip, the ORACLE note and the order ticket ── */
-  const NEWS_ICO = '<svg class="ws-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h13v14H6a2 2 0 0 1-2-2z"/><path d="M17 9h3v8a2 2 0 0 1-2 2"/><path d="M7 9h7M7 12h7M7 15h4"/></svg>';
+  const NEWS_ICO = window.PTI.rail('news');
   /* The status lives where there is room: the workspace bar on a computer, the sheet's tab row on a phone. */
   function chip() {
     const ws = document.getElementById('evxWsBtn'), dk = document.getElementById('evxDock');
@@ -1626,7 +1626,7 @@ a{color:#4F8CFF;font-weight:500}
     if (ws && !document.getElementById('evxWsBtn')) {
       const b = document.createElement('button'); b.type = 'button'; b.id = 'evxWsBtn'; b.className = 'evx-ws'; b.innerHTML = NEWS_ICO + '<span class="ws-lbl">News</span>'; b.hidden = true;
       b.addEventListener('click', () => EVX.open());
-      const sp = ws.querySelector('.ws-spacer'); ws.insertBefore(b, sp || null);
+      ws.insertBefore(b, ws.querySelector('[data-go=mtf]'));
     }
     const op = document.getElementById('oraclePane');
     if (op && !document.getElementById('evxOracle')) { const d = document.createElement('div'); d.id = 'evxOracle'; op.insertBefore(d, op.firstChild); }
