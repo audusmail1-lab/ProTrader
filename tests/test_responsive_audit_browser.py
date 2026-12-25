@@ -322,6 +322,7 @@ def run_responsive_and_full_app_audit(tmp_dir: str, shot_dir: str = DEFAULT_SHOT
                 page.on("console", lambda m: console_errors.append(f"[{name}] {m.text}") if m.type == "error" else None)
                 _attach_resp(page)
                 page.add_init_script(ISOLATE_FEED)
+                page.add_init_script("try { localStorage.setItem('protrader.sheet.v1', 'rest'); } catch (_) {}")   # the phone's panel part way, so its tabs are on screen to be measured
                 page.goto(f"{base}/app", wait_until="networkidle", timeout=25000)
                 page.wait_for_function("typeof CH !== 'undefined' && CH.ready && typeof WS !== 'undefined'", timeout=15000)
                 page.evaluate(SEED_EURUSD)

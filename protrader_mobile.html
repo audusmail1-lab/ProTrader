@@ -2951,11 +2951,11 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222" media="print" onload="this.media='all'"/>
-<link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v154-20261225"/>
+<link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v155-20261225"/>
 <link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/day-v1.css?v=v153-20261225"/>
 <link rel="stylesheet" href="/static/trade-review-v1.css?v=v136-20261223"/>
-<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=v140-apex-dock"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v154-20261225"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223"/></noscript>
+<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=v140-apex-dock"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v155-20261225"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223"/></noscript>
 <script defer src="/static/lesson-practice.js?v=v140-apex-dock"></script>
 </head>
 <body>
@@ -3221,7 +3221,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
     <div class="bottom-strip" id="tradeDock">
       <div id="tradeDockGrip" role="separator" tabindex="0" aria-label="Resize trade management panel" aria-orientation="horizontal" title="Drag up for more room. Arrow keys resize; double-click resets."><span></span></div>
       <div class="ws-summary" id="wsSummary"><span class="ws-summary-mode" id="wsMode">PAPER</span><span>Open<strong id="wsCount">0</strong></span><span>Floating P&amp;L<strong id="wsPnl">—</strong></span><span class="ws-equity">Equity<strong id="wsEquity">—</strong></span><button type="button" class="ws-button" id="wsDockBtn" onclick="WS.toggle('dock')">Collapse</button></div>
-      <div class="m-dock-sum" id="mDockSum"><span><b id="mDockMode">PAPER</b> · Open <strong id="mDockCnt">0</strong> · P&amp;L <strong id="mDockPnl">—</strong></span><button type="button" class="m-jnl-btn" onclick="window.JV3?JV3.open():MOB.journal()">Full Journal ↗</button></div>
+      <div class="m-dock-sum" id="mDockSum"><span><b id="mDockMode">PAPER</b> · Open <strong id="mDockCnt">0</strong> · P&amp;L <strong id="mDockPnl">—</strong></span><button type="button" class="m-jnl-btn" onclick="window.JV3?JV3.open():MOB.journal()"><span class="m-full">Full </span>Journal ↗</button></div>
       <div class="ticker-wrap"><div class="ticker-scroll" id="tickerScroll"></div></div>
       <div class="bstrip-tabs">
         <button class="bstab" data-tab="insights" onclick="setBTab('insights',this)" id="bsInsights">Insights <b class="bs-cnt" id="bsInsightsN" hidden>0</b></button>
@@ -3715,7 +3715,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/day-core.js?v=v137-20261223"></script>
 <script defer src="/static/journal-pro-v1.js?v=v137-20261223"></script>
 <script defer src="/static/journal-v3.js?v=v136-20261223"></script>
-<script defer src="/static/events-v1.js?v=v152-20261225"></script>
+<script defer src="/static/events-v1.js?v=v155-20261225"></script>
 <script defer src="/static/sessions-v1.js?v=v103-20261215"></script>
 <script defer src="/static/replay-core.js?v=v136-20261223"></script>
 <script defer src="/static/trade-review-v1.js?v=v147-20261224"></script>
@@ -20887,7 +20887,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v154-stop-in-view';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v155-panel-tucks-away';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -21143,25 +21143,64 @@ const MOB = {
   },
 
   /* ── the sheet ── */
+  /* The panel under the chart has three places: tucked away under the bottom bar (its dash and the Open / P&L row stay), part way, and pulled up.
+     A tap opens it or puts it back; a drag can also leave it part way. Tucked or part way is remembered on this device. */
   sheet: {
+    KEY: 'protrader.sheet.v1', base: 'away',
     el() { return document.getElementById('tradeDock'); },
     isUp() { return !!this.el()?.classList.contains('up'); },
-    open() { this.el()?.classList.add('up'); const g = document.getElementById('tradeDockGrip'); if (g) g.setAttribute('aria-expanded', 'true'); },
+    isAway() { return !!this.el()?.classList.contains('away'); },
+    place() { return this.isUp() ? 'up' : this.isAway() ? 'away' : 'rest'; },
+    show(up) {
+      const el = this.el(); if (!el) return;
+      el.classList.toggle('up', !!up); el.classList.toggle('away', !up && this.base === 'away');
+      const g = document.getElementById('tradeDockGrip');
+      if (g && MOB.on()) { g.setAttribute('aria-expanded', String(!!up)); g.setAttribute('aria-label', up ? 'Trade panel. Tap to put it away, or drag' : 'Trade panel. Tap to open, or drag'); }
+    },
+    rest(where) { this.base = where === 'rest' ? 'rest' : 'away'; try { localStorage.setItem(this.KEY, this.base); } catch (_) {} },
+    load() { try { this.base = localStorage.getItem(this.KEY) === 'rest' ? 'rest' : 'away'; } catch (_) {} this.show(this.isUp()); },
+    open() { this.show(true); },
     close() {
       const el = this.el(); if (!el) return;
-      el.classList.remove('up'); const g = document.getElementById('tradeDockGrip'); if (g) g.setAttribute('aria-expanded', 'false');
+      this.show(false);
       // the Journal only lives in the open sheet: pulled down, the sheet is the Insights strip again
       if (MOB.on() && el.classList.contains('journal')) { this.tab('insights'); if (typeof syncMobileNav === 'function') syncMobileNav('chart'); }
     },
-    toggle() { this.isUp() ? this.close() : this.open(); },
+    toggle() { this.glide(this.isUp() ? 'away' : 'up'); },
+    /* how tall each place is, measured without anyone seeing it */
+    heights() {
+      const el = this.el(), was = el.className, css = el.style.cssText, out = {}; el.style.cssText = '--dock-height:' + el.style.getPropertyValue('--dock-height'); el.classList.add('still'); el.classList.remove('moving');
+      for (const k of ['away', 'rest', 'up']) { el.classList.toggle('up', k === 'up'); el.classList.toggle('away', k === 'away'); out[k] = el.offsetHeight; }
+      el.className = was; el.style.cssText = css; return out;
+    },
+    /* the panel and the chart move together: the chart always ends where the panel begins */
+    grab() { const el = this.el(); if (this.mv) cancelAnimationFrame(this.mv.raf); const from = el.offsetHeight, h = this.heights(); this.mv = { h, now: from, raf: 0 }; el.classList.add('moving'); el.classList.remove('away'); this.size(from); return this.mv; },
+    size(px) {
+      const m = this.mv, el = this.el(), wrap = document.getElementById('chartWrap'); if (!m) return; m.now = Math.max(m.h.away, Math.min(Math.max(m.h.up, m.h.rest), px));
+      el.style.height = m.now + 'px'; el.classList.toggle('up', m.now > m.h.rest + 10);
+      if (wrap) { MOB._over = Math.round(Math.min(m.now, Math.max(0, wrap.clientHeight - 176))); wrap.style.setProperty('--under', MOB._over + 'px'); }
+    },
+    glide(to) {
+      const m = this.mv || this.grab(), from = m.now, end = m.h[to], t0 = performance.now(), ms = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Math.min(260, 120 + Math.abs(end - from) * 0.5);
+      cancelAnimationFrame(m.raf);
+      const step = t => { const k = ms ? Math.min(1, Math.max(0, (t - t0) / ms)) : 1; this.size(from + (end - from) * (1 - Math.pow(1 - k, 3))); if (k < 1) m.raf = requestAnimationFrame(step); else this.land(to); };
+      if (ms) m.raf = requestAnimationFrame(step); else step(t0);
+    },
+    land(to) {
+      const el = this.el(); this.mv = null; if (to !== 'up') this.rest(to);
+      el.classList.add('still'); el.classList.remove('moving'); el.style.height = '';
+      if (to === 'up') this.open(); else this.close();
+      MOB.sheetRoom(); requestAnimationFrame(() => el.classList.remove('still'));
+      if (to === 'up' && typeof MOB.insights?.render === 'function' && document.querySelector('.bstab.active')?.dataset.tab === 'insights') MOB.insights.render();
+    },
     tab(name) { const b = document.querySelector(`.bstab[data-tab="${name}"]`); setBTab(name, b); this.el()?.classList.toggle('journal', name === 'journal'); },
   },
   /* The panel, pulled up, lies over the chart. The chart then draws in the part above it, so the price, the stop and the times stay in view. */
   sheetRoom() {
     const el = this.sheet.el(), wrap = document.getElementById('chartWrap'); if (!el || !wrap) return;
     const w = wrap.getBoundingClientRect(); let over = this.on() && this.sheet.isUp() ? Math.max(0, Math.round(w.bottom - el.getBoundingClientRect().top)) : 0;
-    if (w.height - over < 176) over = 0;                                             // a long list was pulled right up (the journal, signals): too little is left to draw in, so the chart waits underneath
-    if (over === this._over) return; this._over = over;
+    over = Math.min(over, Math.max(0, Math.round(w.height - 176)));                   // a long list pulled right up (the journal, signals): the chart keeps enough height to be read when it comes back
+    if (this.sheet.mv || over === this._over) return; this._over = over;
     wrap.style.setProperty('--under', over + 'px');
     requestAnimationFrame(() => { if (typeof CH !== 'undefined' && CH.ready) { CH.syncOverlay && CH.syncOverlay(); if (typeof LEVELS !== 'undefined') LEVELS.schedule(); } });
   },
@@ -21173,16 +21212,29 @@ const MOB = {
     const grip = document.getElementById('tradeDockGrip'), tabs = document.querySelector('#tradeDock .bstrip-tabs');
     if (!grip) return;
     grip.setAttribute('aria-expanded', 'false');
-    let y0 = null;
-    const down = e => { if (this.on()) y0 = e.clientY; };
-    const up = e => {
-      if (!this.on() || y0 == null) return;
-      const dy = e.clientY - y0; y0 = null;
-      if (dy < -24) this.sheet.open(); else if (dy > 24) this.sheet.close();   // a plain tap toggles on click, after the browser has finished the tap
-      this._dragged = Math.abs(dy) > 24;
+    /* drag: the panel follows the finger, then settles in the nearest of its three places, or the next one on a flick. Tap: open, or put away again */
+    let d = null; const sum = document.getElementById('mDockSum');
+    const down = e => { this._dragged = false; if (!this.on() || (e.button != null && e.button > 0)) return; d = { id: e.pointerId, y: e.clientY, last: e.clientY, at: [[e.timeStamp, e.clientY]], on: false }; };
+    const move = e => {
+      if (!d || e.pointerId !== d.id) return; const dy = e.clientY - d.y;
+      if (!d.on) { if (Math.abs(dy) < 7) return; d.on = true; d.from = this.sheet.place(); d.h = this.sheet.grab().now; d.y = e.clientY; try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {} }
+      d.last = e.clientY; d.at.push([e.timeStamp, e.clientY]); if (d.at.length > 12) d.at.shift();
+      e.preventDefault(); if (!d.raf) d.raf = requestAnimationFrame(() => { if (d) { d.raf = 0; this.sheet.size(d.h - (d.last - d.y)); } });
     };
-    grip.addEventListener('click', () => { if (!this.on()) return; if (this._dragged) { this._dragged = false; return; } this.sheet.toggle(); });
-    [grip, tabs].forEach(el => { if (!el) return; el.addEventListener('pointerdown', down); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', () => { y0 = null; }); });
+    const up = e => {
+      if (!d || e.pointerId !== d.id) return; const g = d; d = null; if (!g.on) return; this._dragged = true;                 // until the next touch, however late the browser's click comes
+      const m = this.sheet.mv; if (!m) return; this.sheet.size(g.h - (g.last - g.y));
+      const places = ['away', 'rest', 'up'].filter(k => k !== 'up' || m.h.up > m.h.rest + 24);
+      const near = g.at.filter(a => e.timeStamp - a[0] < 110), v = near.length > 1 ? (g.last - near[0][1]) / Math.max(16, e.timeStamp - near[0][0]) : 0;   // px per ms over the last tenth of a second: a flick, or a finger that had stopped
+      let to = places.reduce((a, k) => Math.abs(m.h[k] - m.now) < Math.abs(m.h[a] - m.now) ? k : a);
+      const dy = g.last - g.y, next = dir => dir > 0 ? places.filter(k => m.h[k] < m.now).pop() || 'away' : places.find(k => m.h[k] > m.now) || places[places.length - 1];
+      if (Math.abs(v) > 0.35) to = next(v); else if (to === g.from && Math.abs(dy) > 20) to = next(dy);   // a clear pull always moves it one place on; it never springs back
+      this.sheet.glide(to);
+    };
+    grip.addEventListener('click', () => { if (!this.on()) return; if (this._dragged) return; this.sheet.toggle(); });
+    [grip, tabs, sum].forEach(el => { if (!el) return; el.addEventListener('pointerdown', down); el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+      el.addEventListener('click', e => { if (this.on() && this._dragged && e.detail && el !== grip) { e.preventDefault(); e.stopPropagation(); } }, true); });
+    this.sheet.load();
     const dock = this.sheet.el();
     if (dock) { dock.addEventListener('pointerdown', () => { this._touching = true; }, true); ['pointerup', 'pointercancel'].forEach(t => window.addEventListener(t, () => { this._touching = false; }, true)); }
     grip.addEventListener('keydown', e => { if (this.on() && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); this.sheet.toggle(); } }, true);

@@ -86,6 +86,10 @@ def main():
             pg.goto(f"http://127.0.0.1:{port}/protrader_mobile.html", wait_until="domcontentloaded")
             pg.wait_for_function("typeof OT !== 'undefined' && window.EVX && EVX.on && Object.keys(EVX._state().D.cov).length > 80", timeout=30000)
             pg.evaluate(SETUP, "frxXAUUSD"); pg.evaluate("EVX.refresh()"); pg.wait_for_timeout(300)
+            if mob:      # the phone's panel starts tucked away: its tab row is out of sight, so the pause shows as a light in the row that stays
+                lit = pg.evaluate("(() => { const e = document.getElementById('evxSum'), r = e.getBoundingClientRect(); return {away: MOB.sheet.isAway(), seen: r.width > 0 && r.right <= innerWidth && r.bottom <= innerHeight, cls: e.className, says: e.getAttribute('aria-label')}; })()")
+                check(lit["away"] and lit["seen"] and lit["cls"].endswith(" win") and "News pause" in lit["says"], f"{name}: with the panel tucked away a news pause still shows", lit)
+                pg.evaluate("MOB.sheet.glide('rest')"); pg.wait_for_timeout(600)
             shown = pg.evaluate("""(() => { const v = id => { const e = document.getElementById(id); return !!e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0; };
                 const d = document.getElementById('evxDock'), row = d.parentNode.getBoundingClientRect(), r = d.getBoundingClientRect(), w = document.getElementById('evxWsBtn');
                 return {ws: v('evxWsBtn'), wsTxt: w.querySelector('.ws-lbl').textContent, wsCls: w.className, dock: v('evxDock'), dockTxt: d.textContent, fits: !v('evxDock') || r.right <= row.right + 1}; })()""")

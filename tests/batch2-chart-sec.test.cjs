@@ -19,14 +19,14 @@ function section(a, b) {
 test('P1a & sw.js: preconnect to Deriv, non-blocking Google Fonts, and matching SHELL_BUILD/CACHE_VERSION', () => {
   assert.match(html, /<link rel="preconnect" href="https:\/\/api\.derivws\.com" crossorigin\/?>/);
   assert.match(html, /fonts\.googleapis\.com[^>\n]+media="print" onload="this\.media='all'"/);
-  assert.match(html, /const SHELL_BUILD = 'v154-stop-in-view';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v154-stop-in-view';/);
+  assert.match(html, /const SHELL_BUILD = 'v155-panel-tucks-away';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v155-panel-tucks-away';/);
   assert.match(html, /\/static\/frvp-poc-v1\.js\?v=v145-20261224/);
   assert.match(sw, /\/static\/frvp-poc-v1\.js\?v=v145-20261224/);
   assert.match(html, /\/static\/alert-engine\.js\?v=v124-20261216/);
   assert.match(sw, /\/static\/alert-engine\.js\?v=v124-20261216/);
-  assert.match(html, /\/static\/events-v1\.js\?v=v152-20261225/);
-  assert.match(sw, /\/static\/events-v1\.js\?v=v152-20261225/);
+  assert.match(html, /\/static\/events-v1\.js\?v=v155-20261225/);
+  assert.match(sw, /\/static\/events-v1\.js\?v=v155-20261225/);
   assert.match(html, /\/static\/oracle-workspace\.js\?v=v118-20261216/);
   assert.match(sw, /\/static\/oracle-workspace\.js\?v=v118-20261216/);
   assert.match(html, /\/static\/ctrader-trade\.js\?v=v143-quick/);

@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v154-stop-in-view', () => {
-  assert.match(html, /const SHELL_BUILD = 'v154-stop-in-view';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v154-stop-in-view';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v155-panel-tucks-away', () => {
+  assert.match(html, /const SHELL_BUILD = 'v155-panel-tucks-away';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v155-panel-tucks-away';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -32,7 +32,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v154
     '/static/journal-pro-v1.css?v=v136-20261223',
     '/static/journal-pro-v1.js?v=v137-20261223',
     '/static/journal-v3.js?v=v136-20261223',
-    '/static/events-v1.js?v=v152-20261225',
+    '/static/events-v1.js?v=v155-20261225',
     '/static/paper-sync.js?v=v136-20261223',
     '/static/day-core.js?v=v137-20261223',
     '/static/plan-watch.js?v=v146-20261224',
@@ -47,7 +47,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v154
     '/static/sessions-v1.js?v=v103-20261215',
     '/static/frvp-poc-v1.js?v=v145-20261224',
     '/static/multichart-v1.js?v=v151-20261225',
-    '/static/mobile-parity-v1.css?v=v154-20261225',
+    '/static/mobile-parity-v1.css?v=v155-20261225',
     '/static/community-v1.css?v=v119-20261216',
     '/static/community-v1.js?v=v136-20261223',
     '/static/patterns-v1.css?v=v110-20261215',

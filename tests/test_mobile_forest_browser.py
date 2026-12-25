@@ -163,7 +163,9 @@ def check_phone(page, port, shots):
     assert len(marks) >= 1 and page.evaluate("BADGES.items.map(b => b.label)") == marks
     ok(f"phone: solid rising candles, clean default chart, grey EMA eye toggle, {len(marks)} numbered badge(s) when Patterns toggled on")
 
-    # the sheet: Insights is the default tab, collapsed to one headline; the grip pulls it up
+    # the sheet starts tucked away under the bottom bar: only its dash and the Open / P&L row show. Pulled part way, Insights is the default tab with one headline; a tap pulls it up
+    assert page.evaluate("MOB.sheet.isAway()") and visible(page, "#mDockSum") and not visible(page, ".bstrip-tabs") and not visible(page, "#insightsPane .mi-head .mi-row")
+    page.evaluate("MOB.sheet.glide('rest')"); page.wait_for_timeout(500)
     assert page.evaluate("document.querySelector('.bstab.active').dataset.tab") == "insights"
     assert visible(page, ".bstab[data-tab='scanner']") and visible(page, ".bstab[data-tab='signals']")
     assert visible(page, "#insightsPane .mi-head .mi-row") and not visible(page, "#insightsPane .mi-chips")
