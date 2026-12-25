@@ -1340,6 +1340,7 @@
             <span>· ${relTime(p.created_at)}</span>
           </div>
           <div style="display:flex;align-items:center;gap:5px">
+            ${p.video ? '<span class="cm-badge cm-b-video">🎬 VIDEO</span>' : ''}
             ${p.post_type === 'idea' ? `<span class="cm-badge ${dirCls}">${esc(p.direction.toUpperCase())}</span>` : ''}
             ${p.post_type === 'mind' ? '<span class="cm-badge cm-b-neutral">MIND</span>' : ''}
             ${isShipped ? '<span class="cm-badge cm-b-status-shipped">🎉 YOU ASKED, WE BUILT</span>' : ''}
@@ -1348,7 +1349,13 @@
           </div>
         </div>
         ${p.symbol ? `<div style="font-size:12px;color:var(--tx-3);display:flex;align-items:center;justify-content:space-between"><span><strong>${esc(p.symbol)}</strong> ${p.timeframe ? '· ' + esc(p.timeframe.toUpperCase()) : ''}</span>${p.updates_count ? `<span>${p.updates_count} update(s)</span>` : ''}</div>` : ''}
-        ${p.snapshot ? `<img class="cm-snap-thumb" src="${esc(p.snapshot.image_url)}" alt="${esc(p.title || p.symbol)}" data-cm-open="${esc(p.id)}" loading="lazy"/>` : ''}
+        ${p.video ? (() => {
+          const vd = p.video;
+          const dur = Math.max(0, Math.round(Number(vd.trim_end_sec > vd.trim_start_sec ? (vd.trim_end_sec - vd.trim_start_sec) : vd.duration_sec) || 0));
+          const durTxt = `${String(Math.floor(dur / 60)).padStart(2, '0')}:${String(dur % 60).padStart(2, '0')}`;
+          const poster = vd.poster_url || (p.snapshot && p.snapshot.image_url) || '';
+          return `<div class="cm-vid-thumb" data-cm-open="${esc(p.id)}">${poster ? `<img src="${esc(poster)}" alt="${esc(p.title || p.symbol)}" loading="lazy"/>` : ''}<span class="cm-vid-play" aria-hidden="true">▶</span><span class="cm-vid-dur">${durTxt}</span></div>`;
+        })() : (p.snapshot ? `<img class="cm-snap-thumb" src="${esc(p.snapshot.image_url)}" alt="${esc(p.title || p.symbol)}" data-cm-open="${esc(p.id)}" loading="lazy"/>` : '')}
         ${p.title ? `<div class="cm-card-title" data-cm-open="${esc(p.id)}">${esc(p.title)}</div>` : ''}
         <div class="cm-card-body">${esc(p.body.length > 260 ? p.body.slice(0, 260) + '…' : p.body)}</div>
         ${p.post_type === 'idea' ? '<div class="cm-disclaimer">⚠ Educational market analysis only — not financial advice.</div>' : ''}
@@ -1394,7 +1401,8 @@
             <strong>${esc(ctx.symbol)} Community Stream</strong>
             <button type="button" class="cm-btn cm-btn-sm" id="cmFollowSymBtn">+ Follow ${esc(ctx.symbol)}</button>
           </div>
-          <div style="display:flex;gap:8px">
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="cm-btn cm-btn-sm" id="cmSymVideo">🎬 Record Video</button>
             <button type="button" class="cm-btn cm-btn-sm" id="cmSymMind">💬 Speak your mind</button>
             <button type="button" class="cm-btn cm-btn-sm cm-btn-primary" id="cmSymIdea">📈 Publish ${esc(ctx.symbol)} Idea</button>
           </div>
@@ -1451,6 +1459,8 @@
     if (fsort) fsort.onchange = () => { state.featureSort = fsort.value; loadCurrentTab(); };
     const fnew = document.getElementById('cmFeatNew');
     if (fnew) fnew.onclick = () => openComposer('feature');
+    const symVid = document.getElementById('cmSymVideo');
+    if (symVid) symVid.onclick = () => { if (window.VIDEO_STUDIO) window.VIDEO_STUDIO.open(); };
     const symMind = document.getElementById('cmSymMind');
     if (symMind) symMind.onclick = () => openComposer('mind');
     const symIdea = document.getElementById('cmSymIdea');
@@ -1555,7 +1565,13 @@
             </div>
           </div>
           ${p.title ? `<h3 style="font-size:18px;line-height:1.35">${esc(p.title)}</h3>` : ''}
-          ${p.snapshot ? `<img src="${esc(p.snapshot.image_url)}" alt="${esc(p.title || p.symbol)}" style="width:100%;border-radius:10px;border:1px solid var(--bd-1)"/>` : ''}
+          ${p.video ? (() => {
+            const vd = p.video;
+            const frag = vd.trim_end_sec > vd.trim_start_sec ? `#t=${vd.trim_start_sec},${vd.trim_end_sec}` : '';
+            const poster = vd.poster_url || (p.snapshot && p.snapshot.image_url) || '';
+            const layoutLbl = vd.layout_mode === 'side' ? 'Side-by-Side Split' : (vd.layout_mode === 'vertical' ? 'Vertical 9:16' : 'Floating Corner Cam');
+            return `<div style="display:flex;flex-direction:column;gap:6px"><video class="cm-vid-player" controls playsinline preload="metadata" ${poster ? `poster="${esc(poster)}"` : ''}><source src="${esc(vd.video_url + frag)}" type="${esc(vd.mime_type)}"/></video><div style="font-size:11.5px;color:var(--tx-3);display:flex;gap:10px;flex-wrap:wrap"><span>🎬 ${layoutLbl}</span><span>${vd.privacy_shield ? '🛡 P&L Hidden' : '👁 Live P&L Shown'}</span></div></div>`;
+          })() : (p.snapshot ? `<img src="${esc(p.snapshot.image_url)}" alt="${esc(p.title || p.symbol)}" style="width:100%;border-radius:10px;border:1px solid var(--bd-1)"/>` : '')}
           <div class="cm-card-body" style="font-size:14px;color:var(--tx-1)">${esc(p.body)}</div>
           ${p.post_type === 'idea' ? '<div class="cm-disclaimer">⚠ Educational market analysis only — not financial advice or an investment solicitation.</div>' : ''}
           <div class="cm-card-foot">

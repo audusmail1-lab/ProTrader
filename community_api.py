@@ -20,7 +20,7 @@ from typing import Any, Callable, Optional
 from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from community_rules import (
@@ -30,7 +30,13 @@ from community_rules import (
     evaluate_comment,
     evaluate_post,
 )
-from community_store import CommunityStore, MAX_SNAPSHOT_BYTES
+from community_store import (
+    CommunityStore,
+    LocalDiskVideoStorage,
+    MAX_SNAPSHOT_BYTES,
+    MAX_VIDEO_DURATION_SEC,
+    detect_video_format,
+)
 
 log = logging.getLogger("community.api")
 
@@ -134,6 +140,32 @@ class PostPrecheckReq(BaseModel):
     disclaimer_accepted: bool = True
 
 
+class VideoUploadInitReq(BaseModel):
+    mime_type: str = Field(default="video/webm", max_length=64)
+    duration_sec: float = Field(default=0.0, ge=0.0, le=float(MAX_VIDEO_DURATION_SEC) + 5.0)
+    trim_start_sec: float = Field(default=0.0, ge=0.0, le=float(MAX_VIDEO_DURATION_SEC))
+    trim_end_sec: float = Field(default=0.0, ge=0.0, le=float(MAX_VIDEO_DURATION_SEC) + 5.0)
+    width: int = Field(default=1920, ge=0, le=4096)
+    height: int = Field(default=1080, ge=0, le=4096)
+    byte_size: int = Field(default=0, ge=0)
+    layout_mode: str = Field(default="corner", max_length=16)
+    privacy_shield: bool = True
+    symbol: str = Field(default="", max_length=32)
+    timeframe: str = Field(default="", max_length=12)
+    poster_snapshot_id: Optional[str] = None
+    visibility: str = Field(default="public", max_length=16)
+
+
+class VideoCompleteReq(BaseModel):
+    byte_size: Optional[int] = Field(default=None, ge=0)
+    duration_sec: Optional[float] = Field(default=None, ge=0.0, le=float(MAX_VIDEO_DURATION_SEC) + 5.0)
+    trim_start_sec: Optional[float] = Field(default=None, ge=0.0)
+    trim_end_sec: Optional[float] = Field(default=None, ge=0.0)
+    width: Optional[int] = Field(default=None, ge=0, le=4096)
+    height: Optional[int] = Field(default=None, ge=0, le=4096)
+    poster_snapshot_id: Optional[str] = None
+
+
 class PostCreateReq(BaseModel):
     post_type: str = Field(default="idea")
     title: str = Field(default="")
@@ -143,6 +175,7 @@ class PostCreateReq(BaseModel):
     direction: str = Field(default="neutral")
     category: str = Field(default="general")
     snapshot_id: Optional[str] = None
+    video_id: Optional[str] = None
     visibility: str = Field(default="public")
     disclaimer_accepted: bool = False
     chart_anchor_time: Optional[int] = None
@@ -321,8 +354,21 @@ def _render_post_html(post: dict[str, Any], origin: str) -> str:
     tf = html.escape(post["timeframe"].upper())
     ts = html.escape(_fmt_utc(post["created_at"]))
     snap = post.get("snapshot")
+    vid = post.get("video")
     img_meta = f'<meta property="og:image" content="{html.escape(origin + snap["image_url"])}"/><meta name="twitter:image" content="{html.escape(origin + snap["image_url"])}"/>' if snap else ""
-    img_block = f'<div class="img-box"><img src="{html.escape(snap["image_url"])}" alt="{title_esc}"/></div>' if snap else ""
+    if vid:
+        frag = ""
+        if vid.get("trim_end_sec", 0) > vid.get("trim_start_sec", 0):
+            frag = f"#t={vid['trim_start_sec']},{vid['trim_end_sec']}"
+        poster_attr = f' poster="{html.escape(vid["poster_url"] or (snap["image_url"] if snap else ""))}"' if (vid.get("poster_url") or snap) else ""
+        img_block = (
+            f'<div class="img-box"><video controls playsinline preload="metadata"{poster_attr} '
+            f'style="width:100%;max-height:680px;display:block;background:#050A14">'
+            f'<source src="{html.escape(vid["video_url"] + frag)}" type="{html.escape(vid["mime_type"])}"/>'
+            f'</video></div>'
+        )
+    else:
+        img_block = f'<div class="img-box"><img src="{html.escape(snap["image_url"])}" alt="{title_esc}"/></div>' if snap else ""
     dir_badge = ""
     if ptype == "idea":
         d_col = "#10B981" if post["direction"] == "long" else ("#EF4444" if post["direction"] == "short" else "#64748B")
@@ -600,6 +646,125 @@ def create_routers(
             raise HTTPException(404, "Snapshot not found.")
         return {"ok": True}
 
+    # ── Videos (Studio Recorder — R2 presigned or local disk fallback) ────────
+
+    @api.get("/videos/config")
+    def get_video_config() -> dict[str, Any]:
+        _guard_enabled()
+        return store.video_config()
+
+    @api.post("/videos/upload-init", status_code=201)
+    def init_video_upload(req: VideoUploadInitReq, request: Request) -> dict[str, Any]:
+        prof = _need_profile(request, require_active=True, require_rules=True)
+        _check_rl(prof["user_id"], "upload_video")
+        try:
+            vid, upload_info = store.create_pending_video(
+                author_id=prof["user_id"],
+                mime_type=req.mime_type,
+                duration_sec=req.duration_sec,
+                trim_start_sec=req.trim_start_sec,
+                trim_end_sec=req.trim_end_sec,
+                width=req.width,
+                height=req.height,
+                byte_size=req.byte_size,
+                layout_mode=req.layout_mode,
+                privacy_shield=req.privacy_shield,
+                symbol=req.symbol,
+                timeframe=req.timeframe,
+                poster_snapshot_id=req.poster_snapshot_id,
+                visibility=req.visibility,
+            )
+            return {"video": vid, **upload_info}
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @api.put("/videos/{video_id}/upload")
+    async def upload_video_local(video_id: str, request: Request) -> dict[str, Any]:
+        prof = _need_profile(request, require_active=True, require_rules=True)
+        if not _ID_RE.fullmatch(video_id):
+            raise HTTPException(404, "Video slot not found.")
+        try:
+            slot = store.get_pending_video_for_upload(video_id, prof["user_id"])
+        except PermissionError as e:
+            raise HTTPException(403, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if not slot:
+            raise HTTPException(404, "Video slot not found.")
+        if slot["storage_backend"] != "local" or not isinstance(store.video_storage, LocalDiskVideoStorage):
+            raise HTTPException(400, "This upload slot expects direct Cloudflare R2 upload.")
+
+        max_bytes = store.video_storage.max_bytes
+        target_path = store.video_storage.prepare_target_path(slot["storage_key"])
+        tmp_path = f"{target_path}.part"
+        total = 0
+        head = bytearray()
+        try:
+            with open(tmp_path, "wb") as f:
+                async for chunk in request.stream():
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise HTTPException(413, f"Video exceeds {max_bytes // (1024 * 1024)} MB limit.")
+                    if len(head) < 16:
+                        need = 16 - len(head)
+                        head.extend(chunk[:need])
+                    f.write(chunk)
+            detected = detect_video_format(bytes(head))
+            if total < 16 or not detected:
+                raise HTTPException(400, "Invalid video binary (expected WebM or MP4).")
+            real_mime, real_ext = detected
+            real_key = slot["storage_key"]
+            if not real_key.endswith(real_ext):
+                base_k = real_key.rsplit(".", 1)[0]
+                real_key = base_k + real_ext
+                target_path = store.video_storage.prepare_target_path(real_key)
+            os.replace(tmp_path, target_path)
+            vid = store.complete_video(
+                video_id,
+                prof["user_id"],
+                byte_size=total,
+                mime_type=real_mime,
+                ext=real_ext.lstrip("."),
+                storage_key=real_key,
+            )
+            return {"video": vid}
+        except HTTPException:
+            if os.path.exists(tmp_path):
+                try: os.remove(tmp_path)
+                except OSError: pass
+            raise
+        except Exception as exc:
+            if os.path.exists(tmp_path):
+                try: os.remove(tmp_path)
+                except OSError: pass
+            log.warning("video upload failed: %s", exc)
+            raise HTTPException(500, "Video upload failed.")
+
+    @api.post("/videos/{video_id}/complete")
+    def complete_video_upload(video_id: str, req: VideoCompleteReq, request: Request) -> dict[str, Any]:
+        prof = _need_profile(request, require_active=True, require_rules=True)
+        if not _ID_RE.fullmatch(video_id):
+            raise HTTPException(404, "Video not found.")
+        try:
+            vid = store.complete_video(
+                video_id,
+                prof["user_id"],
+                byte_size=req.byte_size,
+                duration_sec=req.duration_sec,
+                trim_start_sec=req.trim_start_sec,
+                trim_end_sec=req.trim_end_sec,
+                width=req.width,
+                height=req.height,
+                poster_snapshot_id=req.poster_snapshot_id,
+            )
+            return {"video": vid}
+        except PermissionError as e:
+            raise HTTPException(403, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
     # ── Posts (Ideas / Minds / Feature Suggestions / Builder Updates) ─────────
 
     @api.post("/posts/precheck")
@@ -638,6 +803,14 @@ def create_routers(
             if snap["indicators"]:
                 indicators = snap["indicators"]
 
+        if req.video_id:
+            vid = store.get_video(req.video_id, viewer_id=prof["user_id"])
+            if not vid:
+                raise HTTPException(400, "Attached video was not found or is still uploading.")
+            if int(vid["author_id"]) != int(prof["user_id"]):
+                raise HTTPException(403, "Cannot attach another user's video.")
+            drawings_count = max(drawings_count, 1)
+
         check = evaluate_post(
             post_type=req.post_type,
             title=req.title,
@@ -645,7 +818,7 @@ def create_routers(
             symbol=req.symbol,
             timeframe=req.timeframe,
             direction=req.direction,
-            has_snapshot=bool(req.snapshot_id),
+            has_snapshot=bool(req.snapshot_id) or bool(req.video_id),
             drawings_count=drawings_count,
             indicators=indicators,
             disclaimer_accepted=req.disclaimer_accepted,
@@ -665,6 +838,7 @@ def create_routers(
                 direction=req.direction,
                 category=req.category,
                 snapshot_id=req.snapshot_id,
+                video_id=req.video_id,
                 visibility=req.visibility,
                 moderation_state=check.moderation_state,
                 disclaimer_accepted=req.disclaimer_accepted,
@@ -1161,6 +1335,63 @@ def create_routers(
                 "X-Content-Type-Options": "nosniff",
             },
         )
+
+    @share.get("/v/{video_id}.{ext}")
+    def public_video_stream(video_id: str, ext: str, request: Request) -> Response:
+        _guard_enabled()
+        if not _ID_RE.fullmatch(video_id) or ext.lower() not in ("webm", "mp4"):
+            raise HTTPException(404, "Video not found.")
+        prof = _opt_profile(request)
+        pb = store.get_video_playback(video_id, viewer_id=prof["user_id"] if prof else None)
+        if not pb:
+            raise HTTPException(404, "Video not found.")
+        if pb[0] == "redirect":
+            return RedirectResponse(url=pb[1], status_code=302)
+        path, mime = pb[1], pb[2]
+        file_size = os.path.getsize(path)
+        range_hdr = (request.headers.get("range") or "").strip()
+        base_headers = {
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+        }
+        start = 0
+        end = file_size - 1
+        status = 200
+        if range_hdr.startswith("bytes="):
+            spec = range_hdr[6:].split(",", 1)[0].strip()
+            if "-" in spec:
+                s_str, e_str = spec.split("-", 1)
+                try:
+                    if s_str:
+                        start = int(s_str)
+                        end = int(e_str) if e_str else file_size - 1
+                    elif e_str:
+                        suffix = int(e_str)
+                        start = max(0, file_size - suffix)
+                        end = file_size - 1
+                except ValueError:
+                    raise HTTPException(416, "Invalid Range header.")
+                if start < 0 or start >= file_size or end < start:
+                    return Response(status_code=416, headers={"Content-Range": f"bytes */{file_size}"})
+                end = min(end, file_size - 1)
+                status = 206
+                base_headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
+        length = end - start + 1
+        base_headers["Content-Length"] = str(length)
+
+        def _iter_file():
+            with open(path, "rb") as f:
+                f.seek(start)
+                left = length
+                while left > 0:
+                    buf = f.read(min(65536, left))
+                    if not buf:
+                        break
+                    left -= len(buf)
+                    yield buf
+
+        return StreamingResponse(_iter_file(), status_code=status, media_type=mime, headers=base_headers)
 
     @share.get("/i/{post_id}")
     def public_post_page(post_id: str, request: Request, t: Optional[str] = Query(default=None)) -> HTMLResponse:
