@@ -1280,6 +1280,16 @@ class CommunityStore:
                 ext = ".png" if srow["mime_type"] == "image/png" else (".jpg" if srow["mime_type"] == "image/jpeg" else ".webp")
                 poster_url = f"/s/{srow['id']}/image{ext}"
         ext = (row["ext"] or "webm").lstrip(".")
+        fallback_url = f"/v/{row['id']}.{ext}"
+        stream_url = fallback_url
+        if (
+            row["storage_backend"] == "r2"
+            and self.video_storage.backend == "r2"
+            and getattr(self.video_storage, "public_url", "")
+        ):
+            direct = self.video_storage.playback_url(row["storage_key"])
+            if direct:
+                stream_url = direct
         return {
             "id": row["id"],
             "author_id": row["author_id"],
@@ -1302,7 +1312,8 @@ class CommunityStore:
             "visibility": row["visibility"],
             "views_count": int(row["views_count"] or 0),
             "created_at": row["created_at"],
-            "video_url": f"/v/{row['id']}.{ext}",
+            "video_url": fallback_url,
+            "stream_url": stream_url,
         }
 
     def create_pending_video(

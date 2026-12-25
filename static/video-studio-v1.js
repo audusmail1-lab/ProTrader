@@ -48,6 +48,51 @@
     };
   }
 
+  function patchMp4MvhdDuration(uint8Array, durationSec) {
+    if (!uint8Array || uint8Array.byteLength < 64) return uint8Array;
+    const dur = Number(durationSec);
+    if (!Number.isFinite(dur) || dur <= 0) return uint8Array;
+    const view = new DataView(uint8Array.buffer, uint8Array.byteOffset, uint8Array.byteLength);
+    const limit = Math.min(uint8Array.byteLength, 16384);
+    const tagAt = (o) => String.fromCharCode(uint8Array[o + 4], uint8Array[o + 5], uint8Array[o + 6], uint8Array[o + 7]);
+
+    let off = 0;
+    while (off + 8 <= limit) {
+      let sz = view.getUint32(off, false);
+      if (sz === 0) sz = uint8Array.byteLength - off;
+      if (sz < 8 || off + sz > uint8Array.byteLength) break;
+      if (tagAt(off) === 'moov') {
+        let mo = off + 8;
+        const mend = Math.min(off + sz, limit);
+        while (mo + 8 <= mend) {
+          const msz = view.getUint32(mo, false);
+          if (msz < 8 || mo + msz > mend) break;
+          if (tagAt(mo) === 'mvhd') {
+            const ver = uint8Array[mo + 8];
+            if (ver === 0 && mo + 28 <= mend) {
+              const ts = view.getUint32(mo + 20, false);
+              if (ts > 0) view.setUint32(mo + 24, Math.min(0xFFFFFFFF, Math.round(dur * ts)), false);
+            } else if (ver === 1 && mo + 40 <= mend) {
+              const ts = view.getUint32(mo + 28, false);
+              if (ts > 0) {
+                const scaled = Math.round(dur * ts);
+                const hi = Math.floor(scaled / 0x100000000);
+                const lo = scaled >>> 0;
+                view.setUint32(mo + 32, hi, false);
+                view.setUint32(mo + 36, lo, false);
+              }
+            }
+            return uint8Array;
+          }
+          mo += msz;
+        }
+        return uint8Array;
+      }
+      off += sz;
+    }
+    return uint8Array;
+  }
+
   function pickSupportedMimeType(isSupportedFn) {
     const check = typeof isSupportedFn === 'function'
       ? isSupportedFn
@@ -126,11 +171,11 @@
 
     reset() {
       this.cx = 0.5;
-      this.cy = 0.44;
-      this.zoom = 1.14;
+      this.cy = 0.50;
+      this.zoom = 1.24;
       this.targetCx = 0.5;
-      this.targetCy = 0.44;
-      this.targetZoom = 1.14;
+      this.targetCy = 0.50;
+      this.targetZoom = 1.24;
       this.vx = 0;
       this.vy = 0;
       this.vz = 0;
@@ -139,8 +184,8 @@
 
     setTarget(nx, ny, faceFracH) {
       const tcx = clamp(Number(nx) || 0.5, 0.18, 0.82);
-      const tcy = clamp(Number(ny) || 0.44, 0.16, 0.72);
-      const desiredZoom = clamp(faceFracH ? (0.42 / Math.max(0.18, faceFracH)) : 1.16, 1.08, 1.42);
+      const tcy = clamp(Number(ny) || 0.50, 0.18, 0.78);
+      const desiredZoom = clamp(faceFracH ? (0.48 / Math.max(0.18, faceFracH)) : 1.26, 1.18, 1.50);
       // Deadzone hysteresis prevents micro-jitter while speaking
       if (Math.abs(tcx - this.targetCx) > 0.028) this.targetCx = tcx;
       if (Math.abs(tcy - this.targetCy) > 0.028) this.targetCy = tcy;
@@ -181,7 +226,8 @@
       const sw = baseW / this.zoom;
       const sh = baseH / this.zoom;
       const sx = clamp(this.cx * sw0 - sw / 2, 0, Math.max(0, sw0 - sw));
-      const sy = clamp(this.cy * sh0 - sh / 2, 0, Math.max(0, sh0 - sh));
+      // Eye-line rule (0.42): places speaker cleanly in upper-middle third with less empty ceiling
+      const sy = clamp(this.cy * sh0 - sh * 0.42, 0, Math.max(0, sh0 - sh));
       return { sx, sy, sw, sh };
     }
   }
@@ -711,19 +757,24 @@
       ctx.font = '600 22px system-ui, sans-serif';
       ctx.fillText(st.privacyOn ? 'PROTrader Studio · Privacy Shield ON' : 'PROTrader Studio · Live Breakdown', 64, capY + 94);
     } else {
-      // Floating Corner Cam
-      drawWebcamInto(ctx, rects.cam, pal, true, false);
+      // Floating Corner Cam: skip drawing if #vsLiveCam is already captured live inside dispVideo (avoids double-cam overlap)
+      const camAlreadyInDisplay = !!(st.dispVideo && st.layout === 'corner' && st.liveCamEl && !st.liveCamEl.hidden);
+      if (!camAlreadyInDisplay) {
+        drawWebcamInto(ctx, rects.cam, pal, true, false);
+      }
     }
 
-    // Subtle exported watermark in top-left corner
-    const wmTxt = `PROTrader · ${info.sym} ${info.tf}`;
-    ctx.font = '700 20px system-ui, sans-serif';
-    const wmW = ctx.measureText(wmTxt).width + 26;
-    roundRectPath(ctx, 20, 18, wmW, 38, 8);
-    ctx.fillStyle = 'rgba(5,10,20,0.62)';
-    ctx.fill();
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillText(wmTxt, 33, 44);
+    // Subtle exported watermark ONLY in Chart Canvas Only mode (never covers toolbar buttons in Full Workspace mode)
+    if (!st.dispVideo) {
+      const wmTxt = `PROTrader · ${info.sym} ${info.tf}`;
+      ctx.font = '700 20px system-ui, sans-serif';
+      const wmW = ctx.measureText(wmTxt).width + 26;
+      roundRectPath(ctx, 20, 18, wmW, 38, 8);
+      ctx.fillStyle = 'rgba(5,10,20,0.62)';
+      ctx.fill();
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(wmTxt, 33, 44);
+    }
 
     // Update live draggable corner cam mirror during recording
     if (st.liveCamEl && !st.liveCamEl.hidden) {
@@ -931,7 +982,7 @@
       cam.className = 'vs-live-cam';
       cam.id = 'vsLiveCam';
       cam.hidden = true;
-      cam.innerHTML = '<canvas width="320" height="240"></canvas><span class="vs-live-cam-tag">Drag to move</span>';
+      cam.innerHTML = '<canvas width="480" height="360"></canvas><span class="vs-live-cam-tag">Drag to move</span>';
       document.body.appendChild(cam);
       st.liveCamEl = cam;
 
@@ -1012,6 +1063,12 @@
     st.liveCamEl.classList.toggle('is-circle', st.shape === 'circle');
     st.liveCamEl.classList.remove('size-sm', 'size-md', 'size-lg');
     st.liveCamEl.classList.add('size-' + st.size);
+    const lc = st.liveCamEl.querySelector('canvas');
+    if (lc) {
+      const tw = st.shape === 'circle' ? 400 : 480;
+      const th = st.shape === 'circle' ? 400 : 360;
+      if (lc.width !== tw || lc.height !== th) { lc.width = tw; lc.height = th; }
+    }
     if (st.hudEl) {
       const lb = st.hudEl.querySelector('[data-vs-hud="layout"]');
       if (lb) lb.textContent = st.layout === 'corner' ? '⇄ Side-by-Side' : '⇄ Corner Cam';
@@ -1146,14 +1203,14 @@
     st.lastFrameTs = 0;
     renderCompositeFrame(performance.now());
 
-    const canvasStream = st.compCanvas.captureStream(30);
+    const canvasStream = st.compCanvas.captureStream(24);
     const tracks = [...canvasStream.getVideoTracks()];
     if (st.processedAudioTrack) tracks.push(st.processedAudioTrack);
     st.compStream = new MediaStream(tracks);
 
     st.mimeType = pickSupportedMimeType();
     st.chunks = [];
-    const recOpts = { mimeType: st.mimeType, videoBitsPerSecond: 3_000_000, audioBitsPerSecond: 128_000 };
+    const recOpts = { mimeType: st.mimeType, videoBitsPerSecond: 1_500_000, audioBitsPerSecond: 96_000 };
     try {
       st.recorder = new MediaRecorder(st.compStream, recOpts);
     } catch (_) {
@@ -1210,6 +1267,13 @@
     releaseCaptureStreams();
     restorePrivacyShield();
     const baseMime = String(st.mimeType || 'video/webm').split(';')[0];
+    if (baseMime === 'video/mp4' && st.chunks.length && st.recordedDuration > 0) {
+      try {
+        const firstBuf = new Uint8Array(await st.chunks[0].arrayBuffer());
+        patchMp4MvhdDuration(firstBuf, st.recordedDuration);
+        st.chunks[0] = new Blob([firstBuf], { type: baseMime });
+      } catch (_) {}
+    }
     st.blob = new Blob(st.chunks, { type: baseMime });
     st.chunks = [];
     if (st.blobUrl) { try { URL.revokeObjectURL(st.blobUrl); } catch (_) {} }
@@ -1607,6 +1671,7 @@
     AutoFramer,
     computeLayoutRects,
     clampTrim,
+    patchMp4MvhdDuration,
     pickSupportedMimeType,
     open,
     close,

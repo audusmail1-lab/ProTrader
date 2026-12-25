@@ -359,12 +359,15 @@ html[data-studio-privacy="1"] [data-studio-private] {
   color: #f8fafc;
   white-space: nowrap;
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s ease;
 }
+.vs-live-cam:hover .vs-live-cam-tag { opacity: 1; }
 
-/* ── Floating Recording HUD Pill ─────────────────────────────────────────── */
+/* ── Floating Recording HUD Pill (docked above .workspace so CropTarget excludes it) ── */
 .vs-hud {
   position: fixed;
-  bottom: 18px;
+  top: 6px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 950;
@@ -579,7 +582,8 @@ html[data-studio-privacy="1"] [data-studio-private] {
 @media (max-width: 820px) {
   .vs-launch-body, .vs-review-body { grid-template-columns: 1fr; }
   .vs-hud {
-    bottom: 72px;
+    top: 6px;
+    bottom: auto;
     padding: 5px 8px;
     gap: 5px;
     flex-wrap: wrap;
