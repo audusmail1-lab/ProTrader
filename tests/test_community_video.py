@@ -177,6 +177,11 @@ def test_local_upload_validation_range_and_post_hydration(vctx):
     assert part.headers["content-range"] == f"bytes 0-15/{len(WEBM_HEADER)}"
     assert part.content == WEBM_HEADER[:16]
 
+    # 4b. HEAD probe returns 200 (never 405)
+    head_r = client.head(vid["video_url"])
+    assert head_r.status_code == 200
+    assert head_r.headers.get("accept-ranges") == "bytes"
+
     # 5. Attach video_id to Idea post (without separate snapshot_id)
     post_r = client.post(
         "/api/community/posts",
@@ -199,8 +204,57 @@ def test_local_upload_validation_range_and_post_hydration(vctx):
     assert post["video"]["layout_mode"] == "side"
     assert post["video"]["privacy_shield"] is True
 
-    # 6. Public share page renders <video> player with trim fragment
+    # 6. Public share page renders <video> player with trim fragment ONLY when genuinely trimmed
     html_r = client.get(f"/i/{post['id']}")
     assert html_r.status_code == 200
-    assert "<video controls playsinline" in html_r.text
+    assert '<video id="ptShareVideo" controls playsinline' in html_r.text
     assert f"{vid['video_url']}#t=5.0,110.0" in html_r.text
+
+    # 7. Untrimmed video must NOT emit #t= (prevents Chrome fMP4 linear range-scan stall)
+    u_init = client.post(
+        "/api/community/videos/upload-init",
+        headers={"X-Test-User": "alice"},
+        json={"mime_type": "video/mp4", "duration_sec": 60.0, "trim_start_sec": 0.0, "trim_end_sec": 60.0},
+    )
+    u_vid_id = u_init.json()["video"]["id"]
+    client.put(f"/api/community/videos/{u_vid_id}/upload", headers={"X-Test-User": "alice", "Content-Type": "video/mp4"}, content=MP4_HEADER)
+    u_post = client.post(
+        "/api/community/posts",
+        headers={"X-Test-User": "alice"},
+        json={
+            "post_type": "idea",
+            "title": "EUR/USD 15M Untrimmed Video Walkthrough",
+            "body": "Testing clean untrimmed playback URL without media fragment hash.",
+            "symbol": "EUR/USD",
+            "timeframe": "15m",
+            "direction": "short",
+            "video_id": u_vid_id,
+            "disclaimer_accepted": True,
+        },
+    )
+    assert u_post.status_code == 201, u_post.text
+    u_html = client.get(f"/i/{u_post.json()['post']['id']}")
+    assert u_html.status_code == 200
+    assert f"/v/{u_vid_id}.mp4" in u_html.text
+    assert "#t=" not in u_html.text
+
+
+def test_r2_stream_url_uses_public_domain(tmp_path):
+    r2 = R2VideoStorage(
+        account_id="411c2f19fbbba0fb44f83e6208b545ac",
+        bucket="protrader-videos",
+        access_key_id="AKTEST123",
+        secret_access_key="SECRET456",
+        public_url="https://pub-test.r2.dev",
+    )
+    store = CommunityStore(
+        db_path=str(tmp_path / "r2.db"),
+        storage=LocalDiskSnapshotStorage(str(tmp_path / "snaps")),
+        video_storage=r2,
+    )
+    store.ensure_profile(USERS["alice"])
+    vid, _ = store.create_pending_video(author_id=2, mime_type="video/mp4", duration_sec=45.0, trim_start_sec=0.0, trim_end_sec=45.0)
+    ready = store.complete_video(vid["id"], 2, byte_size=1024)
+    assert ready["video_url"] == f"/v/{vid['id']}.mp4"
+    assert ready["stream_url"].startswith("https://pub-test.r2.dev/")
+    assert ready["stream_url"].endswith(f"/{vid['id']}.mp4")

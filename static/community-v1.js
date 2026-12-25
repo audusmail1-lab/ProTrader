@@ -1286,6 +1286,200 @@
     return out.join('');
   }
 
+  let _activeMseCleanup = null;
+
+  function stopActiveVideoStream() {
+    if (_activeMseCleanup) {
+      try { _activeMseCleanup(); } catch (_) {}
+      _activeMseCleanup = null;
+    }
+  }
+
+  function detectMseCodec(head, mimeType) {
+    const base = String(mimeType || 'video/mp4').split(';')[0].trim().toLowerCase();
+    const ascii = (start, len) => {
+      let s = '';
+      const end = Math.min(head.length, start + len);
+      for (let i = start; i < end; i++) s += String.fromCharCode(head[i]);
+      return s;
+    };
+    const findTag = (tag) => {
+      const n = tag.length;
+      for (let i = 0; i <= head.length - n; i++) {
+        let ok = true;
+        for (let j = 0; j < n; j++) { if (head[i + j] !== tag.charCodeAt(j)) { ok = false; break; } }
+        if (ok) return i;
+      }
+      return -1;
+    };
+    if (base === 'video/mp4') {
+      const avcIdx = findTag('avcC');
+      let vCodec = 'avc1.420028';
+      if (avcIdx >= 0 && avcIdx + 8 < head.length) {
+        const h2 = (b) => b.toString(16).padStart(2, '0');
+        vCodec = `avc1.${h2(head[avcIdx + 5])}${h2(head[avcIdx + 6])}${h2(head[avcIdx + 7])}`;
+      }
+      const hasMp4a = findTag('mp4a') >= 0;
+      const hasOpus = findTag('Opus') >= 0;
+      if (hasMp4a) return `video/mp4; codecs="${vCodec}, mp4a.40.2"`;
+      if (hasOpus) return `video/mp4; codecs="${vCodec}, opus"`;
+      return `video/mp4; codecs="${vCodec}"`;
+    }
+    if (base === 'video/webm') {
+      const sample = ascii(0, Math.min(head.length, 4096));
+      const vCodec = sample.includes('V_VP9') ? 'vp9' : (sample.includes('V_VP8') ? 'vp8' : 'vp9');
+      const hasOpus = sample.includes('A_OPUS');
+      return hasOpus ? `video/webm; codecs="${vCodec}, opus"` : `video/webm; codecs="${vCodec}"`;
+    }
+    return '';
+  }
+
+  function attachInstantVideoPlayer(vidEl, vd) {
+    stopActiveVideoStream();
+    if (!vidEl || !vd) return;
+    const srcUrl = vd.stream_url || vd.video_url;
+    if (!srcUrl) return;
+
+    const dur = Number(vd.duration_sec) || 0;
+    const ts = Number(vd.trim_start_sec) || 0;
+    const te = Number(vd.trim_end_sec) || 0;
+    const hasTrimStart = ts > 0.5;
+    const hasTrimEnd = te > 0 && dur > 0 && te < dur - 0.5;
+    if (hasTrimStart) {
+      vidEl.addEventListener('loadedmetadata', () => {
+        try { if (vidEl.currentTime < ts) vidEl.currentTime = ts; } catch (_) {}
+      }, { once: true });
+    }
+    if (hasTrimEnd) {
+      vidEl.addEventListener('timeupdate', () => {
+        if (vidEl.currentTime >= te) { try { vidEl.pause(); } catch (_) {} }
+      });
+    }
+
+    const fallbackDirect = () => {
+      if (!document.contains(vidEl)) return;
+      if (vidEl.getAttribute('src') !== srcUrl) {
+        vidEl.src = srcUrl;
+        try { vidEl.load(); } catch (_) {}
+      }
+    };
+
+    const MS = typeof window !== 'undefined' ? window.MediaSource : null;
+    if (!MS || typeof fetch !== 'function' || typeof ReadableStream === 'undefined') {
+      fallbackDirect();
+      return;
+    }
+
+    const ctrl = new AbortController();
+    let objectUrl = '';
+    let aborted = false;
+    const cleanup = () => {
+      if (aborted) return;
+      aborted = true;
+      try { ctrl.abort(); } catch (_) {}
+      if (objectUrl) { try { URL.revokeObjectURL(objectUrl); } catch (_) {} objectUrl = ''; }
+    };
+    _activeMseCleanup = cleanup;
+
+    (async () => {
+      try {
+        const res = await fetch(srcUrl, { mode: 'cors', signal: ctrl.signal });
+        if (!res.ok || !res.body) { fallbackDirect(); return; }
+        const reader = res.body.getReader();
+        const pending = [];
+        let buffered = 0;
+        let eof = false;
+        while (buffered < 65536 && !eof) {
+          const { done, value } = await reader.read();
+          if (done) { eof = true; break; }
+          if (value && value.byteLength) { pending.push(value); buffered += value.byteLength; }
+        }
+        if (aborted || !document.contains(vidEl) || !buffered) { cleanup(); return; }
+
+        const head = new Uint8Array(Math.min(buffered, 65536));
+        let off = 0;
+        for (let i = 0; i < pending.length && off < head.length; i++) {
+          const take = Math.min(pending[i].byteLength, head.length - off);
+          head.set(pending[i].subarray(0, take), off);
+          off += take;
+        }
+        const codec = detectMseCodec(head, vd.mime_type);
+        if (!codec || !MS.isTypeSupported(codec)) {
+          try { await reader.cancel(); } catch (_) {}
+          fallbackDirect();
+          return;
+        }
+
+        const ms = new MS();
+        objectUrl = URL.createObjectURL(ms);
+        vidEl.src = objectUrl;
+        await new Promise((resolve, reject) => {
+          ms.addEventListener('sourceopen', resolve, { once: true });
+          ms.addEventListener('error', reject, { once: true });
+          setTimeout(() => reject(new Error('sourceopen timeout')), 4000);
+        });
+        if (aborted || !document.contains(vidEl)) { cleanup(); return; }
+
+        const sb = ms.addSourceBuffer(codec);
+        if (dur > 0) {
+          try { ms.duration = dur; } catch (_) {}
+        }
+        const waitUpdate = () => sb.updating
+          ? new Promise(r => sb.addEventListener('updateend', r, { once: true }))
+          : Promise.resolve();
+        const appendChunk = async (chunk) => {
+          if (aborted || !document.contains(vidEl) || ms.readyState !== 'open') return false;
+          await waitUpdate();
+          try {
+            sb.appendBuffer(chunk);
+            await waitUpdate();
+            return true;
+          } catch (_) {
+            return false;
+          }
+        };
+
+        const concat = (arr) => {
+          if (arr.length === 1) return arr[0];
+          const total = arr.reduce((a, b) => a + b.byteLength, 0);
+          const out = new Uint8Array(total);
+          let p = 0;
+          for (let i = 0; i < arr.length; i++) { out.set(arr[i], p); p += arr[i].byteLength; }
+          return out;
+        };
+
+        if (!(await appendChunk(concat(pending)))) { fallbackDirect(); return; }
+        pending.length = 0;
+
+        let batch = [];
+        let batchBytes = 0;
+        const BATCH_TARGET = 512 * 1024;
+        while (!eof && !aborted && document.contains(vidEl)) {
+          const { done, value } = await reader.read();
+          if (done) { eof = true; break; }
+          if (!value || !value.byteLength) continue;
+          batch.push(value);
+          batchBytes += value.byteLength;
+          if (batchBytes >= BATCH_TARGET) {
+            const ok = await appendChunk(concat(batch));
+            batch = [];
+            batchBytes = 0;
+            if (!ok) break;
+          }
+        }
+        if (batch.length && !aborted && document.contains(vidEl)) {
+          await appendChunk(concat(batch));
+        }
+        if (!aborted && ms.readyState === 'open') {
+          await waitUpdate();
+          try { ms.endOfStream(); } catch (_) {}
+        }
+      } catch (err) {
+        if (!aborted && err && err.name !== 'AbortError') fallbackDirect();
+      }
+    })();
+  }
+
   function renderPostCard(p) {
     if (p.post_type === 'feature') {
       const fm = p.feature || {};
@@ -1567,10 +1761,10 @@
           ${p.title ? `<h3 style="font-size:18px;line-height:1.35">${esc(p.title)}</h3>` : ''}
           ${p.video ? (() => {
             const vd = p.video;
-            const frag = vd.trim_end_sec > vd.trim_start_sec ? `#t=${vd.trim_start_sec},${vd.trim_end_sec}` : '';
+            const srcUrl = vd.stream_url || vd.video_url;
             const poster = vd.poster_url || (p.snapshot && p.snapshot.image_url) || '';
             const layoutLbl = vd.layout_mode === 'side' ? 'Side-by-Side Split' : (vd.layout_mode === 'vertical' ? 'Vertical 9:16' : 'Floating Corner Cam');
-            return `<div style="display:flex;flex-direction:column;gap:6px"><video class="cm-vid-player" controls playsinline preload="metadata" ${poster ? `poster="${esc(poster)}"` : ''}><source src="${esc(vd.video_url + frag)}" type="${esc(vd.mime_type)}"/></video><div style="font-size:11.5px;color:var(--tx-3);display:flex;gap:10px;flex-wrap:wrap"><span>🎬 ${layoutLbl}</span><span>${vd.privacy_shield ? '🛡 P&L Hidden' : '👁 Live P&L Shown'}</span></div></div>`;
+            return `<div style="display:flex;flex-direction:column;gap:6px"><video id="cmDetailVideo" class="cm-vid-player" controls playsinline preload="auto" data-src="${esc(srcUrl)}" ${poster ? `poster="${esc(poster)}"` : ''}></video><div style="font-size:11.5px;color:var(--tx-3);display:flex;gap:10px;flex-wrap:wrap"><span>🎬 ${layoutLbl}</span><span>${vd.privacy_shield ? '🛡 P&L Hidden' : '👁 Live P&L Shown'}</span></div></div>`;
           })() : (p.snapshot ? `<img src="${esc(p.snapshot.image_url)}" alt="${esc(p.title || p.symbol)}" style="width:100%;border-radius:10px;border:1px solid var(--bd-1)"/>` : '')}
           <div class="cm-card-body" style="font-size:14px;color:var(--tx-1)">${esc(p.body)}</div>
           ${p.post_type === 'idea' ? '<div class="cm-disclaimer">⚠ Educational market analysis only — not financial advice or an investment solicitation.</div>' : ''}
@@ -1640,7 +1834,9 @@
       `;
 
       wireFeedInteractions(body);
-      document.getElementById('cmBackFeed').onclick = () => { state.detailPost = null; renderHubShell(); loadCurrentTab(); };
+      const vidEl = document.getElementById('cmDetailVideo');
+      if (vidEl && p.video) attachInstantVideoPlayer(vidEl, p.video);
+      document.getElementById('cmBackFeed').onclick = () => { stopActiveVideoStream(); state.detailPost = null; renderHubShell(); loadCurrentTab(); };
 
       const followA = document.getElementById('cmFollowAuthor');
       if (followA) {

@@ -356,16 +356,36 @@ def _render_post_html(post: dict[str, Any], origin: str) -> str:
     snap = post.get("snapshot")
     vid = post.get("video")
     img_meta = f'<meta property="og:image" content="{html.escape(origin + snap["image_url"])}"/><meta name="twitter:image" content="{html.escape(origin + snap["image_url"])}"/>' if snap else ""
+    mse_script = ""
     if vid:
-        frag = ""
-        if vid.get("trim_end_sec", 0) > vid.get("trim_start_sec", 0):
-            frag = f"#t={vid['trim_start_sec']},{vid['trim_end_sec']}"
+        dur = float(vid.get("duration_sec") or 0.0)
+        ts = float(vid.get("trim_start_sec") or 0.0)
+        te = float(vid.get("trim_end_sec") or 0.0)
+        is_trimmed = (ts > 0.5) or (te > 0 and dur > 0 and te < dur - 0.5)
+        frag = f"#t={ts},{te}" if (is_trimmed and te > ts) else ""
+        src_url = vid.get("stream_url") or vid["video_url"]
         poster_attr = f' poster="{html.escape(vid["poster_url"] or (snap["image_url"] if snap else ""))}"' if (vid.get("poster_url") or snap) else ""
         img_block = (
-            f'<div class="img-box"><video controls playsinline preload="metadata"{poster_attr} '
+            f'<div class="img-box"><video id="ptShareVideo" controls playsinline preload="metadata"{poster_attr} '
+            f'data-src="{html.escape(src_url)}" data-mime="{html.escape(vid["mime_type"])}" data-dur="{dur:.2f}" '
             f'style="width:100%;max-height:680px;display:block;background:#050A14">'
-            f'<source src="{html.escape(vid["video_url"] + frag)}" type="{html.escape(vid["mime_type"])}"/>'
+            f'<source src="{html.escape(src_url + frag)}" type="{html.escape(vid["mime_type"])}"/>'
             f'</video></div>'
+        )
+        mse_script = (
+            '<script>(function(){var v=document.getElementById("ptShareVideo");if(!v||!window.MediaSource||!window.fetch)return;'
+            'var u=v.getAttribute("data-src"),m=(v.getAttribute("data-mime")||"video/mp4").split(";")[0],d=Number(v.getAttribute("data-dur"))||0;'
+            'if(!u||m!=="video/mp4")return;'
+            'fetch(u,{mode:"cors"}).then(function(r){if(!r.ok||!r.body)return;var rd=r.body.getReader(),buf=[],n=0,eof=false;'
+            'function pump(){if(n>=65536||eof)return start();return rd.read().then(function(x){if(x.done){eof=true;return start();}if(x.value){buf.push(x.value);n+=x.value.byteLength;}return pump();});}'
+            'function join(a){if(a.length===1)return a[0];var t=a.reduce(function(s,b){return s+b.byteLength;},0),o=new Uint8Array(t),p=0;a.forEach(function(b){o.set(b,p);p+=b.byteLength;});return o;}'
+            'function start(){var h=join(buf),i=-1;for(var k=0;k<h.length-8;k++){if(h[k]===97&&h[k+1]===118&&h[k+2]===99&&h[k+3]===67){i=k;break;}}'
+            'var hx=function(b){return b.toString(16).padStart(2,"0");},vc=i>=0?"avc1."+hx(h[i+5])+hx(h[i+6])+hx(h[i+7]):"avc1.420028";'
+            'var c="video/mp4; codecs=\\""+vc+", mp4a.40.2\\"";if(!MediaSource.isTypeSupported(c))c="video/mp4; codecs=\\""+vc+"\\"";if(!MediaSource.isTypeSupported(c)){rd.cancel();return;}'
+            'var ms=new MediaSource();v.src=URL.createObjectURL(ms);ms.addEventListener("sourceopen",function(){var sb=ms.addSourceBuffer(c);if(d>0){try{ms.duration=d;}catch(_){}}'
+            'function app(ch){return new Promise(function(res){if(ms.readyState!=="open")return res(false);function go(){try{sb.appendBuffer(ch);sb.addEventListener("updateend",function(){res(true);},{once:true});}catch(_){res(false);}}if(sb.updating)sb.addEventListener("updateend",go,{once:true});else go();});}'
+            'app(h).then(function(ok){if(!ok)return;var bt=[],bn=0;function next(){if(eof){if(ms.readyState==="open"){try{ms.endOfStream();}catch(_){}}return;}return rd.read().then(function(x){if(x.done){eof=true;return bn?app(join(bt)).then(next):next();}if(x.value&&x.value.byteLength){bt.push(x.value);bn+=x.value.byteLength;if(bn>=524288){var c2=join(bt);bt=[];bn=0;return app(c2).then(next);}}return next();});}next();});'
+            '},{once:true});}pump();}).catch(function(){});})();</script>'
         )
     else:
         img_block = f'<div class="img-box"><img src="{html.escape(snap["image_url"])}" alt="{title_esc}"/></div>' if snap else ""
@@ -458,6 +478,7 @@ def _render_post_html(post: dict[str, Any], origin: str) -> str:
   </article>
   <div class="disc"><strong>Educational Disclaimer (NG SEC Framing):</strong> {html.escape(RISK_DISCLAIMER)}</div>
 </div>
+{mse_script}
 </body>
 </html>"""
 
@@ -1336,7 +1357,7 @@ def create_routers(
             },
         )
 
-    @share.get("/v/{video_id}.{ext}")
+    @share.api_route("/v/{video_id}.{ext}", methods=["GET", "HEAD"])
     def public_video_stream(video_id: str, ext: str, request: Request) -> Response:
         _guard_enabled()
         if not _ID_RE.fullmatch(video_id) or ext.lower() not in ("webm", "mp4"):
