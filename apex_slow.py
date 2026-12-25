@@ -241,7 +241,7 @@ class Slow:
                     await ask(ticks_history=d, end="latest", count=min(5000, back), style="candles", granularity=60)
                 await ask(ticks_history=d, end="latest", count=KEEP_DAYS, style="candles", granularity=DAY)
                 await ask(ticks=d, subscribe=1)
-            asked = beat = self.now()
+            asked = beat = pinged = self.now()
             while True:
                 changed = False
                 try:
@@ -262,6 +262,9 @@ class Slow:
                     else:
                         changed = self.on_minutes(s, m.get("candles") or [])
                 now = self.now()
+                if now - pinged >= 25:                               # Deriv hangs up on a client it has not heard from for two minutes
+                    pinged = now
+                    await ask(ping=1)
                 # a new day has ended: ask for its candle until it is here
                 if now - asked >= (15 if any(not self.days[s] or self.days[s][-1]["epoch"] + 2 * DAY <= now for s in COINS) else 3600):
                     asked = now

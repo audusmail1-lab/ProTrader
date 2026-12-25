@@ -150,6 +150,7 @@ export class DerivLiveFeed {
                         const mapped = DERIV_TO_SYMBOL[derivSym];
                         if (!mapped)
                             return;
+                        const gran = Number(msg.echo_req?.granularity ?? 900);
                         const parsed = msg.candles.map((c, idx, arr) => ({
                             time: Number(c.epoch),
                             open: Number(c.open),
@@ -159,13 +160,19 @@ export class DerivLiveFeed {
                             volume: 1000,
                             isClosed: idx < arr.length - 1,
                         }));
-                        this.callbacks.onCandlesSnapshot(mapped, parsed);
+                        if (gran === 300) {
+                            this.callbacks.on5mCandlesSnapshot?.(mapped, parsed);
+                        }
+                        else {
+                            this.callbacks.onCandlesSnapshot(mapped, parsed);
+                        }
                     }
                     else if (msg.msg_type === 'ohlc' && msg.ohlc) {
                         const o = msg.ohlc;
                         const mapped = DERIV_TO_SYMBOL[String(o.symbol ?? '')];
                         if (!mapped)
                             return;
+                        const gran = Number(o.granularity ?? 900);
                         const candle = {
                             time: Number(o.open_time),
                             open: Number(o.open),
@@ -175,7 +182,12 @@ export class DerivLiveFeed {
                             volume: 1000,
                             isClosed: false,
                         };
-                        this.callbacks.onCandleUpdate(mapped, candle);
+                        if (gran === 300) {
+                            this.callbacks.on5mCandleUpdate?.(mapped, candle);
+                        }
+                        else {
+                            this.callbacks.onCandleUpdate(mapped, candle);
+                        }
                     }
                 }
                 catch {
@@ -219,6 +231,7 @@ export class DerivLiveFeed {
         if (!this.ws || this.ws.readyState !== WebSocket.OPEN)
             return;
         symbols.forEach((symbol, i) => {
+            // Primary 15m institutional stream
             this.ws?.send(JSON.stringify({
                 ticks_history: SYMBOL_TO_DERIV[symbol],
                 adjust_start_time: 1,
@@ -228,6 +241,17 @@ export class DerivLiveFeed {
                 style: 'candles',
                 subscribe: 1,
                 req_id: i + 1,
+            }));
+            // Sub-bar 5m Look-Ahead stream (peeks inside the forming 15m candle for early Micro-BOS ignition!)
+            this.ws?.send(JSON.stringify({
+                ticks_history: SYMBOL_TO_DERIV[symbol],
+                adjust_start_time: 1,
+                count: 90,
+                end: 'latest',
+                granularity: 300, // 5m
+                style: 'candles',
+                subscribe: 1,
+                req_id: 100 + i + 1,
             }));
         });
     }

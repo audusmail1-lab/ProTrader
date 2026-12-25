@@ -19,7 +19,7 @@
     var on=!phone&&app&&pad, w=window.innerWidth, h=window.innerHeight, a=Math.min(screen.width,screen.height), b=Math.max(screen.width,screen.height);
     var full=w>h?b:a, tall=w>h?a:b, gap=tall-h;
     d.classList.toggle('is-tablet-app',on);
-    if(on&&Math.abs(w-full)<=1&&gap>0&&gap<=60)d.style.setProperty('--t-app-h',tall+'px'); else d.style.removeProperty('--t-app-h');   /* a window beside another app is left as it is */
+    if(on&&Math.abs(w-full)<=1&&gap>=0&&gap<=60)d.style.setProperty('--t-app-h',tall+'px'); else d.style.removeProperty('--t-app-h');   /* a window beside another app is left as it is. No gap counts too: at times the page is told its full height while the style sheet's 100dvh is still short by the bar */
   };
   window.__tabletApp(m);
   if(standalone){
@@ -714,9 +714,9 @@ body:has(.modal-backdrop.open) .vx-wrap,body:has(dialog[open]) .vx-wrap{z-index:
 .chart-wrap{flex:1;position:relative;overflow:hidden;background:var(--bg-1);min-height:0}
 #lwChart{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 .chart-loading{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:8px 14px;border-radius:999px;background:rgba(13,19,32,.85);border:1px solid var(--bd-2);color:var(--tx-3);font:600 12px var(--font-display);z-index:5;pointer-events:none;display:flex;align-items:center;gap:8px;max-width:min(90%,420px)}.chart-loading.is-err{pointer-events:auto;color:var(--tx-1)}.chart-retry-btn{pointer-events:auto;border:1px solid var(--bd-3);background:rgba(79,140,255,.16);color:var(--blue-lt);border-radius:999px;padding:3px 10px;font:600 12px var(--font-display);cursor:pointer;white-space:nowrap}.chart-retry-btn:hover{background:rgba(79,140,255,.28)}.chart-loading[hidden]{display:none}   /* gestures belong to the chart, not the browser */
-.ch-auto{position:absolute;right:4px;bottom:34px;z-index:21;display:none;padding:4px 8px;border-radius:999px;cursor:pointer;
-  font-size:12px;font-weight:600;letter-spacing:.5px;color:#fff;background:var(--blue);border:none;box-shadow:0 2px 8px rgba(0,0,0,.35)}
-.ch-auto.on{display:block}
+/* in the empty corner where the price scale and the time scale meet, so it never covers a price */
+.ch-auto{position:absolute;right:0;bottom:0;width:var(--axis-w,64px);height:var(--time-h,28px);z-index:21;display:none;place-items:center;padding:0;cursor:pointer;font:600 12px var(--font-display);color:var(--blue-lt);background:transparent;border:0}
+.ch-auto.on{display:grid}.ch-auto:hover{text-decoration:underline}.ch-auto::before{content:'';position:absolute;inset:-8px 0 0}   /* a taller touch area than its word */
 #lwChart .tv-lightweight-charts{border-radius:0}
 .price-tag{
   display:none;position:absolute;right:0;background:var(--blue);color:#fff;
@@ -2133,7 +2133,8 @@ button.qx-chip{cursor:pointer}.qx-short{display:none}
 .ws-trade-label.is-draft{border-style:dashed}.ws-trade-label.is-draft .c-amt::after{content:'draft';margin-left:6px;font-size:var(--fs-1);letter-spacing:.06em;text-transform:uppercase;color:var(--amber);font-weight:600}
 .ws-trade-label.is-selected .c-x{color:var(--tx-1)}
 .ws-trade-label.is-dragging{box-shadow:0 0 0 1px var(--blue)}
-.ws-trade-label.is-offscreen{opacity:.55}
+.ws-trade-label.is-offscreen{opacity:.75}
+.ws-trade-label.is-offscreen .c-qty::after{content:'▴';margin-left:5px;font-size:11px}.ws-trade-label.is-offscreen.is-below .c-qty::after{content:'▾'}   /* its price is further up, or further down */
 .ws-trade-label.is-faded{opacity:.28}.ws-trade-label.is-faded:hover{opacity:.7}
 .ws-trade-label:focus-visible{outline:2px solid var(--blue-lt);outline-offset:2px}
 .ws-trade-label::before{content:'';position:absolute;right:-3px;top:calc(50% + var(--connector-offset,0px));width:2px;height:var(--connector,0px);border-right:1px solid var(--tx-3);pointer-events:none}
@@ -2444,6 +2445,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   [data-theme="forest"] .qx-chip.mode{background:#fde7bb;border-color:#f2c86a;color:#3b2a06}
   [data-theme="forest"] .qx-chip.lock{background:#ffe1df;border-color:#f23645;color:#8a1219}
   [data-theme="forest"] .qx-chip.warn{background:#fff4dc;border-color:#f2c86a;color:#6b4a05}
+  #lwChart{bottom:var(--under,0px)}
   [data-theme="forest"] #lwChart{top:26px;height:auto}   /* the base rule's height:100% would push the time axis under the card's edge */        /* the legend has its own band above the plot, clear of the top price label */
   [data-theme="forest"] .ohlc-bar{
     left:12px;right:12px;top:7px;gap:0 10px;justify-content:flex-end;padding:0;border:0;background:transparent;backdrop-filter:none;
@@ -2669,6 +2671,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   .app>.topbar{background:transparent;border-bottom:0}
   .app>.ws-bar{margin:0 0 8px 8px;border:1px solid rgba(255,255,255,.06);border-radius:16px;background:rgba(12,16,24,.82)}
   .workspace{gap:8px;padding:0 8px 8px;background:transparent}
+  /* one measure, 8 pixels, round and between the boxes. A closed side panel keeps its place in the grid at no width, so its gap is taken back from the edge */
+  .ws-watch-off .workspace{padding-left:0}.ws-analysis-off .workspace{padding-right:0}
   .workspace>.sidebar,.workspace>.center,.workspace>.right-panel{border:1px solid rgba(255,255,255,.06);border-radius:16px;background:rgba(12,16,24,.82);overflow:hidden}
   .workspace>.ws-grip{opacity:0}
   .right-panel>.ws-heading{display:none}
@@ -2729,7 +2733,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   #scannerPane .pattern-card>div:last-child{justify-content:flex-end}
   #scannerPane .pattern-card .pat-dir{order:0;margin:0}
   /* fitToolbar() adds these when the row would break in two (Markets list open on a laptop) */
-  .chart-toolbar.tb1{gap:1px;padding-inline:10px}
+  .chart-toolbar.tb1{gap:1px}
   .chart-toolbar.tb1 .tf-btn{padding-inline:8px}
   .chart-toolbar.tb1 .m-tf+.tf-btn{padding-left:12px}.chart-toolbar.tb1 .tf-btn:has(+.ws-draw-menu){padding-right:12px;margin-right:4px}
   .chart-toolbar.tb1 .ws-button,.chart-toolbar.tb1 .ws-menu>summary{padding-inline:7px}
@@ -2738,8 +2742,12 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   .ws-bar .ws-lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
   .ws-bar button{min-height:48px}
   .ws-bar .ws-ico{width:22px;height:22px}
-  .rpanel-tabs{gap:0;padding:0 8px;overflow:hidden}
-  .rpanel-tabs .rtab{padding:0 3px;font-size:13px;flex:1 1 auto;justify-content:center;text-align:center}
+  /* inside a box everything starts 12 pixels from its edge: the top row, the market's name, the account line, the tabs, the panel's text */
+  .ohlc-bar{left:12px}.bstrip-tabs{padding:0 12px;gap:22px}.bstrip-tabs .bstab,[data-theme] .bstrip-tabs .bstab{position:relative;padding:0}.bstrip-tabs .bstab::after{content:'';position:absolute;inset:0 -11px}
+  #check-panel{padding:4px 4px}
+  .ws-summary>.ws-button:last-child{margin-right:-10px}   /* its word ends on the margin; its padding hangs over */
+  .rpanel-tabs{gap:0;padding:0 12px;overflow:hidden;container-type:inline-size;justify-content:space-between}
+  .rpanel-tabs .rtab,[data-theme] .rpanel-tabs .rtab{padding:0;font-size:clamp(11px,4.5cqi,13px);flex:0 0 auto;justify-content:center;text-align:center}
   /* header, exactly as the mock-up: symbol with its name, quiet stats, four things on the right */
   .sym-chip{display:flex;align-items:center;gap:10px;padding:4px 8px;height:auto}
   .sym-chip .sym-flag{font-size:22px}
@@ -2859,21 +2867,17 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   [data-theme="light"] .ohlc-bar[data-title]::before{color:var(--tx-1)}
 
   /* ── Full responsive adaptation across desktop, laptop, tablet-landscape & short screens ── */
-  .chart-toolbar{height:auto;min-height:40px;padding:6px 10px;gap:4px;row-gap:4px;flex-wrap:wrap;overflow:visible;align-items:center}
+  .chart-toolbar{height:auto;min-height:40px;padding:6px 12px;gap:4px;row-gap:4px;flex-wrap:wrap;overflow:visible;align-items:center}
   .cm-tb-group{display:inline-flex;align-items:center;gap:4px;flex-wrap:nowrap}
   @media (max-width:1520px){
-    .chart-toolbar{padding:6px 8px;gap:3px;row-gap:4px}
+    .chart-toolbar{padding:6px 12px;gap:3px;row-gap:4px}
     .chart-toolbar .tf-btn{padding:4px 8px;min-height:28px;font-size:12px}
     .chart-toolbar .m-tf+.tf-btn{padding-left:10px}
     .chart-toolbar .tf-btn:has(+.ws-draw-menu){padding-right:10px;margin-right:3px}
     .chart-toolbar .ws-button,.chart-toolbar .ws-menu>summary{padding:4px 7px;min-height:28px;font-size:12px}
   }
-  @media (max-width:1320px){
-    .rpanel-tabs{padding:0 4px;gap:0}
-    .rpanel-tabs .rtab{font-size:12.5px;padding:0 4px;flex:1 1 auto;justify-content:center;text-align:center}
-  }
   @media (max-width:1120px){
-    .chart-toolbar{padding:4px 8px;gap:3px;row-gap:3px}
+    .chart-toolbar{padding:4px 12px;gap:3px;row-gap:3px}
     .chart-toolbar .tf-btn{padding:3px 7px;min-height:26px;font-size:11.5px}
     .chart-toolbar .m-tf+.tf-btn{padding-left:9px}
     .chart-toolbar .tf-btn:has(+.ws-draw-menu){padding-right:9px;margin-right:2px}
@@ -2937,10 +2941,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   }
   /* the account, voice and bell buttons always fit: the figures give way first (MOB.fitHeader) */
   .topbar.dfit1 .price-update-ts,.topbar.dfit1 .topbar-stat:has(#topSpread),.topbar.dfit2 .topbar-stat:has(#topH),.topbar.dfit2 .topbar-stat:has(#topL),.topbar.dfit3 .topbar-stat,.topbar.dfit3 .topbar-divider,.topbar.dfit4 .acct-switch,.topbar.dfit4 .sym-sub,.topbar.dfit5 .logo-pro,.topbar.dfit5 .logo-trader,.topbar.dfit6 .feed-badge{display:none!important}
-  @media (max-width:900px){.rpanel-tabs .rtab,[data-theme] .rpanel-tabs .rtab{font-size:11px;padding:0 2px;letter-spacing:-.1px}}
   body:has(.vx-wrap.open.min) .right-panel .rpanel-body{padding-bottom:84px}   /* the last lines can be scrolled clear of the round ARIA button */
-  html.is-tablet-app .workspace{padding-bottom:max(8px,calc(var(--safe-bottom) - 8px))}
-  html.is-tablet-app .app>.ws-bar{margin-bottom:max(8px,calc(var(--safe-bottom) - 8px))}
 }
 </style>
 <link rel="stylesheet" href="/static/lesson-practice.css?v=v140-apex-dock" media="print" onload="this.media='all'"/>
@@ -2950,11 +2951,11 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222" media="print" onload="this.media='all'"/>
-<link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v136-20261223"/>
+<link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v156-20261225"/>
 <link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223" media="print" onload="this.media='all'"/>
-<link rel="stylesheet" href="/static/day-v1.css?v=v146-20261224"/>
+<link rel="stylesheet" href="/static/day-v1.css?v=v153-20261225"/>
 <link rel="stylesheet" href="/static/trade-review-v1.css?v=v136-20261223"/>
-<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=v140-apex-dock"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v136-20261223"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223"/></noscript>
+<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=v140-apex-dock"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v156-20261225"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223"/></noscript>
 <script defer src="/static/lesson-practice.js?v=v140-apex-dock"></script>
 </head>
 <body>
@@ -3200,7 +3201,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
         <div class="qx-meta" id="qxMeta" aria-live="polite"></div>
       </div>
       <div class="price-tag" id="priceTag">—</div>
-      <button class="ch-auto" id="chAuto" onclick="CH.autoScale()" title="Back to automatic price scale" aria-label="Reset price scale to auto">AUTO</button>
+      <button class="ch-auto" id="chAuto" onclick="CH.autoScale()" title="Back to automatic price scale" aria-label="Reset price scale to auto">Auto</button>
       <div class="ch-xline" id="chXLine"></div>
       <div class="ch-yline" id="chYLine"></div>
       <div class="ch-price" id="chPrice"></div>
@@ -3220,7 +3221,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
     <div class="bottom-strip" id="tradeDock">
       <div id="tradeDockGrip" role="separator" tabindex="0" aria-label="Resize trade management panel" aria-orientation="horizontal" title="Drag up for more room. Arrow keys resize; double-click resets."><span></span></div>
       <div class="ws-summary" id="wsSummary"><span class="ws-summary-mode" id="wsMode">PAPER</span><span>Open<strong id="wsCount">0</strong></span><span>Floating P&amp;L<strong id="wsPnl">—</strong></span><span class="ws-equity">Equity<strong id="wsEquity">—</strong></span><button type="button" class="ws-button" id="wsDockBtn" onclick="WS.toggle('dock')">Collapse</button></div>
-      <div class="m-dock-sum" id="mDockSum"><span><b id="mDockMode">PAPER</b> · Open <strong id="mDockCnt">0</strong> · P&amp;L <strong id="mDockPnl">—</strong></span><button type="button" class="m-jnl-btn" onclick="window.JV3?JV3.open():MOB.journal()">Full Journal ↗</button></div>
+      <div class="m-dock-sum" id="mDockSum"><span><b id="mDockMode">PAPER</b> · Open <strong id="mDockCnt">0</strong> · P&amp;L <strong id="mDockPnl">—</strong></span><button type="button" class="m-jnl-btn" onclick="window.JV3?JV3.open():MOB.journal()"><span class="m-full">Full </span>Journal ↗</button></div>
       <div class="ticker-wrap"><div class="ticker-scroll" id="tickerScroll"></div></div>
       <div class="bstrip-tabs">
         <button class="bstab" data-tab="insights" onclick="setBTab('insights',this)" id="bsInsights">Insights <b class="bs-cnt" id="bsInsightsN" hidden>0</b></button>
@@ -3714,7 +3715,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/day-core.js?v=v137-20261223"></script>
 <script defer src="/static/journal-pro-v1.js?v=v137-20261223"></script>
 <script defer src="/static/journal-v3.js?v=v136-20261223"></script>
-<script defer src="/static/events-v1.js?v=v152-20261225"></script>
+<script defer src="/static/events-v1.js?v=v155-20261225"></script>
 <script defer src="/static/sessions-v1.js?v=v103-20261215"></script>
 <script defer src="/static/replay-core.js?v=v136-20261223"></script>
 <script defer src="/static/trade-review-v1.js?v=v147-20261224"></script>
@@ -4009,8 +4010,7 @@ function renderChartStatusBanner() {
   } else if (route.kind === 'ctr' && typeof CTR !== 'undefined' && CTR.err) {
     msg = `cTrader Feed Stale · ${CTR.err}`;
     cls = 'err';
-  } else if (!S.wsConnected && (S.candles.length || S.wsSeen || performance.now() > 8000)) {
-    if (!S.wsSeen && performance.now() < 8000) { b.hidden = true; b.textContent = ''; return; }
+  } else if (!S.wsConnected && (S.wsSeen ? typeof LINK === 'undefined' || LINK.late() > LINK.LATE : performance.now() > 8000)) {
     msg = S.wsSeen ? 'Reconnecting to live prices…' : 'Connecting to live prices…';
     cls = 'err';
   } else if (S.candles.length && S.candleProvenance?.needsRefresh && typeof NEXUS !== 'undefined' && NEXUS.errors && (NEXUS.errors.get(id) || (typeof derivSym === 'function' && NEXUS.errors.get(derivSym(id))))) {
@@ -4467,6 +4467,68 @@ const FEEDQ = (() => {
   function debug() { return { sent: sent.slice(), refusals: refusals.slice(), cap, queued: q.map(x => [x.p, x.key]) }; }
   return { send, refused, ack, dropWhere, reset, status, onChange, drain, debug, CAP, WINDOW, RESERVE };
 })();
+
+/* The price connection: kept alive, checked, and put back quickly.
+   Measured 25 Dec 2026 from two networks. Deriv hangs up (1008, "too many consecutive request errors") after 15 refused
+   requests in a row, and asking for a shut market is a refused request: on a holiday 41 markets are shut, so every open of the
+   app lost its connection twice in the first 25 seconds. A ping resets that count. Deriv also drops a page it has not heard
+   from for two minutes, which is what happens to a phone or iPad each time the app is left; and the app then waited 2 seconds,
+   or up to 30 after a longer time without internet, before it tried again. */
+const LINK = {
+  REFUSED: 6, LATE: 5000, QUIET: 8000, ANSWER: 3500, SETTLED: 10000, STEPS: [150, 1000, 2000, 4000, 7000, 10000], SHUT: 'protrader.shut.v1',
+  last: 0, refused: 0, tries: 0, downAt: 0, upAt: 0, seenAt: 0, timer: null, probe: null,
+  heard(d) {
+    this.last = Date.now(); clearTimeout(this.probe); this.probe = null;
+    if (!d || !d.error) return;
+    if (d.error.code === 'MarketIsClosed') this.noteShut();
+    if (++this.refused >= this.REFUSED) { this.refused = 0; this.ping(); }
+  },
+  ping() { try { if (ws && ws.readyState === WebSocket.OPEN) ws.send('{"ping":1}'); } catch (_) {} },
+  up() { this.last = this.upAt = Date.now(); this.refused = 0; this.downAt = 0; clearTimeout(this.timer); this.timer = null; },
+  down(e) {
+    const now = Date.now(); if (!this.downAt) this.downAt = now;
+    clearTimeout(this.probe); this.probe = null;
+    if (this.upAt && now - this.upAt > this.SETTLED) this.tries = 0;                 // it had been fine: start again from the shortest wait
+    this.upAt = 0;
+    const refused = !!e && e.code === 1008, step = this.STEPS[Math.min(this.tries + (refused ? 1 : 0), this.STEPS.length - 1)]; this.tries++;
+    clearTimeout(this.timer); this.timer = setTimeout(() => connectWS(), step + Math.random() * step * 0.3);
+    setTimeout(() => updateFeedBadge(), 1600); setTimeout(() => renderChartStatusBanner(), this.LATE + 100);
+  },
+  /* a socket that says it is open but answers nothing: let it go without waiting for its goodbye */
+  drop() {
+    const w = ws; if (!w) return connectWS();
+    const bye = w.onclose; w.onopen = w.onmessage = w.onerror = w.onclose = null; try { w.close(); } catch (_) {}
+    if (bye) bye(); clearTimeout(this.timer); connectWS();
+  },
+  check(quiet) {
+    if (!ws || ws.readyState !== WebSocket.OPEN || this.probe || Date.now() - this.last < quiet) return;
+    this.probe = setTimeout(() => { this.probe = null; this.drop(); }, this.ANSWER); this.ping();
+  },
+  /* back on the screen, or the internet is back */
+  wake() {
+    if (document.hidden) return;
+    this.seenAt = Date.now();
+    if (ws && ws.readyState === WebSocket.OPEN) return this.check(3000);
+    if (ws && ws.readyState === WebSocket.CONNECTING) return;
+    this.tries = 0; clearTimeout(this.timer); connectWS();
+  },
+  /* how long someone looking at the screen has been without prices; the message waits for LATE, so a blink is not announced */
+  late() { return S.wsConnected || !this.downAt ? 0 : Date.now() - Math.max(this.downAt, this.seenAt); },
+  /* markets Deriv has said are shut, and until when: kept, so the next open does not ask for each of them again */
+  noteShut() { clearTimeout(this._n); this._n = setTimeout(() => { try { const o = {}; for (const [id, i] of Object.entries(otInfo)) if (i && i.closedMsg && i.reopenAt > Date.now()) o[id] = [i.reopenAt, i.reopen, i.closedMsg]; localStorage.setItem(this.SHUT, JSON.stringify(o)); } catch (_) {} }, 800); },
+  loadShut() {
+    try { for (const [id, [at, reopen, msg]] of Object.entries(JSON.parse(localStorage.getItem(this.SHUT) || '{}'))) if (at > Date.now() && at < Date.now() + 14 * 86400000) Object.assign(otInfo[id] || (otInfo[id] = {}), { closedMsg: String(msg || 'Market closed'), reopen: reopen || null, reopenAt: at, closedAt: Date.now() }); } catch (_) {}
+  },
+  start() {
+    this.seenAt = Date.now(); this.loadShut();
+    document.addEventListener('visibilitychange', () => this.wake()); window.addEventListener('pageshow', () => this.wake()); window.addEventListener('online', () => this.wake());
+    setInterval(() => {
+      if (document.hidden) return;
+      this.check(this.QUIET);
+      if (ws && ws.readyState === WebSocket.CONNECTING && Date.now() - (this.askedAt || 0) > 10000) this.drop();   // a call that is never answered
+    }, 3000);
+  },
+};
 
 /* Request/reply on the shared Deriv socket. Deriv echoes req_id and
    passthrough, so one-shot history (older pages, the daily bar, the other
@@ -6237,7 +6299,9 @@ const CH = {
   },
   syncScaleUi() {
     const b = document.getElementById('chAuto');
-    if (b) b.classList.toggle('on', this.isManualScale());
+    if (!b) return;
+    const on = this.isManualScale(); b.classList.toggle('on', on);
+    if (on) try { b.style.setProperty('--axis-w', Math.round(this.chart.priceScale('right').width()) + 'px'); b.style.setProperty('--time-h', Math.round(this.chart.timeScale().height()) + 'px'); } catch (_) {}
   },
   // Runs only while a finger/button is down on the chart (plus a short tail
   // for momentum): redraws overlays whenever the price mapping moved.
@@ -7662,9 +7726,12 @@ const LEVELS = {
     const tkLvls = this.ticketLevels(), ordLvls = this.orders(), gs = this.groups();
     if (!this.els.size && !tkLvls.length && !ordLvls.length && !gs.length) return;
     this.els.forEach(e => e._seen = false);
-    const H = this.layer.clientHeight, placed = [];
+    const plot = document.getElementById('lwChart');
+    if (plot && (plot.offsetTop !== this._top || plot.offsetHeight !== this._tall)) { this._top = plot.offsetTop; this._tall = plot.offsetHeight; Object.assign(this.layer.style, { top: this._top + 'px', height: this._tall + 'px', bottom: 'auto' }); }
+    let T = 28; try { T = CH.chart.timeScale().height() || T; } catch (_) {}
+    const H = this.layer.clientHeight, floor = H - T - 16, placed = [];     // the lowest label ends 4 px above the time scale
     try { const w = CH.chart.priceScale('right').width(); if (w && w !== this._axisW) { this._axisW = w; this.layer.style.setProperty('--axis-w', Math.round(w) + 'px'); } } catch (_) {}
-    const put = (e, y, extra) => { e.hidden = false; const c = Math.max(16, Math.min(H - 20, y)); e.classList.toggle('is-offscreen', y !== c); placed.push({ e, y: c, want: y }); Object.assign(e.dataset, extra || {}); };
+    const put = (e, y, extra) => { e.hidden = false; const c = Math.max(16, Math.min(floor, y)); e.classList.toggle('is-offscreen', y !== c); e.classList.toggle('is-below', y > c); placed.push({ e, y: c, want: y }); Object.assign(e.dataset, extra || {}); };
     // the ticket being composed
     tkLvls.forEach(t => {
       const e = this.el(t.key, 'ws-trade-label ticket ' + t.which, `<span class="c-qty"></span><strong class="c-amt"></strong>`, el => this.bindDrag(el));
@@ -7758,7 +7825,7 @@ const LEVELS = {
     // keep labels apart; connectors show where the real line is
     placed.sort((a, b) => a.y - b.y);
     let bottom = -100; placed.forEach(p => { p.top = Math.max(p.y, bottom + 32); bottom = p.top; });
-    let ceil = H - 16; [...placed].reverse().forEach(p => { p.top = Math.min(p.top, ceil); ceil = p.top - 32; });
+    let ceil = floor; [...placed].reverse().forEach(p => { p.top = Math.min(p.top, ceil); ceil = p.top - 32; });
     placed.forEach(p => { p.e.style.top = p.top + 'px'; p.e.style.setProperty('--connector', Math.abs(p.want - p.top).toFixed(0) + 'px'); p.e.style.setProperty('--connector-offset', Math.min(0, p.want - p.top).toFixed(0) + 'px'); });
     this.els.forEach((e, k) => { if (!e._seen) { e.remove(); this.els.delete(k); } });
     this.renderEditor(); if (typeof WS !== 'undefined' && WS.summary) WS.summary();
@@ -15521,8 +15588,8 @@ const OT = {
     const str = Number(step).toFixed(8).replace(/0+$/, '');
     return str.includes('.') ? str.split('.')[1].length : 0;
   },
-  snapVolume(v) {
-    const s = otSpec(S.sym);
+  snapVolume(v, sym) {
+    const s = otSpec(sym || S.sym);
     const snapped = Math.round(v / s.lotStep) * s.lotStep;
     return +snapped.toFixed(6);
   },
@@ -16395,7 +16462,7 @@ const OT = {
     const p = TR.positions.find(x => x.id === id);
     if (!p) return;
     const s = otSpec(p.symbol);
-    let half = this.snapVolume(p.volume / 2);
+    let half = this.snapVolume(p.volume / 2, p.symbol);       // the position's own market, whatever the chart shows
     if (half < s.minLot) { showToast(`Partial close needs at least ${s.minLot} lots`, 3000); return; }
     if (p.volume - half < s.minLot) { showToast(`Remainder would fall below the ${s.minLot} minimum lot`, 3400); return; }
     return this.closePosition(id, half, 'Partial close');
@@ -19654,7 +19721,7 @@ const NOTIFY = {
     if (typeof TR === 'undefined') return [];
     return TR.positions.map(p => {
       const sp = otSpec(p.symbol), q = otQuote(p.symbol);
-      const unit = otPnl(p.side, p.entry, p.entry + 1, p.volume, p.symbol);
+      const unit = otPnl('buy', p.entry, p.entry + 1, p.volume, p.symbol);       // what one full point is worth, without a side: the server adds the side (sent with it, a winning sell was reported as a loss)
       return { id: String(p.id), symbol: p.symbol, label: p.label || sp.label || p.symbol, side: p.side, volume: p.volume, entry: p.entry,
                sl: p.sl == null ? null : p.sl, tp: p.tp == null ? null : p.tp, unit: Number.isFinite(unit) ? unit : null, dp: sp.dp, spread: q.ok && q.hasSpread ? q.spread : 0 };
     });
@@ -20820,7 +20887,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v153-sltp-aria-bar-order';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v157-sltp-aria-half-screen';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -21076,33 +21143,102 @@ const MOB = {
   },
 
   /* ── the sheet ── */
+  /* The panel under the chart has four places: tucked away under the bottom bar (its dash and the Open / P&L row stay), part way, open to half the screen
+     so the chart can still be read, and, when its list is longer than that, the whole list. A tap opens it to half or puts it back; a drag goes anywhere. Tucked or part way is remembered on this device. */
   sheet: {
+    KEY: 'protrader.sheet.v1', base: 'away',
     el() { return document.getElementById('tradeDock'); },
     isUp() { return !!this.el()?.classList.contains('up'); },
-    open() { this.el()?.classList.add('up'); const g = document.getElementById('tradeDockGrip'); if (g) g.setAttribute('aria-expanded', 'true'); },
+    isAway() { return !!this.el()?.classList.contains('away'); },
+    isFull() { return this.isUp() && this.el().classList.contains('full'); },
+    place() { return this.isFull() ? 'full' : this.isUp() ? 'up' : this.isAway() ? 'away' : 'rest'; },
+    show(up, full) {
+      const el = this.el(); if (!el) return;
+      el.classList.toggle('up', !!up); el.classList.toggle('full', !!(up && full)); el.classList.toggle('away', !up && this.base === 'away');
+      const g = document.getElementById('tradeDockGrip');
+      if (g && MOB.on()) { g.setAttribute('aria-expanded', String(!!up)); g.setAttribute('aria-label', up ? 'Trade panel. Tap to put it away, or drag' : 'Trade panel. Tap to open, or drag'); }
+    },
+    rest(where) { this.base = where === 'rest' ? 'rest' : 'away'; try { localStorage.setItem(this.KEY, this.base); } catch (_) {} },
+    load() { try { this.base = localStorage.getItem(this.KEY) === 'rest' ? 'rest' : 'away'; } catch (_) {} this.show(this.isUp(), this.isFull()); },
+    open(full) { this.show(true, full === true); },
     close() {
       const el = this.el(); if (!el) return;
-      el.classList.remove('up'); const g = document.getElementById('tradeDockGrip'); if (g) g.setAttribute('aria-expanded', 'false');
+      this.show(false);
       // the Journal only lives in the open sheet: pulled down, the sheet is the Insights strip again
       if (MOB.on() && el.classList.contains('journal')) { this.tab('insights'); if (typeof syncMobileNav === 'function') syncMobileNav('chart'); }
     },
-    toggle() { this.isUp() ? this.close() : this.open(); },
+    toggle() { this.glide(this.isUp() ? 'away' : 'up'); },
+    /* how tall each place is, measured without anyone seeing it */
+    heights() {
+      const el = this.el(), was = el.className, css = el.style.cssText, out = {}; el.style.cssText = '--dock-height:' + el.style.getPropertyValue('--dock-height'); el.classList.add('still'); el.classList.remove('moving');
+      for (const k of ['away', 'rest', 'up', 'full']) { el.classList.toggle('up', k === 'up' || k === 'full'); el.classList.toggle('full', k === 'full'); el.classList.toggle('away', k === 'away'); out[k] = el.offsetHeight; }
+      el.className = was; el.style.cssText = css; return out;
+    },
+    /* how much of the chart's box the panel may push the chart out of: all it takes, while that leaves a chart worth reading (176 px). A longer list slides over the chart as it stands at half */
+    room(px, half) { const all = document.getElementById('chartWrap')?.clientHeight || 0; return all - px >= 176 ? px : Math.min(half, Math.max(0, all - 176)); },
+    /* the panel and the chart move together */
+    grab() { const el = this.el(); if (this.mv) cancelAnimationFrame(this.mv.raf); const from = el.offsetHeight, h = this.heights(); this.mv = { h, now: from, raf: 0, room: this.room(h.full, h.up) }; el.classList.add('moving'); el.classList.remove('away'); this.size(from); return this.mv; },
+    size(px) {
+      const m = this.mv, el = this.el(), wrap = document.getElementById('chartWrap'); if (!m) return; m.now = Math.max(m.h.away, Math.min(Math.max(m.h.full, m.h.rest), px));
+      el.style.height = m.now + 'px'; el.classList.toggle('up', m.now > m.h.rest + 10); el.classList.remove('full');
+      if (wrap) { MOB._over = Math.round(Math.min(m.now, m.room)); wrap.style.setProperty('--under', MOB._over + 'px'); }
+    },
+    glide(to) {
+      const m = this.mv || this.grab(), from = m.now, end = m.h[to], t0 = performance.now(), ms = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Math.min(260, 120 + Math.abs(end - from) * 0.5);
+      cancelAnimationFrame(m.raf);
+      const step = t => { const k = ms ? Math.min(1, Math.max(0, (t - t0) / ms)) : 1; this.size(from + (end - from) * (1 - Math.pow(1 - k, 3))); if (k < 1) m.raf = requestAnimationFrame(step); else this.land(to); };
+      if (ms) m.raf = requestAnimationFrame(step); else step(t0);
+    },
+    land(to) {
+      const el = this.el(); this.mv = null; const up = to === 'up' || to === 'full'; if (!up) this.rest(to);
+      el.classList.add('still'); el.classList.remove('moving'); el.style.height = '';
+      if (up) this.open(to === 'full'); else this.close();
+      MOB.sheetRoom(); requestAnimationFrame(() => el.classList.remove('still'));
+      if (up && typeof MOB.insights?.render === 'function' && document.querySelector('.bstab.active')?.dataset.tab === 'insights') MOB.insights.render();
+    },
     tab(name) { const b = document.querySelector(`.bstab[data-tab="${name}"]`); setBTab(name, b); this.el()?.classList.toggle('journal', name === 'journal'); },
   },
+  /* The panel, pulled up, lies over the chart. The chart then draws in the part above it, so the price, the stop and the times stay in view. */
+  sheetRoom() {
+    const el = this.sheet.el(), wrap = document.getElementById('chartWrap'); if (!el || !wrap) return;
+    const w = wrap.getBoundingClientRect(); let over = this.on() && this.sheet.isUp() ? Math.max(0, Math.round(w.bottom - el.getBoundingClientRect().top)) : 0;
+    if (this.sheet.mv) return;
+    if (over && w.height - over < 176) over = Math.round(this.sheet.room(over, this.sheet.isFull() ? this.sheet.heights().up : over));
+    if (over === this._over) return; this._over = over;
+    wrap.style.setProperty('--under', over + 'px');
+    requestAnimationFrame(() => { if (typeof CH !== 'undefined' && CH.ready) { CH.syncOverlay && CH.syncOverlay(); if (typeof LEVELS !== 'undefined') LEVELS.schedule(); } });
+  },
   sheetBind() {
+    if (typeof ResizeObserver === 'function' && this.sheet.el()) {
+      const settle = () => { clearTimeout(this._roomT); if (!this.sheet.isUp()) this.sheetRoom(); else this._roomT = setTimeout(() => this.sheetRoom(), 90); };   // once, when the panel has stopped moving
+      const ro = new ResizeObserver(settle); ro.observe(this.sheet.el()); const w = document.getElementById('chartWrap'); if (w) ro.observe(w);
+    }
     const grip = document.getElementById('tradeDockGrip'), tabs = document.querySelector('#tradeDock .bstrip-tabs');
     if (!grip) return;
     grip.setAttribute('aria-expanded', 'false');
-    let y0 = null;
-    const down = e => { if (this.on()) y0 = e.clientY; };
-    const up = e => {
-      if (!this.on() || y0 == null) return;
-      const dy = e.clientY - y0; y0 = null;
-      if (dy < -24) this.sheet.open(); else if (dy > 24) this.sheet.close();   // a plain tap toggles on click, after the browser has finished the tap
-      this._dragged = Math.abs(dy) > 24;
+    /* drag: the panel follows the finger, then settles in the nearest of its three places, or the next one on a flick. Tap: open, or put away again */
+    let d = null; const sum = document.getElementById('mDockSum');
+    const down = e => { this._dragged = false; if (!this.on() || (e.button != null && e.button > 0)) return; d = { id: e.pointerId, y: e.clientY, last: e.clientY, at: [[e.timeStamp, e.clientY]], on: false }; };
+    const move = e => {
+      if (!d || e.pointerId !== d.id) return; const dy = e.clientY - d.y;
+      if (!d.on) { if (Math.abs(dy) < 7) return; d.on = true; d.from = this.sheet.place(); d.h = this.sheet.grab().now; d.y = e.clientY; try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {} }
+      d.last = e.clientY; d.at.push([e.timeStamp, e.clientY]); if (d.at.length > 12) d.at.shift();
+      e.preventDefault(); if (!d.raf) d.raf = requestAnimationFrame(() => { if (d) { d.raf = 0; this.sheet.size(d.h - (d.last - d.y)); } });
     };
-    grip.addEventListener('click', () => { if (!this.on()) return; if (this._dragged) { this._dragged = false; return; } this.sheet.toggle(); });
-    [grip, tabs].forEach(el => { if (!el) return; el.addEventListener('pointerdown', down); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', () => { y0 = null; }); });
+    const up = e => {
+      if (!d || e.pointerId !== d.id) return; const g = d; d = null; if (!g.on) return; this._dragged = true;                 // until the next touch, however late the browser's click comes
+      const m = this.sheet.mv; if (!m) return; this.sheet.size(g.h - (g.last - g.y));
+      const places = ['away', 'rest', 'up', 'full'].filter(k => k === 'up' ? m.h.up > m.h.rest + 24 : k !== 'full' || m.h.full > m.h.up + 24);
+      const near = g.at.filter(a => e.timeStamp - a[0] < 110), v = near.length > 1 ? (g.last - near[0][1]) / Math.max(16, e.timeStamp - near[0][0]) : 0;   // px per ms over the last tenth of a second: a flick, or a finger that had stopped
+      let to = places.reduce((a, k) => Math.abs(m.h[k] - m.now) < Math.abs(m.h[a] - m.now) ? k : a);
+      const dy = g.last - g.y, next = dir => dir > 0 ? places.filter(k => m.h[k] < m.now).pop() || 'away' : places.find(k => m.h[k] > m.now) || places[places.length - 1];
+      if (Math.abs(v) > 0.35) to = next(v); else if (to === g.from && Math.abs(dy) > 20) to = next(dy);   // a clear pull always moves it one place on; it never springs back
+      this.sheet.glide(to);
+    };
+    grip.addEventListener('click', () => { if (!this.on()) return; if (this._dragged) return; this.sheet.toggle(); });
+    [grip, tabs, sum].forEach(el => { if (!el) return; el.addEventListener('pointerdown', down); el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+      el.addEventListener('click', e => { if (this.on() && this._dragged && e.detail && el !== grip) { e.preventDefault(); e.stopPropagation(); } }, true); });
+    this.sheet.load();
     const dock = this.sheet.el();
     if (dock) { dock.addEventListener('pointerdown', () => { this._touching = true; }, true); ['pointerup', 'pointercancel'].forEach(t => window.addEventListener(t, () => { this._touching = false; }, true)); }
     grip.addEventListener('keydown', e => { if (this.on() && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); this.sheet.toggle(); } }, true);
@@ -21187,7 +21323,7 @@ const MOB = {
   },
   // Journal lives in the sheet, under its own tab, when the bar's Journal is chosen
   journal() {
-    this.sheet.tab('journal'); this.sheet.open();
+    this.sheet.tab('journal'); this.sheet.open(true);       // asked for by name: the whole list
     syncMobileNav('journal');
   },
 
@@ -21260,6 +21396,7 @@ function init() {
   if (typeof _hydrateFromCandleStore === 'function') _hydrateFromCandleStore(S.sym, derivSym(S.sym), TF_SEC[tfBase(S.tf)] || 900);
 
   // Connect Deriv WebSocket for synthetic indices
+  LINK.start();
   connectWS();
 
   setInterval(() => {
@@ -21429,7 +21566,7 @@ function isDerivStreamSymbol(id){return DERIV_STREAM_SYMBOLS.includes(id)}
 function safeEl(id){return document.getElementById(id)}
 function putQuote(id,price,chg=null,src='Deriv',live=true){if(!Number.isFinite(price)||price<=0)return;const base=pairPrices[id]?.sessionOpen||SEEDS[id]||price;if(!Number.isFinite(chg))chg=((price-base)/base)*100;chg=normalizeChg(id,chg);pairPrices[id]={price,chg,live,src,ts:Date.now(),sessionOpen:base};SEEDS[id]=price;if(id===S.sym)updateLiveTickSafe(price,chg,src);scheduleQuoteUI()}
 function scheduleQuoteUI(){if(NEXUS.renderQueued)return;NEXUS.renderQueued=true;const wait=Math.max(0,300-(Date.now()-NEXUS.lastRender));const run=()=>{NEXUS.renderQueued=false;NEXUS.lastRender=Date.now();buildPairList(safeEl('pairSearch')?.value||'');buildTickerData();updateTimestamp();updateFeedBadge()};if(wait>0){clearTimeout(NEXUS._uiTimer);NEXUS._uiTimer=setTimeout(()=>requestAnimationFrame(run),wait);}else requestAnimationFrame(run)}
-function updateFeedBadge(){const q=pairPrices[S.sym],badge=safeEl('wsBadge'),dot=safeEl('mktDot');if(!badge||!dot)return;const age=q?.ts?Date.now()-q.ts:Infinity,ok=q?.live&&age<NEXUS.staleMs,stale=q?.live&&age>=NEXUS.staleMs;dot.className=ok?'mkt-dot':'mkt-dot offline';badge.className='ws-badge'+(ok?'':' disconnected');badge.dataset.src=q?.src||'';badge.textContent=ok?'LIVE':stale?'STALE':'CONNECTING';badge.title=q?`${q.src||'feed'} · ${age===Infinity?'no tick yet':Math.round(age/1000)+'s ago'}`:'Waiting for first quote'}
+function updateFeedBadge(){const q=pairPrices[S.sym],badge=safeEl('wsBadge'),dot=safeEl('mktDot');if(!badge||!dot)return;const age=q?.ts?Date.now()-q.ts:Infinity,ok=q?.live&&age<NEXUS.staleMs&&!(typeof LINK!=='undefined'&&LINK.late()>1500),stale=q?.live&&age>=NEXUS.staleMs;dot.className=ok?'mkt-dot':'mkt-dot offline';badge.className='ws-badge'+(ok?'':' disconnected');badge.dataset.src=q?.src||'';badge.textContent=typeof LINK!=='undefined'&&LINK.late()>1500?'RECONNECTING':ok?'LIVE':stale?'STALE':'CONNECTING';badge.title=q?`${q.src||'feed'} · ${age===Infinity?'no tick yet':Math.round(age/1000)+'s ago'}`:'Waiting for first quote'}
 // Forex prices read like a dealing screen: the two pip digits large, the
 // fraction small and raised. The text stays the plain price for readers.
 function setLivePrice(el,price,dp){const t=price.toFixed(dp);if((dp===5||dp===3)&&typeof el.insertAdjacentHTML==='function'){el.innerHTML=`${t.slice(0,-3)}<span class="lp-pip">${t.slice(-3,-1)}</span><span class="lp-frac">${t.slice(-1)}</span>`;}else el.textContent=t;}
@@ -21457,7 +21594,7 @@ function clearDerivSubs(){if(!ws||ws.readyState!==WebSocket.OPEN)return;for(cons
 function sendWS(payload,priority=2,opts){const r=FEEDQ.send(payload,priority,opts);return r===true||r==='twin'}
 function subscribeTick(id){if(!isDerivStreamSymbol(id))return;sendWS({ticks:id,subscribe:1})}
 function subscribeHistory(id){if(!isDerivStreamSymbol(id))return;const tfSec=TF_SEC[S.tf]||900;sendWS({ticks_history:id,adjust_start_time:1,count:300,end:'latest',granularity:tfSec,style:'candles',subscribe:1})}
-connectWS=function(){try{if(ws&&(ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING))return;ws=new WebSocket(DERIV_WS_URL);ws.onopen=()=>{S.wsConnected=true;wsRetry=0;setWsBadge(true);updateFeedBadge();subscribeHistory(S.sym);if(typeof PALERT!=='undefined')PALERT.active().forEach(a=>subscribeTick(a.sym));if(typeof MULTICHART!=='undefined')MULTICHART.onWsOpen();/* quotes: the order ticket's open listener subscribes them (core first, the rest capped under Deriv's 50-sub limit) */clearInterval(NEXUS.wsHeartbeat);NEXUS.wsHeartbeat=setInterval(()=>sendWS({ping:1}),25000)};ws.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch(_){return}if(FEEDX.route(d))return;if(d.msg_type==='forget'||d.msg_type==='forget_all'){if(d.echo_req?.forget)_forgettingSubs.delete(d.echo_req.forget);if(d.req_id!=null)FEEDQ.ack(d.req_id);return}if(d.subscription?.id&&d.echo_req&&!_forgettingSubs.has(d.subscription.id)){const key=d.echo_req.ticks||d.echo_req.ticks_history;if(key)NEXUS.activeSubs.set(`${key}:${d.msg_type}:${d.echo_req.granularity||'tick'}`,d.subscription.id);if(d.echo_req.ticks&&typeof _recordTickSub==='function')_recordTickSub(d.echo_req.ticks,d.subscription.id)}if(d.error){if(d.echo_req?.forget)_forgettingSubs.delete(d.echo_req.forget);const key=d.echo_req?.ticks||d.echo_req?.ticks_history||'feed';const limited=d.error.code==='RateLimit'&&FEEDQ.refused(d);const subLimit=d.error.code==='SubscriptionLimitExceeded';const chartReq=d.echo_req?.ticks_history&&appSym(d.echo_req.ticks_history)===S.sym&&(!d.echo_req.granularity||d.echo_req.granularity===_histGran);if(subLimit&&d.echo_req?.ticks){if(typeof _onTickSubLimit==='function')_onTickSubLimit(d.echo_req.ticks);if(d.req_id!=null)FEEDQ.ack(d.req_id);updateFeedBadge();return}if(chartReq&&subLimit){if(typeof _onTickSubLimit==='function')_onTickSubLimit(null);if(!S.candles.length&&_chartAgain<2){_chartAgain++;if(typeof _evictTickSub==='function')_evictTickSub(5,0);_forgetAllCandleSubs();sendWS({forget_all:'candles'},0,{key:'forget:all-candles',group:'chart:forget',serial:true});if(d.req_id!=null)FEEDQ.ack(d.req_id);const el=safeEl('chartLoading');if(el){el.textContent='Freeing feed slots…';el.hidden=false}setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80);updateFeedBadge();return}if(!S.candles.length&&!_histOneShot){_histOneShot=true;if(d.req_id!=null)FEEDQ.ack(d.req_id);_loadChartOneShot(d.echo_req.ticks_history,_histGran,_histGeneration);updateFeedBadge();return}}if(!limited&&d.req_id!=null)FEEDQ.ack(d.req_id);NEXUS.errors.set(key,d.error.message||'Feed error');if(chartReq&&typeof OT!=='undefined'&&OT.flushDeferredQuotes)OT.flushDeferredQuotes();if(chartReq&&d.error.code==='AlreadySubscribed'){/* the stream we want is already running (a quick flip back); if its bars never came, clear every candle stream and ask once more */if(!S.candles.length&&_chartAgain<2){_chartAgain++;_forgetAllCandleSubs();sendWS({forget_all:'candles'},0,{key:'forget:all-candles',group:'chart:forget',serial:true});setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80)}}else if(chartReq&&d.error.code==='MarketIsClosed'&&!_histOneShot){_histOneShot=true;_loadChartOneShot(d.echo_req.ticks_history,_histGran,_histGeneration,{marketClosed:true});}else if(chartReq&&!S.candles.length){const msg=limited?feedLimitText():String(d.error.message||'No candles for this market').replace(/\s*Market will open at \.$/,'');if(typeof showChartLoadError==='function')showChartLoadError(msg,!limited);else{const el=safeEl('chartLoading');if(el){el.textContent=msg;el.hidden=false}}}else if(chartReq&&S.candles.length&&S.candleProvenance?.needsRefresh){if(typeof renderChartStatusBanner==='function')renderChartStatusBanner();}updateFeedBadge();return}if(d.msg_type==='tick'&&d.tick){putQuote(d.tick.symbol,+d.tick.quote,null,'Deriv',true)}const _wantGran=TF_SEC[tfBase(S.tf)]||900,_hs=d.echo_req&&d.echo_req.ticks_history,_hOk=_hs&&appSym(_hs)===S.sym&&(!d.echo_req.granularity||(d.echo_req.granularity===_histGran&&d.echo_req.granularity===_wantGran))&&(d.req_id===_histRequestId || (d.req_id==null && d.subscription?.id===_histSubId));if(_hs && d.subscription?.id){if(_hOk){_histSubId=d.subscription.id;_candleSubs.add(d.subscription.id);}else{_forgetCandleSub(d.subscription.id);}}if(d.req_id!=null)FEEDQ.ack(d.req_id);/* ack AFTER queueing any stale-sub forget so FEEDQ sends the forget BEFORE the next queued chart request *//* the chart's own request carries a budget id; a one-shot reply (daily bar, older page, another timeframe) never repaints the chart */if(d.msg_type==='ohlc'&&d.ohlc&&_hOk){const o=d.ohlc,bar={time:+o.open_time,open:+o.open,high:+o.high,low:+o.low,close:+o.close,vol:0};if(Array.isArray(_histRawCandles)&&_histRawCandles.length){const lastRaw=_histRawCandles[_histRawCandles.length-1];if(bar.time===lastRaw.time)_histRawCandles[_histRawCandles.length-1]=bar;else if(bar.time>lastRaw.time)_histRawCandles.push(bar);if(typeof _cacheTouchBar==='function')_cacheTouchBar(_histSym,_histGran,bar);}mergeLiveCandle(bar);const _xq=XQ.q[S.sym];if(!_xq||Date.now()-_xq.ts>3000){XQ.put(S.sym,+o.close,+o.close,'Deriv');subscribeTick(S.sym)}}if(d.msg_type==='candles'&&d.candles&&_hOk){_chartAgain=0;_histOneShot=false;_histTf=S.tf;const _cs=d.candles.map(c=>({time:+c.epoch,open:+c.open,high:+c.high,low:+c.low,close:+c.close,vol:0}));/* adjust_start_time can open the page with a fragment of a bar (an off-grid open time): drop it, it is not a candle of this timeframe */const _g=+d.echo_req.granularity||0;if(_g&&_cs.length>1&&_cs[0].time%_g!==0)_cs.shift();_histRawCandles=_cs.slice();if(typeof _cachePutCandles==='function')_cachePutCandles(_hs,_g||_histGran,_histRawCandles);S.candles=aggregateCandles(_cs,S.tf);S.candleProvenance={symbol:S.sym,timeframe:S.tf,source:'Deriv',observedAt:Date.now()/1000,baseTime:_cs.at(-1)?.time,needsRefresh:false};NEXUS.errors.delete(S.sym);NEXUS.errors.delete(_hs);drawChart();if(typeof OT!=='undefined'&&OT.flushDeferredQuotes)OT.flushDeferredQuotes();const last=S.candles[S.candles.length-1];if(last)putQuote(S.sym,last.close,null,'Deriv',true);renderARIA();renderMTF();runPatternScanner();updateTopbar()}};ws.onclose=()=>{S.wsConnected=false;_histSubId=null;_histRequestId=null;_histSym='';_histTf='';_histRawCandles=null;_candleSubs.clear();_forgettingSubs.clear();if(typeof _tickSubIds!=='undefined')_tickSubIds.clear();if(typeof OT!=='undefined'){if(typeof clearTimeout==='function')clearTimeout(OT._quoteDeferTimer);OT._quoteDeferTimer=null;OT._quotesDeferred=false;}if(S.candleProvenance)S.candleProvenance.needsRefresh=true;S.activePatterns=[];NEXUS.activeSubs.clear();FEEDQ.reset();FEEDX.reset();setWsBadge(false);updateFeedBadge();clearInterval(NEXUS.wsHeartbeat);wsRetry++;setTimeout(connectWS,Math.min(30000,1200*Math.pow(1.7,wsRetry)))};ws.onerror=()=>{try{ws.close()}catch(e){}}}catch(e){S.wsConnected=false;setWsBadge(false);setTimeout(connectWS,5000)}};
+connectWS=function(){try{if(ws&&(ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING))return;ws=new WebSocket(DERIV_WS_URL);let opened=false;if(typeof LINK!=='undefined')LINK.askedAt=Date.now();ws.onopen=()=>{opened=true;S.wsConnected=true;wsRetry=0;if(typeof LINK!=='undefined')LINK.up();setWsBadge(true);updateFeedBadge();subscribeHistory(S.sym);if(typeof PALERT!=='undefined')PALERT.active().forEach(a=>subscribeTick(a.sym));if(typeof MULTICHART!=='undefined')MULTICHART.onWsOpen();/* quotes: the order ticket's open listener subscribes them (core first, the rest capped under Deriv's 50-sub limit) */clearInterval(NEXUS.wsHeartbeat);NEXUS.wsHeartbeat=setInterval(()=>sendWS({ping:1}),25000)};ws.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch(_){return}if(typeof LINK!=='undefined')LINK.heard(d);if(FEEDX.route(d))return;if(d.msg_type==='forget'||d.msg_type==='forget_all'){if(d.echo_req?.forget)_forgettingSubs.delete(d.echo_req.forget);if(d.req_id!=null)FEEDQ.ack(d.req_id);return}if(d.subscription?.id&&d.echo_req&&!_forgettingSubs.has(d.subscription.id)){const key=d.echo_req.ticks||d.echo_req.ticks_history;if(key)NEXUS.activeSubs.set(`${key}:${d.msg_type}:${d.echo_req.granularity||'tick'}`,d.subscription.id);if(d.echo_req.ticks&&typeof _recordTickSub==='function')_recordTickSub(d.echo_req.ticks,d.subscription.id)}if(d.error){if(d.echo_req?.forget)_forgettingSubs.delete(d.echo_req.forget);const key=d.echo_req?.ticks||d.echo_req?.ticks_history||'feed';const limited=d.error.code==='RateLimit'&&FEEDQ.refused(d);const subLimit=d.error.code==='SubscriptionLimitExceeded';const chartReq=d.echo_req?.ticks_history&&appSym(d.echo_req.ticks_history)===S.sym&&(!d.echo_req.granularity||d.echo_req.granularity===_histGran);if(subLimit&&d.echo_req?.ticks){if(typeof _onTickSubLimit==='function')_onTickSubLimit(d.echo_req.ticks);if(d.req_id!=null)FEEDQ.ack(d.req_id);updateFeedBadge();return}if(chartReq&&subLimit){if(typeof _onTickSubLimit==='function')_onTickSubLimit(null);if(!S.candles.length&&_chartAgain<2){_chartAgain++;if(typeof _evictTickSub==='function')_evictTickSub(5,0);_forgetAllCandleSubs();sendWS({forget_all:'candles'},0,{key:'forget:all-candles',group:'chart:forget',serial:true});if(d.req_id!=null)FEEDQ.ack(d.req_id);const el=safeEl('chartLoading');if(el){el.textContent='Freeing feed slots…';el.hidden=false}setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80);updateFeedBadge();return}if(!S.candles.length&&!_histOneShot){_histOneShot=true;if(d.req_id!=null)FEEDQ.ack(d.req_id);_loadChartOneShot(d.echo_req.ticks_history,_histGran,_histGeneration);updateFeedBadge();return}}if(!limited&&d.req_id!=null)FEEDQ.ack(d.req_id);NEXUS.errors.set(key,d.error.message||'Feed error');if(chartReq&&typeof OT!=='undefined'&&OT.flushDeferredQuotes)OT.flushDeferredQuotes();if(chartReq&&d.error.code==='AlreadySubscribed'){/* the stream we want is already running (a quick flip back); if its bars never came, clear every candle stream and ask once more */if(!S.candles.length&&_chartAgain<2){_chartAgain++;_forgetAllCandleSubs();sendWS({forget_all:'candles'},0,{key:'forget:all-candles',group:'chart:forget',serial:true});setTimeout(()=>{if(!S.candles.length)subscribeHistory(S.sym)},80)}}else if(chartReq&&d.error.code==='MarketIsClosed'&&!_histOneShot){_histOneShot=true;_loadChartOneShot(d.echo_req.ticks_history,_histGran,_histGeneration,{marketClosed:true});}else if(chartReq&&!S.candles.length){const msg=limited?feedLimitText():String(d.error.message||'No candles for this market').replace(/\s*Market will open at \.$/,'');if(typeof showChartLoadError==='function')showChartLoadError(msg,!limited);else{const el=safeEl('chartLoading');if(el){el.textContent=msg;el.hidden=false}}}else if(chartReq&&S.candles.length&&S.candleProvenance?.needsRefresh){if(typeof renderChartStatusBanner==='function')renderChartStatusBanner();}updateFeedBadge();return}if(d.msg_type==='tick'&&d.tick){putQuote(d.tick.symbol,+d.tick.quote,null,'Deriv',true)}const _wantGran=TF_SEC[tfBase(S.tf)]||900,_hs=d.echo_req&&d.echo_req.ticks_history,_hOk=_hs&&appSym(_hs)===S.sym&&(!d.echo_req.granularity||(d.echo_req.granularity===_histGran&&d.echo_req.granularity===_wantGran))&&(d.req_id===_histRequestId || (d.req_id==null && d.subscription?.id===_histSubId));if(_hs && d.subscription?.id){if(_hOk){_histSubId=d.subscription.id;_candleSubs.add(d.subscription.id);}else{_forgetCandleSub(d.subscription.id);}}if(d.req_id!=null)FEEDQ.ack(d.req_id);/* ack AFTER queueing any stale-sub forget so FEEDQ sends the forget BEFORE the next queued chart request *//* the chart's own request carries a budget id; a one-shot reply (daily bar, older page, another timeframe) never repaints the chart */if(d.msg_type==='ohlc'&&d.ohlc&&_hOk){const o=d.ohlc,bar={time:+o.open_time,open:+o.open,high:+o.high,low:+o.low,close:+o.close,vol:0};if(Array.isArray(_histRawCandles)&&_histRawCandles.length){const lastRaw=_histRawCandles[_histRawCandles.length-1];if(bar.time===lastRaw.time)_histRawCandles[_histRawCandles.length-1]=bar;else if(bar.time>lastRaw.time)_histRawCandles.push(bar);if(typeof _cacheTouchBar==='function')_cacheTouchBar(_histSym,_histGran,bar);}mergeLiveCandle(bar);const _xq=XQ.q[S.sym];if(!_xq||Date.now()-_xq.ts>3000){XQ.put(S.sym,+o.close,+o.close,'Deriv');subscribeTick(S.sym)}}if(d.msg_type==='candles'&&d.candles&&_hOk){_chartAgain=0;_histOneShot=false;_histTf=S.tf;const _cs=d.candles.map(c=>({time:+c.epoch,open:+c.open,high:+c.high,low:+c.low,close:+c.close,vol:0}));/* adjust_start_time can open the page with a fragment of a bar (an off-grid open time): drop it, it is not a candle of this timeframe */const _g=+d.echo_req.granularity||0;if(_g&&_cs.length>1&&_cs[0].time%_g!==0)_cs.shift();_histRawCandles=_cs.slice();if(typeof _cachePutCandles==='function')_cachePutCandles(_hs,_g||_histGran,_histRawCandles);S.candles=aggregateCandles(_cs,S.tf);S.candleProvenance={symbol:S.sym,timeframe:S.tf,source:'Deriv',observedAt:Date.now()/1000,baseTime:_cs.at(-1)?.time,needsRefresh:false};NEXUS.errors.delete(S.sym);NEXUS.errors.delete(_hs);drawChart();if(typeof OT!=='undefined'&&OT.flushDeferredQuotes)OT.flushDeferredQuotes();const last=S.candles[S.candles.length-1];if(last)putQuote(S.sym,last.close,null,'Deriv',true);renderARIA();renderMTF();runPatternScanner();updateTopbar()}};ws.onclose=e=>{if(!opened&&typeof LINK!=='undefined'){/* a call that never got through changes nothing on the screen */LINK.down(e);return}S.wsConnected=false;_histSubId=null;_histRequestId=null;_histSym='';_histTf='';_histRawCandles=null;_candleSubs.clear();_forgettingSubs.clear();if(typeof _tickSubIds!=='undefined')_tickSubIds.clear();if(typeof OT!=='undefined'){if(typeof clearTimeout==='function')clearTimeout(OT._quoteDeferTimer);OT._quoteDeferTimer=null;OT._quotesDeferred=false;}if(S.candleProvenance)S.candleProvenance.needsRefresh=true;S.activePatterns=[];NEXUS.activeSubs.clear();FEEDQ.reset();FEEDX.reset();setWsBadge(false);updateFeedBadge();clearInterval(NEXUS.wsHeartbeat);wsRetry++;if(typeof LINK!=='undefined')LINK.down(e);else setTimeout(connectWS,2000)};ws.onerror=()=>{try{ws.close()}catch(e){}}}catch(e){S.wsConnected=false;setWsBadge(false);setTimeout(connectWS,5000)}};
 subscribeWS=function(sym){if(!isDerivStreamSymbol(sym))return;clearDerivSubs();subscribeTick(sym);subscribeHistory(sym)};
 selectPair=function(id){const p=PAIR_MAP[id];if(!p)return;S.sym=id;S.symLabel=p.label;S.dp=p.dp;if(typeof SYM_MENU!=='undefined')SYM_MENU.recordRecent(id);VIEW.save();if(typeof DT!=='undefined')DT.setSymbol(id);chartOffset=0;S.activePatterns=[];const chip=safeEl('symChip');if(chip){chip.innerHTML=symChipHTML(p);chip.style.borderColor='var(--blue)';setTimeout(()=>chip.style.borderColor='',700)}if(pairPrices[id]?.price)SEEDS[id]=pairPrices[id].price;const painted=_tryPaintCachedChart(id);if(!painted){S.candles=[];seedCandles(200);renderARIA();}buildPairList(safeEl('pairSearch')?.value||'');updateFeedBadge();if(isDerivStreamSymbol(id))_scheduleChartSub(()=>{if(isDerivStreamSymbol(S.sym))subscribeWS(S.sym);});if(typeof VOICE!=='undefined'&&VOICE.syncChartPrompt)VOICE.syncChartPrompt()};
 

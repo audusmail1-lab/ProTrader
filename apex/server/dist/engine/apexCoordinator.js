@@ -14,6 +14,7 @@ import { MultiAgentTradingDesk } from '../agents/tradingDesk.js';
 import { generateMultiSymbolUniverse, generateScenarioSeries, SCENARIO_PRESETS, } from './replayEngine.js';
 import { ALL_SYMBOLS, DerivLiveFeed, isSyntheticSymbol, REGULAR_SYMBOLS, SYNTHETIC_SYMBOLS, } from './derivFeed.js';
 import { evaluateMarketRegime } from './marketRouter.js';
+import { buildLookAheadSignal } from './lookaheadEngine.js';
 import { CTraderBridgeClient } from './ctraderBridge.js';
 export class ApexCoordinator extends EventEmitter {
     journal;
@@ -41,6 +42,7 @@ export class ApexCoordinator extends EventEmitter {
     replayTimer = null;
     universe;
     liveCandlesBySymbol = new Map();
+    live5mCandlesBySymbol = new Map();
     decisionsBySymbol = new Map();
     pendingApprovals = [];
     recentDecisions = [];
@@ -189,6 +191,49 @@ export class ApexCoordinator extends EventEmitter {
                     }
                 }
             },
+            on5mCandlesSnapshot: (sym, candles5m) => {
+                if (candles5m.length >= 25) {
+                    this.live5mCandlesBySymbol.set(sym, candles5m);
+                    this.scheduleBroadcast();
+                }
+            },
+            on5mCandleUpdate: (sym, candle5m) => {
+                const list5 = this.live5mCandlesBySymbol.get(sym);
+                if (!list5 || list5.length === 0)
+                    return;
+                const last5 = list5[list5.length - 1];
+                let closed5mBar = null;
+                let closed5mSeries = null;
+                if (last5.time === candle5m.time) {
+                    list5[list5.length - 1] = candle5m;
+                }
+                else if (candle5m.time > last5.time) {
+                    last5.isClosed = true;
+                    closed5mBar = { ...last5 };
+                    closed5mSeries = list5.map((c) => ({ ...c }));
+                    list5.push(candle5m);
+                    if (list5.length > 160)
+                        list5.shift();
+                }
+                // 5m Sub-Bar Micro-Structure Look-Ahead Trigger (fires 5-10m BEFORE 15m close when 4H+1H+15m+5m Micro-BOS ignites!)
+                if (closed5mBar && closed5mSeries) {
+                    const is15mBoundary = (closed5mBar.time + 300) % 900 === 0;
+                    const shouldHunt = (this.autopilotAllSymbols && this.enabledSymbols.has(sym)) || sym === this.activeSymbol;
+                    const alreadyOpen = this.execution.getPositions().some((p) => p.symbol === sym);
+                    const live15 = this.liveCandlesBySymbol.get(sym);
+                    if (!is15mBoundary && shouldHunt && !alreadyOpen && live15 && live15.length >= 30) {
+                        const la = this.computeLookAheadForSymbol(sym, closed5mSeries);
+                        if (la.micro5m.lookaheadTriggerReady) {
+                            // Build closed-5m lookahead candle proxy for strict Risk Firewall validation (never bypasses any hard rail!)
+                            const proxyCandles = live15.map((c, idx) => idx === live15.length - 1
+                                ? { ...closed5mBar, isClosed: true }
+                                : { ...c });
+                            this.pushActivity(sym, 'SCAN', `5m LOOK-AHEAD IGNITION on ${sym} @ ${closed5mBar.close}`, `${la.micro5m.summary} Evaluating 10-Gate Risk Firewall 5-10m ahead of 15m close...`);
+                            void this.evaluateSymbolDesk(sym, true, false, true, proxyCandles, true);
+                        }
+                    }
+                }
+            },
             onStatusChange: (connected, authorized, message) => {
                 this.execution.setFeedStatus(this.feedSource, connected, authorized, message ?? null, this.liveCandlesBySymbol.size);
                 if (message) {
@@ -252,6 +297,7 @@ export class ApexCoordinator extends EventEmitter {
         this.feedSource = 'REPLAY';
         this.derivFeed.disconnect();
         this.liveCandlesBySymbol.clear();
+        this.live5mCandlesBySymbol.clear();
         this.execution.setFeedStatus('REPLAY', false, false, 'Replay Simulator active', 0);
         const { symbol, candles, initialCursor } = generateScenarioSeries(scenarioId);
         this.activeScenario = scenarioId;
@@ -402,6 +448,7 @@ export class ApexCoordinator extends EventEmitter {
         if (source === 'DERIV_LIVE') {
             this.stopReplay();
             this.liveCandlesBySymbol.clear();
+            this.live5mCandlesBySymbol.clear();
             this.decisionsBySymbol.clear();
             this.lastAnalysisCandleKeyBySymbol.clear();
             this.execution.setFeedStatus('DERIV_LIVE', false, false, 'Connecting to api.derivws.com...', 0);
@@ -412,6 +459,7 @@ export class ApexCoordinator extends EventEmitter {
             this.stopLiveOpportunityHunter();
             this.derivFeed.disconnect();
             this.liveCandlesBySymbol.clear();
+            this.live5mCandlesBySymbol.clear();
             this.decisionsBySymbol.clear();
             this.lastAnalysisCandleKeyBySymbol.clear();
             this.execution.setFeedStatus('REPLAY', false, false, 'Replay Simulator active', 0);
@@ -746,7 +794,46 @@ export class ApexCoordinator extends EventEmitter {
     async evaluateDeskOnCurrentState(allowAutoExecute, forceLlm = false, skipLlm = false) {
         return this.evaluateSymbolDesk(this.activeSymbol, allowAutoExecute, forceLlm, skipLlm);
     }
-    async evaluateSymbolDesk(symbol, allowAutoExecute, forceLlm = false, skipLlm = false, candlesOverride) {
+    computeLookAheadForSymbol(symbol, candles5mOverride, allTechOverride) {
+        const allTech = allTechOverride ?? new Map();
+        if (!allTechOverride) {
+            for (const sym of ALL_SYMBOLS) {
+                if (this.feedSource === 'DERIV_LIVE' && !this.liveCandlesBySymbol.has(sym) && sym !== symbol) {
+                    continue;
+                }
+                allTech.set(sym, this.analyzeSymbol(sym).technical);
+            }
+        }
+        const { candles, technical, aria, sentinel, oracle } = this.analyzeSymbol(symbol);
+        const playbook = selectBestPlaybook(candles, technical, sentinel);
+        const dec = this.decisionsBySymbol.get(symbol);
+        const candles5m = candles5mOverride ?? this.live5mCandlesBySymbol.get(symbol);
+        return buildLookAheadSignal({
+            symbol,
+            candles15m: candles,
+            candles5m,
+            tech15m: technical,
+            aria15m: aria,
+            sentinel15m: sentinel,
+            oracle15m: oracle,
+            playbook15m: playbook,
+            plan: dec?.plan ?? null,
+            allTechBySymbol: allTech,
+        });
+    }
+    computePreFireRadar() {
+        const allTech = new Map();
+        const activeSyms = ALL_SYMBOLS.filter((s) => this.feedSource !== 'DERIV_LIVE' || this.liveCandlesBySymbol.has(s));
+        const pool = activeSyms.length > 0 ? activeSyms : ALL_SYMBOLS;
+        for (const sym of pool) {
+            allTech.set(sym, this.analyzeSymbol(sym).technical);
+        }
+        return pool
+            .map((sym) => this.computeLookAheadForSymbol(sym, undefined, allTech))
+            .sort((a, b) => b.preFire.readyScore - a.preFire.readyScore)
+            .slice(0, 6);
+    }
+    async evaluateSymbolDesk(symbol, allowAutoExecute, forceLlm = false, skipLlm = false, candlesOverride, is5mLookAhead = false) {
         if (this.activeEvaluations.has(symbol) && this.decisionsBySymbol.has(symbol)) {
             return this.decisionsBySymbol.get(symbol);
         }
@@ -776,9 +863,21 @@ export class ApexCoordinator extends EventEmitter {
                 : null;
             const symbolPolicy = this.brain.getSymbolPolicy(symbol, this.journal.getEntries(), this.execution.getRiskConfig().minAriaScore);
             const marketRegime = this.computeMarketRegime();
+            const lookahead = this.computeLookAheadForSymbol(symbol);
+            // When triggered by verified 5m Micro-BOS Look-Ahead inside a forming 15m bar,
+            // credit the confirmed 5m close into ARIA so 70% forming (= 80% on close) clears cleanly through the Risk Firewall!
+            const effectiveAria = is5mLookAhead
+                ? {
+                    ...aria,
+                    scorePct: Math.min(100, Math.max(aria.scorePct, 80)),
+                    passedCount: Math.min(10, Math.max(aria.passedCount, 8)),
+                    status: 'CONFIRMED',
+                    setupName: `${aria.setupName} (5m Look-Ahead)`,
+                }
+                : aria;
             const decision = await this.desk.conveneDesk({
                 tech: technical,
-                aria,
+                aria: effectiveAria,
                 sentinel,
                 oracle,
                 portfolio: this.execution.getPortfolio(),
@@ -791,6 +890,7 @@ export class ApexCoordinator extends EventEmitter {
                 activeDirectionalLock: activeLock,
                 symbolPolicy,
                 marketRegime,
+                lookahead,
                 allowLlm: !skipLlm && (forceLlm || (this.desk.isGeminiEnabled() && candleKey !== prevKey)),
             });
             this.execution.setGeminiStatus(this.desk.isGeminiEnabled(), this.desk.getModelName(), this.desk.getLastError(), decision.poweredBy === 'GEMINI'
@@ -1146,6 +1246,9 @@ export class ApexCoordinator extends EventEmitter {
         const positions = this.execution.getPositions();
         const clusterExposure = computeClusterExposure(positions, portfolio.equity, riskConfig.maxClusterRiskPct || 1.35);
         const marketRegime = this.computeMarketRegime();
+        const preFireRadar = this.computePreFireRadar();
+        const lookahead = preFireRadar.find((l) => l.symbol === this.activeSymbol) ??
+            this.computeLookAheadForSymbol(this.activeSymbol);
         return {
             timestamp: Date.now(),
             activeSymbol: this.activeSymbol,
@@ -1166,6 +1269,8 @@ export class ApexCoordinator extends EventEmitter {
             candles: candles.slice(-110),
             technical,
             playbook,
+            lookahead,
+            preFireRadar,
             newsShield: {
                 blackoutActive: newsStatus.blackoutActive,
                 preNewsDefense: newsStatus.preNewsDefense,

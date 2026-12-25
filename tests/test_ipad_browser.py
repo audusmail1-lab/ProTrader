@@ -54,6 +54,22 @@ def main():
                 g.wait_for_timeout(1500); g.evaluate(BITCOIN); g.wait_for_timeout(700)
                 return g
 
+            def measure(g, name, tall):
+                """one gap, 8 pixels, round and between the boxes, with either side panel open or closed; one inner margin, 12 pixels"""
+                if g.evaluate("matchMedia('(max-width:820px)').matches"): return
+                was = g.evaluate("({...WS.st})")
+                for left, right in ((False, True), (True, True), (True, False), (False, False)):
+                    g.evaluate("([l, r]) => { WS._narrowPrefer = l && !r ? 'watch' : 'analysis'; WS.st.watch = l; WS.st.analysis = r; WS.apply(); }", [left, right]); g.wait_for_timeout(250)
+                    boxes = g.evaluate("['#wsBar', '#sidebar', '.center', '#rightPanel'].map(s => document.querySelector(s)).filter(e => e.offsetWidth > 2 && getComputedStyle(e).visibility !== 'hidden').map(e => { const r = e.getBoundingClientRect(); return [r.left, r.right, r.bottom]; })")
+                    edges = [0] + [x for l, r, _ in boxes for x in (l, r)] + [g.evaluate("innerWidth")]
+                    assert [round(edges[i + 1] - edges[i], 1) for i in range(0, len(edges), 2)] == [8] * (len(boxes) + 1), (name, left, right, edges)
+                    assert {round(tall - b, 1) for _, _, b in boxes} == {8}, (name, left, right, boxes, tall)
+                starts = g.evaluate("""() => { const c = document.querySelector('.center').getBoundingClientRect().left + 1, w = document.querySelector('.chart-wrap').getBoundingClientRect().left;
+                  const x = s => { const r = document.createRange(), e = [...document.querySelectorAll(s)].find(e => e.offsetWidth); r.selectNodeContents(e); return r.getBoundingClientRect().left; };
+                  return {pill: document.querySelector('.chart-toolbar .tf-btn').getBoundingClientRect().left - c, name: x('.ohlc-bar') - w, account: x('.ws-summary>*') - c, tab: x('.bstrip-tabs .bstab') - c}; }""")
+                assert all(abs(v - 12) <= 1 for v in starts.values()), (name, starts)
+                g.evaluate("s => { Object.assign(WS.st, s); WS.apply(); }", was); g.wait_for_timeout(200)
+
             def check(g, name, clock, tall):
                 s = g.evaluate(STATE)
                 assert {"acctChip", "acctBtn", "notifyBtn", "voiceBtn", "symChip"} <= set(s["ids"]), (name, s["ids"])
@@ -61,6 +77,7 @@ def main():
                     assert left >= 0 and right <= s["wide"] and top >= clock, (name, i, left, top, right, "cut off or under the clock")
                 assert s["app"][3] == tall, (name, "the page ends at", s["app"][3], "of", tall)
                 assert tall - 24 <= s["chart"][3] <= tall, (name, s["chart"])
+                measure(g, name, tall)
                 assert g.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
                 return s
 
@@ -70,6 +87,16 @@ def main():
                 if SHOTS:
                     g.set_viewport_size({"width": w, "height": tall}); g.wait_for_timeout(500); g.screenshot(path=f"{SHOTS}/ipad_{w}.png")
                 g.context.close()
+            # the page is told its full height, but the style sheet's own measure (100dvh) is still short: as in Joel's second picture
+            g = page(1376, 1000, (1376, 1032), CLOCK, app=True); g.evaluate("Object.defineProperty(window, 'innerHeight', {get: () => 1032, configurable: true}); window.dispatchEvent(new Event('resize'))"); g.wait_for_timeout(600)
+            assert g.evaluate("Math.round(document.querySelector('.app').getBoundingClientRect().bottom)") == 1032; g.context.close()
+            # a stop far below the view: its label stays above the time scale, and Auto sits in the corner between the two scales
+            g = page(1376, 1000, (1376, 1032), CLOCK, app=True)
+            g.evaluate("""(() => { const px = S.candles.at(-1).close; TR.positions.push({id: 't1', symbol: 'cryBTCUSD', label: 'BTC/USD', side: 'buy', vol: 0.06, volume: 0.06, entry: px - 1700, sl: px - 9000, tp: px + 9000, openedAt: Date.now(), margin: 1}); OT.render();
+              CH.chart.priceScale('right').applyOptions({autoScale: false}); CH.syncScaleUi(); })()"""); g.wait_for_timeout(900)
+            r = g.evaluate("""() => { const w = document.querySelector('.chart-wrap').getBoundingClientRect(), t = CH.chart.timeScale().height(), a = document.getElementById('chAuto').getBoundingClientRect(), ax = CH.chart.priceScale('right').width();
+              return {low: Math.max(...[...document.querySelectorAll('.ws-trade-label')].filter(e => !e.hidden).map(e => e.getBoundingClientRect().bottom)) - (w.bottom - t), n: document.querySelectorAll('.ws-trade-label').length, auto: [a.top - (w.bottom - t), a.left - (w.right - ax), a.right - w.right]}; }""")
+            assert r["n"] == 3 and r["low"] <= 0, ("a trade label lies over the times", r); assert all(abs(v) <= 1 for v in r["auto"]), ("Auto is not in its corner", r); g.context.close()
             # turned round, and beside another app: there the height the page is told is the right one
             g = page(1366, 992, (1366, 1024), CLOCK, app=True); g.set_viewport_size({"width": 1024, "height": 1334}); g.wait_for_timeout(900); check(g, "turned", CLOCK, 1366)
             g.set_viewport_size({"width": 900, "height": 700}); g.wait_for_timeout(900); check(g, "a window", CLOCK, 700); g.context.close()

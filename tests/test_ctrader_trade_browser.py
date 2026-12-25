@@ -326,6 +326,9 @@ def main():
         check(not any(o[0] == 9009 for o in broker.new_orders), "nothing for the real account went to the demo host", broker.new_orders)
         op.evaluate("closeMobilePanel(); setBTab('positions')")
         op.wait_for_timeout(300)
+        op.click("#tradeDockGrip")      # the panel starts tucked away under the bottom bar: a tap on its dash opens it
+        op.wait_for_timeout(500)
+        check(op.is_visible("#positionsPane [data-ctr-action='close']"), "a tap on the dash brings the positions up")
         check(all(act in op.inner_html("#positionsPane") for act in ("breakeven", "trail", "editStops", "closeHalf", "close")),
               "live account position also exposes all 5 controls")
         live_broker.call(lambda: live_broker.prices.update({1: (D("1.08700"), D("1.08710"))}))

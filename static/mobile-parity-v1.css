@@ -718,6 +718,7 @@
     background: var(--m-surface-2);
     color: var(--m-accent-text);
     border-radius: 999px;
+    min-height: 30px;
     padding: 3px 10px;
     font-size: 11px;
     font-weight: 600;
@@ -821,8 +822,29 @@
   #tradeDock.up .bstrip-body {
     max-height: min(62dvh, calc(100dvh - var(--hdr-h) - var(--safe-top) - var(--mobile-nav-h) - var(--safe-bottom) - 160px)) !important;
   }
+  /* opened, it stops at half the screen and its list scrolls, so the chart above can still be read. Pulled up once more it shows the whole list (.full) */
+  #tradeDock.up:not(.moving) { max-height: 100% !important; display: flex; flex-direction: column; }
+  #tradeDock.up:not(.moving) > * { flex: none; }
+  #tradeDock.up:not(.moving) > .bstrip-body { flex: 0 1 auto; min-height: 0; }
+  @media (min-height: 521px) { #tradeDock.up:not(.full):not(.moving) { max-height: max(50%, 300px) !important; } }
+  /* Positions and Orders are read beside the chart: their list scrolls and leaves room for the price, the stop and the target */
+  #tradeDock.up:has(#positionsPane.active, #ordersPane.active) .bstrip-body {
+    max-height: max(168px, calc(100dvh - var(--safe-top) - var(--safe-bottom) - 536px)) !important;
+  }
   #tradeDock:not(.up) .mi-full { display: none; }
   #tradeDock.up .mi-head { display: none; }
+  /* tucked away under the bottom bar: the dash and the Open / P&L row stay, the rest slides under */
+  #tradeDock .bstrip-tabs, #tradeDock .m-dock-sum { touch-action: none; }
+  #tradeDock.away > :not(#tradeDockGrip):not(.m-dock-sum) { display: none !important; }
+  #tradeDock.away .m-dock-sum { border-bottom: 0; }
+  #tradeDock .evx-sum { display: none; }
+  #tradeDock.away .evx-sum:not([hidden]) { display: inline-grid; place-items: center; width: 30px; height: 30px; margin: 0 0 0 auto; padding: 0; border: 1px solid var(--m-border); border-radius: 50%; background: var(--m-surface-2); flex: none; }
+  #tradeDock.away .evx-sum:not([hidden]) ~ .dx-chip { margin-left: 0; }
+  #tradeDock.away .evx-sum:not([hidden]) ~ .m-jnl-btn .m-full { display: none; }
+  /* moving under a finger */
+  #tradeDock.moving { position: absolute !important; left: 0; right: 0; bottom: 0; margin: 0 !important; z-index: 30; overflow: hidden; transition: none !important; }
+  #tradeDock.moving .bstrip-body { max-height: 62dvh !important; }
+  #tradeDock.moving, #tradeDock.moving *, #tradeDock.still, #tradeDock.still * { transition: none !important; }
   #insightsPane { display: none; }
   #insightsPane.active { display: block; }
   #positionsPane.active, #ordersPane.active {
@@ -1357,7 +1379,7 @@
     .topbar, [data-theme="forest"] .topbar { min-height: calc(42px + var(--safe-top)) !important; padding: calc(4px + var(--safe-top)) max(10px, var(--safe-right)) 4px max(10px, var(--safe-left)) !important; }
     .chart-toolbar, [data-theme="forest"] .chart-toolbar { height: 38px !important; min-height: 38px !important; }
     #tradeDock:not(.up) .bstrip-body { max-height: 0 !important; }
-    #tradeDock:not(.up) .m-dock-sum { display: none !important; }
+    #tradeDock:not(.up):not(.away) .m-dock-sum { display: none !important; }
     #tradeDock:not(.up) #tradeDockGrip { height: 8px !important; }
     #tradeDock .bstrip-tabs { min-height: 28px !important; padding: 2px 10px !important; }
     .mobile-nav-btn { min-height: 36px; flex-direction: row !important; gap: 5px; }

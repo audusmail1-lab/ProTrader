@@ -1521,6 +1521,7 @@ a{color:#4F8CFF;font-weight:500}
     if (!D.on || !cv || cv.status === 'na') {
       if (ws) { ws.className = 'evx-ws'; ws.innerHTML = `${NEWS_ICO}<span class="ws-lbl">News</span>`; ws.title = 'News and events'; ws.setAttribute('aria-label', 'News and events'); }
       if (dk) dk.hidden = true;
+      { const sm = document.getElementById('evxSum'); if (sm) sm.hidden = true; }
       return;
     }
     const t = now(), r = riskLabel(m, t), e = r.ev, cls = r.partial && r.cls === 'calm' ? 'none' : r.cls;
@@ -1529,6 +1530,7 @@ a{color:#4F8CFF;font-weight:500}
     const aria = `News and events for ${label(m)}: ${txt}`;
     const when = ['win', 'sched', 'elev'].includes(r.cls) && e && dayKey(e.t) === dayKey(t) ? hhmm(e.t) : '';
     if (ws) { ws.className = 'evx-ws ' + cls; ws.innerHTML = `${NEWS_ICO}<i></i>${when ? `<b class="evx-t">${when}</b>` : ''}<span class="ws-lbl">${esc(txt)}</span>`; ws.setAttribute('aria-label', aria); ws.title = `${txt} (${label(m)})`; }
+    const sm = document.getElementById('evxSum'); if (sm) { sm.hidden = !['win', 'react', 'elev'].includes(cls); sm.className = 'evx-sum evx-bstab ' + cls; sm.setAttribute('aria-label', aria); sm.title = txt; }
     if (dk) { dk.hidden = false; dk.className = 'bstab evx-bstab ' + cls; dk.innerHTML = `<i></i>${esc(shortTxt)}`; dk.setAttribute('aria-label', aria); }
   }
   function oracleNote() {
@@ -1621,6 +1623,12 @@ a{color:#4F8CFF;font-weight:500}
       const b = document.createElement('button'); b.type = 'button'; b.id = 'evxDock'; b.className = 'bstab evx-bstab'; b.hidden = true;
       b.addEventListener('click', ev => { ev.stopPropagation(); EVX.open(); });
       tabs.appendChild(b);
+    }
+    const sum = document.getElementById('mDockSum');   // with the panel tucked away its News light is out of sight, so a caution shows in the row that stays
+    if (sum && !document.getElementById('evxSum')) {
+      const b = document.createElement('button'); b.type = 'button'; b.id = 'evxSum'; b.className = 'evx-sum evx-bstab'; b.hidden = true; b.innerHTML = '<i></i>';
+      b.addEventListener('click', ev => { ev.stopPropagation(); EVX.open(); });
+      sum.insertBefore(b, document.getElementById('dxChip') || sum.querySelector('.m-jnl-btn'));
     }
     const ws = document.getElementById('wsBar');
     if (ws && !document.getElementById('evxWsBtn')) {

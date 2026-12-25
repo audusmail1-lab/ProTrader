@@ -60,7 +60,7 @@ export class MultiAgentTradingDesk {
         return this.lastError;
     }
     async conveneDesk(params) {
-        const { tech, aria, sentinel, oracle, portfolio, openPositions, riskConfig, journal, cortexContext, playbook, newsShield, activeDirectionalLock, symbolPolicy, marketRegime, allowLlm = true, } = params;
+        const { tech, aria, sentinel, oracle, portfolio, openPositions, riskConfig, journal, cortexContext, playbook, newsShield, activeDirectionalLock, symbolPolicy, marketRegime, lookahead, allowLlm = true, } = params;
         const now = Date.now();
         const plan = buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, playbook, symbolPolicy);
         const firewallResult = plan
@@ -111,7 +111,10 @@ export class MultiAgentTradingDesk {
         const regimeCtxTag = marketRegime
             ? ` | Router=${marketRegime.mode} (Reg ${marketRegime.regularLiquidityScore} vs Syn ${marketRegime.syntheticsOpportunityScore})`
             : '';
-        const sentinelMsg = `Regime=${sentinel.regime.replace(/_/g, ' ')} | Session=${tech.session} (${sentinel.sessionQuality}) | Sweep Risk=${sentinel.liquiditySweepRisk}% | Spread=${tech.spread}${regimeCtxTag}. ${sentinel.summary}`;
+        const laTag = lookahead
+            ? ` | Look-Ahead: ${lookahead.micro5m.lookaheadTriggerReady ? '5m IGNITION' : lookahead.squeeze.active ? `SQUEEZE(${lookahead.squeeze.coiledBars}b)` : lookahead.magnets.primaryTarget ? `Magnet ${lookahead.magnets.primaryTarget.label}@${lookahead.magnets.primaryTarget.price}` : 'Scanning'}`
+            : '';
+        const sentinelMsg = `Regime=${sentinel.regime.replace(/_/g, ' ')} | Session=${tech.session} (${sentinel.sessionQuality}) | Sweep Risk=${sentinel.liquiditySweepRisk}% | Spread=${tech.spread}${regimeCtxTag}${laTag}. ${sentinel.summary}`;
         const firewallNote = firewallResult
             ? firewallResult.approved
                 ? `Risk Firewall PASSED all 10 hard-coded gates (${plan?.lotSize} lots / $${plan?.riskDollars} risk).`
@@ -183,6 +186,15 @@ export class MultiAgentTradingDesk {
                         calendarNote: marketRegime.calendarNote,
                         contextReason: marketRegime.contextReason,
                         recommendedFocusSymbol: marketRegime.recommendedFocusSymbol,
+                    }
+                    : null,
+                lookaheadRadar: lookahead
+                    ? {
+                        micro5m: lookahead.micro5m.summary,
+                        squeeze: lookahead.squeeze.summary,
+                        magnet: lookahead.magnets.summary,
+                        leadLag: lookahead.leadLag.summary,
+                        preFire: lookahead.preFire.triggerCondition,
                     }
                     : null,
                 cortexSecondBrainDoctrine: cortexContext?.activeRules ?? [],
