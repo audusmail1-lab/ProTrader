@@ -13,7 +13,9 @@ Design invariants:
 from __future__ import annotations
 
 import csv
+import datetime
 import hashlib
+import hmac
 import io
 import json
 import logging
@@ -26,6 +28,7 @@ import threading
 import time
 from contextlib import contextmanager
 from typing import Any, Optional
+from urllib.parse import quote
 
 from community_rules import (
     DIRECTIONS,
@@ -48,12 +51,16 @@ log = logging.getLogger("community.store")
 HERE = os.path.dirname(os.path.abspath(__file__))
 MIN_DISK_FREE_MB = 200
 MAX_SNAPSHOT_BYTES = 1_600_000  # ~1.5 MB
+MAX_VIDEO_DURATION_SEC = 300    # 5:00 cap for Layer 1 Video Ideas
+MAX_VIDEO_BYTES_R2 = 120 * 1024 * 1024
+MAX_VIDEO_BYTES_LOCAL = 60 * 1024 * 1024
 IDEA_EDIT_WINDOW_S = 15 * 60    # 15 minutes before thesis locks (use Idea Updates after)
 SLA_WINDOW_S = 7 * 86400        # 7-day response SLA for feature requests
 
 _HANDLE_CLEAN_RE = re.compile(r"[^a-z0-9_]+")
 _HANDLE_VALID_RE = re.compile(r"^[a-z0-9_]{3,24}$")
 _SAFE_KEY_RE = re.compile(r"^[0-9]{4}/[0-9]{2}/[A-Za-z0-9_-]{8,24}\.(?:webp|png|jpg)$")
+_SAFE_VIDEO_KEY_RE = re.compile(r"^[0-9]{4}/[0-9]{2}/[A-Za-z0-9_-]{8,24}\.(?:webm|mp4)$")
 _FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9_]{2,}")
 
 # Image magic bytes
@@ -62,6 +69,232 @@ _IMAGE_MAGIC: dict[str, tuple[str, str]] = {
     "webp": ("image/webp", ".webp"),
     "jpg": ("image/jpeg", ".jpg"),
 }
+
+
+def detect_video_format(data: bytes) -> Optional[tuple[str, str]]:
+    """Verify actual container magic bytes for WebM (EBML) or MP4/MOV (ftyp)."""
+    if len(data) < 12:
+        return None
+    if data.startswith(b"\x1a\x45\xdf\xa3"):
+        return ("video/webm", ".webm")
+    if data[4:8] == b"ftyp":
+        return ("video/mp4", ".mp4")
+    return None
+
+
+def _default_video_dir() -> str:
+    env = os.getenv("COMMUNITY_VIDEO_DIR", "").strip()
+    if env:
+        return env
+    if os.path.isdir("/var/data") and os.access("/var/data", os.W_OK):
+        return "/var/data/community_videos"
+    return os.path.join(HERE, "community_videos")
+
+
+def _sigv4_sign(key: bytes, msg: str) -> bytes:
+    return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
+
+
+def _presign_r2_url(
+    *,
+    method: str,
+    account_id: str,
+    bucket: str,
+    access_key: str,
+    secret_key: str,
+    key: str,
+    expires: int = 900,
+    content_type: Optional[str] = None,
+    now_dt: Optional[datetime.datetime] = None,
+) -> tuple[str, dict[str, str]]:
+    """Pure-stdlib AWS SigV4 presigned URL generator for Cloudflare R2 S3 API."""
+    host = f"{account_id}.r2.cloudflarestorage.com"
+    region = "auto"
+    service = "s3"
+    dt = (now_dt or datetime.datetime.now(datetime.timezone.utc)).astimezone(datetime.timezone.utc)
+    amz_date = dt.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = dt.strftime("%Y%m%d")
+    credential_scope = f"{date_stamp}/{region}/{service}/aws4_request"
+    clean_key = key.lstrip("/")
+    canonical_uri = "/" + quote(bucket, safe="-_.~") + "/" + quote(clean_key, safe="/-_.~")
+
+    headers_to_sign: dict[str, str] = {"host": host}
+    req_headers: dict[str, str] = {}
+    if content_type and method.upper() == "PUT":
+        headers_to_sign["content-type"] = content_type
+        req_headers["Content-Type"] = content_type
+    sorted_hdr_keys = sorted(headers_to_sign.keys())
+    canonical_headers = "".join(f"{k}:{headers_to_sign[k]}\n" for k in sorted_hdr_keys)
+    signed_headers = ";".join(sorted_hdr_keys)
+
+    q_params = {
+        "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+        "X-Amz-Credential": f"{access_key}/{credential_scope}",
+        "X-Amz-Date": amz_date,
+        "X-Amz-Expires": str(max(60, min(604800, int(expires)))),
+        "X-Amz-SignedHeaders": signed_headers,
+    }
+    canonical_qs = "&".join(
+        f"{quote(k, safe='-_.~')}={quote(q_params[k], safe='-_.~')}"
+        for k in sorted(q_params.keys())
+    )
+    canonical_req = "\n".join([
+        method.upper(),
+        canonical_uri,
+        canonical_qs,
+        canonical_headers,
+        signed_headers,
+        "UNSIGNED-PAYLOAD",
+    ])
+    string_to_sign = "\n".join([
+        "AWS4-HMAC-SHA256",
+        amz_date,
+        credential_scope,
+        hashlib.sha256(canonical_req.encode("utf-8")).hexdigest(),
+    ])
+    k_date = _sigv4_sign(("AWS4" + secret_key).encode("utf-8"), date_stamp)
+    k_region = _sigv4_sign(k_date, region)
+    k_service = _sigv4_sign(k_region, service)
+    k_signing = _sigv4_sign(k_service, "aws4_request")
+    signature = hmac.new(k_signing, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    url = f"https://{host}{canonical_uri}?{canonical_qs}&X-Amz-Signature={signature}"
+    return url, req_headers
+
+
+class VideoStorage:
+    backend: str = "local"
+    max_bytes: int = MAX_VIDEO_BYTES_LOCAL
+    direct_upload: bool = False
+
+    def free_mb(self) -> float:
+        raise NotImplementedError
+
+    def local_path(self, key: str) -> Optional[str]:
+        return None
+
+    def presign_put(self, key: str, content_type: str, expires: int = 900) -> tuple[str, dict[str, str]]:
+        raise NotImplementedError
+
+    def playback_url(self, key: str, expires: int = 3600) -> Optional[str]:
+        return None
+
+    def delete(self, key: str) -> None:
+        pass
+
+
+class LocalDiskVideoStorage(VideoStorage):
+    backend = "local"
+    max_bytes = MAX_VIDEO_BYTES_LOCAL
+    direct_upload = False
+
+    def __init__(self, base_dir: str):
+        self.base_dir = os.path.abspath(base_dir)
+        os.makedirs(self.base_dir, exist_ok=True)
+
+    def _safe_path(self, key: str) -> str:
+        if not _SAFE_VIDEO_KEY_RE.fullmatch(key):
+            raise ValueError("Invalid video storage key")
+        full = os.path.abspath(os.path.join(self.base_dir, key))
+        if not full.startswith(self.base_dir + os.sep):
+            raise ValueError("Video path traversal rejected")
+        return full
+
+    def free_mb(self) -> float:
+        os.makedirs(self.base_dir, exist_ok=True)
+        usage = shutil.disk_usage(self.base_dir)
+        return round(usage.free / (1024 * 1024), 1)
+
+    def local_path(self, key: str) -> Optional[str]:
+        try:
+            p = self._safe_path(key)
+        except ValueError:
+            return None
+        return p if os.path.isfile(p) else None
+
+    def prepare_target_path(self, key: str) -> str:
+        p = self._safe_path(key)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        return p
+
+    def delete(self, key: str) -> None:
+        try:
+            p = self._safe_path(key)
+            if os.path.exists(p):
+                os.remove(p)
+        except (ValueError, OSError):
+            pass
+
+
+class R2VideoStorage(VideoStorage):
+    backend = "r2"
+    max_bytes = MAX_VIDEO_BYTES_R2
+    direct_upload = True
+
+    def __init__(
+        self,
+        *,
+        account_id: str,
+        bucket: str,
+        access_key_id: str,
+        secret_access_key: str,
+        public_url: str = "",
+    ):
+        self.account_id = account_id.strip()
+        self.bucket = bucket.strip()
+        self.access_key_id = access_key_id.strip()
+        self.secret_access_key = secret_access_key.strip()
+        self.public_url = public_url.strip().rstrip("/")
+
+    def free_mb(self) -> float:
+        return 999999.0
+
+    def presign_put(self, key: str, content_type: str, expires: int = 900) -> tuple[str, dict[str, str]]:
+        if not _SAFE_VIDEO_KEY_RE.fullmatch(key):
+            raise ValueError("Invalid video storage key")
+        return _presign_r2_url(
+            method="PUT",
+            account_id=self.account_id,
+            bucket=self.bucket,
+            access_key=self.access_key_id,
+            secret_key=self.secret_access_key,
+            key=key,
+            expires=expires,
+            content_type=content_type,
+        )
+
+    def playback_url(self, key: str, expires: int = 3600) -> Optional[str]:
+        if not _SAFE_VIDEO_KEY_RE.fullmatch(key):
+            return None
+        if self.public_url:
+            return f"{self.public_url}/{quote(key.lstrip('/'), safe='/-_.~')}"
+        url, _ = _presign_r2_url(
+            method="GET",
+            account_id=self.account_id,
+            bucket=self.bucket,
+            access_key=self.access_key_id,
+            secret_key=self.secret_access_key,
+            key=key,
+            expires=expires,
+        )
+        return url
+
+
+def _default_video_storage() -> VideoStorage:
+    acc = os.getenv("R2_ACCOUNT_ID", "").strip()
+    bkt = os.getenv("R2_BUCKET", "").strip()
+    ak = os.getenv("R2_ACCESS_KEY_ID", "").strip()
+    sk = os.getenv("R2_SECRET_ACCESS_KEY", "").strip()
+    pub = os.getenv("R2_PUBLIC_URL", "").strip()
+    if acc and bkt and ak and sk:
+        return R2VideoStorage(
+            account_id=acc,
+            bucket=bkt,
+            access_key_id=ak,
+            secret_access_key=sk,
+            public_url=pub,
+        )
+    return LocalDiskVideoStorage(_default_video_dir())
 
 
 def detect_image_format(data: bytes) -> Optional[tuple[str, str]]:
@@ -227,6 +460,35 @@ CREATE TABLE IF NOT EXISTS snapshots (
     created_at              INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_snapshots_author ON snapshots(author_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS videos (
+    id                  TEXT PRIMARY KEY,
+    author_id           INTEGER NOT NULL REFERENCES community_profiles(user_id),
+    storage_backend     TEXT NOT NULL DEFAULT 'local'
+                        CHECK (storage_backend IN ('local', 'r2')),
+    storage_key         TEXT NOT NULL,
+    mime_type           TEXT NOT NULL DEFAULT 'video/webm',
+    ext                 TEXT NOT NULL DEFAULT 'webm',
+    duration_sec        REAL NOT NULL DEFAULT 0.0,
+    trim_start_sec      REAL NOT NULL DEFAULT 0.0,
+    trim_end_sec        REAL NOT NULL DEFAULT 0.0,
+    width               INTEGER NOT NULL DEFAULT 0,
+    height              INTEGER NOT NULL DEFAULT 0,
+    byte_size           INTEGER NOT NULL DEFAULT 0,
+    layout_mode         TEXT NOT NULL DEFAULT 'corner'
+                        CHECK (layout_mode IN ('corner', 'side', 'vertical')),
+    privacy_shield      INTEGER NOT NULL DEFAULT 1,
+    symbol              TEXT NOT NULL DEFAULT '',
+    timeframe           TEXT NOT NULL DEFAULT '',
+    poster_snapshot_id  TEXT REFERENCES snapshots(id),
+    status              TEXT NOT NULL DEFAULT 'pending'
+                        CHECK (status IN ('pending', 'ready', 'deleted')),
+    visibility          TEXT NOT NULL DEFAULT 'public'
+                        CHECK (visibility IN ('public', 'unlisted', 'private', 'deleted')),
+    views_count         INTEGER NOT NULL DEFAULT 0,
+    created_at          INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_videos_author ON videos(author_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS posts (
     id                      TEXT PRIMARY KEY,
@@ -485,10 +747,12 @@ class CommunityStore:
         self,
         db_path: Optional[str] = None,
         storage: Optional[SnapshotStorage] = None,
+        video_storage: Optional[VideoStorage] = None,
         notify_hook: Any = None,
     ):
         self.db_path = db_path or _default_db_path()
         self.storage = storage or LocalDiskSnapshotStorage(_default_snapshot_dir())
+        self.video_storage = video_storage or _default_video_storage()
         self.notify_hook = notify_hook
         self._lock = threading.RLock()
         self._init_db()
@@ -514,6 +778,9 @@ class CommunityStore:
             cols = {r[1] for r in db.execute("PRAGMA table_info(snapshots)")}
             if "workspace_state_json" not in cols:
                 db.execute("ALTER TABLE snapshots ADD COLUMN workspace_state_json TEXT NOT NULL DEFAULT '{}'")
+            pcols = {r[1] for r in db.execute("PRAGMA table_info(posts)")}
+            if "video_id" not in pcols:
+                db.execute("ALTER TABLE posts ADD COLUMN video_id TEXT REFERENCES videos(id)")
 
     def health_check(self) -> dict[str, Any]:
         try:
@@ -990,6 +1257,249 @@ class CommunityStore:
                 (post_id, post_type, symbol, title, body),
             )
 
+    # ── Videos (Video Ideas — Cloudflare R2 direct upload or local disk) ────
+
+    def video_config(self) -> dict[str, Any]:
+        return {
+            "max_duration_sec": MAX_VIDEO_DURATION_SEC,
+            "max_bytes": self.video_storage.max_bytes,
+            "storage_backend": self.video_storage.backend,
+            "direct_upload": bool(self.video_storage.direct_upload),
+            "r2_configured": self.video_storage.backend == "r2",
+            "allowed_mime_types": ["video/webm", "video/mp4"],
+        }
+
+    def _video_dict(self, db: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+        poster_url = None
+        if row["poster_snapshot_id"]:
+            srow = db.execute(
+                "SELECT id, mime_type FROM snapshots WHERE id=? AND visibility!='deleted'",
+                (row["poster_snapshot_id"],),
+            ).fetchone()
+            if srow:
+                ext = ".png" if srow["mime_type"] == "image/png" else (".jpg" if srow["mime_type"] == "image/jpeg" else ".webp")
+                poster_url = f"/s/{srow['id']}/image{ext}"
+        ext = (row["ext"] or "webm").lstrip(".")
+        return {
+            "id": row["id"],
+            "author_id": row["author_id"],
+            "storage_backend": row["storage_backend"],
+            "mime_type": row["mime_type"],
+            "ext": ext,
+            "duration_sec": round(float(row["duration_sec"] or 0.0), 2),
+            "trim_start_sec": round(float(row["trim_start_sec"] or 0.0), 2),
+            "trim_end_sec": round(float(row["trim_end_sec"] or 0.0), 2),
+            "width": int(row["width"] or 0),
+            "height": int(row["height"] or 0),
+            "byte_size": int(row["byte_size"] or 0),
+            "layout_mode": row["layout_mode"] or "corner",
+            "privacy_shield": bool(row["privacy_shield"]),
+            "symbol": row["symbol"] or "",
+            "timeframe": row["timeframe"] or "",
+            "poster_snapshot_id": row["poster_snapshot_id"],
+            "poster_url": poster_url,
+            "status": row["status"],
+            "visibility": row["visibility"],
+            "views_count": int(row["views_count"] or 0),
+            "created_at": row["created_at"],
+            "video_url": f"/v/{row['id']}.{ext}",
+        }
+
+    def create_pending_video(
+        self,
+        *,
+        author_id: int,
+        mime_type: str,
+        duration_sec: float = 0.0,
+        trim_start_sec: float = 0.0,
+        trim_end_sec: float = 0.0,
+        width: int = 1920,
+        height: int = 1080,
+        byte_size: int = 0,
+        layout_mode: str = "corner",
+        privacy_shield: bool = True,
+        symbol: str = "",
+        timeframe: str = "",
+        poster_snapshot_id: Optional[str] = None,
+        visibility: str = "public",
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        mt_raw = (mime_type or "video/webm").split(";", 1)[0].strip().lower()
+        if mt_raw not in ("video/webm", "video/mp4"):
+            raise ValueError("Unsupported video format. Use WebM or MP4.")
+        if duration_sec < 0 or duration_sec > MAX_VIDEO_DURATION_SEC + 5:
+            raise ValueError(f"Video exceeds the {MAX_VIDEO_DURATION_SEC}-second (5:00) limit.")
+        if byte_size and byte_size > self.video_storage.max_bytes:
+            raise ValueError(f"Video exceeds the {self.video_storage.max_bytes // (1024 * 1024)} MB upload limit.")
+        ext = "mp4" if mt_raw == "video/mp4" else "webm"
+        lm = layout_mode if layout_mode in ("corner", "side", "vertical") else "corner"
+        vis = visibility if visibility in ("public", "unlisted", "private") else "public"
+
+        now = int(time.time())
+        vid_id = _new_id(12)
+        ym = time.strftime("%Y/%m", time.gmtime(now))
+        storage_key = f"{ym}/{vid_id}.{ext}"
+
+        ts = max(0.0, float(trim_start_sec or 0.0))
+        te = max(0.0, float(trim_end_sec or 0.0))
+        if duration_sec > 0 and te <= ts:
+            te = min(float(MAX_VIDEO_DURATION_SEC), float(duration_sec))
+
+        with self._lock, self._db() as db:
+            if poster_snapshot_id:
+                sr = db.execute(
+                    "SELECT author_id FROM snapshots WHERE id=? AND visibility!='deleted'",
+                    (poster_snapshot_id,),
+                ).fetchone()
+                if not sr or sr["author_id"] != author_id:
+                    poster_snapshot_id = None
+            db.execute(
+                """INSERT INTO videos(
+                    id, author_id, storage_backend, storage_key, mime_type, ext,
+                    duration_sec, trim_start_sec, trim_end_sec, width, height, byte_size,
+                    layout_mode, privacy_shield, symbol, timeframe, poster_snapshot_id,
+                    status, visibility, created_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,?)""",
+                (
+                    vid_id, author_id, self.video_storage.backend, storage_key, mt_raw, ext,
+                    float(duration_sec or 0.0), ts, te, max(0, int(width or 0)), max(0, int(height or 0)),
+                    max(0, int(byte_size or 0)), lm, 1 if privacy_shield else 0,
+                    symbol.strip()[:32], timeframe.strip()[:12], poster_snapshot_id, vis, now,
+                ),
+            )
+            row = db.execute("SELECT * FROM videos WHERE id=?", (vid_id,)).fetchone()
+            vid_dict = self._video_dict(db, row)
+
+        if self.video_storage.direct_upload:
+            put_url, put_headers = self.video_storage.presign_put(storage_key, mt_raw, expires=900)
+            upload_info = {
+                "upload_mode": "r2_presigned",
+                "upload_url": put_url,
+                "upload_method": "PUT",
+                "upload_headers": put_headers,
+                "storage_key": storage_key,
+            }
+        else:
+            upload_info = {
+                "upload_mode": "local",
+                "upload_url": f"/api/community/videos/{vid_id}/upload",
+                "upload_method": "PUT",
+                "upload_headers": {"Content-Type": mt_raw},
+                "storage_key": storage_key,
+            }
+        return vid_dict, upload_info
+
+    def get_pending_video_for_upload(self, video_id: str, author_id: int) -> Optional[dict[str, Any]]:
+        with self._db() as db:
+            row = db.execute("SELECT * FROM videos WHERE id=? AND visibility!='deleted'", (video_id,)).fetchone()
+            if not row:
+                return None
+            if row["author_id"] != author_id:
+                raise PermissionError("Cannot upload to another user's video slot.")
+            if row["status"] != "pending":
+                raise ValueError("Video slot is already finalized.")
+            return {
+                "id": row["id"],
+                "storage_backend": row["storage_backend"],
+                "storage_key": row["storage_key"],
+                "mime_type": row["mime_type"],
+                "ext": row["ext"],
+            }
+
+    def complete_video(
+        self,
+        video_id: str,
+        author_id: int,
+        *,
+        byte_size: Optional[int] = None,
+        duration_sec: Optional[float] = None,
+        trim_start_sec: Optional[float] = None,
+        trim_end_sec: Optional[float] = None,
+        poster_snapshot_id: Optional[str] = None,
+        width: Optional[int] = None,
+        height: Optional[int] = None,
+        mime_type: Optional[str] = None,
+        ext: Optional[str] = None,
+        storage_key: Optional[str] = None,
+    ) -> dict[str, Any]:
+        with self._lock, self._db() as db:
+            row = db.execute("SELECT * FROM videos WHERE id=? AND visibility!='deleted'", (video_id,)).fetchone()
+            if not row:
+                raise ValueError("Video not found.")
+            if row["author_id"] != author_id:
+                raise PermissionError("Only the owner can finalize this video.")
+            sets: list[str] = ["status='ready'"]
+            vals: list[Any] = []
+            if byte_size is not None and byte_size >= 0:
+                sets.append("byte_size=?"); vals.append(int(byte_size))
+            if duration_sec is not None and 0 <= duration_sec <= MAX_VIDEO_DURATION_SEC + 5:
+                sets.append("duration_sec=?"); vals.append(float(duration_sec))
+            if trim_start_sec is not None and trim_start_sec >= 0:
+                sets.append("trim_start_sec=?"); vals.append(float(trim_start_sec))
+            if trim_end_sec is not None and trim_end_sec >= 0:
+                sets.append("trim_end_sec=?"); vals.append(float(trim_end_sec))
+            if width is not None and width > 0:
+                sets.append("width=?"); vals.append(int(width))
+            if height is not None and height > 0:
+                sets.append("height=?"); vals.append(int(height))
+            if mime_type:
+                sets.append("mime_type=?"); vals.append(mime_type)
+            if ext:
+                sets.append("ext=?"); vals.append(ext.lstrip("."))
+            if storage_key:
+                sets.append("storage_key=?"); vals.append(storage_key)
+            if poster_snapshot_id:
+                sr = db.execute(
+                    "SELECT author_id FROM snapshots WHERE id=? AND visibility!='deleted'",
+                    (poster_snapshot_id,),
+                ).fetchone()
+                if sr and sr["author_id"] == author_id:
+                    sets.append("poster_snapshot_id=?"); vals.append(poster_snapshot_id)
+            vals.append(video_id)
+            db.execute(f"UPDATE videos SET {', '.join(sets)} WHERE id=?", vals)
+            updated = db.execute("SELECT * FROM videos WHERE id=?", (video_id,)).fetchone()
+            return self._video_dict(db, updated)
+
+    def get_video(self, video_id: str, viewer_id: Optional[int] = None, *, count_view: bool = False) -> Optional[dict[str, Any]]:
+        with self._db() as db:
+            row = db.execute("SELECT * FROM videos WHERE id=?", (video_id,)).fetchone()
+            if not row or row["status"] != "ready" or row["visibility"] == "deleted":
+                return None
+            if row["visibility"] == "private" and viewer_id != row["author_id"]:
+                return None
+            if count_view:
+                db.execute("UPDATE videos SET views_count = views_count + 1 WHERE id=?", (video_id,))
+            d = self._video_dict(db, row)
+            d["storage_key"] = row["storage_key"]
+            return d
+
+    def get_video_playback(self, video_id: str, viewer_id: Optional[int] = None) -> Optional[tuple[str, ...]]:
+        vid = self.get_video(video_id, viewer_id=viewer_id, count_view=False)
+        if not vid:
+            return None
+        key = vid["storage_key"]
+        if vid["storage_backend"] == "r2":
+            if self.video_storage.backend == "r2":
+                url = self.video_storage.playback_url(key, expires=3600)
+                if url:
+                    return ("redirect", url)
+            return None
+        p = self.video_storage.local_path(key)
+        if not p:
+            return None
+        return ("file", p, vid["mime_type"])
+
+    def delete_video(self, video_id: str, actor_id: int, *, is_mod: bool = False) -> bool:
+        with self._lock, self._db() as db:
+            row = db.execute("SELECT author_id, storage_key, storage_backend FROM videos WHERE id=?", (video_id,)).fetchone()
+            if not row:
+                return False
+            if row["author_id"] != actor_id and not is_mod:
+                raise PermissionError("Only the owner or a moderator can delete this video.")
+            db.execute("UPDATE videos SET visibility='deleted', status='deleted' WHERE id=?", (video_id,))
+            if row["storage_backend"] == "local":
+                self.video_storage.delete(row["storage_key"])
+            return True
+
     # ── Posts (Ideas, Minds, Feature Requests, Builder Updates) ───────────────
 
     def create_post(
@@ -1004,6 +1514,7 @@ class CommunityStore:
         direction: str = "neutral",
         category: str = "general",
         snapshot_id: Optional[str] = None,
+        video_id: Optional[str] = None,
         visibility: str = "public",
         moderation_state: str = "published",
         disclaimer_accepted: bool = True,
@@ -1044,17 +1555,29 @@ class CommunityStore:
                 if visibility == "private":
                     db.execute("UPDATE snapshots SET visibility='private' WHERE id=?", (snapshot_id,))
 
+            if video_id:
+                vrow = db.execute(
+                    "SELECT author_id, status FROM videos WHERE id=? AND visibility!='deleted'",
+                    (video_id,),
+                ).fetchone()
+                if not vrow or vrow["status"] != "ready":
+                    raise ValueError("Attached video not found or not finished uploading.")
+                if vrow["author_id"] != author_id and not promoted_by_user_id:
+                    raise PermissionError("Cannot attach another user's video.")
+                if visibility == "private":
+                    db.execute("UPDATE videos SET visibility='private' WHERE id=?", (video_id,))
+
             db.execute(
                 """INSERT INTO posts(
                     id, post_type, author_id, symbol, timeframe, direction, category,
-                    title, body, snapshot_id, visibility, unlisted_token, moderation_state,
+                    title, body, snapshot_id, video_id, visibility, unlisted_token, moderation_state,
                     disclaimer_accepted, chart_anchor_time, chart_anchor_price,
                     hot_score, promoted_from_type, promoted_from_id, promoted_by_user_id,
                     created_at, updated_at
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     post_id, post_type, author_id, symbol.strip()[:32], timeframe.strip()[:12],
-                    direction, category, title.strip()[:140], body.strip(), snapshot_id,
+                    direction, category, title.strip()[:140], body.strip(), snapshot_id, video_id,
                     visibility, unlisted_token, moderation_state,
                     1 if disclaimer_accepted else 0,
                     chart_anchor_time or now, chart_anchor_price,
@@ -1150,6 +1673,7 @@ class CommunityStore:
             "title": row["title"],
             "body": row["body"],
             "snapshot_id": row["snapshot_id"],
+            "video_id": row["video_id"] if "video_id" in row.keys() else None,
             "visibility": row["visibility"],
             "moderation_state": row["moderation_state"],
             "is_editors_pick": bool(row["is_editors_pick"]),
@@ -1184,6 +1708,11 @@ class CommunityStore:
             srow = db.execute("SELECT * FROM snapshots WHERE id=? AND visibility!='deleted'", (row["snapshot_id"],)).fetchone()
             if srow:
                 d["snapshot"] = self._snapshot_dict(srow)
+        vid_id = row["video_id"] if "video_id" in row.keys() else None
+        if vid_id:
+            vrow = db.execute("SELECT * FROM videos WHERE id=? AND status='ready' AND visibility!='deleted'", (vid_id,)).fetchone()
+            if vrow:
+                d["video"] = self._video_dict(db, vrow)
         if viewer_id:
             d["viewer_voted"] = bool(
                 db.execute(

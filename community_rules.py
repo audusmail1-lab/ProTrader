@@ -129,6 +129,7 @@ RATE_LIMITS: dict[str, tuple[int, int]] = {
     "post_feature": (5, 86400),     # 5 feature suggestions / 24h
     "post_update": (15, 86400),     # 15 idea updates / 24h
     "snapshot": (30, 3600),         # 30 snapshots / hour
+    "upload_video": (6, 3600),      # 6 video ideas / hour
     "comment": (40, 3600),          # 40 comments / hour
     "vote": (120, 3600),            # 120 votes/likes / hour
     "follow": (60, 3600),           # 60 follows / hour

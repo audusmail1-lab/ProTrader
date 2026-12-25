@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v157-sltp-aria-half-screen', () => {
-  assert.match(html, /const SHELL_BUILD = 'v157-sltp-aria-half-screen';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v157-sltp-aria-half-screen';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v158-sltp-aria-video-studio', () => {
+  assert.match(html, /const SHELL_BUILD = 'v158-sltp-aria-video-studio';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v158-sltp-aria-video-studio';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -48,8 +48,10 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v157
     '/static/frvp-poc-v1.js?v=v145-20261224',
     '/static/multichart-v1.js?v=v151-20261225',
     '/static/mobile-parity-v1.css?v=v156-20261225',
-    '/static/community-v1.css?v=v119-20261216',
-    '/static/community-v1.js?v=v136-20261223',
+    '/static/community-v1.css?v=v157-20261225',
+    '/static/community-v1.js?v=v157-20261225',
+    '/static/video-studio-v1.css?v=v157-20261225',
+    '/static/video-studio-v1.js?v=v157-20261225',
     '/static/patterns-v1.css?v=v110-20261215',
     '/static/patterns-v1.js?v=v136-20261223',
     '/static/prop-mode-v1.css?v=v119-20261216',

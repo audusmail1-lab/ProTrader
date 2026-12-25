@@ -534,3 +534,62 @@
   .cm-comp-grid { grid-template-columns: 1fr; }
   .cm-grid { grid-template-columns: 1fr; }
 }
+
+/* ── Video Idea Cards & Inline Player ─────────────────────────────────────── */
+.cm-vid-thumb {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--bd-1);
+  background: #050a14;
+  cursor: pointer;
+  aspect-ratio: 16 / 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cm-vid-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.cm-vid-play {
+  position: absolute;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.82);
+  border: 2px solid #ffffff;
+  color: #ffffff;
+  font-size: 18px;
+  display: grid;
+  place-items: center;
+  padding-left: 3px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.cm-vid-dur {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  background: rgba(5, 10, 20, 0.86);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.cm-vid-player {
+  width: 100%;
+  max-height: 560px;
+  border-radius: 10px;
+  border: 1px solid var(--bd-1);
+  background: #050a14;
+  display: block;
+}
+.cm-b-video {
+  background: rgba(59, 130, 246, 0.16);
+  color: var(--blue);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+}
