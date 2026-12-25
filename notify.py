@@ -1118,15 +1118,19 @@ class _DerivFeed(threading.Thread):
                     last_ping = time.time()
                     while True:
                         missing = self._want - self._have
-                        for s in missing:
+                        for n, s in enumerate(missing):
+                            if n and n % 10 == 0:
+                                ws.send(json.dumps({"ping": 1}))       # Deriv also hangs up after 15 refused requests in a row; a shut market is one
                             ws.send(json.dumps({"ticks": s, "subscribe": 1})); self._have.add(s)
                         if not self._want:
                             break
+                        # By the clock, not only when prices pause: Deriv hangs up on a client it has not heard from for two
+                        # minutes, and a market that ticks every second never pauses (measured 25 Dec 2026).
+                        if time.time() - last_ping > 25:
+                            ws.send(json.dumps({"ping": 1})); last_ping = time.time()
                         try:
                             raw = ws.recv(timeout=20)
                         except TimeoutError:
-                            if time.time() - last_ping > 25:
-                                ws.send(json.dumps({"ping": 1})); last_ping = time.time()
                             continue
                         m = json.loads(raw)
                         t = m.get("tick")

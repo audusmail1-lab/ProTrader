@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v152-bar-order', () => {
-  assert.match(html, /const SHELL_BUILD = 'v152-bar-order';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v152-bar-order';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v153-steady-prices', () => {
+  assert.match(html, /const SHELL_BUILD = 'v153-steady-prices';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v153-steady-prices';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -43,7 +43,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v152
     '/static/replay-core.js?v=v136-20261223',
     '/static/trade-review-v1.js?v=v147-20261224',
     '/static/trade-review-v1.css?v=v136-20261223',
-    '/static/day-v1.css?v=v146-20261224',
+    '/static/day-v1.css?v=v153-20261225',
     '/static/sessions-v1.js?v=v103-20261215',
     '/static/frvp-poc-v1.js?v=v145-20261224',
     '/static/multichart-v1.js?v=v151-20261225',

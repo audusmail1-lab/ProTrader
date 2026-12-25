@@ -95,7 +95,7 @@
 .dx-rvbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:16px}.dx-rvbar select{width:auto!important}.dx-pager{display:flex;align-items:center;gap:6px;flex:1 1 220px}.dx-pager b{font-size:17px;font-weight:600}.dx-pager button{border:1px solid var(--bd-2);background:var(--bg-3);width:36px;height:36px;border-radius:50%;cursor:pointer}.dx-pager button:disabled{opacity:.35;cursor:default}
 .dx-err{color:var(--red);min-height:1.2em}
 /* the Today card */
-#dxBar{padding:10px 14px 12px;border-bottom:1px solid var(--bd-1);font-size:13px;flex:none;container-type:inline-size}
+#dxBar{padding:10px 12px 12px;border-bottom:1px solid var(--bd-1);font-size:13px;flex:none;container-type:inline-size}
 .dxbar-open span{white-space:nowrap}
 @container (max-width:290px){.dxbar-streak{display:none}}
 .dxbar-top{display:flex;align-items:center;gap:6px}.dxbar-open{flex:1 1 auto;display:flex;align-items:baseline;gap:8px;border:0;background:none;padding:4px 0;cursor:pointer;text-align:left}
