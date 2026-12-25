@@ -3,6 +3,7 @@ judged on, and a sync that still lists the position with other levels
 supersedes that close (the app moved the stop or target after the watcher's
 copy was taken — that is not a fill).   python3 -m pytest tests/test_notify_watcher.py -q
 """
+import pytest
 import os
 import sys
 
@@ -31,9 +32,9 @@ def _sync(c, positions):
     return r.json()
 
 
-def _pos(sl, tp, side="buy"):
-    return {"id": "7", "symbol": "R_75", "label": "Vol 75", "side": side, "volume": 0.2, "entry": 44000,
-            "sl": sl, "tp": tp, "unit": 1.0, "dp": 2, "spread": 0}
+def _pos(sl, tp, side="buy", unit=1.0, entry=44000):
+    return {"id": "7", "symbol": "R_75", "label": "Vol 75", "side": side, "volume": 0.2, "entry": entry,
+            "sl": sl, "tp": tp, "unit": unit, "dp": 2, "spread": 0}
 
 
 def test_close_records_the_levels_it_fired_on(tmp_path):
@@ -101,3 +102,14 @@ def test_ack_clears_closes(tmp_path):
     r = c.post("/api/notify/paper/ack", json={"device": DEV, "ids": ["7"]})
     assert r.json()["pendingCloses"] == 0
     assert _sync(c, [])["closed"] == []
+
+
+@pytest.mark.parametrize("unit", [10, -10])                   # as the app sends it since v156, and as apps opened before that still do
+@pytest.mark.parametrize("price, reason, pnl", [(90, "tp", 100), (110, "sl", -100)])
+def test_a_sell_reports_a_win_as_a_win_and_a_loss_as_a_loss(tmp_path, unit, price, reason, pnl):
+    """Sold at 100, worth 10 a point. The side was counted twice, so the message for a winning sell said a loss."""
+    c = _client(tmp_path)
+    _sync(c, [_pos(sl=110, tp=90, side="sell", unit=unit, entry=100)])
+    notify._on_tick("R_75", price, price, price)
+    closed = notify._state["devices"][DEV]["closed"][0]
+    assert (closed["reason"], closed["pnl"]) == (reason, pnl)

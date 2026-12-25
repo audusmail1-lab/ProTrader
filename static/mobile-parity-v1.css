@@ -822,6 +822,11 @@
   #tradeDock.up .bstrip-body {
     max-height: min(62dvh, calc(100dvh - var(--hdr-h) - var(--safe-top) - var(--mobile-nav-h) - var(--safe-bottom) - 160px)) !important;
   }
+  /* opened, it stops at half the screen and its list scrolls, so the chart above can still be read. Pulled up once more it shows the whole list (.full) */
+  #tradeDock.up:not(.moving) { max-height: 100% !important; display: flex; flex-direction: column; }
+  #tradeDock.up:not(.moving) > * { flex: none; }
+  #tradeDock.up:not(.moving) > .bstrip-body { flex: 0 1 auto; min-height: 0; }
+  @media (min-height: 521px) { #tradeDock.up:not(.full):not(.moving) { max-height: max(50%, 300px) !important; } }
   /* Positions and Orders are read beside the chart: their list scrolls and leaves room for the price, the stop and the target */
   #tradeDock.up:has(#positionsPane.active, #ordersPane.active) .bstrip-body {
     max-height: max(168px, calc(100dvh - var(--safe-top) - var(--safe-bottom) - 536px)) !important;

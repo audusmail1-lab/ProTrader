@@ -2951,11 +2951,11 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222" media="print" onload="this.media='all'"/>
-<link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v155-20261225"/>
+<link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v156-20261225"/>
 <link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/day-v1.css?v=v153-20261225"/>
 <link rel="stylesheet" href="/static/trade-review-v1.css?v=v136-20261223"/>
-<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=v140-apex-dock"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v155-20261225"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223"/></noscript>
+<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=v140-apex-dock"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v156-20261225"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223"/></noscript>
 <script defer src="/static/lesson-practice.js?v=v140-apex-dock"></script>
 </head>
 <body>
@@ -15588,8 +15588,8 @@ const OT = {
     const str = Number(step).toFixed(8).replace(/0+$/, '');
     return str.includes('.') ? str.split('.')[1].length : 0;
   },
-  snapVolume(v) {
-    const s = otSpec(S.sym);
+  snapVolume(v, sym) {
+    const s = otSpec(sym || S.sym);
     const snapped = Math.round(v / s.lotStep) * s.lotStep;
     return +snapped.toFixed(6);
   },
@@ -16462,7 +16462,7 @@ const OT = {
     const p = TR.positions.find(x => x.id === id);
     if (!p) return;
     const s = otSpec(p.symbol);
-    let half = this.snapVolume(p.volume / 2);
+    let half = this.snapVolume(p.volume / 2, p.symbol);       // the position's own market, whatever the chart shows
     if (half < s.minLot) { showToast(`Partial close needs at least ${s.minLot} lots`, 3000); return; }
     if (p.volume - half < s.minLot) { showToast(`Remainder would fall below the ${s.minLot} minimum lot`, 3400); return; }
     return this.closePosition(id, half, 'Partial close');
@@ -19721,7 +19721,7 @@ const NOTIFY = {
     if (typeof TR === 'undefined') return [];
     return TR.positions.map(p => {
       const sp = otSpec(p.symbol), q = otQuote(p.symbol);
-      const unit = otPnl(p.side, p.entry, p.entry + 1, p.volume, p.symbol);
+      const unit = otPnl('buy', p.entry, p.entry + 1, p.volume, p.symbol);       // what one full point is worth, without a side: the server adds the side (sent with it, a winning sell was reported as a loss)
       return { id: String(p.id), symbol: p.symbol, label: p.label || sp.label || p.symbol, side: p.side, volume: p.volume, entry: p.entry,
                sl: p.sl == null ? null : p.sl, tp: p.tp == null ? null : p.tp, unit: Number.isFinite(unit) ? unit : null, dp: sp.dp, spread: q.ok && q.hasSpread ? q.spread : 0 };
     });
@@ -20887,7 +20887,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v155-panel-tucks-away';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v156-half-screen';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -21143,23 +21143,24 @@ const MOB = {
   },
 
   /* ── the sheet ── */
-  /* The panel under the chart has three places: tucked away under the bottom bar (its dash and the Open / P&L row stay), part way, and pulled up.
-     A tap opens it or puts it back; a drag can also leave it part way. Tucked or part way is remembered on this device. */
+  /* The panel under the chart has four places: tucked away under the bottom bar (its dash and the Open / P&L row stay), part way, open to half the screen
+     so the chart can still be read, and, when its list is longer than that, the whole list. A tap opens it to half or puts it back; a drag goes anywhere. Tucked or part way is remembered on this device. */
   sheet: {
     KEY: 'protrader.sheet.v1', base: 'away',
     el() { return document.getElementById('tradeDock'); },
     isUp() { return !!this.el()?.classList.contains('up'); },
     isAway() { return !!this.el()?.classList.contains('away'); },
-    place() { return this.isUp() ? 'up' : this.isAway() ? 'away' : 'rest'; },
-    show(up) {
+    isFull() { return this.isUp() && this.el().classList.contains('full'); },
+    place() { return this.isFull() ? 'full' : this.isUp() ? 'up' : this.isAway() ? 'away' : 'rest'; },
+    show(up, full) {
       const el = this.el(); if (!el) return;
-      el.classList.toggle('up', !!up); el.classList.toggle('away', !up && this.base === 'away');
+      el.classList.toggle('up', !!up); el.classList.toggle('full', !!(up && full)); el.classList.toggle('away', !up && this.base === 'away');
       const g = document.getElementById('tradeDockGrip');
       if (g && MOB.on()) { g.setAttribute('aria-expanded', String(!!up)); g.setAttribute('aria-label', up ? 'Trade panel. Tap to put it away, or drag' : 'Trade panel. Tap to open, or drag'); }
     },
     rest(where) { this.base = where === 'rest' ? 'rest' : 'away'; try { localStorage.setItem(this.KEY, this.base); } catch (_) {} },
-    load() { try { this.base = localStorage.getItem(this.KEY) === 'rest' ? 'rest' : 'away'; } catch (_) {} this.show(this.isUp()); },
-    open() { this.show(true); },
+    load() { try { this.base = localStorage.getItem(this.KEY) === 'rest' ? 'rest' : 'away'; } catch (_) {} this.show(this.isUp(), this.isFull()); },
+    open(full) { this.show(true, full === true); },
     close() {
       const el = this.el(); if (!el) return;
       this.show(false);
@@ -21170,15 +21171,17 @@ const MOB = {
     /* how tall each place is, measured without anyone seeing it */
     heights() {
       const el = this.el(), was = el.className, css = el.style.cssText, out = {}; el.style.cssText = '--dock-height:' + el.style.getPropertyValue('--dock-height'); el.classList.add('still'); el.classList.remove('moving');
-      for (const k of ['away', 'rest', 'up']) { el.classList.toggle('up', k === 'up'); el.classList.toggle('away', k === 'away'); out[k] = el.offsetHeight; }
+      for (const k of ['away', 'rest', 'up', 'full']) { el.classList.toggle('up', k === 'up' || k === 'full'); el.classList.toggle('full', k === 'full'); el.classList.toggle('away', k === 'away'); out[k] = el.offsetHeight; }
       el.className = was; el.style.cssText = css; return out;
     },
-    /* the panel and the chart move together: the chart always ends where the panel begins */
-    grab() { const el = this.el(); if (this.mv) cancelAnimationFrame(this.mv.raf); const from = el.offsetHeight, h = this.heights(); this.mv = { h, now: from, raf: 0 }; el.classList.add('moving'); el.classList.remove('away'); this.size(from); return this.mv; },
+    /* how much of the chart's box the panel may push the chart out of: all it takes, while that leaves a chart worth reading (176 px). A longer list slides over the chart as it stands at half */
+    room(px, half) { const all = document.getElementById('chartWrap')?.clientHeight || 0; return all - px >= 176 ? px : Math.min(half, Math.max(0, all - 176)); },
+    /* the panel and the chart move together */
+    grab() { const el = this.el(); if (this.mv) cancelAnimationFrame(this.mv.raf); const from = el.offsetHeight, h = this.heights(); this.mv = { h, now: from, raf: 0, room: this.room(h.full, h.up) }; el.classList.add('moving'); el.classList.remove('away'); this.size(from); return this.mv; },
     size(px) {
-      const m = this.mv, el = this.el(), wrap = document.getElementById('chartWrap'); if (!m) return; m.now = Math.max(m.h.away, Math.min(Math.max(m.h.up, m.h.rest), px));
-      el.style.height = m.now + 'px'; el.classList.toggle('up', m.now > m.h.rest + 10);
-      if (wrap) { MOB._over = Math.round(Math.min(m.now, Math.max(0, wrap.clientHeight - 176))); wrap.style.setProperty('--under', MOB._over + 'px'); }
+      const m = this.mv, el = this.el(), wrap = document.getElementById('chartWrap'); if (!m) return; m.now = Math.max(m.h.away, Math.min(Math.max(m.h.full, m.h.rest), px));
+      el.style.height = m.now + 'px'; el.classList.toggle('up', m.now > m.h.rest + 10); el.classList.remove('full');
+      if (wrap) { MOB._over = Math.round(Math.min(m.now, m.room)); wrap.style.setProperty('--under', MOB._over + 'px'); }
     },
     glide(to) {
       const m = this.mv || this.grab(), from = m.now, end = m.h[to], t0 = performance.now(), ms = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Math.min(260, 120 + Math.abs(end - from) * 0.5);
@@ -21187,11 +21190,11 @@ const MOB = {
       if (ms) m.raf = requestAnimationFrame(step); else step(t0);
     },
     land(to) {
-      const el = this.el(); this.mv = null; if (to !== 'up') this.rest(to);
+      const el = this.el(); this.mv = null; const up = to === 'up' || to === 'full'; if (!up) this.rest(to);
       el.classList.add('still'); el.classList.remove('moving'); el.style.height = '';
-      if (to === 'up') this.open(); else this.close();
+      if (up) this.open(to === 'full'); else this.close();
       MOB.sheetRoom(); requestAnimationFrame(() => el.classList.remove('still'));
-      if (to === 'up' && typeof MOB.insights?.render === 'function' && document.querySelector('.bstab.active')?.dataset.tab === 'insights') MOB.insights.render();
+      if (up && typeof MOB.insights?.render === 'function' && document.querySelector('.bstab.active')?.dataset.tab === 'insights') MOB.insights.render();
     },
     tab(name) { const b = document.querySelector(`.bstab[data-tab="${name}"]`); setBTab(name, b); this.el()?.classList.toggle('journal', name === 'journal'); },
   },
@@ -21199,8 +21202,9 @@ const MOB = {
   sheetRoom() {
     const el = this.sheet.el(), wrap = document.getElementById('chartWrap'); if (!el || !wrap) return;
     const w = wrap.getBoundingClientRect(); let over = this.on() && this.sheet.isUp() ? Math.max(0, Math.round(w.bottom - el.getBoundingClientRect().top)) : 0;
-    over = Math.min(over, Math.max(0, Math.round(w.height - 176)));                   // a long list pulled right up (the journal, signals): the chart keeps enough height to be read when it comes back
-    if (this.sheet.mv || over === this._over) return; this._over = over;
+    if (this.sheet.mv) return;
+    if (over && w.height - over < 176) over = Math.round(this.sheet.room(over, this.sheet.isFull() ? this.sheet.heights().up : over));
+    if (over === this._over) return; this._over = over;
     wrap.style.setProperty('--under', over + 'px');
     requestAnimationFrame(() => { if (typeof CH !== 'undefined' && CH.ready) { CH.syncOverlay && CH.syncOverlay(); if (typeof LEVELS !== 'undefined') LEVELS.schedule(); } });
   },
@@ -21224,7 +21228,7 @@ const MOB = {
     const up = e => {
       if (!d || e.pointerId !== d.id) return; const g = d; d = null; if (!g.on) return; this._dragged = true;                 // until the next touch, however late the browser's click comes
       const m = this.sheet.mv; if (!m) return; this.sheet.size(g.h - (g.last - g.y));
-      const places = ['away', 'rest', 'up'].filter(k => k !== 'up' || m.h.up > m.h.rest + 24);
+      const places = ['away', 'rest', 'up', 'full'].filter(k => k === 'up' ? m.h.up > m.h.rest + 24 : k !== 'full' || m.h.full > m.h.up + 24);
       const near = g.at.filter(a => e.timeStamp - a[0] < 110), v = near.length > 1 ? (g.last - near[0][1]) / Math.max(16, e.timeStamp - near[0][0]) : 0;   // px per ms over the last tenth of a second: a flick, or a finger that had stopped
       let to = places.reduce((a, k) => Math.abs(m.h[k] - m.now) < Math.abs(m.h[a] - m.now) ? k : a);
       const dy = g.last - g.y, next = dir => dir > 0 ? places.filter(k => m.h[k] < m.now).pop() || 'away' : places.find(k => m.h[k] > m.now) || places[places.length - 1];
@@ -21319,7 +21323,7 @@ const MOB = {
   },
   // Journal lives in the sheet, under its own tab, when the bar's Journal is chosen
   journal() {
-    this.sheet.tab('journal'); this.sheet.open();
+    this.sheet.tab('journal'); this.sheet.open(true);       // asked for by name: the whole list
     syncMobileNav('journal');
   },
 

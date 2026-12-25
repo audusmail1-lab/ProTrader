@@ -43,7 +43,7 @@ def main():
                     g.wait_for_timeout(700); s = g.evaluate(STATE); assert s["place"] == place, (name, why, s)
                     assert s["dock"][1] == s["nav"] and s["rowSeen"], (name, why, "the row that stays", s)
                     assert s["tabs"] == (place != "away"), (name, why, "the tabs", s)
-                    assert place == "up" or s["plot"][1] <= s["dock"][0], (name, why, "the panel covers the chart", s)
+                    assert place in ("up", "full") or s["plot"][1] <= s["dock"][0], (name, why, "the panel covers the chart", s)
                     assert s["edges"][-1][1] <= w and all(a[1] <= z[0] for a, z in zip(s["edges"], s["edges"][1:])), (name, why, "the row's parts touch", s)
                     return s
 
@@ -72,6 +72,14 @@ def main():
                 g.evaluate("window.__j = 0; window.__l = []; JV3.open = () => { window.__j++; }; ['pointerdown', 'pointerup', 'pointercancel', 'click'].forEach(t => addEventListener(t, e => __l.push([t, Math.round(e.timeStamp), e.target.id || e.target.className, Math.round(e.clientY), MOB._dragged]), true))"); s = g.evaluate(STATE); x, y = w - 40, sum(s["row"]) // 2
                 drag(-70, x=x, y=y, wait=250); look("rest", "dragged by the row"); assert g.evaluate("__j") == 0, (name, "the drag pressed Journal", g.evaluate("__l"))
                 s = g.evaluate(STATE); g.touchscreen.tap(x, sum(s["row"]) // 2); g.wait_for_timeout(500); assert g.evaluate("__j") == 1, (name, "Journal still opens on a tap"); drag(60, wait=250); look("away", "down again")
+
+                # a long list opens to half the screen, so the chart can still be read, and to the whole list when pulled up once more
+                g.evaluate("(() => { for (let i = 2; i < 9; i++) TR.positions.push({...TR.positions[0], id: 't' + i, symbol: 'cryETHUSD', label: 'ETH/USD'}); OT.render(); MOB.sheet.tab('scanner'); document.getElementById('scannerPane').innerHTML = '<div style=\"height:900px\">a long list</div>'; })()")
+                tap(); s = look("up", "a long list opens to half"); assert s["dock"][0] >= min(h * 0.49, s["dock"][1] - 301) and s["plot"][1] - s["plot"][0] >= 150, (name, s)
+                assert g.evaluate("(() => { const b = document.querySelector('#tradeDock .bstrip-body'); b.scrollTop = 9999; return b.scrollTop > 300 && b.getBoundingClientRect().bottom <= document.querySelector('.mobile-nav').getBoundingClientRect().top + 1; })()"), (name, "the list scrolls to its end above the bar")
+                half = s["dock"][0]; drag(-60, wait=250); f = look("full", "pulled up once more"); assert f["dock"][0] < half - 24 and f["dock"][0] >= g.evaluate("Math.floor(document.querySelector('.topbar').getBoundingClientRect().bottom)"), (name, "stays under the top bar", f)
+                drag(60, wait=250); assert look("up", "and back to half")["dock"][0] == half, name
+                g.evaluate("MOB.journal()"); look("full", "the Journal opens as the whole list") if g.evaluate("MOB.sheet.heights().full > MOB.sheet.heights().up + 24") else None; g.evaluate("MOB.sheet.close(); MOB.sheet.tab('insights')"); look("away", "closed")
 
                 # a news caution is not hidden with the panel
                 assert not g.evaluate(STATE)["news"], (name, "no caution, no light"); g.evaluate("(() => { const n = document.getElementById('evxSum'); n.hidden = false; n.className = 'evx-sum evx-bstab win'; })()"); assert look("away", "news caution")["news"], name

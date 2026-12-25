@@ -1031,7 +1031,7 @@ def _on_tick(symbol: str, quote: float, tbid: Optional[float] = None, task: Opti
                 if not reason:
                     continue
                 dirn = 1 if p["side"] == "buy" else -1
-                pnl = (price - p["entry"]) * dirn * p["unit"] if p.get("unit") is not None else None
+                pnl = (price - p["entry"]) * dirn * abs(p["unit"]) if p.get("unit") is not None else None   # apps opened before v156 send a sell's unit with a minus: counted twice, a winning sell read as a loss
                 d["paper"].pop(pid, None)
                 rec = {"id": pid, "reason": reason, "price": round(price, p["dp"]), "pnl": pnl, "at": time.time(),
                        "sl": p["sl"], "tp": p["tp"]}      # the levels this close was judged on
