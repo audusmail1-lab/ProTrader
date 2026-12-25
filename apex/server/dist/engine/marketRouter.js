@@ -123,11 +123,19 @@ export function computeSymbolReactionScore(member) {
  *   - SYNTHETICS_ROTATION: Regular liquidity is thin/holiday/off-session/stagnant → focus Deriv Synthetics 24/7
  */
 export function evaluateMarketRegime(params) {
-    const { members, activeAccountKind, newsBlackoutActiveOnRegular, autoSwitchEnabled, lastSwitchedAt, nowMs = Date.now(), } = params;
+    const { members, activeAccountKind, newsBlackoutActiveOnRegular, autoSwitchEnabled, lastSwitchedAt, feedSource = 'REPLAY', nowMs = Date.now(), } = params;
     const cal = evaluateCalendarLiquidityContext(nowMs);
     const regularMembers = members.filter((m) => REGULAR_SYMBOLS.includes(m.symbol));
     const syntheticMembers = members.filter((m) => SYNTHETIC_SYMBOLS.includes(m.symbol));
-    const regScored = regularMembers.map((m) => ({
+    // CRITICAL: When DERIV_LIVE is active and Forex/Gold are closed (weekends / holidays),
+    // closed markets have isLiveFeed === false — NEVER score fake replay fallback candles as live FX liquidity!
+    const closedRegularCount = feedSource === 'DERIV_LIVE'
+        ? regularMembers.filter((m) => m.isLiveFeed === false).length
+        : 0;
+    const liveRegularMembers = feedSource === 'DERIV_LIVE'
+        ? regularMembers.filter((m) => m.isLiveFeed !== false)
+        : regularMembers;
+    const regScored = liveRegularMembers.map((m) => ({
         member: m,
         ...computeSymbolReactionScore(m),
     }));
@@ -136,7 +144,7 @@ export function evaluateMarketRegime(params) {
         ...computeSymbolReactionScore(m),
     }));
     const avg = (nums) => nums.length === 0 ? 0 : nums.reduce((a, b) => a + b, 0) / nums.length;
-    const regularAvgMovePct = Number(avg(regularMembers.map((m) => Math.abs(m.technical.changePct))).toFixed(2));
+    const regularAvgMovePct = Number(avg(liveRegularMembers.map((m) => Math.abs(m.technical.changePct))).toFixed(2));
     const syntheticsAvgMovePct = Number(avg(syntheticMembers.map((m) => Math.abs(m.technical.changePct))).toFixed(2));
     // Actionable high-quality setups per venue
     const regularActiveSetups = regScored.filter((s) => !s.isStagnant &&
@@ -153,9 +161,14 @@ export function evaluateMarketRegime(params) {
     const top2Syn = [...synScored]
         .sort((a, b) => b.reactionScore - a.reactionScore)
         .slice(0, 2);
-    let rawRegScore = avg(top2Reg.map((s) => s.reactionScore)) * 0.65 +
-        avg(regScored.map((s) => s.reactionScore)) * 0.35 -
-        cal.regularPenalty;
+    // Penalize regular liquidity heavily whenever Forex/Gold markets are actually closed on Deriv!
+    const closedMarketPenalty = closedRegularCount >= 3 ? 45 : closedRegularCount * 12;
+    let rawRegScore = regScored.length === 0
+        ? 5
+        : avg(top2Reg.map((s) => s.reactionScore)) * 0.65 +
+            avg(regScored.map((s) => s.reactionScore)) * 0.35 -
+            cal.regularPenalty -
+            closedMarketPenalty;
     if (newsBlackoutActiveOnRegular)
         rawRegScore -= 25;
     const regularLiquidityScore = Math.max(5, Math.min(100, Math.round(rawRegScore)));
@@ -170,6 +183,7 @@ export function evaluateMarketRegime(params) {
     let mode = 'HYBRID_OPPORTUNISTIC';
     if (syntheticsPermittedOnAccount &&
         (cal.isWeekend ||
+            closedRegularCount >= 3 ||
             newsBlackoutActiveOnRegular ||
             (regularLiquidityScore < 52 && syntheticsOpportunityScore >= 52) ||
             (regularActiveSetups === 0 &&
@@ -212,7 +226,12 @@ export function evaluateMarketRegime(params) {
     let contextReason = '';
     if (mode === 'SYNTHETICS_ROTATION') {
         headline = `SYNTHETICS ROTATION · 24/7 Active (${syntheticsOpportunityScore}/100)`;
-        contextReason = `${cal.calendarNote ? `${cal.calendarNote}. ` : ''}Regular market liquidity is subdued (${regularLiquidityScore}/100, avg move ${regularAvgMovePct}%, ${regularActiveSetups} A+ setups) while Deriv Synthetics show crisp directional flow (${syntheticsOpportunityScore}/100, avg move ${syntheticsAvgMovePct}%). APEX rotated primary focus to ${topSynNames}.`;
+        const closedTag = closedRegularCount >= 3
+            ? `${closedRegularCount}/5 Regular FX/Gold markets are currently CLOSED on Deriv. `
+            : cal.calendarNote
+                ? `${cal.calendarNote}. `
+                : '';
+        contextReason = `${closedTag}Regular liquidity is ${regularLiquidityScore}/100 (${regularActiveSetups} A+ setups) while Deriv Synthetics stream 24/7 with strong directional flow (${syntheticsOpportunityScore}/100, avg move ${syntheticsAvgMovePct}%). APEX rotated focus to ${topSynNames}.`;
     }
     else if (mode === 'REGULAR_PRIME') {
         headline = `REGULAR PRIME · ${cal.sessionLabel} (${regularLiquidityScore}/100)`;

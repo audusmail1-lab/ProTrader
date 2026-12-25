@@ -571,6 +571,14 @@ export class ExecutionEngine {
             ledger.todayPnl = this.portfolio.todayPnl;
             ledger.tradingDayUtc = new Date(nowMs).toISOString().slice(0, 10);
         }
+        // CRITICAL: Auto-disarm yesterday's expired Daily Loss Auto Circuit Breaker once a fresh UTC day resets todayPnl!
+        // Never touch a manual operator Kill Switch — ONLY clear an auto daily cap that is no longer breached today!
+        if (this.portfolio.killSwitchEngaged &&
+            this.portfolio.killSwitchReason?.startsWith('Auto Circuit Breaker:') &&
+            this.portfolio.todayPnl > -this.riskConfig.maxDailyLossDollars) {
+            this.portfolio.killSwitchEngaged = false;
+            this.portfolio.killSwitchReason = null;
+        }
         this.recomputePortfolio();
     }
     ensureUtcDayFresh(nowMs = Date.now()) {

@@ -558,10 +558,21 @@ export class ApexCortexBrain {
             const expR = n > 0
                 ? Number((symLive.reduce((a, e) => a + (e.rMultiple ?? 0), 0) / n).toFixed(2))
                 : 0;
+            // Only recent (last 24h) trades should trigger temporary tightening — old pre-upgrade losses never permanently exile a symbol!
+            const recentCutoffSec = Math.floor(Date.now() / 1000) - 24 * 3600;
+            const recentSymLive = symLive.filter((e) => {
+                const t = e.closedAt ?? e.timestamp;
+                const tSec = t > 1e12 ? Math.floor(t / 1000) : t;
+                return tSec >= recentCutoffSec;
+            });
             let consecutiveLosses = 0;
-            for (const item of symLive) {
-                if (item.outcome === 'LOSS')
+            let consecutiveFullLosses = 0;
+            for (const item of recentSymLive) {
+                if (item.outcome === 'LOSS') {
                     consecutiveLosses += 1;
+                    if ((item.rMultiple ?? -1) <= -0.6)
+                        consecutiveFullLosses += 1;
+                }
                 else
                     break;
             }
@@ -572,28 +583,26 @@ export class ApexCortexBrain {
                 else
                     break;
             }
-            const chasingLosses = symLive.filter((e) => e.outcome === 'LOSS' && (e.mfe ?? 0) < 0.35);
-            const giveBackLosses = symLive.filter((e) => e.outcome === 'LOSS' && (e.mfe ?? 0) >= 0.5);
-            // Adaptive ARIA Floor: +5% per consecutive loss (up to 90%), unlocks back to base on 2 consecutive wins
+            const chasingLosses = recentSymLive.filter((e) => e.outcome === 'LOSS' && (e.mfe ?? 0) < 0.35 && (e.rMultiple ?? -1) <= -0.6);
+            const giveBackLosses = recentSymLive.filter((e) => e.outcome === 'LOSS' && (e.mfe ?? 0) >= 0.5);
+            // Adaptive ARIA Floor: Only raise after 2+ consecutive FULL losses (<= -0.60R) in the last 24h!
+            // (Never exile a symbol on 1 single loss or a small -0.35R risk-cut, since 85% effectively demands 90%!)
             let minAriaScore = baseMinAria;
-            if (consecutiveLosses >= 2)
+            if (consecutiveFullLosses >= 2)
                 minAriaScore = Math.min(90, baseMinAria + 10);
-            else if (consecutiveLosses === 1)
-                minAriaScore = Math.min(90, baseMinAria + 5);
-            else if (n >= 2 && expR < 0 && consecutiveWins < 2)
-                minAriaScore = Math.min(90, baseMinAria + 5);
-            // Adaptive EMA20 Extension Cap: tightens from 1.15x ATR -> 0.75x ATR after chasing low-MFE losses!
-            const maxEmaExtensionAtr = chasingLosses.length >= 1 && consecutiveWins < 2 ? 0.75 : 1.15;
-            // Adaptive 2-Stage Profit Shield: tightens BE trigger to 0.80R & Risk-Cut to 0.50R after +0.50R+ give-back losses!
-            const riskCutMfeR = giveBackLosses.length >= 1 ? 0.5 : 0.6;
-            const earlyBeMfeR = giveBackLosses.length >= 1 ? 0.8 : 1.0;
+            // Adaptive EMA20 Extension Cap: tighten moderately to 0.95x ATR (preserving the 0.28-0.95 breakaway band!)
+            // only after 2+ recent chasing losses!
+            const maxEmaExtensionAtr = chasingLosses.length >= 2 && consecutiveWins < 2 ? 0.95 : 1.15;
+            // Adaptive 2-Stage Profit Shield: tighten BE trigger slightly to 0.90R & Risk-Cut to 0.55R after 2+ give-back losses!
+            const riskCutMfeR = giveBackLosses.length >= 2 ? 0.55 : 0.6;
+            const earlyBeMfeR = giveBackLosses.length >= 2 ? 0.9 : 1.0;
             let status = 'ACTIVE';
             let adaptationReason = 'Baseline institutional calibration (80% ARIA · 1.15× ATR pullback).';
-            if (consecutiveLosses >= 2) {
+            if (consecutiveFullLosses >= 2) {
                 status = 'RESTRICTED';
-                adaptationReason = `${consecutiveLosses} consecutive live losses → Raised cutoff to ${minAriaScore}% ARIA & forced tight ≤${maxEmaExtensionAtr}× ATR pullback entries.`;
+                adaptationReason = `${consecutiveFullLosses} consecutive full losses (24h) → Raised cutoff to ${minAriaScore}% ARIA & ≤${maxEmaExtensionAtr}× ATR pullback.`;
             }
-            else if (consecutiveLosses === 1 || chasingLosses.length > 0 || giveBackLosses.length > 0) {
+            else if (chasingLosses.length >= 2 || giveBackLosses.length >= 2) {
                 status = 'TIGHTENED';
                 const parts = [];
                 if (minAriaScore > baseMinAria)

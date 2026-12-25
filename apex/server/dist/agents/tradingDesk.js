@@ -133,11 +133,12 @@ export class MultiAgentTradingDesk {
             : verdict === 'WAIT_CONFIRMATION'
                 ? `APEX Desk stalking ${dirLabel} ${tech.symbol} at ${aria.confluenceZone?.label ?? 'value'} — awaiting closed confirmation candle & firewall clearance.`
                 : `APEX Desk standing aside on ${tech.symbol} — insufficient asymmetric edge.`;
-        // Optional live Gemini 4 enrichment with automatic 503 model failover + 12s timeout
-        if (allowLlm && this.isGeminiEnabled()) {
+        // Optional live Gemini 4 enrichment with fast 5s timeout — ONLY when approved or explicitly requested
+        // so blocked setups never stall simultaneous 15m candle closes!
+        if (allowLlm && this.isGeminiEnabled() && (firewallResult?.approved || verdict !== 'REJECT')) {
             const ai = new GoogleGenAI({
                 apiKey: this.geminiApiKey,
-                httpOptions: { timeout: 12_000 },
+                httpOptions: { timeout: 5_000 },
             });
             const nowMs = Date.now();
             const rawModels = Array.from(new Set([this.geminiModel, 'gemini-3.5-flash-lite', 'gemini-4-neon']));

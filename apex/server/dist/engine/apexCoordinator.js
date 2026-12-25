@@ -119,10 +119,15 @@ export class ApexCoordinator extends EventEmitter {
                     this.scheduleBroadcast();
                     // Run initial deterministic/live analysis for each symbol as its snapshot lands
                     if (sym === this.activeSymbol) {
-                        void this.evaluateSymbolDesk(sym, false, false, false);
+                        void this.evaluateSymbolDesk(sym, false, false, true);
                     }
                     else if (this.autopilotAllSymbols && this.enabledSymbols.has(sym)) {
                         void this.evaluateSymbolDesk(sym, false, false, true);
+                    }
+                    // If activeSymbol is closed on Deriv (e.g. XAU/USD on holiday/weekend), immediately auto-focus a live 24/7 Synthetic!
+                    if (this.liveCandlesBySymbol.size >= 4 &&
+                        !this.liveCandlesBySymbol.has(this.activeSymbol)) {
+                        this.maybeAutoFocusBestVenue(true);
                     }
                 }
             },
@@ -174,12 +179,13 @@ export class ApexCoordinator extends EventEmitter {
                 }
                 this.scheduleBroadcast();
                 // Multi-Symbol Simultaneous Autopilot Trigger on ANY enabled symbol's exact 15m candle close!
+                // CRITICAL: Use skipLlm=true on simultaneous 15m bar closes so execution fires in <20ms with ZERO 102s LLM queue slippage!
                 if (closedSnapshot) {
                     const shouldHunt = (this.autopilotAllSymbols && this.enabledSymbols.has(sym)) || sym === this.activeSymbol;
                     if (shouldHunt) {
                         const closedBar = closedSnapshot[closedSnapshot.length - 1];
-                        this.pushActivity(sym, 'SCAN', `15m candle closed on ${sym} @ ${closedBar.close}`, 'Triggering 4-Agent Desk & 10-Gate Risk Firewall on closed confirmation bar...');
-                        void this.evaluateSymbolDesk(sym, true, false, false, closedSnapshot);
+                        this.pushActivity(sym, 'SCAN', `15m candle closed on ${sym} @ ${closedBar.close}`, 'Executing instant <20ms 4-Agent Quant Desk & Risk Firewall evaluation on closed bar...');
+                        void this.evaluateSymbolDesk(sym, true, false, true, closedSnapshot);
                     }
                 }
             },
@@ -299,6 +305,7 @@ export class ApexCoordinator extends EventEmitter {
         const openPositions = this.execution.getPositions();
         const members = ALL_SYMBOLS.map((symbol) => {
             const a = this.analyzeSymbol(symbol);
+            const isLiveFeed = this.feedSource === 'DERIV_LIVE' ? this.liveCandlesBySymbol.has(symbol) : true;
             return {
                 symbol,
                 candles: a.candles,
@@ -307,6 +314,7 @@ export class ApexCoordinator extends EventEmitter {
                 sentinel: a.sentinel,
                 oracle: a.oracle,
                 hasOpenPosition: openPositions.some((p) => p.symbol === symbol),
+                isLiveFeed,
             };
         });
         const regularNewsBlackout = this.execution.getRiskConfig().newsBlackoutEnabled &&
@@ -317,6 +325,7 @@ export class ApexCoordinator extends EventEmitter {
             newsBlackoutActiveOnRegular: regularNewsBlackout,
             autoSwitchEnabled: this.autoSwitchFocus,
             lastSwitchedAt: this.lastAutoSwitchAt,
+            feedSource: this.feedSource,
         });
     }
     maybeAutoFocusBestVenue(force = false, executedSymbol) {
@@ -603,9 +612,9 @@ export class ApexCoordinator extends EventEmitter {
      * convenes the 4-Agent Desk on top candidates, and executes within Risk Firewall guardrails.
      */
     async sweepAllSymbols(allowAutoExecute, forceLlmOnBest = false) {
-        const symbolsToHunt = this.autopilotAllSymbols
+        const symbolsToHunt = (this.autopilotAllSymbols
             ? ALL_SYMBOLS.filter((s) => this.enabledSymbols.has(s))
-            : [this.activeSymbol];
+            : [this.activeSymbol]).filter((s) => this.feedSource !== 'DERIV_LIVE' || this.liveCandlesBySymbol.has(s));
         const marketRegime = this.computeMarketRegime();
         this.maybeAutoFocusBestVenue(false);
         // Step 1: Regime-aware fast scan of all watched symbols
@@ -743,6 +752,9 @@ export class ApexCoordinator extends EventEmitter {
         }
         this.activeEvaluations.add(symbol);
         try {
+            // CRITICAL: Never auto-execute on closed markets in DERIV_LIVE (where candles would fall back to replay data!)
+            const isClosedInLive = this.feedSource === 'DERIV_LIVE' && !candlesOverride && !this.liveCandlesBySymbol.has(symbol);
+            const effectiveAutoExecute = allowAutoExecute && !isClosedInLive;
             const { technical, aria, sentinel, oracle } = this.analyzeSymbol(symbol, candlesOverride);
             const candles = candlesOverride ?? this.getActiveCandles(symbol);
             const playbook = selectBestPlaybook(candles, technical, sentinel);
@@ -793,7 +805,7 @@ export class ApexCoordinator extends EventEmitter {
                 this.recentDecisions = this.recentDecisions.slice(0, 30);
             }
             const mode = this.execution.getPortfolio().executionMode;
-            if (allowAutoExecute &&
+            if (effectiveAutoExecute &&
                 (decision.verdict === 'EXECUTE' || decision.verdict === 'SET_LIMIT') &&
                 decision.plan &&
                 decision.firewallResult?.approved) {
@@ -853,7 +865,7 @@ export class ApexCoordinator extends EventEmitter {
                     this.pushActivity(symbol, 'DESK_VERDICT', `SHADOW Signal: ${decision.plan.direction} ${symbol} @ ${decision.plan.entryPrice}`, `Logged to Journal (${decision.confidence}% conviction, 1:${decision.plan.riskReward2} R:R).`);
                 }
             }
-            else if (allowAutoExecute &&
+            else if (effectiveAutoExecute &&
                 aria.scorePct >= 65 &&
                 decision.firewallResult &&
                 !decision.firewallResult.approved) {
