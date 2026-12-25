@@ -11,7 +11,17 @@
   var saved=null;try{saved=localStorage.getItem(K);}catch(_){}
   var t=m?(saved==='dark'||saved==='light'||saved==='forest'?saved:'dark'):(saved==='light'||saved==='dark'?saved:'dark');
   document.documentElement.setAttribute('data-theme',t);
-  var standalone=m&&((window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true);
+  var app=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true;
+  var standalone=m&&app;
+  /* iPad, opened from the Home Screen: the page starts under the clock and iPadOS reports a height that is short by that bar */
+  window.__tabletApp=function(phone){
+    var pad=/iPad/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1), d=document.documentElement;
+    var on=!phone&&app&&pad, w=window.innerWidth, h=window.innerHeight, a=Math.min(screen.width,screen.height), b=Math.max(screen.width,screen.height);
+    var full=w>h?b:a, tall=w>h?a:b, gap=tall-h;
+    d.classList.toggle('is-tablet-app',on);
+    if(on&&Math.abs(w-full)<=1&&gap>0&&gap<=60)d.style.setProperty('--t-app-h',tall+'px'); else d.style.removeProperty('--t-app-h');   /* a window beside another app is left as it is */
+  };
+  window.__tabletApp(m);
   if(standalone){
     document.documentElement.classList.add('is-standalone');
     var land=window.innerWidth>window.innerHeight;
@@ -320,7 +330,7 @@ body:has(.modal-backdrop.open) .vx-wrap,body:has(dialog[open]) .vx-wrap{z-index:
 @media (min-width:821px){
   .vx-dock{display:grid}
   body.vx-docked .app{padding-right:min(392px,calc(32vw + 12px))}
-  body.vx-docked #vxSheet .vx-sheet{top:54px!important;bottom:8px!important;right:8px!important;left:auto!important;width:min(380px,32vw)!important;max-height:none!important;height:calc(100dvh - 62px)!important;border-radius:16px}
+  body.vx-docked #vxSheet .vx-sheet{top:calc(54px + var(--safe-top,0px))!important;bottom:8px!important;right:8px!important;left:auto!important;width:min(380px,32vw)!important;max-height:none!important;height:calc(100dvh - 62px - var(--safe-top,0px))!important;border-radius:16px}
   body.vx-docked #vxSheet .vx-grip{display:none}
   body.vx-docked #vxDock{background:rgba(91,140,255,.2);border-color:rgba(91,140,255,.5);color:#93c5fd}
 }
@@ -2572,8 +2582,12 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
    per region: a slim icon rail on the left replaces the Workspace row; tabs are
    quiet text with an underline; the header carries one large price. */
 @media (min-width:821px) and (min-height:521px),(min-width:821px) and (not (pointer:coarse)){
-  .app{grid-template-columns:72px minmax(0,1fr);grid-template-rows:56px minmax(0,1fr);height:100dvh;max-height:100dvh;overflow:hidden}
-  .app>.topbar{grid-column:1/-1;height:56px;gap:14px;padding-inline:0 14px}
+  :root{--bar-h:56px}
+  .app{grid-template-columns:72px minmax(0,1fr);grid-template-rows:calc(var(--bar-h) + var(--safe-top)) minmax(0,1fr);height:100dvh;max-height:100dvh;overflow:hidden}
+  .app>.topbar{grid-column:1/-1;height:calc(var(--bar-h) + var(--safe-top));padding-top:var(--safe-top);gap:14px;padding-inline:0 14px}
+  html.is-tablet-app{--bar-h:48px}
+  html.is-tablet-app,html.is-tablet-app body{height:var(--t-app-h,100%)}
+  html.is-tablet-app .app{height:var(--t-app-h,100dvh);max-height:var(--t-app-h,100dvh)}
   .app>.ws-bar{grid-column:1;grid-row:2;flex-direction:column;align-items:stretch;gap:4px;padding:10px 8px;border-bottom:0;border-right:1px solid var(--bd-1);background:var(--bg-1);overflow:hidden auto;min-height:0}
   .app>.workspace{grid-column:2;grid-row:2}
   .ws-bar .ws-brand{display:none}
@@ -2852,7 +2866,6 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
     .chart-toolbar .ws-button,.chart-toolbar .ws-menu>summary{padding:3px 6px;min-height:26px;font-size:11.5px}
   }
   @media (max-width:1540px){
-    .topbar-stat:nth-of-type(1),.topbar-stat:nth-of-type(2){display:none}
     .app>.topbar{gap:8px;padding-inline:0 10px}
     .topbar .logo{padding-left:12px}
     .live-price,[data-theme="dark"] .live-price{font-size:24px}
@@ -2861,7 +2874,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
     .topbar-stat{padding-inline:6px}
   }
   @media (max-width:1400px){
-    .topbar-stat:nth-of-type(3),.sym-sub{display:none}
+    .sym-sub{display:none}
   }
   @media (max-width:1320px){
     .topbar-stat,.topbar-divider{display:none}
@@ -2903,12 +2916,17 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
     #dtBar .dt-btn{height:22px}
   }
   @media (max-height:500px){
-    .app{grid-template-rows:46px minmax(0,1fr)}
-    .app>.topbar{height:46px}
+    :root{--bar-h:46px}
     .app>.ws-bar{scrollbar-width:thin}
     .ws-bar button{min-height:24px}
     #dtBar{scrollbar-width:thin}
   }
+  /* the account, voice and bell buttons always fit: the figures give way first (MOB.fitHeader) */
+  .topbar.dfit1 .price-update-ts,.topbar.dfit1 .topbar-stat:has(#topSpread),.topbar.dfit2 .topbar-stat:has(#topH),.topbar.dfit2 .topbar-stat:has(#topL),.topbar.dfit3 .topbar-stat,.topbar.dfit3 .topbar-divider,.topbar.dfit4 .acct-switch,.topbar.dfit4 .sym-sub,.topbar.dfit5 .logo-pro,.topbar.dfit5 .logo-trader,.topbar.dfit6 .feed-badge{display:none!important}
+  @media (max-width:900px){.rpanel-tabs .rtab,[data-theme] .rpanel-tabs .rtab{font-size:11px;padding:0 2px;letter-spacing:-.1px}}
+  body:has(.vx-wrap.open.min) .right-panel .rpanel-body{padding-bottom:84px}   /* the last lines can be scrolled clear of the round ARIA button */
+  html.is-tablet-app .workspace{padding-bottom:max(8px,calc(var(--safe-bottom) - 8px))}
+  html.is-tablet-app .app>.ws-bar{margin-bottom:max(8px,calc(var(--safe-bottom) - 8px))}
 }
 </style>
 <link rel="stylesheet" href="/static/lesson-practice.css?v=v140-apex-dock" media="print" onload="this.media='all'"/>
@@ -3680,7 +3698,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/day-core.js?v=v137-20261223"></script>
 <script defer src="/static/journal-pro-v1.js?v=v137-20261223"></script>
 <script defer src="/static/journal-v3.js?v=v136-20261223"></script>
-<script defer src="/static/events-v1.js?v=v136-20261223"></script>
+<script defer src="/static/events-v1.js?v=v150-20261225"></script>
 <script defer src="/static/sessions-v1.js?v=v103-20261215"></script>
 <script defer src="/static/replay-core.js?v=v136-20261223"></script>
 <script defer src="/static/trade-review-v1.js?v=v147-20261224"></script>
@@ -20902,7 +20920,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v149-apex-slow';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v150-ipad-fit';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -20947,10 +20965,12 @@ const MOB = {
       const fullH = Math.max(window.innerHeight || 0, screenH || 0);
       if (fullH > 0) root.setProperty('--m-app-h', fullH + 'px');
       root.removeProperty('--safe-bottom');
+      if (window.__tabletApp) window.__tabletApp(true);
       return;
     }
     doc.classList.remove('is-standalone');
     root.removeProperty('--m-app-h');
+    if (window.__tabletApp) window.__tabletApp(this.on());
     const systemOwnsBottom = this.on() && ios && window.innerHeight <= screenH - 34;
     if (systemOwnsBottom) root.setProperty('--safe-bottom', '0px'); else root.removeProperty('--safe-bottom');
   },
@@ -20989,18 +21009,27 @@ const MOB = {
     btn.setAttribute('aria-expanded', String(next));
     if (next) this.syncTelemetry();
   },
-  /* Phone header on one line whatever the price: a long one (Bitcoin, gold) used to push the
-     account and Quick buttons onto a second line. Re-measured only when its width can change. */
+  /* The header on one line whatever the price: a long one (Bitcoin, gold) used to push the account and Quick buttons onto a
+     second line on a phone, and the account button and the bell off the right edge on an iPad or laptop. Re-measured only when
+     its width can change. */
   _fitKey: '',
   fitHeader(force) {
     const bar = document.querySelector('.topbar'), logo = bar?.querySelector('.logo'), right = bar?.querySelector('.topbar-right');
     if (!right || !logo) return;
     const phone = this.on();
     const len = id => (document.getElementById(id)?.textContent || '').length;
-    const key = [phone, innerWidth, document.documentElement.dataset.theme, len('symLabel'), len('livePrice'), len('acctLbl')].join();
+    const key = [phone, innerWidth, document.documentElement.dataset.theme, len('symLabel'), len('livePrice'), len('acctLbl'), bar.children.length].join();
     if (!force && key === this._fitKey) return; this._fitKey = key;
-    const steps = ['fit1', 'fit2', 'fit3', 'fit4']; bar.classList.remove(...steps);
-    if (!phone) return;
+    const steps = ['fit1', 'fit2', 'fit3', 'fit4'], wide = ['dfit1', 'dfit2', 'dfit3', 'dfit4', 'dfit5', 'dfit6']; bar.classList.remove(...steps, ...wide);
+    if (!phone) {
+      if (window.ResizeObserver) {      // any part of the bar that changes its width is reason to measure again
+        this._barRO ||= new ResizeObserver(() => { if (!this._barWait) this._barWait = requestAnimationFrame(() => { this._barWait = 0; if (!this.on()) this.fitHeader(true); }); });
+        [...bar.children, ...right.children].forEach(e => this._barRO.observe(e));
+      }
+      const over = () => Math.max(...[...right.children].map(e => e.getBoundingClientRect().right)) > bar.getBoundingClientRect().right - 6;      // the buttons, not the box round them: it can be narrower than they are
+      for (const k of wide) { if (!over()) break; bar.classList.add(k); }
+      return;
+    }
     const wrapped = () => { const a = logo.getBoundingClientRect(), b = right.getBoundingClientRect(); return b.top >= a.bottom || b.right > innerWidth; };
     for (const k of steps) { if (!wrapped()) break; bar.classList.add(k); }
   },

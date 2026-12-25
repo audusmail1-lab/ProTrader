@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v149-apex-slow', () => {
-  assert.match(html, /const SHELL_BUILD = 'v149-apex-slow';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v149-apex-slow';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v150-ipad-fit', () => {
+  assert.match(html, /const SHELL_BUILD = 'v150-ipad-fit';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v150-ipad-fit';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -32,7 +32,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v149
     '/static/journal-pro-v1.css?v=v136-20261223',
     '/static/journal-pro-v1.js?v=v137-20261223',
     '/static/journal-v3.js?v=v136-20261223',
-    '/static/events-v1.js?v=v136-20261223',
+    '/static/events-v1.js?v=v150-20261225',
     '/static/paper-sync.js?v=v136-20261223',
     '/static/day-core.js?v=v137-20261223',
     '/static/plan-watch.js?v=v146-20261224',
