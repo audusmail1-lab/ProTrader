@@ -40,3 +40,10 @@ test('the page shows them at the size they were drawn for and draws no older one
   const bar = html.slice(html.indexOf('id="wsTogWatch"'), html.indexOf('title="Workspace settings"') + 900); assert.equal((bar.match(/class="ws-ico" /g) || []).length, 0);
   for (const f of ['day-v1.js', 'events-v1.js']) assert.ok(!/class="ws-ico" viewBox="0 0 24 24"/.test(fs.readFileSync(path.join(root, 'static', f), 'utf8')), f);
 });
+
+test('the left bar runs in order of use: what a trade needs today, then the rest', () => {
+  const bar = html.slice(html.indexOf('id="wsBar"'), html.indexOf('</nav>', html.indexOf('id="wsBar"')));
+  assert.deepEqual([...bar.matchAll(/class="ws-lbl">([^<]+)<|class="(ws-sep|ws-spacer)/g)].map(m => m[1] || m[2]).slice(0, 13),
+    ['Markets', 'Analysis', 'Positions', 'Timeframes', 'ws-sep', 'Tools', 'Portfolio', 'APEX', 'Prop', 'Learn', 'Community', 'ws-spacer', 'Theme']);
+  for (const f of ['day-v1.js', 'events-v1.js']) assert.match(fs.readFileSync(path.join(root, 'static', f), 'utf8'), /insertBefore\(b, [^;]*\[data-go=mtf\]/, `${f}: Trading day and News stand before Timeframes`);
+});

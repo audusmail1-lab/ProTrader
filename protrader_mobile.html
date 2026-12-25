@@ -3039,11 +3039,11 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   <button type="button" id="wsTogWatch" aria-controls="sidebar" onclick="WS.toggle('watch')" title="Show or hide the markets list"><svg class="ws-ico pti" viewBox="0 0 28 28" aria-hidden="true"><path d="M24.5 14.5A10 10 0 0 0 9.5 5.84A10 10 0 0 0 9.5 23.16A10 10 0 0 0 24.5 14.5M19 14.5A4.5 10 0 0 0 12.25 5.84A4.5 10 0 0 0 12.25 23.16A4.5 10 0 0 0 19 14.5M4.5 14.5H24.5"/></svg><span class="ws-lbl">Markets</span></button>
   <button type="button" id="wsTogAnalysis" aria-controls="rightPanel" onclick="WS.toggle('analysis')" title="Show or hide Analysis / Trade"><svg class="ws-ico pti" viewBox="0 0 28 28" aria-hidden="true"><path d="M4.5 4.5V23.5H24.5M8.5 18.5L12.5 12.5L16.5 15.5L23.5 6.5"/></svg><span class="ws-lbl">Analysis</span></button>
   <button type="button" id="wsTogDock" aria-controls="tradeDock" onclick="WS.toggle('dock')" title="Show or hide positions, orders and the scanner"><svg class="ws-ico pti" viewBox="0 0 28 28" aria-hidden="true"><path d="M4.5 9.5H24.5V22.5H4.5zM10.5 9.5V5.5H18.5V9.5M4.5 14.5H12.5M16.5 14.5H24.5M12.5 12.5H16.5V16.5H12.5z"/></svg><span class="ws-lbl">Positions</span></button>
-  <button type="button" id="wsTogTools" aria-controls="chartTools" onclick="WS.toggle('tools')" title="Show or hide the drawing tools"><svg class="ws-ico pti" viewBox="0 0 28 28" aria-hidden="true"><path d="M5.5 23.5L6.5 18.5L19.5 5.5L23.5 9.5L10.5 22.5zM16.5 8.5L20.5 12.5M6.5 18.5L10.5 22.5"/></svg><span class="ws-lbl">Tools</span></button>
-  <span class="ws-sep ws-rail-only" aria-hidden="true"></span>
-  <button type="button" class="ws-rail-only ws-go" data-go="portfolio" onclick="WS.go('portfolio')" title="Portfolio" aria-label="Open Portfolio"><svg class="ws-ico pti" viewBox="0 0 28 28" aria-hidden="true"><path d="M13.5 6.5A9 9 0 0 0 4.5 15.5A9 9 0 0 0 13.5 24.5A9 9 0 0 0 22.5 15.5M13.5 6.5V15.5H22.5M17.5 3.5a8 8 0 0 1 8 8H17.5z"/></svg><span class="ws-lbl">Portfolio</span></button>
+  <!-- In order of use. Above the line: what a trade needs today (Trading day and News put themselves before Timeframes). Below it: what is opened now and then. -->
   <button type="button" class="ws-rail-only ws-go" data-go="mtf" onclick="WS.go('mtf')" title="Timeframes" aria-label="Open Timeframes"><svg class="ws-ico pti" viewBox="0 0 28 28" aria-hidden="true"><path d="M4.5 5.5H24.5V23.5H4.5zM4.5 11.5H24.5M4.5 17.5H24.5M11.5 5.5V23.5"/></svg><span class="ws-lbl">Timeframes</span></button>
-  <button type="button" class="ws-rail-only ws-go" data-go="learn" onclick="WS.go('learn')" title="Learn &amp; Trading Rules" aria-label="Open Learn and Rules"><svg class="ws-ico pti" viewBox="0 0 28 28" aria-hidden="true"><path d="M14.5 6.5L26 11.5L14.5 16.5L3 11.5zM7.5 13.5V19.5C9.5 23 19.5 23 21.5 19.5V13.5M25.5 11.5V19.5"/></svg><span class="ws-lbl">Learn</span></button>
+  <span class="ws-sep ws-rail-only" aria-hidden="true"></span>
+  <button type="button" id="wsTogTools" aria-controls="chartTools" onclick="WS.toggle('tools')" title="Show or hide the drawing tools"><svg class="ws-ico pti" viewBox="0 0 28 28" aria-hidden="true"><path d="M5.5 23.5L6.5 18.5L19.5 5.5L23.5 9.5L10.5 22.5zM16.5 8.5L20.5 12.5M6.5 18.5L10.5 22.5"/></svg><span class="ws-lbl">Tools</span></button>
+  <button type="button" class="ws-rail-only ws-go" data-go="portfolio" onclick="WS.go('portfolio')" title="Portfolio" aria-label="Open Portfolio"><svg class="ws-ico pti" viewBox="0 0 28 28" aria-hidden="true"><path d="M13.5 6.5A9 9 0 0 0 4.5 15.5A9 9 0 0 0 13.5 24.5A9 9 0 0 0 22.5 15.5M13.5 6.5V15.5H22.5M17.5 3.5a8 8 0 0 1 8 8H17.5z"/></svg><span class="ws-lbl">Portfolio</span></button>
   <button type="button" class="ws-rail-only ws-go" id="wsGoApex" style="position:relative;color:var(--blue)" onclick="window.__openApexMode && window.__openApexMode(event)" title="Switch to PROTrader APEX — Autonomous AI Desk &amp; Second Brain" aria-label="Switch to APEX Mode"><svg class="ws-ico pti" viewBox="0 0 28 28" aria-hidden="true"><path d="M15.5 3.5L6.5 15.5H13.5L12.5 25.5L21.5 12.5H14.5z"/></svg><span class="ws-lbl">APEX</span><span class="prop-rail-badge" id="apexRailBadge" style="background:var(--green);color:#fff" hidden>AI</span></button>
   <script>
     window.__openApexMode = function(ev) {
@@ -3081,8 +3081,9 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
       setTimeout(pollApexRail, 20000);
     })();
   </script>
-  <button type="button" class="ws-rail-only ws-go" id="wsGoCommunity" style="position:relative" onclick="window.COMMUNITY&&COMMUNITY.openHub('popular')" title="Community &amp; Feature Requests" aria-label="Open Community"><svg class="ws-ico pti" viewBox="0 0 28 28" aria-hidden="true"><path d="M4.5 5.5H19.5V15.5H11.5L7.5 19.5V15.5H4.5zM22.5 10.5H24.5V20.5H21.5V24.5L17.5 20.5H12.5V18.5"/></svg><span class="ws-lbl">Community</span><span class="cm-rail-badge" id="cmRailBadge" hidden>0</span></button>
   <button type="button" class="ws-rail-only ws-go" id="wsGoProp" style="position:relative" onclick="window.PROP&&PROP.open('overview')" title="Prop Mode Guardrails &amp; Command Center" aria-label="Open Prop Mode"><svg class="ws-ico pti" viewBox="0 0 28 28" aria-hidden="true"><path d="M14.5 3.5L23.5 6.5V14.5C23.5 19.5 19.5 23.5 14.5 25.5C9.5 23.5 5.5 19.5 5.5 14.5V6.5zM10.5 14.5L13.5 17.5L18.5 11.5"/></svg><span class="ws-lbl">Prop</span><span class="prop-rail-badge" id="propRailBadge" hidden>ON</span></button>
+  <button type="button" class="ws-rail-only ws-go" data-go="learn" onclick="WS.go('learn')" title="Learn &amp; Trading Rules" aria-label="Open Learn and Rules"><svg class="ws-ico pti" viewBox="0 0 28 28" aria-hidden="true"><path d="M14.5 6.5L26 11.5L14.5 16.5L3 11.5zM7.5 13.5V19.5C9.5 23 19.5 23 21.5 19.5V13.5M25.5 11.5V19.5"/></svg><span class="ws-lbl">Learn</span></button>
+  <button type="button" class="ws-rail-only ws-go" id="wsGoCommunity" style="position:relative" onclick="window.COMMUNITY&&COMMUNITY.openHub('popular')" title="Community &amp; Feature Requests" aria-label="Open Community"><svg class="ws-ico pti" viewBox="0 0 28 28" aria-hidden="true"><path d="M4.5 5.5H19.5V15.5H11.5L7.5 19.5V15.5H4.5zM22.5 10.5H24.5V20.5H21.5V24.5L17.5 20.5H12.5V18.5"/></svg><span class="ws-lbl">Community</span><span class="cm-rail-badge" id="cmRailBadge" hidden>0</span></button>
   <span class="ws-spacer"></span>
   <button type="button" id="railThemeBtn" class="ws-rail-only" onclick="toggleTheme()" title="Light or dark mode" aria-label="Toggle light and dark mode"><svg class="ws-ico pti" viewBox="0 0 28 28" aria-hidden="true"><path d="M18.5 14.5A4 4 0 0 0 12.5 11.04A4 4 0 0 0 12.5 17.96A4 4 0 0 0 18.5 14.5M14.5 3.5V6.5M14.5 22.5V25.5M3.5 14.5H6.5M22.5 14.5H25.5M6.7 6.7L8.8 8.8M20.2 20.2L22.3 22.3M6.7 22.3L8.8 20.2M20.2 8.8L22.3 6.7"/></svg><span class="ws-lbl">Theme</span></button>
   <button type="button" class="ws-rail-only" onclick="toggleShortcutsHelp()" title="Help and keyboard shortcuts (?)"><svg class="ws-ico pti" viewBox="0 0 28 28" aria-hidden="true"><path d="M24.5 14.5A10 10 0 0 0 9.5 5.84A10 10 0 0 0 9.5 23.16A10 10 0 0 0 24.5 14.5M11.5 11.5a3 3 0 1 1 4.3 2.7c-.9.4-1.3 1-1.3 1.8V17"/><path class="f" d="M13.5 19.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/></svg><span class="ws-lbl">Help</span></button>
@@ -3713,7 +3714,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/day-core.js?v=v137-20261223"></script>
 <script defer src="/static/journal-pro-v1.js?v=v137-20261223"></script>
 <script defer src="/static/journal-v3.js?v=v136-20261223"></script>
-<script defer src="/static/events-v1.js?v=v151-20261225"></script>
+<script defer src="/static/events-v1.js?v=v152-20261225"></script>
 <script defer src="/static/sessions-v1.js?v=v103-20261215"></script>
 <script defer src="/static/replay-core.js?v=v136-20261223"></script>
 <script defer src="/static/trade-review-v1.js?v=v147-20261224"></script>
@@ -3721,7 +3722,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/plan-watch-v1.js?v=v146-20261224"></script>
 <script defer src="/static/plan-story.js?v=v146-20261224"></script>
 <script defer src="/static/plan-story-v1.js?v=v146-20261224"></script>
-<script defer src="/static/day-v1.js?v=v151-20261225"></script>
+<script defer src="/static/day-v1.js?v=v152-20261225"></script>
 <script defer src="/static/support-privacy.js?v=v136-20261223"></script>
 
 <script defer src="/vendor/lightweight-charts-drawing.umd.js?v=0.2.5"></script>
@@ -20819,7 +20820,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v151-sharp-symbols';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v152-bar-order';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },

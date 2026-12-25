@@ -1626,7 +1626,7 @@ a{color:#4F8CFF;font-weight:500}
     if (ws && !document.getElementById('evxWsBtn')) {
       const b = document.createElement('button'); b.type = 'button'; b.id = 'evxWsBtn'; b.className = 'evx-ws'; b.innerHTML = NEWS_ICO + '<span class="ws-lbl">News</span>'; b.hidden = true;
       b.addEventListener('click', () => EVX.open());
-      const sp = ws.querySelector('.ws-spacer'); ws.insertBefore(b, sp || null);
+      ws.insertBefore(b, ws.querySelector('[data-go=mtf]'));
     }
     const op = document.getElementById('oraclePane');
     if (op && !document.getElementById('evxOracle')) { const d = document.createElement('div'); d.id = 'evxOracle'; op.insertBefore(d, op.firstChild); }
