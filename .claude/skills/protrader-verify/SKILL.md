@@ -42,4 +42,9 @@ a browser test drives: those suites take about 25 minutes.
    break the behaviour on purpose (a mutation) and confirm the test fails.
 5. Report the exact failing check and output. Never skip, disable or loosen a test.
 
-If `protrader_mobile.html` changed, check `CACHE_VERSION` in `static/sw.js` was bumped.
+If `protrader_mobile.html` changed, bump both `CACHE_VERSION` (`static/sw.js`) and
+`SHELL_BUILD` (`protrader_mobile.html`) to the same new tag — not just one.
+`tests/batch2-chart-sec.test.cjs` and `tests/v21-shell-integration.test.cjs` each
+hard-code that literal tag twice (once per constant) and fail until you update
+their regex too; that failure is the check working, not a flake (confirmed 25 Dec
+2026, PR #68).
