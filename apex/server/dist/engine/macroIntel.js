@@ -362,6 +362,63 @@ export class MacroIntelEngine {
                 }
             }
             this.commitBtcFlow('BYBIT_LINEAR', fundingRatePct, openInterestBtc, bookImbalance, 1.0);
+            return;
+        }
+        // Failover 2: Hyperliquid Public Perpetuals API (zero geo-blocks globally — live BTC funding, OI & L2 orderbook!)
+        try {
+            const postHl = async (body) => {
+                const ctrl = new AbortController();
+                const t = setTimeout(() => ctrl.abort(), 5000);
+                try {
+                    const r = await fetch('https://api.hyperliquid.xyz/info', {
+                        method: 'POST',
+                        signal: ctrl.signal,
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(body),
+                    });
+                    if (!r.ok)
+                        return null;
+                    return (await r.json());
+                }
+                catch {
+                    return null;
+                }
+                finally {
+                    clearTimeout(t);
+                }
+            };
+            const [metaCtx, l2] = await Promise.all([
+                postHl({
+                    type: 'metaAndAssetCtxs',
+                }),
+                postHl({
+                    type: 'l2Book',
+                    coin: 'BTC',
+                }),
+            ]);
+            if (Array.isArray(metaCtx) && metaCtx.length === 2) {
+                const btcIdx = metaCtx[0].universe.findIndex((u) => u.name === 'BTC');
+                const ctx = btcIdx >= 0 ? metaCtx[1][btcIdx] : null;
+                if (ctx) {
+                    // Hyperliquid funding is 1h rate; multiply by 8 for standard 8h funding equivalent %
+                    const fundingRatePct = Number(ctx.funding ?? 0) * 8 * 100;
+                    const openInterestBtc = Number(ctx.openInterest ?? 0);
+                    let bookImbalance = 0;
+                    if (l2?.levels?.[0] && l2?.levels?.[1]) {
+                        const bidVol = l2.levels[0].slice(0, 15).reduce((a, b) => a + Number(b.sz || 0), 0);
+                        const askVol = l2.levels[1].slice(0, 15).reduce((a, b) => a + Number(b.sz || 0), 0);
+                        if (bidVol + askVol > 0) {
+                            bookImbalance = Number(((bidVol - askVol) / (bidVol + askVol)).toFixed(3));
+                        }
+                    }
+                    const prem = Number(ctx.premium ?? 0);
+                    const lsProxy = Number((1.0 + Math.max(-0.45, Math.min(0.65, prem * 450))).toFixed(2));
+                    this.commitBtcFlow('HYPERLIQUID_PERP', fundingRatePct, openInterestBtc, bookImbalance, lsProxy);
+                }
+            }
+        }
+        catch {
+            // ignore
         }
     }
     commitBtcFlow(source, fundingRatePct, openInterestBtc, bookImbalance, longShortRatio) {
