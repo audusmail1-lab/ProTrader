@@ -1247,6 +1247,7 @@ export class ApexCoordinator extends EventEmitter {
         const closedTrades = this.journal
             .getEntries()
             .filter((e) => !e.id.startsWith('jrn-seed-') &&
+            !e.id.startsWith('jrn-ct-') &&
             e.action === 'EXECUTED' &&
             (e.outcome === 'WIN' || e.outcome === 'LOSS' || e.outcome === 'BREAKEVEN'));
         return {
