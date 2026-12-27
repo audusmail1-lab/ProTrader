@@ -153,7 +153,7 @@ def clean_fill(raw: Any) -> Optional[dict]:
         if isinstance(v, str) and v.strip():
             out[k] = v.strip()[:n]
     out["final"] = raw.get("final") is not False
-    if raw.get("mode") in ("quick", "guided"):   # Quick Execution trades are compared with guided ones
+    if raw.get("mode") in ("quick", "guided", "apex"):   # Quick, Guided and APEX Autonomous trades are tracked & compared
         out["mode"] = raw["mode"]
     if not all(k in out for k in ("entry", "exit", "pnl", "closeTime", "volume", "sym")):
         return None

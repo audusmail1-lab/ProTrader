@@ -1236,6 +1236,34 @@ export class ApexCoordinator extends EventEmitter {
         this.pushActivity(this.activeSymbol, 'FEED', `Synced active ProTrader account → ${acc.label}`, `${acc.brokerLabel} · ${acc.rights.managementAuthorized ? 'Authorized' : 'Grant Management Rights to auto-trade'}`);
         this.broadcastUpdate();
     }
+    getPaperSyncPayload() {
+        const accounts = this.execution.getAccounts();
+        const paperAcc = accounts.find((a) => a.id === 'paper-primary');
+        const portfolio = this.execution.getPortfolio();
+        const isPaperActive = portfolio.activeAccountKind === 'paper';
+        const openPositions = isPaperActive
+            ? this.execution.getPositions().filter((p) => !p.brokerPositionId)
+            : [];
+        const closedTrades = this.journal
+            .getEntries()
+            .filter((e) => !e.id.startsWith('jrn-seed-') &&
+            e.action === 'EXECUTED' &&
+            (e.outcome === 'WIN' || e.outcome === 'LOSS' || e.outcome === 'BREAKEVEN'));
+        return {
+            timestamp: Date.now(),
+            activeAccountId: portfolio.activeAccountId,
+            activeAccountKind: portfolio.activeAccountKind,
+            executionMode: portfolio.executionMode,
+            startingEquity: this.execution.getRiskConfig().startingEquity,
+            balance: paperAcc ? paperAcc.balance : portfolio.balance,
+            equity: paperAcc ? paperAcc.equity : portfolio.equity,
+            floatingPnl: paperAcc ? paperAcc.floatingPnl : portfolio.floatingPnl,
+            todayPnl: paperAcc ? paperAcc.todayPnl : portfolio.todayPnl,
+            todayTrades: paperAcc ? paperAcc.todayTrades : portfolio.todayTrades,
+            openPositions,
+            closedTrades,
+        };
+    }
     getSnapshot() {
         const { candles, technical, aria, sentinel, oracle } = this.analyzeSymbol(this.activeSymbol);
         const latestDecision = this.decisionsBySymbol.get(this.activeSymbol) ?? this.recentDecisions[0] ?? null;

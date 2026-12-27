@@ -583,6 +583,236 @@ def apex_status(request: Request):
     )
 
 
+_APEX_TO_PT_SYM: dict[str, tuple[str, str, float]] = {
+    "XAU/USD": ("frxXAUUSD", "XAU/USD", 100.0),
+    "EUR/USD": ("frxEURUSD", "EUR/USD", 100000.0),
+    "GBP/USD": ("frxGBPUSD", "GBP/USD", 100000.0),
+    "USD/JPY": ("frxUSDJPY", "USD/JPY", 650.0),
+    "BTC/USD": ("cryBTCUSD", "BTC/USD", 1.0),
+    "R_100": ("R_100", "Vol 100", 1.0),
+    "R_75": ("R_75", "Vol 75", 1.0),
+    "R_50": ("R_50", "Vol 50", 100.0),
+    "1HZ100V": ("1HZ100V", "Vol 100 (1s)", 10.0),
+    "1HZ75V": ("1HZ75V", "Vol 75 (1s)", 10.0),
+}
+
+
+def _apex_exit_reason(notes: str, outcome: str) -> str:
+    low = (notes or "").lower()
+    if "trailing stop" in low:
+        return "APEX · Trail SL"
+    if "tp2" in low or "target cascade" in low:
+        return "APEX · TP2"
+    if "breakeven" in low or outcome == "BREAKEVEN":
+        return "APEX · BE"
+    if "manually closed" in low:
+        return "APEX · Manual"
+    if "stop-loss" in low or "stop loss" in low or outcome == "LOSS":
+        return "APEX · SL"
+    if "time stop" in low:
+        return "APEX · Time Stop"
+    if "structure" in low:
+        return "APEX · Struct Exit"
+    return "APEX · Auto"
+
+
+def _to_ms(ts: Any) -> int:
+    try:
+        v = float(ts)
+    except (TypeError, ValueError):
+        return int(time.time() * 1000)
+    if v <= 0:
+        return int(time.time() * 1000)
+    return int(v if v > 1e12 else v * 1000)
+
+
+@router.get("/api/apex/paper-sync")
+def apex_paper_sync(request: Request):
+    """Synchronizes APEX's live Paper Primary balance, open positions, and closed trades
+    into normal ProTrader's Paper account & Trade Journal (including server-side journal.db)."""
+    if not _is_owner(request):
+        return JSONResponse({"online": False, "locked": True}, headers={"Cache-Control": "no-store"})
+
+    raw = _fetch_apex_json("/api/sync/paper", timeout=2.5)
+    if not raw:
+        return JSONResponse({"online": False}, headers={"Cache-Control": "no-store"})
+
+    fills: list[dict[str, Any]] = []
+    notes_map: dict[str, dict[str, Any]] = {}
+    for entry in raw.get("closedTrades") or []:
+        sym_code = str(entry.get("symbol") or "")
+        pt_sym, pt_label, mult = _APEX_TO_PT_SYM.get(sym_code, (sym_code, sym_code, 10.0))
+        side = "sell" if str(entry.get("direction") or "").upper() == "SELL" else "buy"
+        try:
+            en = float(entry.get("entryPrice"))
+            ex = float(entry.get("exitPrice"))
+            pnl = float(entry.get("pnlDollars") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        sl0 = entry.get("stopLoss")
+        tp0 = entry.get("takeProfit")
+        r_mult = entry.get("rMultiple")
+        aria_pct = float(entry.get("ariaScore") or 80.0)
+        aria10 = max(0, min(10, int(round(aria_pct / 10.0))))
+        vol = entry.get("lotSize")
+        if not isinstance(vol, (int, float)) or vol <= 0:
+            dist = abs(ex - en)
+            est = (abs(pnl) / max(dist * mult, 1e-6)) if dist > 1e-6 else 0.1
+            vol = round(max(0.01, min(5.0, est)), 2)
+        else:
+            vol = round(float(vol), 2)
+        risk0 = entry.get("riskDollars")
+        if not isinstance(risk0, (int, float)) or risk0 <= 0:
+            if isinstance(sl0, (int, float)) and abs(en - float(sl0)) > 1e-6:
+                risk0 = round(abs(en - float(sl0)) * vol * mult, 2)
+            elif isinstance(r_mult, (int, float)) and abs(float(r_mult)) > 0.05:
+                risk0 = round(abs(pnl / float(r_mult)), 2)
+            else:
+                risk0 = None
+
+        raw_id = str(entry.get("id") or "")
+        safe_suffix = "".join(ch for ch in raw_id if ch.isalnum() or ch in ("-", "_"))[-26:]
+        fid = f"apex-{safe_suffix}" if safe_suffix else f"apex-{int(time.time())}"
+        open_ms = _to_ms(entry.get("timestamp"))
+        close_ms = _to_ms(entry.get("closedAt") or entry.get("timestamp"))
+        notes_txt = str(entry.get("notes") or "").strip()
+        setup_name = str(entry.get("setupName") or "BOS + OB Continuation").strip()
+        lessons = [str(x).strip() for x in (entry.get("lessons") or []) if str(x).strip()]
+        outcome = str(entry.get("outcome") or ("WIN" if pnl >= 0 else "LOSS"))
+        reason = _apex_exit_reason(notes_txt, outcome)
+
+        fill_obj: dict[str, Any] = {
+            "id": fid,
+            "sym": pt_sym,
+            "pair": pt_label,
+            "type": side,
+            "volume": vol,
+            "entry": en,
+            "exit": ex,
+            "pnl": round(pnl, 2),
+            "openTime": open_ms,
+            "closeTime": close_ms,
+            "won": pnl >= 0,
+            "reason": reason,
+            "sl0": float(sl0) if isinstance(sl0, (int, float)) else None,
+            "tp0": float(tp0) if isinstance(tp0, (int, float)) else None,
+            "risk0": float(risk0) if isinstance(risk0, (int, float)) else None,
+            "r": round(float(r_mult), 4) if isinstance(r_mult, (int, float)) else None,
+            "aria0": aria10,
+            "tf": "15m",
+            "final": True,
+            "mode": "apex",
+            "source": "apex",
+            "setupName": setup_name,
+            "apexNotes": notes_txt[:400],
+            "apexLessons": lessons[:2],
+            "mae": entry.get("mae"),
+            "mfe": entry.get("mfe"),
+        }
+        fills.append(fill_obj)
+
+        # Auto-journal note keyed identically to journal-v3.js (`trade:paper|id<id>@<entry>`)
+        note_key = f"trade:paper|id{fid}@{en}"
+        parts = [f"Taken autonomously by PROTrader APEX ({setup_name} · ARIA {int(round(aria_pct))}%)."]
+        if notes_txt:
+            parts.append(notes_txt)
+        if isinstance(entry.get("mae"), (int, float)) or isinstance(entry.get("mfe"), (int, float)):
+            parts.append(f"Excursion: MAE {entry.get('mae', 0)}R / MFE +{entry.get('mfe', 0)}R.")
+        if lessons:
+            parts.append(f"APEX Lesson: {lessons[0]}")
+        tags = ["APEX Autonomous"]
+        if "5m" in setup_name.lower():
+            tags.append("5m Look-Ahead")
+        elif "fvg" in setup_name.lower():
+            tags.append("FVG Retest")
+        else:
+            tags.append("BOS + OB")
+        notes_map[note_key] = {
+            "tags": tags,
+            "aria": aria10,
+            "follow": "Yes",
+            "note": " ".join(parts)[:1800],
+        }
+
+    # Mirror live open Paper positions cleanly for normal ProTrader's Positions dock & chart
+    open_positions: list[dict[str, Any]] = []
+    for idx, pos in enumerate(raw.get("openPositions") or []):
+        sym_code = str(pos.get("symbol") or "")
+        pt_sym, pt_label, _ = _APEX_TO_PT_SYM.get(sym_code, (sym_code, sym_code, 10.0))
+        side = "sell" if str(pos.get("direction") or "").upper() == "SELL" else "buy"
+        open_positions.append(
+            {
+                "apexId": str(pos.get("id") or f"apex-pos-{idx}"),
+                "symbol": pt_sym,
+                "label": pt_label,
+                "side": side,
+                "volume": round(float(pos.get("remainingSize") or pos.get("lotSize") or 0.01), 2),
+                "entry": float(pos.get("entryPrice") or 0.0),
+                "currentPrice": float(pos.get("currentPrice") or pos.get("entryPrice") or 0.0),
+                "sl": float(pos.get("stopLoss")) if pos.get("stopLoss") is not None else None,
+                "tp": float(pos.get("takeProfit2")) if pos.get("takeProfit2") is not None else None,
+                "tp1": float(pos.get("takeProfit1")) if pos.get("takeProfit1") is not None else None,
+                "sl0": float(pos.get("originalStopLoss")) if pos.get("originalStopLoss") is not None else None,
+                "risk0": float(pos.get("riskDollars")) if pos.get("riskDollars") is not None else None,
+                "unrealizedPnl": round(float(pos.get("unrealizedPnl") or 0.0), 2),
+                "rMultiple": float(pos.get("rMultiple") or 0.0),
+                "trailingActive": bool(pos.get("trailingActive")),
+                "tp1Hit": bool(pos.get("tp1Hit")),
+                "openTime": _to_ms(pos.get("openedAt")),
+                "setupName": str(pos.get("setupName") or "APEX Autonomous"),
+                "ariaScore": int(round(float(pos.get("ariaScoreAtEntry") or 80))),
+            }
+        )
+
+    # Also persist closed APEX fills & auto-notes directly into server-side journal_store.py when signed in!
+    user = _current_user(request)
+    if user and fills:
+        try:
+            import journal_store as _jstore
+            uid = str(user["id"])
+            with _jstore._db() as con:
+                for f in fills:
+                    cf = _jstore.clean_fill(f)
+                    if not cf:
+                        continue
+                    fk = _jstore.fill_key(cf)
+                    con.execute(
+                        "INSERT OR IGNORE INTO fills(uid, k, close_time, body) VALUES(?, ?, ?, ?)",
+                        (uid, fk, cf["closeTime"], json.dumps(cf, separators=(",", ":"))),
+                    )
+                now_ts = time.time()
+                for nk, nb in notes_map.items():
+                    if not _jstore.NOTE_KEY.match(nk):
+                        continue
+                    cn = _jstore.clean_note(nk, nb)
+                    if not cn:
+                        continue
+                    con.execute(
+                        "INSERT OR IGNORE INTO notes(uid, k, body, updated) VALUES(?, ?, ?, ?)",
+                        (uid, nk, json.dumps(cn, separators=(",", ":")), now_ts),
+                    )
+        except Exception:
+            pass
+
+    return JSONResponse(
+        {
+            "online": True,
+            "activeAccountKind": raw.get("activeAccountKind"),
+            "executionMode": raw.get("executionMode"),
+            "startingEquity": raw.get("startingEquity"),
+            "balance": raw.get("balance"),
+            "equity": raw.get("equity"),
+            "floatingPnl": raw.get("floatingPnl"),
+            "todayPnl": raw.get("todayPnl"),
+            "todayTrades": raw.get("todayTrades"),
+            "openPositions": open_positions,
+            "closedFills": fills,
+            "notes": notes_map,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 # ── Browser-Authenticated cTrader Broker Bridge (Same-Origin with pt_session Cookie) ──
 
 @router.get("/apex/api/ctrader/bridge")

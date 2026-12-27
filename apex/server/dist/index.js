@@ -29,6 +29,9 @@ async function bootstrap() {
     app.get('/api/snapshot', (_req, res) => {
         res.json(coordinator.getSnapshot());
     });
+    app.get('/api/sync/paper', (_req, res) => {
+        res.json(coordinator.getPaperSyncPayload());
+    });
     app.get('/api/scanner', (_req, res) => {
         res.json({ candidates: coordinator.scanAllMarkets() });
     });

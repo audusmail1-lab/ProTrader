@@ -3717,7 +3717,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script src="/static/paper-sync.js?v=v136-20261223"></script>
 <script defer src="/static/day-core.js?v=v137-20261223"></script>
 <script defer src="/static/journal-pro-v1.js?v=v137-20261223"></script>
-<script defer src="/static/journal-v3.js?v=v136-20261223"></script>
+<script defer src="/static/journal-v3.js?v=v160-apex-sync"></script>
 <script defer src="/static/events-v1.js?v=v155-20261225"></script>
 <script defer src="/static/sessions-v1.js?v=v103-20261215"></script>
 <script defer src="/static/replay-core.js?v=v136-20261223"></script>
@@ -14515,7 +14515,8 @@ function otAccount() {
     used += p.margin || 0;
     const q = otQuote(p.symbol);
     let v = null;
-    if (q.ok) v = otPnl(p.side, p.entry, p.side === 'buy' ? q.bid : q.ask, p.volume, p.symbol);
+    if (p._apexManaged && Number.isFinite(p._apexUpl)) v = p._apexUpl;
+    else if (q.ok) v = otPnl(p.side, p.entry, p.side === 'buy' ? q.bid : q.ask, p.volume, p.symbol);
     if (v == null) unpriced++; else upl += v;
   });
   const equity = S.balance + upl;
@@ -16209,7 +16210,7 @@ const OT = {
     const peek = id => { if (!(id in windows)) { const c = XQ.q[id]; windows[id] = c ? { hiBid: c.hiBid, loBid: c.loBid, hiAsk: c.hiAsk, loAsk: c.loAsk } : null; } return windows[id]; };
     TR.positions.slice().forEach(p => {
       if (onlyId && p.symbol !== onlyId) return;
-      if (p._closing) { keep.add(p.symbol); return; }
+      if (p._closing || p._apexManaged) { keep.add(p.symbol); return; }
       const q = otQuote(p.symbol);
       if (!q.ok || q.stale) { keep.add(p.symbol); return; }
       const px = p.side === 'buy' ? q.bid : q.ask;
@@ -16280,7 +16281,7 @@ const OT = {
     if (acct.unpriced > 0 || acct.level == null || acct.level > STOP_OUT_LEVEL) return;
     let worst = null, worstPnl = Infinity;
     TR.positions.forEach(p => {
-      if (p._closing) return;
+      if (p._closing || p._apexManaged) return;
       const q = otQuote(p.symbol);
       if (!q.ok || q.stale) return;
       const v = otPnl(p.side, p.entry, p.side === 'buy' ? q.bid : q.ask, p.volume, p.symbol);
@@ -16320,6 +16321,21 @@ const OT = {
   async closePosition(id, volume, reason, at, quiet, trig) {
     const p = TR.positions.find(x => x.id === id);
     if (!p || p._closing) return;
+    if (p._apexManaged && p.apexId) {
+      p._closing = true;
+      try {
+        const resp = await fetch('/apex/api/positions/' + encodeURIComponent(p.apexId) + '/close', {
+          method: 'POST', credentials: 'same-origin'
+        });
+        if (!resp.ok) throw new Error('APEX close failed');
+        showToast(`✓ Closed APEX ${p.label} position — syncing to Journal…`, 3200);
+        if (window.APEX_SYNC) await window.APEX_SYNC.pull(true);
+      } catch (err) {
+        p._closing = false;
+        showToast(`✕ Could not close APEX position (${err.message})`, 3600);
+      }
+      return;
+    }
     p._closing = true;
     // `at`: the fill is already decided — by the trigger loop (the tick that crossed the
     // level) or by the server's watcher while the app was away. Only a manual close
@@ -16613,9 +16629,11 @@ const OT = {
           const day = t.closeTime ? new Date(t.closeTime).toDateString() : 'Earlier';
           if (day !== lastDay) { html += `<div class="hx-day">${esc(day)}</div>`; lastDay = day; }
           const cls = (t.pnl || 0) >= 0 ? 'win' : 'loss';
+          const isApex = t.mode === 'apex' || t.source === 'apex' || String(t.id || '').startsWith('apex-') || String(t.reason || '').startsWith('APEX');
+          const apexTag = isApex ? ` <span class="ord-status" style="background:rgba(56,189,248,.16);color:#0284c7;border:1px solid rgba(56,189,248,.38);font-weight:700">⚡ APEX</span>` : '';
           const tfTag = t.tf ? ` <span class="ord-status">${esc(String(t.tf).toUpperCase())}</span>` : '';
           html += `<div class="hx-row ${cls}" onclick="this.classList.toggle('open')">
-            <div class="hx-l1"><span class="hx-sym">${esc(t.pair || t.sym)} <span class="hx-side ${esc(t.type)}">${esc(t.type)} ${esc(t.volume)}</span>${tfTag}</span>
+            <div class="hx-l1"><span class="hx-sym">${esc(t.pair || t.sym)} <span class="hx-side ${esc(t.type)}">${esc(t.type)} ${esc(t.volume)}</span>${apexTag}${tfTag}</span>
               <span class="hx-pnl ${cls}">${otMoney(t.pnl || 0)}</span></div>
             <div class="hx-l2"><span>${px(t, t.entry)} → ${px(t, t.exit)}</span><span>${t.closeTime ? stamp(t.closeTime) : ''}</span></div>
             <div class="hx-det">
@@ -16624,6 +16642,8 @@ const OT = {
               <span>Held <b>${t.openTime && t.closeTime ? dur(t.closeTime - t.openTime) : '—'}</b></span>
               <span>Closed by <b>${esc(t.reason || 'Manual')}</b></span>
               <span>Ticket <b>#${esc(t.id)}</b></span>
+              ${isApex && t.setupName ? `<span style="grid-column:1/-1">APEX Setup <b>${esc(t.setupName)}${t.aria0 != null ? ' · ARIA ' + (t.aria0 * 10) + '%' : ''}${t.r != null ? ' · ' + (t.r >= 0 ? '+' : '') + Number(t.r).toFixed(2) + 'R' : ''}</b></span>` : ''}
+              ${isApex && t.apexNotes ? `<span style="grid-column:1/-1;opacity:.85">APEX Log <b>${esc(t.apexNotes)}</b></span>` : ''}
               <span style="grid-column:1/-1;display:flex;gap:6px;margin-top:4px">
                 <button type="button" class="lv-btn" onclick="event.stopPropagation();window.TDAY&&TDAY.review(${esc(JSON.stringify(`paper|id${t.id}@${t.entry}`))})">Review and replay</button>
                 <button type="button" class="lv-btn" onclick="event.stopPropagation();showTradeSnapshotOnChart({symbol:${esc(JSON.stringify(t.sym))},timeframe:${esc(JSON.stringify(t.tf || '15m'))},side:${esc(JSON.stringify(t.type))},entry:${Number(t.entry) || 'null'},sl0:${t.sl0 != null ? Number(t.sl0) : 'null'},tp0:${t.tp0 != null ? Number(t.tp0) : 'null'},exit:${Number(t.exit) || 'null'},decisionId:${esc(JSON.stringify(t.decisionId || ''))}})">View on Chart</button>
@@ -16639,8 +16659,11 @@ const OT = {
       const ctx = typeof activeJournalContext === 'function' ? activeJournalContext() : { label: 'Paper' };
       const headHtml = `<div class="hx-sum jnl-acct-head"><span>Showing: <b>${esc(ctx.label || 'Paper')}</b></span><span>${trades.length} paper trade${trades.length === 1 ? '' : 's'}</span></div>`;
       const rowsHtml = trades.length
-        ? trades.slice(0, 30).map(t => `<div class="jnl-row"><span class="jnl-pair">${esc(String(t.type).toUpperCase())} ${esc(t.volume)} ${esc(t.pair || t.sym)}${t.tf ? ` <small style="opacity:.7">${esc(String(t.tf).toUpperCase())}</small>` : ''}</span>
-        <span style="color:${(t.pnl || 0) >= 0 ? 'var(--green-lt)' : 'var(--red-lt)'}">${otMoney(t.pnl || 0)}</span></div>`).join('')
+        ? trades.slice(0, 30).map(t => {
+            const isApex = t.mode === 'apex' || t.source === 'apex' || String(t.id || '').startsWith('apex-') || String(t.reason || '').startsWith('APEX');
+            return `<div class="jnl-row"><span class="jnl-pair">${isApex ? '<b style="color:#38bdf8;margin-right:4px">⚡APEX</b>' : ''}${esc(String(t.type).toUpperCase())} ${esc(t.volume)} ${esc(t.pair || t.sym)}${t.tf ? ` <small style="opacity:.7">${esc(String(t.tf).toUpperCase())}</small>` : ''}</span>
+        <span style="color:${(t.pnl || 0) >= 0 ? 'var(--green-lt)' : 'var(--red-lt)'}">${otMoney(t.pnl || 0)}</span></div>`;
+          }).join('')
         : '<div class="pos-empty">No closed paper trades yet.</div>';
       const openBtn = j.querySelector('[data-jv3-open]');
       j.innerHTML = headHtml + rowsHtml;
@@ -16654,7 +16677,7 @@ const OT = {
       localStorage.setItem(TRADE_STORE_KEY, JSON.stringify({
         balance: S.balance, pnlToday: S.pnlToday, wins: S.wins, losses: S.losses, posStats: S.posStats || null,
         bestTrade: S.bestTrade, trades: S.trades.slice(-500),
-        positions: TR.positions, orders: TR.orders, seq: TR.seq,
+        positions: TR.positions.filter(p => !p._apexManaged), orders: TR.orders, seq: TR.seq,
         ticket: { volume: TK.volume, type: TK.type, side: TK.side },
       }));
     } catch (_) {}
@@ -17207,26 +17230,32 @@ const OT = {
     const side = p.side === 'sell' ? 'sell' : 'buy';
     const pid = Number(p.id);
     const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const cur = q.ok ? (side === 'buy' ? q.bid : q.ask) : NaN;
-    const pnl = q.ok ? otPnl(side, p.entry, cur, p.volume, p.symbol) : null;
+    const cur = q.ok ? (side === 'buy' ? q.bid : q.ask) : (p._apexManaged && Number.isFinite(p._apexCur) ? p._apexCur : NaN);
+    const pnl = p._apexManaged && Number.isFinite(p._apexUpl)
+      ? p._apexUpl
+      : (q.ok ? otPnl(side, p.entry, cur, p.volume, p.symbol) : null);
     const cls = pnl == null ? '' : pnl >= 0 ? 'pos' : 'neg';
+    const apexTag = p._apexManaged ? '<span class="qx-tag" style="background:rgba(56,189,248,.16);color:#0284c7;border-color:rgba(56,189,248,.4)" title="Autonomously managed by PROTrader APEX">⚡ APEX</span>' : '';
     return `<div class="pos-row">
       <span class="pos-side ${side}">${side.toUpperCase()}</span>
       <span class="pos-main" data-ot-act="focus" data-ot-id="${pid}" style="cursor:pointer" title="Show this trade on the chart">
-        <span class="pos-l1"><span class="pos-sym">${esc(p.label)}</span><span class="pos-lots">${esc(p.volume)} lot</span>${p.mode === 'quick' ? '<span class="qx-tag" title="Quick Execution trade">QUICK</span>' : ''}</span>
-        <span class="pos-l2">${otFmtPx(p.symbol, p.entry)} → ${q.ok ? otFmtPx(p.symbol, cur) : '—'}
+        <span class="pos-l1"><span class="pos-sym">${esc(p.label)}</span><span class="pos-lots">${esc(p.volume)} lot</span>${apexTag}${p.mode === 'quick' ? '<span class="qx-tag" title="Quick Execution trade">QUICK</span>' : ''}</span>
+        <span class="pos-l2">${otFmtPx(p.symbol, p.entry)} → ${Number.isFinite(cur) ? otFmtPx(p.symbol, cur) : '—'}
           · SL ${p.sl != null ? otFmtPx(p.symbol, p.sl) : '—'}${p.trail > 0 ? ' ↟' : ''} · TP ${p.tp != null ? otFmtPx(p.symbol, p.tp) : '—'}
-          · margin ${otMoney(p.margin)}</span>
+          ${p._apexManaged ? '· APEX Managed' : '· margin ' + otMoney(p.margin)}</span>
         <span class="pos-l2">${(() => { const a = p.sl != null ? otPnl(side, p.entry, p.sl, p.volume, p.symbol) : null, b = p.tp != null ? otPnl(side, p.entry, p.tp, p.volume, p.symbol) : null;
           return `at stop <span class="${a != null && a < 0 ? 'neg' : 'pos'}">${a == null ? '—' : otMoney(a)}</span> · at target <span class="${b != null && b > 0 ? 'pos' : ''}">${b == null ? '—' : (b > 0 ? '+' : '') + otMoney(b)}</span>`; })()}</span>
       </span>
       <span class="pos-pnl ${cls}">${pnl == null ? '—' : otMoney(pnl)}</span>
       <span class="pos-acts">
-        <button class="pos-act" ${p.sl != null && Math.abs(p.sl - p.entry) < 1e-9 ? 'disabled title="Already at breakeven"' : !this.canBreakeven(p) ? 'disabled title="Price is not beyond entry yet"' : ''} data-ot-act="breakeven" data-ot-id="${pid}">BE</button>
-        <button class="pos-act${p.trail > 0 ? ' on' : ''}" data-ot-act="trailStop" data-ot-id="${pid}" title="${p.trail > 0 ? 'Stop trailing' : 'Trail the stop behind price'}">${p.trail > 0 ? 'Trailing' : 'Trail'}</button>
-        <button class="pos-act" data-ot-act="openModify" data-ot-kind="position" data-ot-id="${pid}">SL·TP</button>
-        <button class="pos-act" data-ot-act="closeHalf" data-ot-id="${pid}">½</button>
-        <button class="pos-act danger" data-ot-act="closePosition" data-ot-id="${pid}">Close</button>
+        ${p._apexManaged
+          ? `<button class="pos-act" onclick="window.__openApexMode&&window.__openApexMode(event)" title="Inspect in PROTrader APEX">APEX ↗</button>
+             <button class="pos-act danger" data-ot-act="closePosition" data-ot-id="${pid}">Close</button>`
+          : `<button class="pos-act" ${p.sl != null && Math.abs(p.sl - p.entry) < 1e-9 ? 'disabled title="Already at breakeven"' : !this.canBreakeven(p) ? 'disabled title="Price is not beyond entry yet"' : ''} data-ot-act="breakeven" data-ot-id="${pid}">BE</button>
+             <button class="pos-act${p.trail > 0 ? ' on' : ''}" data-ot-act="trailStop" data-ot-id="${pid}" title="${p.trail > 0 ? 'Stop trailing' : 'Trail the stop behind price'}">${p.trail > 0 ? 'Trailing' : 'Trail'}</button>
+             <button class="pos-act" data-ot-act="openModify" data-ot-kind="position" data-ot-id="${pid}">SL·TP</button>
+             <button class="pos-act" data-ot-act="closeHalf" data-ot-id="${pid}">½</button>
+             <button class="pos-act danger" data-ot-act="closePosition" data-ot-id="${pid}">Close</button>`}
       </span></div>`;
   },
 
@@ -17282,6 +17311,138 @@ const OT = {
     label('bsOrders', 'Orders', TR.orders.length);
   },
 };
+
+/* ── PROTrader APEX ↔ Classic Paper Account & Journal Live Sync ─────────── */
+window.APEX_SYNC = (function () {
+  const SYNC_KEY = 'protrader.apex.syncedFills.v1';
+  const NOTE_LS = 'protrader.journal.notes.v1';
+  let busy = false;
+  let lastPosSig = '';
+
+  function loadSyncedSet() {
+    try { return new Set(JSON.parse(localStorage.getItem(SYNC_KEY) || '[]')); } catch (_) { return new Set(); }
+  }
+  function saveSyncedSet(set) {
+    try { localStorage.setItem(SYNC_KEY, JSON.stringify([...set].slice(-2000))); } catch (_) {}
+  }
+
+  async function pull(forceUi = false) {
+    if (busy || typeof S === 'undefined' || typeof TR === 'undefined' || typeof OT === 'undefined') return;
+    busy = true;
+    try {
+      const res = await fetch('/api/apex/paper-sync', { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) return;
+      const d = await res.json();
+      if (!d || !d.online) return;
+
+      const synced = loadSyncedSet();
+      const existingIds = new Set((S.trades || []).map(t => String(t.id)));
+      const todayUtc0 = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
+      let addedCount = 0;
+      let addedPnl = 0;
+
+      // 1. Merge closed APEX trades into S.trades & credit balance ONCE per unique trade ID (zero double-counting!)
+      const fills = Array.isArray(d.closedFills) ? d.closedFills : [];
+      fills.sort((a, b) => (a.closeTime || 0) - (b.closeTime || 0));
+      for (const f of fills) {
+        const fid = String(f.id || '');
+        if (!fid) continue;
+        if (!existingIds.has(fid)) {
+          S.trades.push(f);
+          existingIds.add(fid);
+          if (!synced.has(fid)) {
+            const pnl = Number(f.pnl || 0);
+            if (Number.isFinite(pnl)) {
+              S.balance = Number((S.balance + pnl).toFixed(2));
+              if ((f.closeTime || 0) >= todayUtc0) {
+                S.pnlToday = Number(((S.pnlToday || 0) + pnl).toFixed(2));
+              }
+              if (pnl >= 0) S.wins = (S.wins || 0) + 1; else S.losses = (S.losses || 0) + 1;
+              if (typeof posTally === 'function') { try { posTally(pnl, f.risk0); } catch (_) {} }
+              addedPnl += pnl;
+            }
+            synced.add(fid);
+          }
+          addedCount++;
+        } else if (!synced.has(fid)) {
+          synced.add(fid);
+        }
+      }
+
+      // 2. Sync auto-generated APEX trade notes into localStorage so Full Journal Calendar shows exact APEX logs even offline/guest
+      if (d.notes && typeof d.notes === 'object') {
+        try {
+          const curNotes = JSON.parse(localStorage.getItem(NOTE_LS) || '{}') || {};
+          let noteChanged = false;
+          for (const [nk, nb] of Object.entries(d.notes)) {
+            if (!curNotes[nk]) { curNotes[nk] = nb; noteChanged = true; }
+          }
+          if (noteChanged) localStorage.setItem(NOTE_LS, JSON.stringify(curNotes));
+        } catch (_) {}
+      }
+
+      // 3. Mirror live open APEX Paper positions into TR.positions (leaving manual paper positions untouched!)
+      const remoteOpen = Array.isArray(d.openPositions) ? d.openPositions : [];
+      const nextSig = JSON.stringify(remoteOpen.map(p => [p.apexId, p.sl, p.tp, p.volume, p.unrealizedPnl, p.trailingActive]));
+      const posChanged = nextSig !== lastPosSig;
+      if (posChanged || forceUi) {
+        lastPosSig = nextSig;
+        const manualOnly = TR.positions.filter(p => !p._apexManaged);
+        const mirrored = remoteOpen.map((p, idx) => ({
+          id: 900000 + idx + 1,
+          apexId: p.apexId,
+          _apexManaged: true,
+          _apexUpl: Number(p.unrealizedPnl || 0),
+          _apexCur: Number(p.currentPrice || p.entry || 0),
+          symbol: p.symbol,
+          label: p.label || p.symbol,
+          side: p.side === 'sell' ? 'sell' : 'buy',
+          volume: Number(p.volume || 0.01),
+          entry: Number(p.entry || 0),
+          sl: p.sl != null ? Number(p.sl) : null,
+          tp: p.tp != null ? Number(p.tp) : null,
+          sl0: p.sl0 != null ? Number(p.sl0) : null,
+          tp0: p.tp != null ? Number(p.tp) : null,
+          risk0: p.risk0 != null ? Number(p.risk0) : null,
+          margin: 0,
+          trail: p.trailingActive ? 1 : 0,
+          openTime: p.openTime || Date.now(),
+          tf: '15m',
+          mode: 'apex',
+          setupName: p.setupName || 'APEX Autonomous',
+        }));
+        TR.positions = [...manualOnly, ...mirrored];
+      }
+
+      if (addedCount > 0) {
+        saveSyncedSet(synced);
+        OT.save();
+        try { window.JV3?.onClose?.(); } catch (_) {}
+      }
+
+      if (addedCount > 0 || posChanged || forceUi) {
+        if (typeof updateBalDisplay === 'function') updateBalDisplay();
+        if (typeof renderPortfolio === 'function') renderPortfolio();
+        OT.renderBook();
+        OT.renderHistory();
+        if (typeof CH !== 'undefined' && CH.ready) CH.refreshLevels();
+        if (addedCount > 0 && typeof showToast === 'function') {
+          showToast(`⚡ Synced ${addedCount} APEX trade${addedCount === 1 ? '' : 's'} to Paper & Journal (${addedPnl >= 0 ? '+' : ''}${otMoney(addedPnl)})`, 4500);
+        }
+      }
+    } catch (_) {
+    } finally {
+      busy = false;
+    }
+  }
+
+  window.addEventListener('load', () => { setTimeout(() => pull(true), 1200); });
+  window.addEventListener('focus', () => { pull(false); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pull(false); });
+  setInterval(() => { if (!document.hidden) pull(false); }, 12000);
+
+  return { pull };
+})();
 
 /* ── Quick Execution (opt-in) ─────────────────────────────────────────────
    One-tap BUY, SELL and CLOSE on the chart for traders who scalp. Off by
