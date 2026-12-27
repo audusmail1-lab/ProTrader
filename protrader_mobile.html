@@ -19928,14 +19928,14 @@ const NOTIFY = {
         <div class="nt-sec" data-nt-sec="palerts">
           <div class="nt-sec-hd"><span>Quick Price Alert (${escH(curSymLbl)})</span></div>
           <div class="nt-pa-form">
-            <input type="number" step="any" id="ntPaPrice" value="${curPxStr}" placeholder="Target price">
+            <input type="number" step="any" inputmode="decimal" id="ntPaPrice" value="${curPxStr}" placeholder="Target price" aria-label="Target price">
             <select id="ntPaCond" aria-label="Condition">
               <option value="auto">Auto (Above / Below)</option>
               <option value="cross">Crosses level</option>
               <option value="above">Rises to (≥)</option>
               <option value="below">Falls to (≤)</option>
             </select>
-            <input type="text" id="ntPaLabel" class="nt-pa-full" placeholder="Optional label (e.g. Breakout target)" maxlength="32">
+            <input type="text" id="ntPaLabel" class="nt-pa-full" placeholder="Optional label (e.g. Breakout target)" maxlength="32" aria-label="Alert label (optional)">
             <button type="button" class="ws-button ws-primary nt-pa-full" data-pa-add>+ Set price alert on ${escH(curSymLbl)}</button>
           </div>
           <div class="nt-pa-list">${paRows || '<small style="color:var(--tx-3)">No price alerts yet. Set one above or right-click a horizontal drawing.</small>'}</div>
@@ -20891,7 +20891,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v158-video-fast';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v159-price-alert-a11y';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
