@@ -698,7 +698,7 @@ export class ApexCortexBrain {
         return (all.find((p) => p.symbol === symbol) ?? {
             symbol,
             minAriaScore: baseMinAria,
-            maxEmaExtensionAtr: 1.15,
+            maxEmaExtensionAtr: 2.4,
             riskCutMfeR: 0.6,
             earlyBeMfeR: 1.0,
             liveTrades: 0,
@@ -763,25 +763,25 @@ export class ApexCortexBrain {
             let minAriaScore = baseMinAria;
             if (consecutiveFullLosses >= 2)
                 minAriaScore = Math.min(90, baseMinAria + 10);
-            // Adaptive EMA20 Extension Cap: tighten moderately to 0.95x ATR (preserving the 0.28-0.95 breakaway band!)
-            // only after 2+ recent chasing losses!
-            const maxEmaExtensionAtr = chasingLosses.length >= 2 && consecutiveWins < 2 ? 0.95 : 1.15;
+            // Adaptive EMA20 Extension Cap: allow healthy trend continuations up to 2.40× ATR
+            // and tighten to 1.65× ATR only after 2+ recent chasing losses!
+            const maxEmaExtensionAtr = chasingLosses.length >= 2 && consecutiveWins < 2 ? 1.65 : 2.4;
             // Adaptive 2-Stage Profit Shield: tighten BE trigger slightly to 0.90R & Risk-Cut to 0.55R after 2+ give-back losses!
             const riskCutMfeR = giveBackLosses.length >= 2 ? 0.55 : 0.6;
             const earlyBeMfeR = giveBackLosses.length >= 2 ? 0.9 : 1.0;
             let status = 'ACTIVE';
-            let adaptationReason = 'Baseline institutional calibration (80% ARIA · 1.15× ATR pullback).';
+            let adaptationReason = 'Baseline institutional calibration (80% ARIA · 2.40× ATR trend band).';
             if (consecutiveFullLosses >= 2) {
                 status = 'RESTRICTED';
-                adaptationReason = `${consecutiveFullLosses} consecutive full losses (24h) → Raised cutoff to ${minAriaScore}% ARIA & ≤${maxEmaExtensionAtr}× ATR pullback.`;
+                adaptationReason = `${consecutiveFullLosses} consecutive full losses (24h) → Raised cutoff to ${minAriaScore}% ARIA & ≤${maxEmaExtensionAtr}× ATR band.`;
             }
             else if (chasingLosses.length >= 2 || giveBackLosses.length >= 2) {
                 status = 'TIGHTENED';
                 const parts = [];
                 if (minAriaScore > baseMinAria)
                     parts.push(`ARIA floor → ${minAriaScore}%`);
-                if (maxEmaExtensionAtr < 1.15)
-                    parts.push(`Pullback cap → ≤${maxEmaExtensionAtr}× ATR`);
+                if (maxEmaExtensionAtr < 2.4)
+                    parts.push(`Extension cap → ≤${maxEmaExtensionAtr}× ATR`);
                 if (earlyBeMfeR < 1.0)
                     parts.push(`Early BE → +${earlyBeMfeR}R`);
                 adaptationReason = `Adapted from live autopsy: ${parts.join(' · ') || 'tightened rails'}.`;

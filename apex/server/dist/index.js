@@ -182,6 +182,76 @@ async function bootstrap() {
             lookahead: snap.lookahead,
         });
     });
+    app.get('/api/system/audit', (_req, res) => {
+        const s = coordinator.getSnapshot();
+        const needsAttention = [];
+        if (!s.portfolio.derivConnected)
+            needsAttention.push('Deriv WebSocket disconnected — check network.');
+        if (!s.portfolio.geminiEnabled)
+            needsAttention.push('GEMINI_API_KEY not configured — 4-Agent Committee running deterministic Quant fallback.');
+        if (!s.macroIntel?.dxy.live)
+            needsAttention.push('DXY macro feed offline — using FX basket proxy.');
+        if (!s.macroIntel?.btcOrderFlow.live)
+            needsAttention.push('BTC Perpetual order-flow offline — retrying Hyperliquid/Binance/Bybit.');
+        if (!s.newsShield.liveSources?.length)
+            needsAttention.push('Live economic news calendar offline — using static econ_calendar.json baseline.');
+        if (s.portfolio.killSwitchEngaged)
+            needsAttention.push(`Global Kill Switch is ENGAGED (${s.portfolio.killSwitchReason}).`);
+        if (!s.portfolio.managementAuthorized)
+            needsAttention.push(`Active account ${s.portfolio.activeAccountLabel} is Read-Only — grant management rights to auto-execute.`);
+        res.json({
+            timestamp: Date.now(),
+            version: 'v165.2-uncaged-trend-engine',
+            allSystemsOperational: needsAttention.length === 0,
+            needsAttention,
+            execution: {
+                account: s.portfolio.activeAccountLabel,
+                authorized: s.portfolio.managementAuthorized,
+                mode: s.portfolio.executionMode,
+                todayTrades: `${s.portfolio.todayTrades} / ${s.riskConfig.maxDailyTrades}`,
+                concurrentPositions: `${s.positions.length} / ${s.riskConfig.maxConcurrentPositions}`,
+                dailyLossRemaining: s.portfolio.dailyLossRemaining,
+                killSwitchEngaged: s.portfolio.killSwitchEngaged,
+            },
+            indicatorsActive: [
+                'EMA 20 / EMA 50 Stack & Slope',
+                'SMC Structure (CHoCH / BOS / MSB)',
+                'Institutional Order Blocks (+OB / -OB)',
+                'Fair Value Gaps (B-FVG / L-FVG)',
+                'BSL / SSL Liquidity Pools & EQH/EQL Magnets',
+                'RSI(14), Stochastic(14,3) & ATR(14)',
+                '4-Timeframe Fractal Alignment (4H/1H/15M/5M)',
+                'ARIA 10-Point Institutional Checklist',
+                'Sentinel Market Regime & Spread Guard',
+                'Oracle Adversarial Primary/Trap Scenarios',
+                'Bollinger-Keltner Volatility Squeeze',
+                '5m Sub-Bar Micro-BOS Look-Ahead Ignition',
+                'Deriv Raw Tick-Delta CVD & OB Absorption',
+                'Live DXY & US10Y Treasury Yield Lead-Lag',
+                'Live Hyperliquid BTC Funding / OI / L2 Orderbook',
+                'Live TradingView + ForexFactory Economic Surprise Engine',
+                'Research Lab H2 Spread-to-Stop Cost Cap (≤14%)',
+            ],
+            brain: {
+                generation: s.brain.generation,
+                brainScore: s.brain.brainScore,
+                activeRules: s.brain.activeRulesCount,
+                joelDnaRules: s.brain.rules.filter((r) => r.source === 'JOEL_LEDGER_DNA').length,
+                researchInsights: s.brain.researchInsights?.length ?? 0,
+                activeLocks: s.brain.directionalLocks.length,
+                persistedOnDisk: s.brain.persistedOnDisk,
+            },
+            feeds: {
+                derivLiveSymbols: s.liveSymbols,
+                dxyLive: Boolean(s.macroIntel?.dxy.live),
+                us10yLive: Boolean(s.macroIntel?.us10y.live),
+                btcOrderFlowLive: Boolean(s.macroIntel?.btcOrderFlow.live),
+                btcOrderFlowSource: s.macroIntel?.btcOrderFlow.source ?? 'OFFLINE',
+                newsSources: s.newsShield.liveSources ?? [],
+                geminiModel: s.portfolio.geminiActiveModel ?? 'QUANT_ENGINE',
+            },
+        });
+    });
     app.post('/api/autopilot/config', (req, res) => {
         const { autopilotAllSymbols, enabledSymbols, toggleSymbol } = req.body;
         coordinator.setAutopilotConfig({ autopilotAllSymbols, enabledSymbols, toggleSymbol });

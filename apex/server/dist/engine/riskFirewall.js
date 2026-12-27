@@ -30,7 +30,7 @@ export function computeClusterExposure(positions, equity, maxClusterRiskPct) {
         const riskPct = Number(((openRiskDollars / safeEq) * 100).toFixed(2));
         // Deriv Synthetics use statistically independent RNG feeds (zero inter-index correlation!),
         // so allow up to 2.25% (~3 uncorrelated synthetic trades) while keeping correlated USD/Metals/Crypto tight!
-        const effectiveMaxPct = g.cluster === 'SYNTHETICS' ? Math.max(maxClusterRiskPct, 2.25) : maxClusterRiskPct;
+        const effectiveMaxPct = g.cluster === 'SYNTHETICS' ? Math.max(maxClusterRiskPct, 3.5) : maxClusterRiskPct;
         return {
             cluster: g.cluster,
             label: g.label,
@@ -44,39 +44,39 @@ export function computeClusterExposure(positions, equity, maxClusterRiskPct) {
 export const RISK_PROFILES = {
     SNIPER: {
         riskProfile: 'SNIPER',
-        maxDailyTrades: 3,
+        maxDailyTrades: 10,
         minRiskReward: 1.8,
         minAriaScore: 85,
-        slAtrBuffer: 1.35,
-        requireClosedCandle: true,
-        requireOracleAlignment: true,
-        maxConcurrentPositions: 2,
-        earlyBreakevenAt1R: true,
-        trailingStopEnabled: true,
-        trailingAtrMultiple: 0.9,
-    },
-    BALANCED: {
-        riskProfile: 'BALANCED',
-        maxDailyTrades: 6,
-        minRiskReward: 1.4,
-        minAriaScore: 80,
         slAtrBuffer: 1.35,
         requireClosedCandle: true,
         requireOracleAlignment: true,
         maxConcurrentPositions: 3,
         earlyBreakevenAt1R: true,
         trailingStopEnabled: true,
+        trailingAtrMultiple: 0.9,
+    },
+    BALANCED: {
+        riskProfile: 'BALANCED',
+        maxDailyTrades: 20,
+        minRiskReward: 1.4,
+        minAriaScore: 80,
+        slAtrBuffer: 1.35,
+        requireClosedCandle: true,
+        requireOracleAlignment: true,
+        maxConcurrentPositions: 5,
+        earlyBreakevenAt1R: true,
+        trailingStopEnabled: true,
         trailingAtrMultiple: 1.25,
     },
     AGGRESSIVE: {
         riskProfile: 'AGGRESSIVE',
-        maxDailyTrades: 8,
+        maxDailyTrades: 30,
         minRiskReward: 1.25,
         minAriaScore: 75,
         slAtrBuffer: 1.25,
         requireClosedCandle: false,
         requireOracleAlignment: false,
-        maxConcurrentPositions: 4,
+        maxConcurrentPositions: 6,
         earlyBreakevenAt1R: true,
         trailingStopEnabled: true,
         trailingAtrMultiple: 1.25,
@@ -86,7 +86,7 @@ export const DEFAULT_RISK_CONFIG = {
     riskProfile: 'BALANCED',
     startingEquity: 9602.62,
     maxDailyLossDollars: 192.05,
-    maxDailyTrades: 6,
+    maxDailyTrades: 20,
     riskPerTradePct: 0.75,
     minRiskReward: 1.4,
     minAriaScore: 80,
@@ -94,13 +94,13 @@ export const DEFAULT_RISK_CONFIG = {
     requireClosedCandle: true,
     requireOracleAlignment: true,
     maxSpreadPoints: 2.0,
-    maxConcurrentPositions: 3,
+    maxConcurrentPositions: 5,
     allowTokyoAutopilot: true,
     autoBreakevenAtTp1: true,
     earlyBreakevenAt1R: true,
     trailingStopEnabled: true,
     trailingAtrMultiple: 1.25,
-    maxClusterRiskPct: 1.35,
+    maxClusterRiskPct: 2.0,
     newsBlackoutEnabled: true,
     structureEarlyExitEnabled: true,
     deadTradeTimeStopBars: 16,
@@ -346,62 +346,58 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
             : `Clear (${plan.symbol} ${plan.direction})`,
         limit: 'No quarantined losing direction',
     });
-    // 5F. Anti-Exhaustion & Pullback Value Guard (Blocks chasing MARKET tops/bottoms; approves institutional LIMIT pullback orders at EMA20/OB/FVG!)
+    // 5F. Anti-Exhaustion & Parabolic Blow-Off Guard
+    // Allows clean institutional trend continuations (up to 2.40× ATR, or 2.75× ATR on 4/4 Fractal 80%+ expansion!)
+    // while still blocking extreme parabolic blow-offs (RSI < 22 / > 78 or slamming into fresh high-strength opposing OB).
     const atrSafe = Math.max(tech.atr14, 1e-6);
     const isPullbackLimit = plan.entryType === 'LIMIT';
     const evalPrice = isPullbackLimit ? plan.entryPrice : tech.price;
     const ema20ExtAtr = Number(((evalPrice - tech.ema20) / atrSafe).toFixed(2));
-    const maxExtAtr = symbolPolicy?.maxEmaExtensionAtr ?? 1.15;
+    const baseMaxExtAtr = symbolPolicy?.maxEmaExtensionAtr ?? 2.4;
+    const fractalExpansionBoost = playbook && playbook.fractal.alignedCount >= 4 && aria.scorePct >= 80 ? 0.35 : 0;
+    const maxExtAtr = Number((baseMaxExtAtr + fractalExpansionBoost).toFixed(2));
     const freshOpposingOb = tech.orderBlocks.find((ob) => {
-        if (ob.mitigationPct >= 95)
+        if (ob.mitigationPct >= 35 || ob.strength < 85)
             return false;
         if (!isBuy && ob.type === '+OB') {
-            return evalPrice <= ob.high + atrSafe * 0.2 && evalPrice >= ob.low - atrSafe * 0.3;
+            return evalPrice <= ob.high + atrSafe * 0.15 && evalPrice >= ob.low - atrSafe * 0.25;
         }
         if (isBuy && ob.type === '-OB') {
-            return evalPrice >= ob.low - atrSafe * 0.2 && evalPrice <= ob.high + atrSafe * 0.3;
+            return evalPrice >= ob.low - atrSafe * 0.15 && evalPrice <= ob.high + atrSafe * 0.25;
         }
         return false;
     });
-    const majorOppLiq = tech.liquidityPools.find((l) => !isBuy ? l.id === 'liq-major-low' : l.id === 'liq-major-high');
-    const nearOppLiq = Boolean(majorOppLiq && Math.abs(evalPrice - majorOppLiq.price) <= atrSafe * 0.38);
-    // Resting LIMIT pullback orders explicitly wait for RSI/price to mean-revert into EMA20/OB/FVG value!
+    // Only block true parabolic blow-offs — never choke healthy BOS breakouts or trending continuations!
     const exhaustedSell = !isBuy &&
-        ((!isPullbackLimit && tech.rsi14 < 32) ||
+        ((!isPullbackLimit && tech.rsi14 < 22) ||
             ema20ExtAtr < -maxExtAtr ||
-            Boolean(freshOpposingOb) ||
-            nearOppLiq);
+            Boolean(freshOpposingOb));
     const exhaustedBuy = isBuy &&
-        ((!isPullbackLimit && tech.rsi14 > 68) ||
+        ((!isPullbackLimit && tech.rsi14 > 78) ||
             ema20ExtAtr > maxExtAtr ||
-            Boolean(freshOpposingOb) ||
-            nearOppLiq);
+            Boolean(freshOpposingOb));
     const pullbackValueOk = !exhaustedSell && !exhaustedBuy;
     const exhaustionDetail = exhaustedSell
-        ? !isPullbackLimit && tech.rsi14 < 32
-            ? `Oversold Bottom Chase (RSI ${tech.rsi14} < 32)`
+        ? !isPullbackLimit && tech.rsi14 < 22
+            ? `Parabolic Oversold Blow-Off (RSI ${tech.rsi14} < 22)`
             : ema20ExtAtr < -maxExtAtr
-                ? `Stretched ${ema20ExtAtr}× ATR below E20 (limit -${maxExtAtr}×)`
-                : freshOpposingOb
-                    ? `Selling directly into fresh +OB demand`
-                    : `Selling directly on major SSL bottom`
+                ? `Parabolic Extension ${ema20ExtAtr}× ATR below E20 (limit -${maxExtAtr}×)`
+                : `Selling directly into fresh institutional +OB demand`
         : exhaustedBuy
-            ? !isPullbackLimit && tech.rsi14 > 68
-                ? `Overbought Top Chase (RSI ${tech.rsi14} > 68)`
+            ? !isPullbackLimit && tech.rsi14 > 78
+                ? `Parabolic Overbought Blow-Off (RSI ${tech.rsi14} > 78)`
                 : ema20ExtAtr > maxExtAtr
-                    ? `Stretched +${ema20ExtAtr}× ATR above E20 (limit +${maxExtAtr}×)`
-                    : freshOpposingOb
-                        ? `Buying directly into fresh -OB supply`
-                        : `Buying directly on major BSL top`
+                    ? `Parabolic Extension +${ema20ExtAtr}× ATR above E20 (limit +${maxExtAtr}×)`
+                    : `Buying directly into fresh institutional -OB supply`
             : isPullbackLimit
                 ? `Sniper Pullback LIMIT @ ${plan.entryPrice} (E20 ${ema20ExtAtr >= 0 ? '+' : ''}${ema20ExtAtr}× ATR)`
-                : `Value Pullback OK (E20 ${ema20ExtAtr >= 0 ? '+' : ''}${ema20ExtAtr}× ATR · RSI ${tech.rsi14})`;
+                : `Trend Value OK (E20 ${ema20ExtAtr >= 0 ? '+' : ''}${ema20ExtAtr}× ATR · RSI ${tech.rsi14})`;
     checks.push({
         rule: 'Anti-Exhaustion & Pullback Value Guard',
         passed: pullbackValueOk,
         severity: 'HARD_RAIL',
         actual: exhaustionDetail,
-        limit: `Within ±${maxExtAtr}× ATR of E20 · RSI 32–68 or Pullback LIMIT`,
+        limit: `Within ±${maxExtAtr}× ATR of E20 · RSI 22–78`,
     });
     // 5G. Dead-Liquidity Stagnation Guard (Skip flat holiday/dead-session FX chop <0.25% move; route capital to active liquidity / Synthetics!)
     const isSynSymbol = isSyntheticSymbol(plan.symbol);
@@ -426,19 +422,19 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
     const rsiAligned = Number((isBuy ? tech.rsi14 : 100 - tech.rsi14).toFixed(1));
     const dirDistE20Atr = Number(((isBuy ? evalPrice - tech.ema20 : tech.ema20 - evalPrice) / atrSafe).toFixed(2));
     const htf4hOk = !playbook || playbook.fractal.tf4H === plan.direction;
-    const closeStrOk = closeStrength >= 0.58;
-    const rsiAlignOk = rsiAligned >= 46;
-    const breakawayOk = dirDistE20Atr >= 0.28;
+    const closeStrOk = closeStrength >= 0.48;
+    const rsiAlignOk = rsiAligned >= 44;
+    const breakawayOk = dirDistE20Atr >= 0.18;
     const enforceAlphaGuard = Boolean(playbook && tech.latestCandle.isClosed && config.riskProfile !== 'AGGRESSIVE');
     const alphaReasons = [];
     if (!htf4hOk)
         alphaReasons.push(`Counter-4H (${playbook?.fractal.tf4H})`);
     if (!breakawayOk)
-        alphaReasons.push(`Stuck at E20 (${dirDistE20Atr} ATR < 0.28)`);
+        alphaReasons.push(`Stuck at E20 (${dirDistE20Atr} ATR < 0.18)`);
     if (!closeStrOk)
-        alphaReasons.push(`Weak close (${Math.round(closeStrength * 100)}% < 58%)`);
+        alphaReasons.push(`Weak close (${Math.round(closeStrength * 100)}% < 48%)`);
     if (!rsiAlignOk)
-        alphaReasons.push(`Weak RSI (${rsiAligned} < 46)`);
+        alphaReasons.push(`Weak RSI (${rsiAligned} < 44)`);
     const alphaGuardOk = !enforceAlphaGuard || alphaReasons.length === 0;
     checks.push({
         rule: 'Institutional Displacement & 4H Guard',
@@ -447,7 +443,7 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
         actual: alphaGuardOk
             ? `4H ${playbook?.fractal.tf4H ?? tech.htfBias} · E20 +${dirDistE20Atr} ATR · Close ${Math.round(closeStrength * 100)}% · RSI ${rsiAligned}`
             : `Filtered: ${alphaReasons.join(', ')}`,
-        limit: '4H aligned · E20 ≥ 0.28 ATR · Close ≥ 58% · RSI ≥ 46',
+        limit: '4H aligned · E20 ≥ 0.18 ATR · Close ≥ 48% · RSI ≥ 44',
     });
     // --- QUALITY FLOOR (HARD RAIL) ---
     // 6. ARIA minimum score (80%+ strict baseline; high-precision 4/4 Fractal Synthetics unlock 75% ONLY when all confirmation guards pass!)

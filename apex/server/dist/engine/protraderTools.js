@@ -34,9 +34,9 @@ export function evaluateAriaChecklist(tech) {
         ? price <= Math.max(tech.ema20, tech.ema50) + atr * 0.45 && tech.recentVelocityAtr < 0.85
         : price >= Math.min(tech.ema20, tech.ema50) - atr * 0.45 && tech.recentVelocityAtr > -0.85;
     const inValueZone = respectsDirectionalSide &&
-        (distToEmaRibbon <= atr * 1.15 ||
-            (nearestFvg ? Math.abs(price - nearestFvg.mid) <= atr * 1.1 : false) ||
-            (nearestOB ? Math.abs(price - nearestOB.mid) <= atr * 1.6 : false));
+        (distToEmaRibbon <= atr * 1.95 ||
+            (nearestFvg ? Math.abs(price - nearestFvg.mid) <= atr * 1.4 : false) ||
+            (nearestOB ? Math.abs(price - nearestOB.mid) <= atr * 1.85 : false));
     // Opposing liquidity room check (must have >= 1.6 ATR room to major target)
     const targetPrice = isSell
         ? Math.min(tech.dayLow, tech.liquidityPools.find((l) => l.id === 'liq-major-low')?.price ?? tech.dayLow)
