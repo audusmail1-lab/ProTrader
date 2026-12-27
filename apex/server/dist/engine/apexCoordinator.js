@@ -82,6 +82,11 @@ export class ApexCoordinator extends EventEmitter {
         if (persisted?.journalEntries && persisted.journalEntries.length > 0) {
             this.journal.hydrate(persisted.journalEntries);
         }
+        // Migrate pre-v175 persisted settings (version < 4) off the choked early-BE / tight-trail defaults
+        const isPreV175 = !persisted || (persisted.version ?? 0) < 4;
+        const migratedTrailingAtr = isPreV175
+            ? Math.max(2.4, persisted?.preferences?.trailingAtrMultiple ?? 2.4)
+            : Math.max(2.0, persisted?.preferences?.trailingAtrMultiple ?? 2.4);
         this.execution = new ExecutionEngine(this.journal, {
             ...(persisted?.preferences?.riskProfile
                 ? { riskProfile: persisted.preferences.riskProfile }
@@ -95,19 +100,25 @@ export class ApexCoordinator extends EventEmitter {
             ...(persisted?.preferences?.requireOracleAlignment !== undefined
                 ? { requireOracleAlignment: persisted.preferences.requireOracleAlignment }
                 : {}),
-            ...(persisted?.preferences?.earlyBreakevenAt1R !== undefined
+            ...(persisted?.preferences?.earlyBreakevenAt1R !== undefined && !isPreV175
                 ? { earlyBreakevenAt1R: persisted.preferences.earlyBreakevenAt1R }
-                : {}),
+                : { earlyBreakevenAt1R: false }),
             ...(persisted?.preferences?.trailingStopEnabled !== undefined
                 ? { trailingStopEnabled: persisted.preferences.trailingStopEnabled }
                 : {}),
-            ...(persisted?.preferences?.trailingAtrMultiple !== undefined
-                ? { trailingAtrMultiple: Math.max(1.25, persisted.preferences.trailingAtrMultiple) }
-                : {}),
+            trailingAtrMultiple: migratedTrailingAtr,
+            ...(isPreV175 ? { deadTradeTimeStopBars: 0 } : {}),
             ...(persisted?.preferences?.autoOptimizeEnabled !== undefined
                 ? { autoOptimizeEnabled: persisted.preferences.autoOptimizeEnabled }
                 : {}),
         });
+        if (isPreV175 && persisted) {
+            // Persist migrated preferences into brain immediately so version:4 reload never resurrects earlyBE/tight-trail!
+            this.brain.updatePreferences({
+                earlyBreakevenAt1R: false,
+                trailingAtrMultiple: migratedTrailingAtr,
+            }, this.journal.getEntries());
+        }
         if (persisted?.openPositions || persisted?.portfolio) {
             this.execution.hydrateState({
                 positions: persisted.openPositions,
@@ -1097,9 +1108,21 @@ export class ApexCoordinator extends EventEmitter {
             const effectiveAutoExecute = allowAutoExecute && !isClosedInLive;
             const { technical, aria, sentinel, oracle } = this.analyzeSymbol(symbol, candlesOverride);
             const candles = candlesOverride ?? this.getActiveCandles(symbol);
+            // Gate 5m Look-Ahead boost strictly on pre-boost aria >= 70% & non-NEUTRAL BEFORE selectBestPlaybook (#37 #3)
+            // so selectRegimeEngine evaluates 5m Look-Ahead entries cleanly while strictly enforcing AT_POC & [0.12..0.90] E20!
+            const canBoost5m = is5mLookAhead && aria.scorePct >= 70 && aria.candidateDirection !== 'NEUTRAL';
+            const effectiveAria = canBoost5m
+                ? {
+                    ...aria,
+                    scorePct: Math.min(100, Math.max(aria.scorePct, 80)),
+                    passedCount: Math.min(10, Math.max(aria.passedCount, 8)),
+                    status: 'CONFIRMED',
+                    setupName: `${aria.setupName} (5m Look-Ahead)`,
+                }
+                : aria;
             const playbook = selectBestPlaybook(candles, technical, sentinel, {
                 candles5m: this.live5mCandlesBySymbol.get(symbol),
-                aria,
+                aria: effectiveAria,
                 oracle,
             });
             const newsStatus = this.newsShield.evaluateForSymbol(symbol);
@@ -1115,23 +1138,18 @@ export class ApexCoordinator extends EventEmitter {
             const candleKey = `${symbol}-${technical.latestCandle.time}-${technical.latestCandle.isClosed}`;
             const prevKey = this.lastAnalysisCandleKeyBySymbol.get(symbol);
             const cortexContext = this.brain.getDeskMemoryContext(symbol, technical.session, this.journal.getEntries());
-            const activeLock = aria.candidateDirection === 'BUY' || aria.candidateDirection === 'SELL'
-                ? this.brain.getActiveDirectionalLock(symbol, aria.candidateDirection)
+            // Derive effective direction from active Engine B/C when present so counter-trend Engine B checks its OWN directional lockout (#37 #2)
+            const effDir = playbook.regimeSelection?.active &&
+                (playbook.regimeSelection.direction === 'BUY' ||
+                    playbook.regimeSelection.direction === 'SELL')
+                ? playbook.regimeSelection.direction
+                : effectiveAria.candidateDirection;
+            const activeLock = effDir === 'BUY' || effDir === 'SELL'
+                ? this.brain.getActiveDirectionalLock(symbol, effDir)
                 : null;
             const symbolPolicy = this.brain.getSymbolPolicy(symbol, this.journal.getEntries(), this.execution.getRiskConfig().minAriaScore);
             const marketRegime = this.computeMarketRegime();
             const lookahead = this.computeLookAheadForSymbol(symbol);
-            // Gate 5m Look-Ahead boost strictly on pre-boost aria >= 70% & non-NEUTRAL (#6 Finding #5)
-            const canBoost5m = is5mLookAhead && aria.scorePct >= 70 && aria.candidateDirection !== 'NEUTRAL';
-            const effectiveAria = canBoost5m
-                ? {
-                    ...aria,
-                    scorePct: Math.min(100, Math.max(aria.scorePct, 80)),
-                    passedCount: Math.min(10, Math.max(aria.passedCount, 8)),
-                    status: 'CONFIRMED',
-                    setupName: `${aria.setupName} (5m Look-Ahead)`,
-                }
-                : aria;
             const decision = await this.desk.conveneDesk({
                 tech: technical,
                 aria: effectiveAria,

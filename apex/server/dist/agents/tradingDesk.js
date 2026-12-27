@@ -93,28 +93,32 @@ export class MultiAgentTradingDesk {
             regime: sentinel.regime,
         });
         // Base deterministic conviction score synthesizing ARIA + Oracle + Empirical Journal Edge + CORTEX Symbol Skill Bias
+        const isActiveEngineBC = Boolean(reg?.active && (reg.engineId === 'SWEEP_RECLAIM' || reg.engineId === 'SQUEEZE_IGNITION'));
         const totalEdgeAdj = Math.max(-20, Math.min(18, edge.adjustment + (cortexContext?.symbolBias ?? 0)));
         let baseConfidence = Math.round(aria.scorePct * 0.6 + oracle.convictionScore * 0.4 + totalEdgeAdj);
+        if (isActiveEngineBC && reg) {
+            baseConfidence = Math.max(baseConfidence, Math.round(reg.confidence + totalEdgeAdj * 0.5));
+        }
         baseConfidence = Math.max(15, Math.min(97, baseConfidence));
         const executeFloor = riskConfig.riskProfile === 'AGGRESSIVE'
             ? 56
             : riskConfig.riskProfile === 'SNIPER'
                 ? 70
                 : 60;
-        // Intelligent Desk Verdict: Hard Safety Rails have absolute veto; once clear & Desk spots a setup, EXECUTE or SET_LIMIT!
+        // Intelligent Desk Verdict: Hard Safety Rails have absolute veto; Engine B/C verified setups clear even if trend-only ARIA is NO_SETUP!
         let verdict = 'REJECT';
-        if (!plan || aria.status === 'NO_SETUP') {
+        if (!plan || (aria.status === 'NO_SETUP' && !isActiveEngineBC)) {
             verdict = 'REJECT';
         }
         else if (firewallResult?.approved && baseConfidence >= executeFloor) {
             verdict = plan.entryType === 'LIMIT' ? 'SET_LIMIT' : 'EXECUTE';
         }
-        else if (aria.scorePct >= 60 &&
+        else if ((aria.scorePct >= 60 || isActiveEngineBC) &&
             firewallResult &&
             firewallResult.blockedBy.every((b) => b === 'Closed Confirmation Candle Lock' || b === 'ARIA Confluence Floor')) {
             verdict = 'WAIT_CONFIRMATION';
         }
-        else if (aria.scorePct >= 65 && !firewallResult?.approved) {
+        else if ((aria.scorePct >= 65 || isActiveEngineBC) && !firewallResult?.approved) {
             verdict = 'WAIT_CONFIRMATION';
         }
         else {

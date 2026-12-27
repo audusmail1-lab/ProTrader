@@ -965,9 +965,65 @@ export class ExecutionEngine {
                 closedEntries.push(entry);
                 continue;
             }
-            // Check TP1 partial + Breakeven shift (CRITICAL #6 Finding #3: skip 50% partial when remainingSize < 0.02!)
+            // Check TP1: Engine B Fixed 2.0R closes 100% cleanly; Engine A/C Runner V3 banks 50% + locks BE!
             if (hitTp1) {
+                const isFixedFullTarget = pos.strategyEngine === 'SWEEP_RECLAIM' ||
+                    Math.abs(pos.takeProfit2 - pos.takeProfit1) <= 1e-6;
                 pos.tp1Hit = true;
+                if (isFixedFullTarget) {
+                    if (isBrokerPos && pos.brokerPositionId) {
+                        if (!this.closingPositionIds.has(pos.id)) {
+                            this.closingPositionIds.add(pos.id);
+                            this.pendingBrokerActions.push({
+                                kind: 'FULL_CLOSE',
+                                symbol: pos.symbol,
+                                positionId: pos.id,
+                                brokerPositionId: pos.brokerPositionId,
+                                reason: `Fixed +2.0R target hit @ ${pos.takeProfit1} (Engine B Sweep & Reclaim)`,
+                                actionId: `tpfix-${pos.brokerPositionId}`,
+                            });
+                        }
+                        remaining.push(pos);
+                        continue;
+                    }
+                    const exitPrice = pos.takeProfit1;
+                    const moveFix = isSell ? pos.entryPrice - exitPrice : exitPrice - pos.entryPrice;
+                    const legPnl = moveFix * pos.remainingSize * mult;
+                    const totalPnl = Number((pos.realizedPnl + legPnl).toFixed(2));
+                    const rMult = Number((totalPnl / Math.max(pos.riskDollars, 1)).toFixed(2));
+                    this.portfolio.balance = Number((this.portfolio.balance + legPnl).toFixed(2));
+                    this.portfolio.todayPnl = Number((this.portfolio.todayPnl + legPnl).toFixed(2));
+                    const entry = {
+                        id: `jrn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                        accountId: this.activeAccountId,
+                        timestamp: pos.openedAt,
+                        closedAt: candle.time,
+                        symbol: pos.symbol,
+                        action: 'EXECUTED',
+                        direction: pos.direction,
+                        setupName: pos.setupName,
+                        session: pos.sessionAtEntry,
+                        ariaScore: pos.ariaScoreAtEntry,
+                        oracleAgreed: pos.oracleAgreedAtEntry,
+                        sentinelRegime: 'PULLBACK_IN_TREND',
+                        entryPrice: pos.entryPrice,
+                        exitPrice,
+                        stopLoss: pos.originalStopLoss,
+                        takeProfit: pos.takeProfit1,
+                        lotSize: pos.lotSize,
+                        riskDollars: pos.riskDollars,
+                        pnlDollars: totalPnl,
+                        rMultiple: rMult,
+                        mae: pos.mae,
+                        mfe: pos.mfe,
+                        outcome: 'WIN',
+                        notes: `Engine B Fixed +2.0R target hit @ ${exitPrice} for +${rMult}R ($${totalPnl}) — 100% banked cleanly.`,
+                        lessons: [`Failed-Auction Sweep & Reclaim delivered clean full +${rMult}R payoff.`],
+                    };
+                    this.journal.addEntry(entry);
+                    closedEntries.push(entry);
+                    continue;
+                }
                 const canPartial = pos.remainingSize >= 0.02;
                 if (!isBrokerPos && canPartial) {
                     const partialLots = Number((pos.remainingSize * 0.5).toFixed(2));
@@ -1076,16 +1132,17 @@ export class ExecutionEngine {
                 }
                 pos.houseMoneyLocked = true;
             }
-            // Step 2: Monotonic Dynamic ATR Trailing Stop (activates once stop is at/past Breakeven!)
+            // Step 2: Monotonic Dynamic ATR Trailing Stop (Phase 2 #30/#31: STRICTLY post-TP1 AND closed 15m bars only!)
+            // Never chokes winners at +0.71R on transient 1s ticks before TP1 (+2.0R) is banked!
             const isAtOrPastBe = isSell
                 ? pos.stopLoss <= pos.entryPrice
                 : pos.stopLoss >= pos.entryPrice;
             if (isAtOrPastBe) {
                 pos.houseMoneyLocked = true;
             }
-            if (this.riskConfig.trailingStopEnabled && isAtOrPastBe) {
-                const trailMult = Math.max(0.4, Math.min(2.5, this.riskConfig.trailingAtrMultiple || 1.0));
-                const trailDist = atr14 && atr14 > 0 ? atr14 * trailMult : initialRiskDist * 0.65;
+            if (this.riskConfig.trailingStopEnabled && pos.tp1Hit && isBarClose && isAtOrPastBe) {
+                const trailMult = Math.max(0.8, Math.min(3.5, this.riskConfig.trailingAtrMultiple || 2.4));
+                const trailDist = atr14 && atr14 > 0 ? atr14 * trailMult : initialRiskDist * 1.1;
                 if (isSell) {
                     const candidateSl = roundP(candle.close + trailDist);
                     // Strictly monotonic: ONLY ratchet SL lower into profit, never wider!

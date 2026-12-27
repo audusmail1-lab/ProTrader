@@ -355,6 +355,14 @@ export function computeConvictionSizing(params) {
         effectiveTier = 'HIGH_A_PLUS';
         throttleReasons.push(`CORTEX policy TIGHTENED on ${symbol} — capped at HIGH_A_PLUS (1.00%)`);
     }
+    // JD25 Jump-Discontinuity Variance Guard (#31): cap JD25 at 0.50% STANDARD_A until proven positive live edge
+    if (symUpper === 'JD25' &&
+        !((symbolPolicy?.liveTrades ?? 0) >= 3 && (symbolPolicy?.liveExpectancyR ?? 0) > 0.25)) {
+        if (effectiveTier !== 'STANDARD_A') {
+            effectiveTier = 'STANDARD_A';
+        }
+        throttleReasons.push('JD25 jump-variance guard — capped at STANDARD_A (0.50%) until ≥3 live trades with >+0.25R expectancy');
+    }
     const throttled = throttleReasons.length > 0;
     const spec = TIER_SPEC[effectiveTier];
     const baseRiskPct = riskConfig?.riskPerTradePct ?? BASELINE_RISK_PCT;

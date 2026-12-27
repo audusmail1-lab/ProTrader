@@ -201,7 +201,7 @@ async function bootstrap() {
             needsAttention.push(`Active account ${s.portfolio.activeAccountLabel} is Read-Only — grant management rights to auto-execute.`);
         res.json({
             timestamp: Date.now(),
-            version: 'v165.2-uncaged-trend-engine',
+            version: 'v175-cracked-asymmetric-edge',
             allSystemsOperational: needsAttention.length === 0,
             needsAttention,
             execution: {

@@ -209,13 +209,23 @@ export function selectBestPlaybook(candles15m, tech, sentinel, opts) {
     if (regimeSelection.active && regimeSelection.engineId === 'SWEEP_RECLAIM') {
         return {
             id: 'LIQUIDITY_SWEEP_RECLAIM',
-            name: 'Liquidity Sweep & Reclaim (Engine B)',
+            name: 'Failed-Auction Sweep & Reclaim (Engine B)',
             direction: regimeSelection.direction,
             score: regimeSelection.confidence,
             entryStyle: 'MARKET',
             preferredEntryPrice: tech.price,
             rationale: regimeSelection.rationale,
             fractal,
+            vwapProfile: regimeSelection.vwapProfile,
+            regimeSelection,
+        };
+    }
+    if (regimeSelection.active && regimeSelection.engineId === 'TREND_CONTINUATION') {
+        return {
+            ...topCandidate,
+            direction: regimeSelection.direction,
+            score: Math.max(topCandidate.score, regimeSelection.confidence),
+            rationale: regimeSelection.rationale,
             vwapProfile: regimeSelection.vwapProfile,
             regimeSelection,
         };

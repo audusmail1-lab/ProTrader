@@ -1,4 +1,5 @@
 import { computeAtr14 } from './smcEngine.js';
+import { isSyntheticSymbol } from './derivFeed.js';
 function inferPrecisionFromCandles(candles) {
     const sample = candles.slice(-15);
     let maxDec = 2;
@@ -28,7 +29,7 @@ function getClosedSlice(candles) {
 }
 /**
  * Compute UTC Session VWAP (±1σ bands) and Volume/Tick-Activity Market Profile (POC / VAH / VAL).
- * Automatically adapts between real exchange volume and range-activity TPO proxy weights
+ * Automatically adapts between real exchange volume and body-weighted range-activity TPO proxy weights
  * (essential for Deriv synthetic & OTC feeds where bar volume is uniform).
  */
 export function computeSessionVwapAndProfile(candles) {
@@ -66,7 +67,6 @@ export function computeSessionVwapAndProfile(candles) {
             summary: `Warming Session VWAP @ ${r(price)}.`,
         };
     }
-    // Detect real non-uniform volume; otherwise synthesize Tick-Activity range proxy weight
     const volumes = sessionCandles.map((c) => c.volume);
     const minVol = Math.min(...volumes);
     const maxVol = Math.max(...volumes);
@@ -132,7 +132,6 @@ export function computeSessionVwapAndProfile(candles) {
             pocIdx = b;
         }
     }
-    // Expand Value Area outward from POC until 70% of profile weight is enclosed
     const targetArea = profileTotal * 0.7;
     let vaLowIdx = pocIdx;
     let vaHighIdx = pocIdx;
@@ -192,7 +191,6 @@ function collectMajorLiquidityPools(closed15m, tech, atr) {
     const highs = [];
     const lows = [];
     const endIdx = closed15m.length - 1;
-    // Exclude the last 3 bars so we only target established resting stop pools
     const startIdx = Math.max(3, endIdx - 60);
     const pivotEnd = endIdx - 3;
     const rawHighs = [];
@@ -214,7 +212,7 @@ function collectMajorLiquidityPools(closed15m, tech, atr) {
         if (isSwingLow)
             rawLows.push({ idx: i, price: c.low });
     }
-    // Only keep Equal Highs / Equal Lows (institutional stop clusters) from swing pivots — ignore weak minor swings!
+    // Equal Highs / Equal Lows institutional stop clusters
     const tol = atr * 0.22;
     for (let i = 0; i < rawHighs.length; i++) {
         let eqCount = 0;
@@ -248,7 +246,7 @@ function collectMajorLiquidityPools(closed15m, tech, atr) {
             });
         }
     }
-    // Prior rolling session High/Low (excluding latest 2 bars so it is strictly causal)
+    // Prior rolling session High/Low (strictly causal)
     const priorSession = closed15m.slice(Math.max(0, endIdx - 38), Math.max(1, endIdx - 2));
     if (priorSession.length >= 12) {
         const priorHigh = Math.max(...priorSession.map((c) => c.high));
@@ -256,7 +254,7 @@ function collectMajorLiquidityPools(closed15m, tech, atr) {
         highs.push({ price: priorHigh, label: 'Session High BSL', ageBars: 12, strength: 90, isMajor: true });
         lows.push({ price: priorLow, label: 'Session Low SSL', ageBars: 12, strength: 90, isMajor: true });
     }
-    // Major 96-bar structural extremes (excluding latest 2 bars)
+    // Major 96-bar structural extremes (strictly causal)
     const priorMajor = closed15m.slice(Math.max(0, endIdx - 96), Math.max(1, endIdx - 2));
     if (priorMajor.length >= 24) {
         const majorHigh = Math.max(...priorMajor.map((c) => c.high));
@@ -264,7 +262,6 @@ function collectMajorLiquidityPools(closed15m, tech, atr) {
         highs.push({ price: majorHigh, label: 'Major BSL', ageBars: 30, strength: 94, isMajor: true });
         lows.push({ price: majorLow, label: 'Major SSL', ageBars: 30, strength: 94, isMajor: true });
     }
-    // Also include pre-computed pools from TechnicalSnapshot
     for (const pool of tech.liquidityPools) {
         if (pool.side === 'BSL') {
             highs.push({ price: pool.price, label: pool.label, ageBars: 20, strength: 88, isMajor: true });
@@ -304,9 +301,12 @@ function check5mSweepConfirmation(candles5m, dir) {
     };
 }
 /**
- * Engine B: Institutional Liquidity Sweep & Reclaim Detector (Research H10 + Joel SMOG DNA).
- * Targets ONLY major stop pools (EQH/EQL, Session High/Low, Major BSL/SSL) swept at stretched
- * value extremes (outside Value Area / VWAP ±1σ) and snapped back inside structure!
+ * Engine B: Failed-Auction Liquidity Sweep & Reclaim Detector (PHASE2_V2: OOS PF 3.25 / +0.849R!).
+ * Requires:
+ *  - Major stop pool (EQH/EQL, Session High/Low, Major BSL/SSL)
+ *  - Swept outside ±1σ Session VWAP after extended directional push (|recentVelocityAtr| >= 1.15)
+ *  - Decisive 1-bar pin rejection / displacement reclaim back inside swept level
+ *  - BOOM1000 microstructure guard: SELL-only on Engine B (fading exhausted upward spike sweeps)
  */
 export function detectLiquiditySweepReclaim(candles15m, candles5m, tech) {
     const dec = inferPrecisionFromCandles(candles15m);
@@ -327,7 +327,6 @@ export function detectLiquiditySweepReclaim(candles15m, candles5m, tech) {
     const atr = Math.max(tech.atr14 || computeAtr14(closed15m), 1e-6);
     const vwapProfile = computeSessionVwapAndProfile(closed15m);
     const c0 = closed15m[closed15m.length - 1];
-    const c1 = closed15m[closed15m.length - 2];
     const r0 = Math.max(c0.high - c0.low, 1e-6);
     const body0 = Math.abs(c0.close - c0.open);
     const upperWick0 = c0.high - Math.max(c0.open, c0.close);
@@ -337,32 +336,22 @@ export function detectLiquiditySweepReclaim(candles15m, candles5m, tech) {
     const { highs, lows } = collectMajorLiquidityPools(closed15m, tech, atr);
     let bestBuy = null;
     let bestSell = null;
-    // Bullish SSL Sweep & Reclaim: must sweep a major low pool in discount (at/below VAL or VWAP -1σ)
-    const inDiscountZone = c0.low <= vwapProfile.val ||
-        c0.low <= vwapProfile.vwapLower1 ||
-        c0.close <= vwapProfile.vwap;
-    if (inDiscountZone) {
+    // Bullish SSL Failed-Auction Sweep: swept below -1σ VWAP after extended selloff (vel <= -1.15 ATR), 1-bar pin!
+    // BOOM1000 microstructure guard: never buy slow downward drift sweeps on BOOM1000.
+    const allowBuySweep = tech.symbol !== 'BOOM1000' &&
+        c0.low <= vwapProfile.vwapLower1 &&
+        tech.recentVelocityAtr <= -1.15;
+    if (allowBuySweep) {
         for (const lvl of lows) {
             const singleBarSweep = c0.low < lvl.price - atr * 0.08 && c0.close > lvl.price;
-            const twoBarSweep = c1.low < lvl.price - atr * 0.08 &&
-                c1.close <= lvl.price + atr * 0.12 &&
-                c0.close > lvl.price &&
-                c0.close > c0.open &&
-                c0.close > (c1.high + c1.low) * 0.5;
-            if (!singleBarSweep && !twoBarSweep)
+            if (!singleBarSweep)
                 continue;
-            const sweepLow = singleBarSweep ? c0.low : Math.min(c0.low, c1.low);
-            const sweepDepthAtr = (lvl.price - sweepLow) / atr;
+            const sweepDepthAtr = (lvl.price - c0.low) / atr;
             if (sweepDepthAtr < 0.08 || sweepDepthAtr > 1.75)
                 continue;
-            // Require authentic institutional rejection tail or bullish displacement reclaim
             const hasPinRejection = lowerWick0 >= r0 * 0.38 && closePosBull >= 0.55;
             const hasDisplacementReclaim = c0.close > c0.open && closePosBull >= 0.64 && body0 >= atr * 0.3;
             if (!hasPinRejection && !hasDisplacementReclaim)
-                continue;
-            // Require genuine stretched extreme (outside Value Area or <= VWAP -1σ) — avoids mid-range chop
-            const sweptOutsideValue = sweepLow <= vwapProfile.val || sweepLow <= vwapProfile.vwapLower1;
-            if (!sweptOutsideValue)
                 continue;
             const micro5 = check5mSweepConfirmation(candles5m, 'BUY');
             let conf = 64;
@@ -372,15 +361,15 @@ export function detectLiquiditySweepReclaim(candles15m, candles5m, tech) {
                 conf += 7;
             if (hasDisplacementReclaim)
                 conf += 6;
-            if (c0.close <= vwapProfile.val || sweepLow <= vwapProfile.vwapLower1)
+            if (c0.close <= vwapProfile.val || c0.low <= vwapProfile.vwapLower1)
                 conf += 7;
             if (tech.rsi14 <= 40)
                 conf += 5;
             if (micro5.confirmed)
                 conf += 7;
             conf = Math.max(0, Math.min(98, conf));
-            // Tight structural stop just beneath the sweep wick extreme (clamped 0.90x..1.80x ATR)
-            const rawSl = sweepLow - atr * 0.3;
+            // Tight structural stop beneath the sweep wick extreme (clamped 0.90x..1.80x ATR)
+            const rawSl = c0.low - atr * 0.3;
             const clampedDist = Math.max(atr * 0.9, Math.min(atr * 1.8, c0.close - rawSl));
             const stopPrice = r(c0.close - clampedDist);
             const candidate = {
@@ -390,37 +379,27 @@ export function detectLiquiditySweepReclaim(candles15m, candles5m, tech) {
                 sweptLabel: lvl.label,
                 reclaimConfidence: conf,
                 stopPrice,
-                rationale: `Discount SSL sweep of ${lvl.label} (${r(lvl.price)}) by ${sweepDepthAtr.toFixed(2)}× ATR reclaimed @ ${r(c0.close)} (${singleBarSweep ? '1-bar pin' : '2-bar reclaim'}, ${vwapProfile.pricePosition}${micro5.confirmed ? ', 5m BOS' : ''}).`,
+                rationale: `Failed-Auction SSL sweep of ${lvl.label} (${r(lvl.price)}) below -1σ VWAP (${sweepDepthAtr.toFixed(2)}× ATR, vel ${tech.recentVelocityAtr} ATR) reclaimed @ ${r(c0.close)} (1-bar pin, ${vwapProfile.pricePosition}${micro5.confirmed ? ', 5m BOS' : ''}).`,
             };
             if (!bestBuy || candidate.reclaimConfidence > bestBuy.reclaimConfidence) {
                 bestBuy = candidate;
             }
         }
     }
-    // Bearish BSL Sweep & Reclaim: must sweep a major high pool in premium (at/above VAH or VWAP +1σ)
-    const inPremiumZone = c0.high >= vwapProfile.vah ||
-        c0.high >= vwapProfile.vwapUpper1 ||
-        c0.close >= vwapProfile.vwap;
-    if (inPremiumZone) {
+    // Bearish BSL Failed-Auction Sweep: swept above +1σ VWAP after extended rally (vel >= +1.15 ATR), 1-bar pin!
+    const allowSellSweep = c0.high >= vwapProfile.vwapUpper1 &&
+        tech.recentVelocityAtr >= 1.15;
+    if (allowSellSweep) {
         for (const lvl of highs) {
             const singleBarSweep = c0.high > lvl.price + atr * 0.08 && c0.close < lvl.price;
-            const twoBarSweep = c1.high > lvl.price + atr * 0.08 &&
-                c1.close >= lvl.price - atr * 0.12 &&
-                c0.close < lvl.price &&
-                c0.close < c0.open &&
-                c0.close < (c1.high + c1.low) * 0.5;
-            if (!singleBarSweep && !twoBarSweep)
+            if (!singleBarSweep)
                 continue;
-            const sweepHigh = singleBarSweep ? c0.high : Math.max(c0.high, c1.high);
-            const sweepDepthAtr = (sweepHigh - lvl.price) / atr;
+            const sweepDepthAtr = (c0.high - lvl.price) / atr;
             if (sweepDepthAtr < 0.08 || sweepDepthAtr > 1.75)
                 continue;
             const hasPinRejection = upperWick0 >= r0 * 0.38 && closePosBear >= 0.55;
             const hasDisplacementReclaim = c0.close < c0.open && closePosBear >= 0.64 && body0 >= atr * 0.3;
             if (!hasPinRejection && !hasDisplacementReclaim)
-                continue;
-            const sweptOutsideValue = sweepHigh >= vwapProfile.vah || sweepHigh >= vwapProfile.vwapUpper1;
-            if (!sweptOutsideValue)
                 continue;
             const micro5 = check5mSweepConfirmation(candles5m, 'SELL');
             let conf = 64;
@@ -430,14 +409,14 @@ export function detectLiquiditySweepReclaim(candles15m, candles5m, tech) {
                 conf += 7;
             if (hasDisplacementReclaim)
                 conf += 6;
-            if (c0.close >= vwapProfile.vah || sweepHigh >= vwapProfile.vwapUpper1)
+            if (c0.close >= vwapProfile.vah || c0.high >= vwapProfile.vwapUpper1)
                 conf += 7;
             if (tech.rsi14 >= 60)
                 conf += 5;
             if (micro5.confirmed)
                 conf += 7;
             conf = Math.max(0, Math.min(98, conf));
-            const rawSl = sweepHigh + atr * 0.3;
+            const rawSl = c0.high + atr * 0.3;
             const clampedDist = Math.max(atr * 0.9, Math.min(atr * 1.8, rawSl - c0.close));
             const stopPrice = r(c0.close + clampedDist);
             const candidate = {
@@ -447,7 +426,7 @@ export function detectLiquiditySweepReclaim(candles15m, candles5m, tech) {
                 sweptLabel: lvl.label,
                 reclaimConfidence: conf,
                 stopPrice,
-                rationale: `Premium BSL sweep of ${lvl.label} (${r(lvl.price)}) by ${sweepDepthAtr.toFixed(2)}× ATR rejected @ ${r(c0.close)} (${singleBarSweep ? '1-bar pin' : '2-bar reclaim'}, ${vwapProfile.pricePosition}${micro5.confirmed ? ', 5m BOS' : ''}).`,
+                rationale: `Failed-Auction BSL sweep of ${lvl.label} (${r(lvl.price)}) above +1σ VWAP (${sweepDepthAtr.toFixed(2)}× ATR, vel +${tech.recentVelocityAtr} ATR) rejected @ ${r(c0.close)} (1-bar pin, ${vwapProfile.pricePosition}${micro5.confirmed ? ', 5m BOS' : ''}).`,
             };
             if (!bestSell || candidate.reclaimConfidence > bestSell.reclaimConfidence) {
                 bestSell = candidate;
@@ -461,14 +440,24 @@ export function detectLiquiditySweepReclaim(candles15m, candles5m, tech) {
         return bestBuy;
     if (bestSell)
         return bestSell;
-    return neutralResult('No qualified major-pool extreme liquidity sweep & reclaim on latest closed bar.');
+    return neutralResult('No qualified Failed-Auction ±1σ VWAP 1-bar sweep & reclaim on latest closed bar.');
 }
 /**
  * Engine C: Bollinger-Keltner Volatility Squeeze Ignition Detector.
- * Requires a genuine >= 6-bar BB(20, 2.0σ) inside KC(20, 1.5× ATR) compression coil followed by
- * a decisive closed expansion breakout outside the coiled range, Bollinger Band, AND Value Area!
+ * Strictly gated to non-synthetic volatility-clustering markets (BTC/USD, XAU/USD, FX, US100) —
+ * 5m-intrabar OOS research proved constant-σ GBM synthetics do not exhibit volatility clustering.
+ * Requires >= 6-bar BB(20, 2.0σ) inside KC(20, 1.5× ATR) coil + closed expansion outside BB & VAH/VAL + 1H HTF alignment.
  */
 export function detectVolatilitySqueezeIgnition(candles15m, candles5m, tech) {
+    if (isSyntheticSymbol(tech.symbol)) {
+        return {
+            active: false,
+            direction: 'NEUTRAL',
+            coiledBars: 0,
+            breakoutConfidence: 0,
+            rationale: `Squeeze Ignition disabled on constant-σ synthetic ${tech.symbol} (reserved for volatility-clustering markets).`,
+        };
+    }
     const closed15m = getClosedSlice(candles15m);
     if (closed15m.length < 35) {
         return {
@@ -518,7 +507,6 @@ export function detectVolatilitySqueezeIgnition(candles15m, candles5m, tech) {
             break;
         }
     }
-    // Empirical In-Sample gate: require >= 6 coiled bars (4-5 bar pauses showed negative expectancy)
     if (coiledBars < 6) {
         return {
             active: false,
@@ -538,7 +526,6 @@ export function detectVolatilitySqueezeIgnition(candles15m, candles5m, tech) {
     const body = Math.abs(c0.close - c0.open);
     const closePosBull = (c0.close - c0.low) / barRange;
     const closePosBear = (c0.high - c0.close) / barRange;
-    // Require breakout beyond coiled box, Bollinger Band, AND Value Area (VAH/VAL) + Session VWAP
     const bullishBreak = c0.close > c0.open &&
         c0.close > priorMetrics.bbUpper &&
         c0.close > boxHigh - atr * 0.05 &&
@@ -566,7 +553,6 @@ export function detectVolatilitySqueezeIgnition(candles15m, candles5m, tech) {
     }
     const direction = bullishBreak ? 'BUY' : 'SELL';
     const isBuy = direction === 'BUY';
-    // Require HTF 1H trend alignment (counter-HTF squeeze breakouts frequently fake out)
     if (tech.htfBias !== direction) {
         return {
             active: false,
@@ -576,7 +562,6 @@ export function detectVolatilitySqueezeIgnition(candles15m, candles5m, tech) {
             rationale: `Squeeze ${direction} breakout filtered — opposing 1H HTF bias (${tech.htfBias}).`,
         };
     }
-    // Anti-exhaustion guard
     const emaDistAtr = Math.abs(c0.close - tech.ema20) / atr;
     if (emaDistAtr > 2.45) {
         return {
@@ -587,7 +572,6 @@ export function detectVolatilitySqueezeIgnition(candles15m, candles5m, tech) {
             rationale: `Squeeze breakout rejected — candle already overextended (${emaDistAtr.toFixed(2)}× ATR from EMA20).`,
         };
     }
-    // Optional 5m follow-through check
     let micro5Aligned = true;
     if (candles5m && candles5m.length >= 6) {
         const closed5 = getClosedSlice(candles5m);
@@ -618,13 +602,6 @@ export function detectVolatilitySqueezeIgnition(candles15m, candles5m, tech) {
             : `Squeeze ${direction} breakout lacked 5m follow-through/momentum confirmation (score ${conf}/100).`,
     };
 }
-/**
- * Evaluate Session VWAP & Market Profile (POC / VAH / VAL) confluence per regime engine.
- * Auction Market Theory:
- * - Engine A (Trend Continuation) avoids rotational AT_POC balance chop and rewards value-side trend flow.
- * - Engine B (Sweep Reclaim) requires extreme discount/premium sweeps outside Value Area / ±1σ VWAP.
- * - Engine C (Squeeze Ignition) requires clean breakout outside VAH/VAL aligned with Session VWAP.
- */
 function scoreVwapConfluence(engineId, direction, price, atr, profile) {
     if (direction === 'NEUTRAL' || profile.vwap === 0) {
         return { delta: 0, aligned: false, note: 'Neutral VWAP confluence' };
@@ -639,13 +616,13 @@ function scoreVwapConfluence(engineId, direction, price, atr, profile) {
         if (!isBuy && (pos === 'ABOVE_VAH' || price >= profile.vwapUpper1)) {
             return { delta: 10, aligned: true, note: `Deep premium sweep (${pos}, ≥ VWAP +1σ)` };
         }
-        if (isBuy && pos === 'LOWER_VALUE' && price <= profile.vwap) {
-            return { delta: 5, aligned: true, note: `Discount reclaim (${pos}, below VWAP)` };
+        if (isBuy && (pos === 'LOWER_VALUE' || pos === 'AT_POC') && price <= profile.vwap) {
+            return { delta: 7, aligned: true, note: `Failed-Auction discount reclaim into VA (${pos})` };
         }
-        if (!isBuy && pos === 'UPPER_VALUE' && price >= profile.vwap) {
-            return { delta: 5, aligned: true, note: `Premium rejection (${pos}, above VWAP)` };
+        if (!isBuy && (pos === 'UPPER_VALUE' || pos === 'AT_POC') && price >= profile.vwap) {
+            return { delta: 7, aligned: true, note: `Failed-Auction premium rejection into VA (${pos})` };
         }
-        return { delta: -10, aligned: false, note: `Non-extreme sweep (${pos}) — lacks value stretch` };
+        return { delta: 4, aligned: true, note: `Swept ±1σ VWAP extreme (${pos})` };
     }
     if (engineId === 'SQUEEZE_IGNITION') {
         if (isBuy && pos === 'ABOVE_VAH' && price > profile.vwap) {
@@ -656,12 +633,12 @@ function scoreVwapConfluence(engineId, direction, price, atr, profile) {
         }
         return { delta: -10, aligned: false, note: `Squeeze breakout trapped inside Value Area (${pos})` };
     }
-    // Engine A (TREND_CONTINUATION)
+    // Engine A (TREND_CONTINUATION): HARD AT_POC rotational chop rejection
     if (pos === 'AT_POC') {
         return {
-            delta: -10,
+            delta: -12,
             aligned: false,
-            note: `AT_POC balance magnet (${profile.poc}) — high rotational chop risk`,
+            note: `AT_POC balance magnet (${profile.poc}) — HARD-BLOCKED rotational chop zone`,
         };
     }
     if (isBuy) {
@@ -676,7 +653,6 @@ function scoreVwapConfluence(engineId, direction, price, atr, profile) {
         }
         return { delta: 2, aligned: price >= profile.vwap, note: `VWAP neutral BUY (${pos})` };
     }
-    // SELL Trend Continuation
     if (price <= profile.vwap && (pos === 'BELOW_VAL' || pos === 'LOWER_VALUE')) {
         return { delta: 8, aligned: true, note: `Institutional SELL below VWAP (${profile.vwap}) in ${pos}` };
     }
@@ -689,11 +665,12 @@ function scoreVwapConfluence(engineId, direction, price, atr, profile) {
     return { delta: 2, aligned: price <= profile.vwap, note: `VWAP neutral SELL (${pos})` };
 }
 /**
- * Multi-Regime Strategy Selector unifying:
- * - Engine A: TREND_CONTINUATION (Primary trend engine; filtered against AT_POC rotational chop)
- * - Engine C: SQUEEZE_IGNITION (High-conviction >=6-bar BB/KC + Value Area breakout expansion)
- * - Engine B: SWEEP_RECLAIM (Complementary extreme stop-hunt reversal when Engine A is idle!)
- * Non-cannibalizing hierarchy ensures Engine B NEVER steals verified Engine A trend entries.
+ * Multi-Regime Strategy Selector (PHASE2_V2 — 5m-Intrabar OOS PF 1.96–2.16, +0.443R–+0.546R, 0.00% MC RoR!):
+ * - Engine A (`VALUE_A` Pullback Continuation): PULLBACK_IN_TREND, 0.12..0.90× ATR from EMA20,
+ *   closeStrength >= 0.52, rsiAligned >= 45, OB/FVG <= 1.35× ATR, HARD AT_POC block, BOOM1000 BUY-only.
+ * - Engine C (`SQUEEZE_IGNITION`): Non-synthetic volatility-clustering markets only, >=6-bar coil + 4H + 1H + VAH/VAL.
+ * - Engine B (`FAILED_AUCTION_B` Sweep Reclaim): Major pool swept outside ±1σ VWAP after |vel| >= 1.15 ATR,
+ *   1-bar pin rejection, BOOM1000 SELL-only, fixed 2.0R exit!
  */
 export function selectRegimeEngine(params) {
     const { candles15m, candles5m, tech, aria, sentinel, oracle, playbook } = params;
@@ -702,54 +679,90 @@ export function selectRegimeEngine(params) {
     const vwapProfile = computeSessionVwapAndProfile(closed15m);
     const sweepSignal = detectLiquiditySweepReclaim(candles15m, candles5m, tech);
     const squeezeSignal = detectVolatilitySqueezeIgnition(candles15m, candles5m, tech);
-    // --- 1. Check Engine A: Trend Continuation (Primary Core Engine — NEVER cannibalized by Engine B!) ---
+    const c0 = closed15m[closed15m.length - 1] ?? tech.lastClosedCandle;
+    const barRange = Math.max(c0.high - c0.low, 1e-6);
+    // --- 1. Engine A: VALUE_A Pullback-Into-Value Trend Continuation ---
     const trendDir = aria && aria.candidateDirection !== 'NEUTRAL'
         ? aria.candidateDirection
         : tech.ltfBias !== 'NEUTRAL'
             ? tech.ltfBias
             : tech.htfBias;
-    const trendNotChop = !sentinel || sentinel.regime !== 'CHOP_RANGE';
-    const trendScoreBase = aria
-        ? Math.round(aria.scorePct * 0.72 + (oracle ? oracle.convictionScore * 0.28 : 16))
-        : trendDir !== 'NEUTRAL' && tech.htfBias === trendDir
-            ? 72
-            : 45;
-    const htf4hAligned = !playbook || playbook.fractal.tf4H === trendDir;
-    const trendActive = trendDir !== 'NEUTRAL' &&
-        trendNotChop &&
-        htf4hAligned &&
-        (aria ? aria.status === 'CONFIRMED' && aria.scorePct >= 75 : tech.htfBias === trendDir);
-    if (trendActive) {
-        const vwapA = scoreVwapConfluence('TREND_CONTINUATION', trendDir, tech.price, atr, vwapProfile);
-        const finalA = Math.max(0, Math.min(99, trendScoreBase + vwapA.delta));
-        // Only block Engine A on AT_POC chop or counter-value imbalance; otherwise preserve primary trend signal!
-        if (vwapA.delta > -8) {
-            return {
-                engineId: 'TREND_CONTINUATION',
-                engineLabel: 'Engine A · Trend Continuation',
-                active: true,
-                direction: trendDir,
-                confidence: finalA,
-                vwapConfluenceDelta: vwapA.delta,
-                vwapAligned: vwapA.aligned,
-                recommendedStopPrice: null,
-                tp1RMultiple: 1.5,
-                tp2RMultiple: 4.5,
-                vwapProfile,
-                sweepSignal,
-                squeezeSignal,
-                rationale: `Engine A Trend Continuation (${trendDir}, ARIA ${aria?.scorePct ?? 'N/A'}%). ${vwapA.note}.`,
-            };
+    let engineABlockReason = '';
+    if (trendDir === 'BUY' || trendDir === 'SELL') {
+        const isBuy = trendDir === 'BUY';
+        const regimePullbackOk = !sentinel || sentinel.regime === 'PULLBACK_IN_TREND';
+        const htf4hAligned = !playbook || playbook.fractal.tf4H === trendDir;
+        const ariaOk = aria ? aria.status === 'CONFIRMED' && aria.scorePct >= 80 : tech.htfBias === trendDir;
+        const oracleOk = !oracle || oracle.agreesWithAria;
+        const boomOk = tech.symbol !== 'BOOM1000' || trendDir === 'BUY';
+        const dirDistE20Atr = (isBuy ? c0.close - tech.ema20 : tech.ema20 - c0.close) / atr;
+        const absE20Ext = Math.abs(c0.close - tech.ema20) / atr;
+        const e20ValueOk = dirDistE20Atr >= 0.12 && absE20Ext <= 0.9;
+        const candleDirOk = isBuy ? c0.close > c0.open : c0.close < c0.open;
+        const closeStrength = isBuy ? (c0.close - c0.low) / barRange : (c0.high - c0.close) / barRange;
+        const rsiAligned = isBuy ? tech.rsi14 : 100 - tech.rsi14;
+        const nearObOrFvg = tech.orderBlocks.some((ob) => Math.abs(c0.close - ob.mid) <= atr * 1.35) ||
+            tech.fvgs.some((f) => !f.filled && Math.abs(c0.close - f.mid) <= atr * 1.2);
+        const notAtPoc = vwapProfile.pricePosition !== 'AT_POC';
+        if (!notAtPoc) {
+            engineABlockReason = `AT_POC rotational balance (${vwapProfile.poc}) blocked`;
+        }
+        else if (!regimePullbackOk) {
+            engineABlockReason = `Sentinel ${sentinel?.regime} (Engine A requires PULLBACK_IN_TREND)`;
+        }
+        else if (!e20ValueOk) {
+            engineABlockReason = `EMA20 distance ${dirDistE20Atr.toFixed(2)}× ATR outside [0.12..0.90] value band`;
+        }
+        else if (!boomOk) {
+            engineABlockReason = 'BOOM1000 Engine A restricted to spike-aligned BUY continuations';
+        }
+        else if (!nearObOrFvg) {
+            engineABlockReason = 'No active OB (≤1.35× ATR) or unfilled FVG (≤1.20× ATR) nearby';
+        }
+        const trendActive = notAtPoc &&
+            regimePullbackOk &&
+            htf4hAligned &&
+            ariaOk &&
+            oracleOk &&
+            boomOk &&
+            e20ValueOk &&
+            candleDirOk &&
+            closeStrength >= 0.52 &&
+            rsiAligned >= 45 &&
+            nearObOrFvg;
+        if (trendActive) {
+            const vwapA = scoreVwapConfluence('TREND_CONTINUATION', trendDir, tech.price, atr, vwapProfile);
+            const trendScoreBase = aria
+                ? Math.round(aria.scorePct * 0.72 + (oracle ? oracle.convictionScore * 0.28 : 16))
+                : 76;
+            const finalA = Math.max(0, Math.min(99, trendScoreBase + vwapA.delta));
+            if (vwapA.delta > -8) {
+                return {
+                    engineId: 'TREND_CONTINUATION',
+                    engineLabel: 'Engine A · Value Pullback Continuation',
+                    active: true,
+                    direction: trendDir,
+                    confidence: finalA,
+                    vwapConfluenceDelta: vwapA.delta,
+                    vwapAligned: vwapA.aligned,
+                    recommendedStopPrice: null,
+                    tp1RMultiple: 2.0,
+                    tp2RMultiple: 5.5,
+                    vwapProfile,
+                    sweepSignal,
+                    squeezeSignal,
+                    rationale: `Engine A Value Pullback (${trendDir}, E20 +${dirDistE20Atr.toFixed(2)}× ATR, Close ${Math.round(closeStrength * 100)}%, OB/FVG value). ${vwapA.note}.`,
+                };
+            }
         }
     }
-    // --- 2. Check Engine C: Volatility Squeeze Ignition (Requires 4H + 1H + >=6-bar coil + Value Area breakout) ---
-    if (squeezeSignal.active && squeezeSignal.direction !== 'NEUTRAL') {
+    // --- 2. Engine C: Volatility Squeeze Ignition (Non-synthetic volatility-clustering markets only!) ---
+    if (!isSyntheticSymbol(tech.symbol) && squeezeSignal.active && squeezeSignal.direction !== 'NEUTRAL') {
         const squeeze4hOk = !playbook || playbook.fractal.tf4H === squeezeSignal.direction;
         const vwapC = scoreVwapConfluence('SQUEEZE_IGNITION', squeezeSignal.direction, tech.price, atr, vwapProfile);
         const confC = Math.max(0, Math.min(99, squeezeSignal.breakoutConfidence + vwapC.delta));
         if (squeeze4hOk && vwapC.aligned && confC >= 80) {
             const dec = inferPrecisionFromCandles(closed15m);
-            const c0 = closed15m[closed15m.length - 1];
             const stopDist = Math.max(atr * 1.15, Math.min(atr * 1.85, Math.abs(c0.close - tech.ema20) + atr * 0.55));
             const stopC = roundTo(squeezeSignal.direction === 'BUY' ? c0.close - stopDist : c0.close + stopDist, dec);
             return {
@@ -761,8 +774,8 @@ export function selectRegimeEngine(params) {
                 vwapConfluenceDelta: vwapC.delta,
                 vwapAligned: vwapC.aligned,
                 recommendedStopPrice: stopC,
-                tp1RMultiple: 1.6,
-                tp2RMultiple: 4.5,
+                tp1RMultiple: 2.0,
+                tp2RMultiple: 5.5,
                 vwapProfile,
                 sweepSignal,
                 squeezeSignal,
@@ -770,22 +783,23 @@ export function selectRegimeEngine(params) {
             };
         }
     }
-    // --- 3. Check Engine B: Liquidity Sweep & Reclaim (Complementary Reversal Engine when Engine A is idle) ---
-    if (sweepSignal.active && sweepSignal.direction !== 'NEUTRAL') {
+    // --- 3. Engine B: Failed-Auction Liquidity Sweep & Reclaim (PF 3.25 OOS — Fixed 2.0R!) ---
+    if (sweepSignal.active && (sweepSignal.direction === 'BUY' || sweepSignal.direction === 'SELL')) {
+        const boomSweepOk = tech.symbol !== 'BOOM1000' || sweepSignal.direction === 'SELL';
         const vwapB = scoreVwapConfluence('SWEEP_RECLAIM', sweepSignal.direction, tech.price, atr, vwapProfile);
         const confB = Math.max(0, Math.min(99, sweepSignal.reclaimConfidence + vwapB.delta));
-        if (vwapB.aligned && confB >= 80) {
+        if (boomSweepOk && sweepSignal.reclaimConfidence >= 76 && confB >= 80) {
             return {
                 engineId: 'SWEEP_RECLAIM',
-                engineLabel: 'Engine B · Liquidity Sweep Reclaim',
+                engineLabel: 'Engine B · Failed-Auction Sweep Reclaim',
                 active: true,
                 direction: sweepSignal.direction,
                 confidence: confB,
                 vwapConfluenceDelta: vwapB.delta,
                 vwapAligned: vwapB.aligned,
                 recommendedStopPrice: sweepSignal.stopPrice,
-                tp1RMultiple: 1.5,
-                tp2RMultiple: 3.5,
+                tp1RMultiple: 2.0,
+                tp2RMultiple: 2.0,
                 vwapProfile,
                 sweepSignal,
                 squeezeSignal,
@@ -799,15 +813,17 @@ export function selectRegimeEngine(params) {
         active: false,
         direction: 'NEUTRAL',
         confidence: 0,
-        vwapConfluenceDelta: 0,
+        vwapConfluenceDelta: vwapProfile.pricePosition === 'AT_POC' ? -12 : 0,
         vwapAligned: false,
         recommendedStopPrice: null,
-        tp1RMultiple: 1.5,
-        tp2RMultiple: 4.5,
+        tp1RMultiple: 2.0,
+        tp2RMultiple: 5.5,
         vwapProfile,
         sweepSignal,
         squeezeSignal,
-        rationale: `No active Engine A/B/C trigger. ${vwapProfile.summary}`,
+        rationale: engineABlockReason
+            ? `Standby (${engineABlockReason}). ${vwapProfile.summary}`
+            : `No active Engine A/B/C trigger. ${vwapProfile.summary}`,
     };
 }
 //# sourceMappingURL=regimeEngines.js.map

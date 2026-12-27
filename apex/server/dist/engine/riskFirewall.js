@@ -55,9 +55,10 @@ export const RISK_PROFILES = {
         requireClosedCandle: true,
         requireOracleAlignment: true,
         maxConcurrentPositions: 3,
-        earlyBreakevenAt1R: true,
+        earlyBreakevenAt1R: false,
         trailingStopEnabled: true,
-        trailingAtrMultiple: 0.9,
+        trailingAtrMultiple: 2.2,
+        deadTradeTimeStopBars: 0,
     },
     BALANCED: {
         riskProfile: 'BALANCED',
@@ -68,9 +69,10 @@ export const RISK_PROFILES = {
         requireClosedCandle: true,
         requireOracleAlignment: true,
         maxConcurrentPositions: 5,
-        earlyBreakevenAt1R: true,
+        earlyBreakevenAt1R: false,
         trailingStopEnabled: true,
-        trailingAtrMultiple: 1.25,
+        trailingAtrMultiple: 2.4,
+        deadTradeTimeStopBars: 0,
     },
     AGGRESSIVE: {
         riskProfile: 'AGGRESSIVE',
@@ -81,9 +83,10 @@ export const RISK_PROFILES = {
         requireClosedCandle: false,
         requireOracleAlignment: false,
         maxConcurrentPositions: 6,
-        earlyBreakevenAt1R: true,
+        earlyBreakevenAt1R: false,
         trailingStopEnabled: true,
-        trailingAtrMultiple: 1.25,
+        trailingAtrMultiple: 2.4,
+        deadTradeTimeStopBars: 0,
     },
 };
 export const DEFAULT_RISK_CONFIG = {
@@ -101,13 +104,13 @@ export const DEFAULT_RISK_CONFIG = {
     maxConcurrentPositions: 5,
     allowTokyoAutopilot: true,
     autoBreakevenAtTp1: true,
-    earlyBreakevenAt1R: true,
+    earlyBreakevenAt1R: false,
     trailingStopEnabled: true,
-    trailingAtrMultiple: 1.25,
+    trailingAtrMultiple: 2.4,
     maxClusterRiskPct: 2.0,
     newsBlackoutEnabled: true,
     structureEarlyExitEnabled: true,
-    deadTradeTimeStopBars: 16,
+    deadTradeTimeStopBars: 0,
     autoOptimizeEnabled: true,
 };
 /**
@@ -144,19 +147,24 @@ export function getContractMultiplier(symbol) {
     }
 }
 export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, playbook, symbolPolicy, convictionContext) {
-    if (aria.candidateDirection === 'NEUTRAL')
+    const pbMatch = playbook;
+    const reg = pbMatch?.regimeSelection;
+    const isEngineB = Boolean((reg?.active && reg.engineId === 'SWEEP_RECLAIM') ||
+        convictionContext?.strategyEngine === 'SWEEP_RECLAIM');
+    const isEngineC = Boolean((reg?.active && reg.engineId === 'SQUEEZE_IGNITION') ||
+        convictionContext?.strategyEngine === 'SQUEEZE_IGNITION');
+    const dir = (isEngineB || isEngineC) && (reg?.direction === 'BUY' || reg?.direction === 'SELL')
+        ? reg.direction
+        : aria.candidateDirection;
+    if (dir === 'NEUTRAL')
         return null;
-    const dir = aria.candidateDirection;
     const isSell = dir === 'SELL';
     const atr = Math.max(tech.atr14, 1e-4);
     // Confirmed closed-candle MARKET execution ONLY:
-    // 5,176-bar real Deriv Walk-Forward testing proved blind resting LIMIT orders lose -$966 by catching falling knives
-    // without a rejection close, whereas waiting for closed-candle displacement delivers +0.13R / PF 1.44!
     const useLimitEq = false;
     const price = tech.price;
     // Determine structural stop loss anchored above/below EMA50 & nearest aligned FVG/OB with ATR buffer
     const nearestAlignedFvg = tech.fvgs.find((f) => isSell ? f.type === 'L-FVG' && f.high >= price - atr * 0.5 : f.type === 'B-FVG' && f.low <= price + atr * 0.5);
-    const nearestOpposingOB = tech.orderBlocks.find((o) => isSell ? o.type === '+OB' && o.high < price : o.type === '-OB' && o.low > price);
     const majorLiquidity = tech.liquidityPools.find((l) => isSell ? l.id === 'liq-major-low' : l.id === 'liq-major-high');
     let stopLoss;
     let takeProfit1;
@@ -164,20 +172,41 @@ export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, p
     let takeProfit3;
     const fractalTighten = playbook && playbook.fractal.alignedCount === 4 ? 0.94 : 1.0;
     const minSlAtr = Math.max(1.2, (riskConfig.slAtrBuffer || 1.35) * fractalTighten);
-    if (isSell) {
+    if (isEngineB) {
+        // Engine B (Failed-Auction Sweep & Reclaim — PF 3.25 / +0.849R OOS!):
+        // Anchor stop at sweep extreme (bounded safely within 0.8x-2.3x ATR Iron Stop) and take clean Fixed 2.0R exit!
+        const recSl = reg?.recommendedStopPrice ?? reg?.sweepSignal?.stopPrice ?? null;
+        if (isSell) {
+            const candidateSl = recSl !== null && recSl > price ? recSl : price + atr * 1.25;
+            stopLoss = Math.min(price + atr * 2.3, Math.max(price + atr * 0.8, candidateSl));
+            const riskDist = Math.max(stopLoss - price, atr * 0.8);
+            takeProfit1 = price - riskDist * 2.0;
+            takeProfit2 = takeProfit1;
+            takeProfit3 = takeProfit1;
+        }
+        else {
+            const candidateSl = recSl !== null && recSl < price ? recSl : price - atr * 1.25;
+            stopLoss = Math.max(price - atr * 2.3, Math.min(price - atr * 0.8, candidateSl));
+            const riskDist = Math.max(price - stopLoss, atr * 0.8);
+            takeProfit1 = price + riskDist * 2.0;
+            takeProfit2 = takeProfit1;
+            takeProfit3 = takeProfit1;
+        }
+    }
+    else if (isSell) {
         const structuralRoof = Math.max(tech.ema50, tech.latestCandle.high, nearestAlignedFvg ? nearestAlignedFvg.high : tech.ema50);
         const rawSl = Math.max(structuralRoof + atr * 0.5, price + atr * minSlAtr);
         const maxSl = price + atr * 2.3;
         stopLoss = Math.min(rawSl, maxSl);
         const riskDist = Math.max(stopLoss - price, atr * 0.95);
-        takeProfit1 = nearestOpposingOB
-            ? Math.min(price - riskDist * 1.35, Math.max(nearestOpposingOB.high, price - riskDist * 1.85))
-            : price - riskDist * 1.5;
-        // Joel $900->$26k Asymmetric Runner DNA: bank 50% at TP1 (+1.5R), let 50% runner trail cleanly toward +4.5R liquidity!
-        takeProfit2 = majorLiquidity
-            ? Math.min(price - riskDist * 3.4, Math.max(majorLiquidity.price, price - riskDist * 4.8))
-            : price - riskDist * 4.5;
-        takeProfit3 = price - riskDist * 6.0;
+        // Runner V3 (5m-intrabar OOS PF 1.96-2.16, 0.00% MC RoR):
+        // Let winners breathe to TP1 = +2.0R (bank 50% + lock BE), then wide 2.4x ATR closed-bar trail toward +5.5R!
+        takeProfit1 = price - riskDist * 2.0;
+        const liqInBand = majorLiquidity &&
+            majorLiquidity.price <= price - riskDist * 4.0 &&
+            majorLiquidity.price >= price - riskDist * 6.0;
+        takeProfit2 = liqInBand ? majorLiquidity.price : price - riskDist * 5.5;
+        takeProfit3 = price - riskDist * 7.0;
     }
     else {
         const structuralFloor = Math.min(tech.ema50, tech.latestCandle.low, nearestAlignedFvg ? nearestAlignedFvg.low : tech.ema50);
@@ -185,13 +214,12 @@ export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, p
         const minSl = price - atr * 2.3;
         stopLoss = Math.max(rawSl, minSl);
         const riskDist = Math.max(price - stopLoss, atr * 0.95);
-        takeProfit1 = nearestOpposingOB
-            ? Math.max(price + riskDist * 1.35, Math.min(nearestOpposingOB.low, price + riskDist * 1.85))
-            : price + riskDist * 1.5;
-        takeProfit2 = majorLiquidity
-            ? Math.max(price + riskDist * 3.4, Math.min(majorLiquidity.price, price + riskDist * 4.8))
-            : price + riskDist * 4.5;
-        takeProfit3 = price + riskDist * 6.0;
+        takeProfit1 = price + riskDist * 2.0;
+        const liqInBand = majorLiquidity &&
+            majorLiquidity.price >= price + riskDist * 4.0 &&
+            majorLiquidity.price <= price + riskDist * 6.0;
+        takeProfit2 = liqInBand ? majorLiquidity.price : price + riskDist * 5.5;
+        takeProfit3 = price + riskDist * 7.0;
     }
     const riskDist = Math.abs(price - stopLoss);
     const rr1 = Number((Math.abs(takeProfit1 - price) / Math.max(riskDist, 1e-6)).toFixed(2));
@@ -199,16 +227,20 @@ export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, p
     const atrMult = Number((riskDist / atr).toFixed(2));
     // Dynamic Multi-Pillar Conviction Sizing (0.50% A / 1.00% A+ / 1.40% A+++ APEX LOCK)
     // Auto-throttles to 0.50% on >40% daily DD or loss streaks, and caps strictly within remaining daily loss headroom.
-    const inferredEngine = convictionContext?.strategyEngine ??
-        (playbook?.id === 'LIQUIDITY_SWEEP_RECLAIM'
-            ? 'SWEEP_RECLAIM'
-            : playbook?.id === 'VOLATILITY_SQUEEZE_IGNITION'
-                ? 'SQUEEZE_IGNITION'
-                : 'TREND_CONTINUATION');
+    const inferredEngine = isEngineB
+        ? 'SWEEP_RECLAIM'
+        : isEngineC
+            ? 'SQUEEZE_IGNITION'
+            : convictionContext?.strategyEngine ??
+                (playbook?.id === 'LIQUIDITY_SWEEP_RECLAIM'
+                    ? 'SWEEP_RECLAIM'
+                    : playbook?.id === 'VOLATILITY_SQUEEZE_IGNITION'
+                        ? 'SQUEEZE_IGNITION'
+                        : 'TREND_CONTINUATION');
     const conviction = computeConvictionSizing({
         symbol: tech.symbol,
         direction: dir,
-        ariaScore: aria.scorePct,
+        ariaScore: isEngineB ? Math.max(aria.scorePct, reg?.confidence ?? 80) : aria.scorePct,
         portfolio,
         riskConfig,
         playbook,
@@ -225,8 +257,8 @@ export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, p
         symbolPolicy: symbolPolicy ?? null,
         recentConsecutiveLosses: convictionContext?.recentConsecutiveLosses ?? 0,
         openPositions: convictionContext?.openPositions ?? [],
-        vwapAligned: convictionContext?.vwapAligned ?? false,
-        regimeEngineConfirmed: convictionContext?.regimeEngineConfirmed ?? inferredEngine !== 'TREND_CONTINUATION',
+        vwapAligned: convictionContext?.vwapAligned ?? Boolean(reg?.vwapAligned),
+        regimeEngineConfirmed: convictionContext?.regimeEngineConfirmed ?? Boolean(reg?.active || isEngineB || isEngineC),
         entryPrice: price,
         stopLoss,
     });
@@ -238,8 +270,10 @@ export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, p
             ? conviction.riskDollars
             : Math.min(portfolio.equity * (riskConfig.riskPerTradePct / 100), Math.max(0, portfolio.dailyLossRemaining * 0.65));
     const multiplier = getContractMultiplier(tech.symbol);
+    // Fix #30 #4: allow up to 50.0 lots on Paper for low-price mult<=1 synthetics (R_100, BOOM1000, JD25, US100); keep cTrader capped safely!
+    const maxLotCap = portfolio.activeAccountKind === 'paper' && multiplier <= 1 ? 50.0 : 5.0;
     const rawLots = targetRiskDollars > 0 ? targetRiskDollars / Math.max(riskDist * multiplier, 1e-6) : 0;
-    const lotSize = isZeroBudget ? 0.01 : Number(Math.max(0.01, Math.min(5.0, rawLots)).toFixed(2));
+    const lotSize = isZeroBudget ? 0.01 : Number(Math.max(0.01, Math.min(maxLotCap, rawLots)).toFixed(2));
     const actualRiskDollars = isZeroBudget ? 0 : Number((lotSize * riskDist * multiplier).toFixed(2));
     const decimals = tech.symbol.includes('JPY') || tech.symbol === 'BOOM1000'
         ? 3
@@ -370,7 +404,28 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
                 : 'Clear',
         limit: config.newsBlackoutEnabled ? 'No red-folder window' : 'Advisory',
     });
-    // 5D. Anti-Knife-Catch & Live Trend Slope Rail (Prevents buying selloffs / shorting vertical squeezes on ALL pairs!)
+    // 5C-2. HARD Regime Engine & Value-Area Gate (Phase 2: enforces AT_POC chop block & routes verified Engines A/B/C!)
+    const pbMatch = playbook;
+    const reg = pbMatch?.regimeSelection;
+    const isEngineB = Boolean((reg?.active && reg.engineId === 'SWEEP_RECLAIM') ||
+        plan.strategyEngine === 'SWEEP_RECLAIM');
+    const isEngineC = Boolean((reg?.active && reg.engineId === 'SQUEEZE_IGNITION') ||
+        plan.strategyEngine === 'SQUEEZE_IGNITION');
+    const blockedByRegimeNone = Boolean(reg && (!reg.active || reg.engineId === 'NONE'));
+    const blockedByAtPoc = Boolean(!isEngineB && !isEngineC && pbMatch?.vwapProfile?.pricePosition === 'AT_POC');
+    const regimeGatePassed = !blockedByRegimeNone && !blockedByAtPoc;
+    checks.push({
+        rule: 'Regime Engine & Value-Area Gate',
+        passed: regimeGatePassed,
+        severity: 'HARD_RAIL',
+        actual: regimeGatePassed
+            ? `${isEngineB ? 'Engine B SWEEP_RECLAIM' : isEngineC ? 'Engine C SQUEEZE_IGNITION' : 'Engine A VALUE_A'} (${pbMatch?.vwapProfile?.pricePosition ?? 'VALUE'})`
+            : blockedByAtPoc
+                ? `AT_POC Rotational Chop Blocked (${reg?.rationale ?? 'Price at Session POC'})`
+                : `Regime Idle (${reg?.rationale ?? 'engineId=NONE'})`,
+        limit: 'Active Engine A/B/C · No AT_POC chop',
+    });
+    // 5D. Anti-Knife-Catch & Live Trend Slope Rail (Bypassed cleanly for verified Engine B counter-trend Sweep & Reclaim!)
     const isBuy = plan.direction === 'BUY';
     const knifeCatchBuy = isBuy &&
         ((tech.ema20Slope < -0.14 && tech.price < tech.ema20 && tech.recentVelocityAtr < -0.5) ||
@@ -378,15 +433,17 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
     const knifeCatchSell = !isBuy &&
         ((tech.ema20Slope > 0.14 && tech.price > tech.ema20 && tech.recentVelocityAtr > 0.5) ||
             (tech.swingTrend === 'BULLISH' && tech.price > tech.ema20 && tech.ema20Slope > 0.08));
-    const antiKnifeOk = !knifeCatchBuy && !knifeCatchSell;
+    const antiKnifeOk = isEngineB ? true : !knifeCatchBuy && !knifeCatchSell;
     checks.push({
         rule: 'Anti-Knife-Catch & Live Slope Guard',
         passed: antiKnifeOk,
-        severity: 'HARD_RAIL',
-        actual: antiKnifeOk
-            ? `Aligned (Slope ${tech.ema20Slope >= 0 ? '+' : ''}${tech.ema20Slope}, Vel ${tech.recentVelocityAtr} ATR, Swing ${tech.swingTrend})`
-            : `COUNTER-TREND BLOCKED (${plan.direction} vs Slope ${tech.ema20Slope}, Vel ${tech.recentVelocityAtr} ATR, Swing ${tech.swingTrend})`,
-        limit: 'Never fight falling/rising EMA20 + swing trend',
+        severity: isEngineB ? 'ADVISORY' : 'HARD_RAIL',
+        actual: isEngineB
+            ? 'Engine B Sweep & Reclaim (counter-trend failed-auction bypass)'
+            : antiKnifeOk
+                ? `Aligned (Slope ${tech.ema20Slope >= 0 ? '+' : ''}${tech.ema20Slope}, Vel ${tech.recentVelocityAtr} ATR, Swing ${tech.swingTrend})`
+                : `COUNTER-TREND BLOCKED (${plan.direction} vs Slope ${tech.ema20Slope}, Vel ${tech.recentVelocityAtr} ATR, Swing ${tech.swingTrend})`,
+        limit: isEngineB ? 'Engine B Failed-Auction Exempt' : 'Never fight falling/rising EMA20 + swing trend',
     });
     // 5E. CORTEX Forensic Directional Lockout (Quarantines repeated losing direction on any symbol!)
     const lockedByForensics = Boolean(activeDirectionalLock?.active);
@@ -399,16 +456,15 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
             : `Clear (${plan.symbol} ${plan.direction})`,
         limit: 'No quarantined losing direction',
     });
-    // 5F. Anti-Exhaustion & Parabolic Blow-Off Guard
-    // Allows clean institutional trend continuations (up to 2.40× ATR, or 2.75× ATR on 4/4 Fractal 80%+ expansion!)
-    // while still blocking extreme parabolic blow-offs (RSI < 22 / > 78 or slamming into fresh high-strength opposing OB).
+    // 5F. Anti-Exhaustion & Pullback-Into-Value Guard (Phase 2: Engine A capped at 0.90x ATR from E20 — ends -17.7R late-chase bleed!)
     const atrSafe = Math.max(tech.atr14, 1e-6);
     const isPullbackLimit = plan.entryType === 'LIMIT';
     const evalPrice = isPullbackLimit ? plan.entryPrice : tech.price;
     const ema20ExtAtr = Number(((evalPrice - tech.ema20) / atrSafe).toFixed(2));
-    const baseMaxExtAtr = symbolPolicy?.maxEmaExtensionAtr ?? 2.4;
-    const fractalExpansionBoost = playbook && playbook.fractal.alignedCount >= 4 && aria.scorePct >= 80 ? 0.35 : 0;
-    const maxExtAtr = Number((baseMaxExtAtr + fractalExpansionBoost).toFixed(2));
+    const baseMaxExtAtr = isEngineC
+        ? 2.2
+        : Math.min(0.9, symbolPolicy?.maxEmaExtensionAtr ?? 0.9);
+    const maxExtAtr = Number(baseMaxExtAtr.toFixed(2));
     const freshOpposingOb = tech.orderBlocks.find((ob) => {
         if (ob.mitigationPct >= 35 || ob.strength < 85)
             return false;
@@ -420,7 +476,6 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
         }
         return false;
     });
-    // Only block true parabolic blow-offs — never choke healthy BOS breakouts or trending continuations!
     const exhaustedSell = !isBuy &&
         ((!isPullbackLimit && tech.rsi14 < 22) ||
             ema20ExtAtr < -maxExtAtr ||
@@ -429,28 +484,30 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
         ((!isPullbackLimit && tech.rsi14 > 78) ||
             ema20ExtAtr > maxExtAtr ||
             Boolean(freshOpposingOb));
-    const pullbackValueOk = !exhaustedSell && !exhaustedBuy;
-    const exhaustionDetail = exhaustedSell
-        ? !isPullbackLimit && tech.rsi14 < 22
-            ? `Parabolic Oversold Blow-Off (RSI ${tech.rsi14} < 22)`
-            : ema20ExtAtr < -maxExtAtr
-                ? `Parabolic Extension ${ema20ExtAtr}× ATR below E20 (limit -${maxExtAtr}×)`
-                : `Selling directly into fresh institutional +OB demand`
-        : exhaustedBuy
-            ? !isPullbackLimit && tech.rsi14 > 78
-                ? `Parabolic Overbought Blow-Off (RSI ${tech.rsi14} > 78)`
-                : ema20ExtAtr > maxExtAtr
-                    ? `Parabolic Extension +${ema20ExtAtr}× ATR above E20 (limit +${maxExtAtr}×)`
-                    : `Buying directly into fresh institutional -OB supply`
-            : isPullbackLimit
-                ? `Sniper Pullback LIMIT @ ${plan.entryPrice} (E20 ${ema20ExtAtr >= 0 ? '+' : ''}${ema20ExtAtr}× ATR)`
-                : `Trend Value OK (E20 ${ema20ExtAtr >= 0 ? '+' : ''}${ema20ExtAtr}× ATR · RSI ${tech.rsi14})`;
+    const pullbackValueOk = isEngineB ? true : !exhaustedSell && !exhaustedBuy;
+    const exhaustionDetail = isEngineB
+        ? 'Engine B Sweep & Reclaim (extreme failed-auction entry)'
+        : exhaustedSell
+            ? !isPullbackLimit && tech.rsi14 < 22
+                ? `Parabolic Oversold Blow-Off (RSI ${tech.rsi14} < 22)`
+                : ema20ExtAtr < -maxExtAtr
+                    ? `Late Chase Extension ${ema20ExtAtr}× ATR below E20 (limit -${maxExtAtr}×)`
+                    : `Selling directly into fresh institutional +OB demand`
+            : exhaustedBuy
+                ? !isPullbackLimit && tech.rsi14 > 78
+                    ? `Parabolic Overbought Blow-Off (RSI ${tech.rsi14} > 78)`
+                    : ema20ExtAtr > maxExtAtr
+                        ? `Late Chase Extension +${ema20ExtAtr}× ATR above E20 (limit +${maxExtAtr}×)`
+                        : `Buying directly into fresh institutional -OB supply`
+                : isPullbackLimit
+                    ? `Sniper Pullback LIMIT @ ${plan.entryPrice} (E20 ${ema20ExtAtr >= 0 ? '+' : ''}${ema20ExtAtr}× ATR)`
+                    : `Pullback-Into-Value OK (E20 ${ema20ExtAtr >= 0 ? '+' : ''}${ema20ExtAtr}× ATR · RSI ${tech.rsi14})`;
     checks.push({
         rule: 'Anti-Exhaustion & Pullback Value Guard',
         passed: pullbackValueOk,
-        severity: 'HARD_RAIL',
+        severity: isEngineB ? 'ADVISORY' : 'HARD_RAIL',
         actual: exhaustionDetail,
-        limit: `Within ±${maxExtAtr}× ATR of E20 · RSI 22–78`,
+        limit: isEngineB ? 'Engine B Extreme Sweep' : `Within ±${maxExtAtr}× ATR of E20 · RSI 22–78`,
     });
     // 5G. Dead-Liquidity Stagnation Guard + US100 Cash-Session Impulse Gate (per OOS audit: restrict US100 to active LDN/NY cash hours!)
     const isSynSymbol = isSyntheticSymbol(plan.symbol);
@@ -470,8 +527,7 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
                 : `${isSynSymbol ? '24/7 Synthetic Flow' : 'Active Impulse'} (${tech.changePct >= 0 ? '+' : ''}${tech.changePct}% · ATR ${tech.atrPct}%)`,
         limit: 'Regular FX/Gold ≥ 0.25% move · US100 LDN/NY only (or 24/7 Synthetic/BTC)',
     });
-    // 5H. Proven Institutional Confirmation Guard (5,176-bar Walk-Forward Verified: PF 1.44, +0.131R, 59% OOS WR!)
-    // Enforces: 4H macro alignment + Confirmed EMA20 breakaway (>=0.28 ATR) + Strong displacement close (>=0.58) + Aligned RSI (>=46)
+    // 5H. Proven Institutional Confirmation Guard (Phase 2 #31: 4H aligned · E20 0.12-0.90 ATR · Close >= 52% · RSI >= 45)
     const barRange = Math.max(tech.latestCandle.high - tech.latestCandle.low, 1e-6);
     const closeStrength = Number((isBuy
         ? (tech.latestCandle.close - tech.latestCandle.low) / barRange
@@ -479,31 +535,33 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
     const rsiAligned = Number((isBuy ? tech.rsi14 : 100 - tech.rsi14).toFixed(1));
     const dirDistE20Atr = Number(((isBuy ? evalPrice - tech.ema20 : tech.ema20 - evalPrice) / atrSafe).toFixed(2));
     const htf4hOk = !playbook || playbook.fractal.tf4H === plan.direction;
-    const closeStrOk = closeStrength >= 0.48;
-    const rsiAlignOk = rsiAligned >= 44;
-    const breakawayOk = dirDistE20Atr >= 0.18;
-    const enforceAlphaGuard = Boolean(playbook && tech.latestCandle.isClosed && config.riskProfile !== 'AGGRESSIVE');
+    const closeStrOk = closeStrength >= 0.52;
+    const rsiAlignOk = rsiAligned >= 45;
+    const breakawayOk = dirDistE20Atr >= 0.12;
+    const enforceAlphaGuard = Boolean(!isEngineB && playbook && tech.latestCandle.isClosed && config.riskProfile !== 'AGGRESSIVE');
     const alphaReasons = [];
     if (!htf4hOk)
         alphaReasons.push(`Counter-4H (${playbook?.fractal.tf4H})`);
     if (!breakawayOk)
-        alphaReasons.push(`Stuck at E20 (${dirDistE20Atr} ATR < 0.18)`);
+        alphaReasons.push(`Stuck at E20 (${dirDistE20Atr} ATR < 0.12)`);
     if (!closeStrOk)
-        alphaReasons.push(`Weak close (${Math.round(closeStrength * 100)}% < 48%)`);
+        alphaReasons.push(`Weak close (${Math.round(closeStrength * 100)}% < 52%)`);
     if (!rsiAlignOk)
-        alphaReasons.push(`Weak RSI (${rsiAligned} < 44)`);
-    const alphaGuardOk = !enforceAlphaGuard || alphaReasons.length === 0;
+        alphaReasons.push(`Weak RSI (${rsiAligned} < 45)`);
+    const alphaGuardOk = isEngineB ? true : !enforceAlphaGuard || alphaReasons.length === 0;
     checks.push({
         rule: 'Institutional Displacement & 4H Guard',
         passed: alphaGuardOk,
         severity: enforceAlphaGuard ? 'HARD_RAIL' : 'ADVISORY',
-        actual: alphaGuardOk
-            ? `4H ${playbook?.fractal.tf4H ?? tech.htfBias} · E20 +${dirDistE20Atr} ATR · Close ${Math.round(closeStrength * 100)}% · RSI ${rsiAligned}`
-            : `Filtered: ${alphaReasons.join(', ')}`,
-        limit: '4H aligned · E20 ≥ 0.18 ATR · Close ≥ 48% · RSI ≥ 44',
+        actual: isEngineB
+            ? 'Engine B Sweep & Reclaim (pin-rejection sweep validated)'
+            : alphaGuardOk
+                ? `4H ${playbook?.fractal.tf4H ?? tech.htfBias} · E20 +${dirDistE20Atr} ATR · Close ${Math.round(closeStrength * 100)}% · RSI ${rsiAligned}`
+                : `Filtered: ${alphaReasons.join(', ')}`,
+        limit: isEngineB ? 'Engine B Pin Reclaim' : '4H aligned · E20 ≥ 0.12 ATR · Close ≥ 52% · RSI ≥ 45',
     });
     // --- QUALITY FLOOR (HARD RAIL) ---
-    // 6. ARIA minimum score (80%+ strict baseline; high-precision 4/4 Fractal Synthetics unlock 75% ONLY when all confirmation guards pass!)
+    // 6. ARIA minimum score (80%+ baseline for Engine A; Engine B validated via reclaimConfidence >= 76!)
     const baseAdaptiveAria = Math.max(config.minAriaScore, symbolPolicy?.minAriaScore ?? config.minAriaScore);
     const fractalAligned = playbook?.fractal?.alignedCount ?? 0;
     const qualifiesSyntheticRotationTier = isSynSymbol &&
@@ -517,12 +575,15 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
     const effectiveMinAria = qualifiesSyntheticRotationTier
         ? Math.max(75, baseAdaptiveAria - 5)
         : baseAdaptiveAria;
+    const ariaGateOk = isEngineB ? true : aria.scorePct >= effectiveMinAria;
     checks.push({
         rule: 'ARIA Confluence Floor',
-        passed: aria.scorePct >= effectiveMinAria,
-        severity: 'HARD_RAIL',
-        actual: `${aria.scorePct}% (${aria.passedCount}/${aria.totalCount})${qualifiesSyntheticRotationTier ? ` · 4/4 TF Synthetic Sniper` : effectiveMinAria > config.minAriaScore ? ` · ${plan.symbol} tightened` : ''}`,
-        limit: `≥ ${effectiveMinAria}%`,
+        passed: ariaGateOk,
+        severity: isEngineB ? 'ADVISORY' : 'HARD_RAIL',
+        actual: isEngineB
+            ? `Engine B Sweep & Reclaim (${reg?.confidence ?? 80}% reclaim confidence)`
+            : `${aria.scorePct}% (${aria.passedCount}/${aria.totalCount})${qualifiesSyntheticRotationTier ? ` · 4/4 TF Synthetic Sniper` : effectiveMinAria > config.minAriaScore ? ` · ${plan.symbol} tightened` : ''}`,
+        limit: isEngineB ? 'Engine B ≥ 76% reclaim' : `≥ ${effectiveMinAria}%`,
     });
     // 7. Minimum Risk:Reward (using TP2 primary target)
     checks.push({
@@ -548,22 +609,26 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
     const candleAligned = plan.direction === 'SELL'
         ? tech.latestCandle.close < tech.latestCandle.open
         : tech.latestCandle.close > tech.latestCandle.open;
-    const candleRuleOk = tech.latestCandle.isClosed && candleAligned;
+    const candleRuleOk = isEngineB
+        ? tech.latestCandle.isClosed
+        : tech.latestCandle.isClosed && candleAligned;
     checks.push({
         rule: 'Closed Confirmation Candle Lock',
         passed: !config.requireClosedCandle || candleRuleOk,
         severity: config.requireClosedCandle ? 'HARD_RAIL' : 'ADVISORY',
         actual: tech.latestCandle.isClosed
-            ? candleAligned
-                ? 'Closed & Aligned'
+            ? candleAligned || isEngineB
+                ? isEngineB
+                    ? 'Closed Sweep Rejection'
+                    : 'Closed & Aligned'
                 : 'Closed Opposing'
             : config.requireClosedCandle
                 ? 'Forming Candle (Blocked)'
                 : 'Forming (Desk Decides)',
         limit: config.requireClosedCandle ? 'Must close aligned' : 'Desk Advisory',
     });
-    // 9. Sentinel execution safety (Hard block only on extreme CHOP_RANGE or unhealthy spread)
-    const hardChopBlock = sentinel.regime === 'CHOP_RANGE' && config.riskProfile !== 'AGGRESSIVE';
+    // 9. Sentinel execution safety (Hard block on CHOP_RANGE for Engine A; Engine B sweeps range extremes cleanly!)
+    const hardChopBlock = !isEngineB && sentinel.regime === 'CHOP_RANGE' && config.riskProfile !== 'AGGRESSIVE';
     const sessionBlocked = !config.allowTokyoAutopilot &&
         (tech.session === 'TYO' || tech.session === 'SYD') &&
         portfolio.executionMode === 'AUTOPILOT';
@@ -572,17 +637,20 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
         passed: !hardChopBlock && !sessionBlocked && sentinel.spreadHealthy,
         severity: hardChopBlock || sessionBlocked || !sentinel.spreadHealthy ? 'HARD_RAIL' : 'ADVISORY',
         actual: `${sentinel.threatLevel} · ${tech.session} (${sentinel.regime.replace(/_/g, ' ')})`,
-        limit: config.riskProfile === 'AGGRESSIVE' ? 'Advisory' : 'No Chop Whipsaw',
+        limit: isEngineB || config.riskProfile === 'AGGRESSIVE' ? 'Spread & Session Only' : 'No Chop Whipsaw',
     });
-    // 10. Oracle Alignment
+    // 10. Oracle Alignment (Engine B Sweep & Reclaim is an intentional contrarian trap fade!)
+    const oracleGateOk = isEngineB ? true : !config.requireOracleAlignment || oracle.agreesWithAria;
     checks.push({
         rule: 'Oracle Thesis Alignment',
-        passed: !config.requireOracleAlignment || oracle.agreesWithAria,
-        severity: config.requireOracleAlignment ? 'HARD_RAIL' : 'ADVISORY',
-        actual: oracle.agreesWithAria
-            ? `Aligned (${oracle.convictionScore}%)`
-            : `Divergent (${oracle.convictionScore}%)`,
-        limit: config.requireOracleAlignment ? 'Must Agree' : 'Desk Advisory',
+        passed: oracleGateOk,
+        severity: !isEngineB && config.requireOracleAlignment ? 'HARD_RAIL' : 'ADVISORY',
+        actual: isEngineB
+            ? 'Engine B Sweep & Reclaim (contrarian trap-fade thesis)'
+            : oracle.agreesWithAria
+                ? `Aligned (${oracle.convictionScore}%)`
+                : `Divergent (${oracle.convictionScore}%)`,
+        limit: isEngineB ? 'Engine B Advisory' : config.requireOracleAlignment ? 'Must Agree' : 'Desk Advisory',
     });
     const blockedBy = checks
         .filter((c) => c.severity === 'HARD_RAIL' && !c.passed)

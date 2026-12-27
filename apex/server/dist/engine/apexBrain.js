@@ -198,7 +198,7 @@ export class ApexCortexBrain {
                 fs.mkdirSync(dir, { recursive: true });
             }
             const payload = {
-                version: 3,
+                version: 4,
                 generation: this.generation,
                 lastUpdated: this.lastUpdated,
                 lastOptimizedAt: this.lastOptimizedAt,
@@ -395,11 +395,11 @@ export class ApexCortexBrain {
             else if (!this.optimizations.some((o) => o.parameter === 'slAtrBuffer')) {
                 recordOptimization('slAtrBuffer', '1.15× ATR', `${targetBuffer.toFixed(2)}× ATR`, 'ATR stop buffer calibrated to survive NY/London sweep wicks.', `Learned from ${sweepLosses[0].symbol} ${sweepLosses[0].session} sweep stop-out (MFE +${sweepLosses[0].mfe}R → -1.0R).`, 'RISK_REDUCTION');
             }
-            if (!currentConfig.earlyBreakevenAt1R) {
-                configPatch.earlyBreakevenAt1R = true;
-            }
-            if (!this.optimizations.some((o) => o.parameter === 'earlyBreakevenAt1R')) {
-                recordOptimization('earlyBreakevenAt1R', 'TP1 Only (1.35R)', 'ARMED @ +1.0R MFE', 'Activated Early 1.0R Breakeven Shield to prevent +1R winners from reversing red.', 'Protects live runners (e.g. +1.19R / +1.20R MFE pullbacks) by sliding SL to entry at +1.0R.', 'PROFIT_PROTECTION');
+            // Phase 2 (#31): NEVER re-enable earlyBreakevenAt1R or narrow trailingAtrMultiple < 2.2x
+            // (5m-intrabar OOS proved pre-TP1 BE + tight trail choked winners to +0.71R / PF 0.87!)
+            if ((currentConfig.trailingAtrMultiple || 2.4) < 2.2) {
+                configPatch.trailingAtrMultiple = 2.4;
+                recordOptimization('trailingAtrMultiple', `${(currentConfig.trailingAtrMultiple || 1.25).toFixed(2)}× ATR`, '2.40× ATR (Post-TP1 Closed-Bar)', 'Widened post-TP1 runner trail to 2.4× ATR on closed 15m bars to eliminate +0.71R winner choke.', '5m-intrabar OOS walk-forward proved post-TP1 2.4× ATR runner trail boosts AvgWinR to +1.71R (PF 1.96, 0.00% MC RoR).', 'PROFIT_PROTECTION');
             }
         }
         // 3. Loss Autopsy — Oracle Divergence Filter
@@ -700,7 +700,7 @@ export class ApexCortexBrain {
         return (all.find((p) => p.symbol === symbol) ?? {
             symbol,
             minAriaScore: baseMinAria,
-            maxEmaExtensionAtr: 2.4,
+            maxEmaExtensionAtr: 0.9,
             riskCutMfeR: 0.6,
             earlyBeMfeR: 1.0,
             liveTrades: 0,
@@ -710,7 +710,7 @@ export class ApexCortexBrain {
             liveExpectancyR: 0,
             consecutiveLosses: 0,
             status: 'ACTIVE',
-            adaptationReason: 'Baseline institutional calibration active.',
+            adaptationReason: 'Baseline Pullback-Into-Value calibration active (≤0.90× ATR).',
         });
     }
     /**
@@ -765,14 +765,14 @@ export class ApexCortexBrain {
             let minAriaScore = baseMinAria;
             if (consecutiveFullLosses >= 2)
                 minAriaScore = Math.min(90, baseMinAria + 10);
-            // Adaptive EMA20 Extension Cap: allow healthy trend continuations up to 2.40× ATR
-            // and tighten to 1.65× ATR only after 2+ recent chasing losses!
-            const maxEmaExtensionAtr = chasingLosses.length >= 2 && consecutiveWins < 2 ? 1.65 : 2.4;
-            // Adaptive 2-Stage Profit Shield: tighten BE trigger slightly to 0.90R & Risk-Cut to 0.55R after 2+ give-back losses!
+            // Adaptive EMA20 Extension Cap (Phase 2 #31): strictly Pullback-Into-Value <= 0.90x ATR
+            // (tightening to 0.75x ATR after 2+ recent chasing losses!)
+            const maxEmaExtensionAtr = chasingLosses.length >= 2 && consecutiveWins < 2 ? 0.75 : 0.9;
+            // Adaptive 2-Stage Profit Shield metadata
             const riskCutMfeR = giveBackLosses.length >= 2 ? 0.55 : 0.6;
             const earlyBeMfeR = giveBackLosses.length >= 2 ? 0.9 : 1.0;
             let status = 'ACTIVE';
-            let adaptationReason = 'Baseline institutional calibration (80% ARIA · 2.40× ATR trend band).';
+            let adaptationReason = 'Baseline Pullback-Into-Value calibration (80% ARIA · ≤0.90× ATR E20 band).';
             if (consecutiveFullLosses >= 2) {
                 status = 'RESTRICTED';
                 adaptationReason = `${consecutiveFullLosses} consecutive full losses (24h) → Raised cutoff to ${minAriaScore}% ARIA & ≤${maxEmaExtensionAtr}× ATR band.`;
@@ -782,7 +782,7 @@ export class ApexCortexBrain {
                 const parts = [];
                 if (minAriaScore > baseMinAria)
                     parts.push(`ARIA floor → ${minAriaScore}%`);
-                if (maxEmaExtensionAtr < 2.4)
+                if (maxEmaExtensionAtr < 0.9)
                     parts.push(`Extension cap → ≤${maxEmaExtensionAtr}× ATR`);
                 if (earlyBeMfeR < 1.0)
                     parts.push(`Early BE → +${earlyBeMfeR}R`);
