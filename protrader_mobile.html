@@ -20089,14 +20089,14 @@ const NOTIFY = {
         <div class="nt-sec" data-nt-sec="palerts">
           <div class="nt-sec-hd"><span>Quick Price Alert (${escH(curSymLbl)})</span></div>
           <div class="nt-pa-form">
-            <input type="number" step="any" id="ntPaPrice" value="${curPxStr}" placeholder="Target price">
+            <input type="number" step="any" inputmode="decimal" id="ntPaPrice" value="${curPxStr}" placeholder="Target price" aria-label="Target price">
             <select id="ntPaCond" aria-label="Condition">
               <option value="auto">Auto (Above / Below)</option>
               <option value="cross">Crosses level</option>
               <option value="above">Rises to (≥)</option>
               <option value="below">Falls to (≤)</option>
             </select>
-            <input type="text" id="ntPaLabel" class="nt-pa-full" placeholder="Optional label (e.g. Breakout target)" maxlength="32">
+            <input type="text" id="ntPaLabel" class="nt-pa-full" placeholder="Optional label (e.g. Breakout target)" maxlength="32" aria-label="Alert label (optional)">
             <button type="button" class="ws-button ws-primary nt-pa-full" data-pa-add>+ Set price alert on ${escH(curSymLbl)}</button>
           </div>
           <div class="nt-pa-list">${paRows || '<small style="color:var(--tx-3)">No price alerts yet. Set one above or right-click a horizontal drawing.</small>'}</div>
