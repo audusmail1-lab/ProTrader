@@ -4,6 +4,7 @@ const SYMBOL_TO_CTRADER = {
     'GBP/USD': { symbol: 'GBPUSD', label: 'GBP/USD', supported: true },
     'USD/JPY': { symbol: 'USDJPY', label: 'USD/JPY', supported: true },
     'BTC/USD': { symbol: 'BTCUSD', label: 'BTC/USD', supported: true },
+    '1HZ50V': { symbol: '1HZ50V', label: 'Volatility 50 (1s)', supported: false },
     R_100: { symbol: 'R_100', label: 'Volatility 100', supported: false },
     R_75: { symbol: 'R_75', label: 'Volatility 75', supported: false },
     R_50: { symbol: 'R_50', label: 'Volatility 50', supported: false },

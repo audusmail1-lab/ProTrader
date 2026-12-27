@@ -7,6 +7,7 @@ export const REGULAR_SYMBOLS = [
     'BTC/USD',
 ];
 export const SYNTHETIC_SYMBOLS = [
+    '1HZ50V',
     'R_100',
     'R_75',
     'R_50',
@@ -23,6 +24,7 @@ export const SYMBOL_DISPLAY_LABELS = {
     'GBP/USD': 'GBP/USD',
     'USD/JPY': 'USD/JPY',
     'BTC/USD': 'BTC/USD',
+    '1HZ50V': 'Vol 50 1s',
     R_100: 'Vol 100 (R_100)',
     R_75: 'Vol 75 (R_75)',
     R_50: 'Vol 50 (R_50)',
@@ -35,6 +37,7 @@ export const SYMBOL_TO_DERIV = {
     'GBP/USD': 'frxGBPUSD',
     'USD/JPY': 'frxUSDJPY',
     'BTC/USD': 'cryBTCUSD',
+    '1HZ50V': '1HZ50V',
     R_100: 'R_100',
     R_75: 'R_75',
     R_50: 'R_50',
@@ -47,6 +50,7 @@ export const DERIV_TO_SYMBOL = {
     frxGBPUSD: 'GBP/USD',
     frxUSDJPY: 'USD/JPY',
     cryBTCUSD: 'BTC/USD',
+    '1HZ50V': '1HZ50V',
     R_100: 'R_100',
     R_75: 'R_75',
     R_50: 'R_50',

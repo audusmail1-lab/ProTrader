@@ -9,6 +9,7 @@ const SYMBOL_ENUM = z.enum([
     'GBP/USD',
     'USD/JPY',
     'BTC/USD',
+    '1HZ50V',
     'R_100',
     'R_75',
     'R_50',

@@ -3,7 +3,70 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
 import { ALL_SYMBOLS } from './derivFeed.js';
+const JOEL_LEDGER_DNA_RULES = [
+    {
+        id: 'dna-joel-iron-stop',
+        createdAt: Date.now() - 86400_000 * 5,
+        updatedAt: Date.now(),
+        source: 'JOEL_LEDGER_DNA',
+        scope: 'GLOBAL',
+        title: 'Joel $900→$26k DNA: Iron Stop & Zero-Averaging Law',
+        rule: 'Audited 265 real MT5 trades: positions with a hard stop delivered +$13,233.48 (95.0% WR, +284.6R, PF 2.51), while unstopped/pyramided losing shorts lost -$5,913 in one morning. Never average down or remove a hard stop.',
+        confidence: 99,
+        reinforcements: 182,
+        active: true,
+    },
+    {
+        id: 'dna-joel-asymmetric-runner',
+        createdAt: Date.now() - 86400_000 * 5,
+        updatedAt: Date.now(),
+        source: 'JOEL_LEDGER_DNA',
+        scope: 'GLOBAL',
+        title: 'Joel $900→$26k DNA: Partial Bank + Asymmetric Ratchet Runner',
+        rule: 'Bank 50% at TP1 (+1.5R), lock Breakeven at +1.0R, and let the 50% runner trail cleanly toward +4.5R liquidity targets. Captures the +3.7R to +7.6R tail (and 4.0× payoff ratio) that powered the 28× scaling run.',
+        confidence: 97,
+        reinforcements: 48,
+        active: true,
+    },
+    {
+        id: 'dna-joel-htf-ltf-precision',
+        createdAt: Date.now() - 86400_000 * 5,
+        updatedAt: Date.now(),
+        source: 'JOEL_LEDGER_DNA',
+        scope: 'GLOBAL',
+        title: 'Joel $900→$26k DNA: HTF Zoom-Out + LTF Rejection Precision',
+        rule: 'Always align with HTF trend before taking LTF 5m/tick rejection entries inside Order Blocks. Never catch a falling knife disguised as a wedge against higher-timeframe displacement.',
+        confidence: 96,
+        reinforcements: 34,
+        active: true,
+    },
+    {
+        id: 'dna-joel-1hz50v-core',
+        createdAt: Date.now() - 86400_000 * 5,
+        updatedAt: Date.now(),
+        source: 'JOEL_LEDGER_DNA',
+        scope: '1HZ50V',
+        title: 'Joel #1 Edge Instrument: Volatility 50 (1s) Mastery',
+        rule: '1HZ50V led Joel’s $900→$26k ledger with +$4,729.64 net profit, 95.6% stopped win rate (89W/14L), and +75.95R. Prioritize clean BOS + OB continuations and runner holds on 1HZ50V.',
+        confidence: 97,
+        reinforcements: 89,
+        active: true,
+    },
+    {
+        id: 'research-h2-cost-cap',
+        createdAt: Date.now() - 86400_000 * 4,
+        updatedAt: Date.now(),
+        source: 'RESEARCH_LAB',
+        scope: 'GLOBAL',
+        title: 'Research Lab H2: Spread-to-Stop Cost Cap (≤14%)',
+        rule: 'Enforced from ProTrader Research Lab H2: reject entries where live spread exceeds 14% of initial stop distance. Avoid blanket session cutoffs (H1), ADX gates (H3), and Donchian breakouts (H6) which failed placebo tests.',
+        confidence: 95,
+        reinforcements: 12,
+        active: true,
+    },
+];
 const DEFAULT_DOCTRINE_RULES = [
+    ...JOEL_LEDGER_DNA_RULES,
     {
         id: 'rule-seed-1',
         createdAt: Date.now() - 86400_000 * 3,
@@ -56,6 +119,8 @@ export class ApexCortexBrain {
     optimizations = [];
     directionalLocks = [];
     recentReflections = [];
+    researchInsights = [];
+    lastEvolution = null;
     chatHistory = [];
     preferences = {};
     persistedPositions = [];
@@ -71,6 +136,7 @@ export class ApexCortexBrain {
         this.storagePath =
             options?.customStoragePath ?? path.join(defaultDataDir, 'apex-brain.json');
         this.rules = DEFAULT_DOCTRINE_RULES.map((r) => ({ ...r }));
+        this.researchInsights = this.loadProTraderResearchLibrary();
         this.chatHistory = [
             {
                 id: 'cortex-welcome',
@@ -98,10 +164,12 @@ export class ApexCortexBrain {
                 this.directionalLocks = Array.isArray(parsed.directionalLocks)
                     ? parsed.directionalLocks
                     : [];
+                this.lastEvolution = parsed.lastEvolution ?? null;
                 this.recentReflections = parsed.recentReflections || [];
                 this.preferences = parsed.preferences || {};
                 this.persistedPositions = Array.isArray(parsed.openPositions) ? parsed.openPositions : [];
                 this.persistedPortfolio = parsed.portfolio;
+                this.sanitizeAndHydrateDoctrine();
                 return parsed;
             }
         }
@@ -123,19 +191,23 @@ export class ApexCortexBrain {
         }
         if (!this.persistToDisk)
             return;
+        this.sanitizeAndHydrateDoctrine();
         try {
             const dir = path.dirname(this.storagePath);
             if (!fs.existsSync(dir)) {
                 fs.mkdirSync(dir, { recursive: true });
             }
             const payload = {
-                version: 2,
+                version: 3,
                 generation: this.generation,
                 lastUpdated: this.lastUpdated,
                 lastOptimizedAt: this.lastOptimizedAt,
-                rules: this.rules.slice(0, 60),
+                rules: this.rules.slice(0, 40),
                 optimizations: this.optimizations.slice(0, 30),
-                directionalLocks: this.directionalLocks.slice(0, 20),
+                directionalLocks: this.directionalLocks
+                    .filter((l) => l.active && l.lockedUntil > Date.now())
+                    .slice(0, 12),
+                lastEvolution: this.lastEvolution,
                 recentReflections: this.recentReflections.slice(0, 30),
                 journalEntries: journalEntries.slice(0, 250),
                 openPositions: this.persistedPositions,
@@ -147,6 +219,104 @@ export class ApexCortexBrain {
         catch {
             // ignore disk write issues in read-only environments
         }
+    }
+    /**
+     * Ensures Joel's $900->$26k DNA & Research Lab doctrine are always present,
+     * repairs any inverted SELL polarity phrasing from older brain files, prunes
+     * expired directional locks, and prevents 1-trade POST_MORTEM rule bloat.
+     */
+    sanitizeAndHydrateDoctrine() {
+        const now = Date.now();
+        // 1. Prune expired directional locks
+        this.directionalLocks = this.directionalLocks.filter((l) => l.active && l.lockedUntil > now);
+        // 2. Auto-heal inverted SELL polarity phrasing from earlier generations
+        for (const r of this.rules) {
+            if (r.rule.includes('Do NOT SELL') && r.rule.includes('prints lower highs/lows')) {
+                r.rule = r.rule.replace('prints lower highs/lows', 'prints higher highs/higher lows');
+                r.updatedAt = now;
+            }
+        }
+        // 3. Ensure all permanent Joel DNA & Research Lab rules exist
+        const existingIds = new Set(this.rules.map((r) => r.id));
+        for (const dna of JOEL_LEDGER_DNA_RULES) {
+            if (!existingIds.has(dna.id)) {
+                this.rules.unshift({ ...dna });
+            }
+        }
+        // 4. Cap noisy POST_MORTEM rules at 14 (keep most reinforced/recent), preserving all DNA/User/Research rules
+        const coreRules = this.rules.filter((r) => r.source !== 'POST_MORTEM');
+        const pmRules = this.rules
+            .filter((r) => r.source === 'POST_MORTEM')
+            .sort((a, b) => b.reinforcements - a.reinforcements || b.updatedAt - a.updatedAt)
+            .slice(0, 14);
+        this.rules = [...coreRules, ...pmRules];
+    }
+    loadProTraderResearchLibrary() {
+        const fallback = [
+            {
+                id: 'H2',
+                title: 'Spread-to-Stop Cost Cap (≤14%)',
+                state: 'ACTIVE_EDGE',
+                summary: 'Skips entries where spread friction consumes excessive stop distance.',
+            },
+            {
+                id: 'H4',
+                title: 'ATR Ratchet Runner Exit',
+                state: 'ACTIVE_EDGE',
+                summary: 'Locks breakeven at +1R and trails 50% runner without capping asymmetric +4.5R winners.',
+            },
+            {
+                id: 'H7',
+                title: 'ARIA Gate Ablation Weighting',
+                state: 'ACTIVE_EDGE',
+                summary: 'Prioritizes 4H alignment, closed-candle displacement, and OB/FVG confluence.',
+            },
+            {
+                id: 'H1/H3/H5/H6',
+                title: 'Rejected Overfit Filters (Session Cutoff, ADX, Donchian)',
+                state: 'REJECTED_OVERFIT',
+                summary: 'Failed placebo validation in ProTrader Research Lab — permanently blacklisted from auto-evolution.',
+            },
+        ];
+        const candidates = [
+            process.env.PROTRADER_RESEARCH_HYPOTHESES || '',
+            path.resolve('/app/research/hypotheses.json'),
+            path.resolve('/Users/joelaudu/.gemini/antigravity/scratch/ProTrader/research/hypotheses.json'),
+        ].filter(Boolean);
+        for (const p of candidates) {
+            try {
+                if (!fs.existsSync(p))
+                    continue;
+                const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+                if (!Array.isArray(raw.rows) || raw.rows.length === 0)
+                    continue;
+                return raw.rows.slice(0, 12).map((row) => ({
+                    id: row.id,
+                    title: row.title,
+                    state: row.state === 'rejected'
+                        ? 'REJECTED_OVERFIT'
+                        : row.state === 'tested' || row.state === 'promoted-to-version'
+                            ? 'ACTIVE_EDGE'
+                            : 'PROPOSED',
+                    summary: (row.hypothesis || row.title).slice(0, 160),
+                }));
+            }
+            catch {
+                // ignore and try next path
+            }
+        }
+        return fallback;
+    }
+    setLastEvolution(report, journalEntries) {
+        this.lastEvolution = report;
+        if (report.promoted) {
+            this.generation += 1;
+            this.lastUpdated = Date.now();
+        }
+        this.saveToDisk(journalEntries);
+    }
+    getLastEvolution() {
+        return this.lastEvolution;
     }
     updatePreferences(patch, journalEntries) {
         this.preferences = { ...this.preferences, ...patch };
@@ -315,7 +485,10 @@ export class ApexCortexBrain {
                             active: true,
                         });
                         recordOptimization(`lockout:${sym} ${dir}`, 'UNRESTRICTED', `QUARANTINED (${lockHours}h)`, `Forensic autopsy blocked repeated ${sym} ${dir} knife-catch losses.`, `${consecutiveLosses} consecutive loss(es), avg MFE only +${avgMfe}R before hitting SL. Slope & swing-trend filter engaged across all 6 pairs.`, 'RISK_REDUCTION');
-                        this.upsertAutoRule(`${sym} ${dir} Counter-Trend Immunity`, sym, `Do NOT ${dir} ${sym} while EMA20 slopes against entry or price prints lower highs/lows. Forensic audit caught ${consecutiveLosses} consecutive ${dir} losses with avg MFE +${avgMfe}R.`, 96);
+                        const opposingStructure = dir === 'SELL' ? 'higher highs/higher lows' : 'lower highs/lower lows';
+                        if (consecutiveLosses >= 2) {
+                            this.upsertAutoRule(`${sym} ${dir} Counter-Trend Immunity`, sym, `Do NOT ${dir} ${sym} while EMA20 slopes against entry or price prints ${opposingStructure}. Forensic audit caught ${consecutiveLosses} consecutive ${dir} losses with avg MFE +${avgMfe}R.`, 96);
+                        }
                     }
                 }
             }
@@ -759,6 +932,8 @@ export class ApexCortexBrain {
             directionalLocks: this.directionalLocks.filter((l) => l.active && l.lockedUntil > Date.now()),
             winPatterns,
             lossAutopsies,
+            researchInsights: this.researchInsights,
+            lastEvolution: this.lastEvolution,
             recentReflections: this.recentReflections.slice(0, 12),
         };
     }

@@ -10,6 +10,8 @@ import { ExecutionEngine } from './executionEngine.js';
 import { computeClusterExposure } from './riskFirewall.js';
 import { selectBestPlaybook } from './playbooks.js';
 import { MacroNewsShield } from './newsShield.js';
+import { MacroIntelEngine } from './macroIntel.js';
+import { runNightlyWalkForwardEvolution } from './quantLab.js';
 import { MultiAgentTradingDesk } from '../agents/tradingDesk.js';
 import { generateMultiSymbolUniverse, generateScenarioSeries, SCENARIO_PRESETS, } from './replayEngine.js';
 import { ALL_SYMBOLS, DerivLiveFeed, isSyntheticSymbol, REGULAR_SYMBOLS, SYNTHETIC_SYMBOLS, } from './derivFeed.js';
@@ -20,6 +22,10 @@ export class ApexCoordinator extends EventEmitter {
     journal;
     brain;
     newsShield;
+    macroIntel;
+    disableNetworkServices = false;
+    evolutionTimer = null;
+    lastEvolutionUtcDay = '';
     execution;
     desk;
     derivFeed;
@@ -54,8 +60,10 @@ export class ApexCoordinator extends EventEmitter {
     constructor(options) {
         super();
         this.journal = new JournalLearner(true);
+        this.disableNetworkServices = Boolean(options?.disableEnvLoad);
         this.brain = new ApexCortexBrain({ persistToDisk: !options?.disableEnvLoad });
         this.newsShield = new MacroNewsShield();
+        this.macroIntel = new MacroIntelEngine();
         const persisted = this.brain.loadFromDisk();
         if (persisted?.journalEntries && persisted.journalEntries.length > 0) {
             this.journal.hydrate(persisted.journalEntries);
@@ -134,6 +142,7 @@ export class ApexCoordinator extends EventEmitter {
                 }
             },
             onCandleUpdate: (sym, candle) => {
+                this.macroIntel.recordTick(sym, candle.close);
                 const list = this.liveCandlesBySymbol.get(sym);
                 if (!list || list.length === 0)
                     return;
@@ -198,6 +207,7 @@ export class ApexCoordinator extends EventEmitter {
                 }
             },
             on5mCandleUpdate: (sym, candle5m) => {
+                this.macroIntel.recordTick(sym, candle5m.close);
                 const list5 = this.live5mCandlesBySymbol.get(sym);
                 if (!list5 || list5.length === 0)
                     return;
@@ -258,6 +268,44 @@ export class ApexCoordinator extends EventEmitter {
         if (this.brain.getPreferences().feedSource === 'DERIV_LIVE') {
             this.setFeedSource('DERIV_LIVE');
         }
+        // Start Live Macro/Order-Flow Pollers (DXY, US10Y, Binance/Bybit BTC), Live 4-Source Economic News API,
+        // and Automated Nightly Walk-Forward Self-Evolution Scheduler (00:05 UTC)!
+        if (!this.disableNetworkServices) {
+            this.macroIntel.start();
+            this.newsShield.startLiveSync();
+            this.evolutionTimer = setInterval(() => {
+                const now = new Date();
+                const utcDay = now.toISOString().slice(0, 10);
+                if (now.getUTCHours() === 0 && now.getUTCMinutes() >= 5 && this.lastEvolutionUtcDay !== utcDay) {
+                    this.lastEvolutionUtcDay = utcDay;
+                    void this.runNightlyEvolution('NIGHTLY_AUTO');
+                }
+            }, 15 * 60_000);
+            this.evolutionTimer.unref?.();
+        }
+    }
+    async runNightlyEvolution(trigger = 'MANUAL') {
+        const report = await runNightlyWalkForwardEvolution({
+            currentConfig: this.execution.getRiskConfig(),
+            symbols: ['1HZ50V', '1HZ100V', 'BTC/USD', 'XAU/USD'],
+            useLiveDerivHistory: !this.disableNetworkServices,
+            trigger,
+        });
+        if (report.promoted && report.appliedPatch) {
+            const updated = this.execution.updateRiskConfig(report.appliedPatch);
+            this.brain.updatePreferences({
+                minAriaScore: updated.minAriaScore,
+                slAtrBuffer: updated.slAtrBuffer,
+                trailingAtrMultiple: updated.trailingAtrMultiple,
+                earlyBreakevenAt1R: updated.earlyBreakevenAt1R,
+            }, this.journal.getEntries());
+        }
+        this.brain.setLastEvolution(report, this.journal.getEntries());
+        this.pushActivity(this.activeSymbol, 'SCAN', report.promoted
+            ? `WALK-FORWARD EVOLVED → ${report.bestCandidateName}`
+            : `Nightly Walk-Forward Audit: Held Incumbent`, report.summary);
+        this.broadcastUpdate();
+        return report;
     }
     runAutoOptimizeIfEnabled(forceRun = false) {
         const cfg = this.execution.getRiskConfig();
@@ -808,6 +856,10 @@ export class ApexCoordinator extends EventEmitter {
         const playbook = selectBestPlaybook(candles, technical, sentinel);
         const dec = this.decisionsBySymbol.get(symbol);
         const candles5m = candles5mOverride ?? this.live5mCandlesBySymbol.get(symbol);
+        const macroSnap = this.macroIntel.getSnapshot();
+        const macroLead = this.macroIntel.getMacroLeadForSymbol(symbol);
+        const tickDelta = this.macroIntel.getTickDelta(symbol, technical.price, technical.atr14, technical.orderBlocks, candles5m);
+        const newsStatus = this.newsShield.evaluateForSymbol(symbol);
         return buildLookAheadSignal({
             symbol,
             candles15m: candles,
@@ -819,6 +871,13 @@ export class ApexCoordinator extends EventEmitter {
             playbook15m: playbook,
             plan: dec?.plan ?? null,
             allTechBySymbol: allTech,
+            macroLead,
+            tickDelta,
+            btcOrderFlow: macroSnap.btcOrderFlow,
+            newsSurprise: {
+                bias: newsStatus.macroSurpriseBias,
+                note: newsStatus.macroSurpriseNote,
+            },
         });
     }
     computePreFireRadar() {
@@ -1300,6 +1359,7 @@ export class ApexCoordinator extends EventEmitter {
             playbook,
             lookahead,
             preFireRadar,
+            macroIntel: this.macroIntel.getSnapshot(),
             newsShield: {
                 blackoutActive: newsStatus.blackoutActive,
                 preNewsDefense: newsStatus.preNewsDefense,
@@ -1307,6 +1367,11 @@ export class ApexCoordinator extends EventEmitter {
                 nextEventTitle: newsStatus.nextEvent?.title ?? null,
                 nextEventCurrency: newsStatus.nextEvent?.currency ?? null,
                 summary: newsStatus.summary,
+                liveSources: newsStatus.liveSources,
+                lastLiveSyncAt: newsStatus.lastLiveSyncAt,
+                recentSurprises: newsStatus.recentSurprises,
+                macroSurpriseBias: newsStatus.macroSurpriseBias,
+                macroSurpriseNote: newsStatus.macroSurpriseNote,
                 upcomingEvents: newsStatus.upcomingEvents,
             },
             clusterExposure,

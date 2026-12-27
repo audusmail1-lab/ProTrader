@@ -287,4 +287,84 @@ export async function runWalkForwardQuantLab(params) {
         monteCarlo,
     };
 }
+/**
+ * Automated Nightly Walk-Forward Self-Evolution Engine.
+ * Benchmarks Incumbent RiskConfig against disciplined challengers out-of-sample on live Deriv candles.
+ * Strict anti-overfit promotion gate: promotes ONLY if OOS Expectancy beats Incumbent by >= +0.05R
+ * AND OOS Profit Factor >= 1.25 AND OOS Win Rate >= 45%.
+ */
+export async function runNightlyWalkForwardEvolution(params) {
+    const { currentConfig, symbols = ['1HZ50V', '1HZ100V', 'BTC/USD', 'XAU/USD'], useLiveDerivHistory = true, trigger = 'MANUAL', } = params;
+    const candidates = [
+        { name: 'Incumbent Baseline', patch: {} },
+        {
+            name: 'Joel Asymmetric Runner (1.45× ATR Ratchet)',
+            patch: {
+                slAtrBuffer: 1.35,
+                trailingAtrMultiple: 1.45,
+                earlyBreakevenAt1R: true,
+                minAriaScore: 80,
+            },
+        },
+        {
+            name: 'Sniper Institutional (85% ARIA · 1.50× SL)',
+            patch: {
+                slAtrBuffer: 1.5,
+                trailingAtrMultiple: 1.3,
+                earlyBreakevenAt1R: true,
+                minAriaScore: 85,
+            },
+        },
+    ];
+    const evalCandidate = async (patch) => {
+        const reports = await Promise.all(symbols.map((sym) => runWalkForwardQuantLab({
+            symbol: sym,
+            useLiveDerivHistory,
+            riskOverride: { ...currentConfig, ...patch },
+        })));
+        const totalOosTrades = reports.reduce((a, r) => a + r.outOfSample.trades, 0);
+        const weightedExpR = totalOosTrades > 0
+            ? reports.reduce((a, r) => a + r.outOfSample.expectancyR * r.outOfSample.trades, 0) /
+                totalOosTrades
+            : reports.reduce((a, r) => a + r.expectancyR, 0) / Math.max(1, reports.length);
+        const avgPf = reports.reduce((a, r) => a + (r.outOfSample.trades > 0 ? r.outOfSample.profitFactor : r.profitFactor), 0) /
+            Math.max(1, reports.length);
+        const avgWr = reports.reduce((a, r) => a + (r.outOfSample.trades > 0 ? r.outOfSample.winRate : r.winRate), 0) /
+            Math.max(1, reports.length);
+        return {
+            expectancyR: Number(weightedExpR.toFixed(3)),
+            profitFactor: Number(avgPf.toFixed(2)),
+            winRate: Number(avgWr.toFixed(1)),
+            oosTrades: totalOosTrades,
+        };
+    };
+    const results = [];
+    for (const c of candidates) {
+        const score = await evalCandidate(c.patch);
+        results.push({ ...c, ...score });
+    }
+    const baseline = results[0];
+    const challengers = results.slice(1).sort((a, b) => b.expectancyR - a.expectancyR);
+    const best = challengers[0] ?? baseline;
+    const promoted = best.expectancyR >= baseline.expectancyR + 0.05 &&
+        best.profitFactor >= 1.25 &&
+        best.winRate >= 45 &&
+        best.oosTrades >= 4;
+    const summary = promoted
+        ? `PROMOTED ${best.name}: OOS ${best.expectancyR >= 0 ? '+' : ''}${best.expectancyR}R (PF ${best.profitFactor}, WR ${best.winRate}%) beat Incumbent (${baseline.expectancyR >= 0 ? '+' : ''}${baseline.expectancyR}R, PF ${baseline.profitFactor}).`
+        : `HELD Incumbent Baseline (${baseline.expectancyR >= 0 ? '+' : ''}${baseline.expectancyR}R, PF ${baseline.profitFactor}): best challenger ${best.name} (${best.expectancyR >= 0 ? '+' : ''}${best.expectancyR}R, PF ${best.profitFactor}) did not clear +0.05R OOS promotion gate.`;
+    return {
+        timestamp: Date.now(),
+        trigger,
+        symbolsEvaluated: symbols,
+        baselineExpectancyR: baseline.expectancyR,
+        baselineProfitFactor: baseline.profitFactor,
+        bestCandidateName: best.name,
+        bestCandidateExpectancyR: best.expectancyR,
+        bestCandidateProfitFactor: best.profitFactor,
+        promoted,
+        appliedPatch: promoted ? best.patch : null,
+        summary,
+    };
+}
 //# sourceMappingURL=quantLab.js.map

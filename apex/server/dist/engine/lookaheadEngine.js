@@ -363,7 +363,7 @@ export function computeInterMarketLeadLag(symbol, allTechBySymbol) {
  * 5. Visual Future-Path Forecast + Live Pre-Fire Trigger Countdown.
  */
 export function buildLookAheadSignal(params) {
-    const { symbol, candles15m, candles5m, tech15m, aria15m, sentinel15m, oracle15m, playbook15m, plan, allTechBySymbol, nowMs = Date.now(), } = params;
+    const { symbol, candles15m, candles5m, tech15m, aria15m, sentinel15m, oracle15m, playbook15m, plan, allTechBySymbol, macroLead, tickDelta, btcOrderFlow, newsSurprise, nowMs = Date.now(), } = params;
     const dec = getDecimals(symbol);
     const r = (v) => Number(v.toFixed(dec));
     const atr = Math.max(tech15m.atr14, 1e-6);
@@ -378,7 +378,24 @@ export function buildLookAheadSignal(params) {
     });
     const squeeze = detectVolatilitySqueeze(candles15m, tech15m);
     const magnets = detectLiquidityMagnets(candles15m, tech15m, aria15m.candidateDirection);
-    const leadLag = computeInterMarketLeadLag(symbol, allTechBySymbol);
+    const basketLeadLag = computeInterMarketLeadLag(symbol, allTechBySymbol);
+    // Real live DXY + US10Y shock takes priority over FX basket proxy when active!
+    const leadLag = macroLead?.active ? macroLead : basketLeadLag;
+    const orderFlow = symbol === 'BTC/USD' && btcOrderFlow?.live
+        ? {
+            active: btcOrderFlow.squeezeBias !== 'NEUTRAL' || btcOrderFlow.crowdedSide !== 'BALANCED',
+            bias: btcOrderFlow.squeezeBias,
+            source: btcOrderFlow.source,
+            summary: btcOrderFlow.summary,
+        }
+        : undefined;
+    const newsSurpriseObj = newsSurprise && newsSurprise.bias !== 'NEUTRAL' && newsSurprise.note
+        ? {
+            active: true,
+            bias: newsSurprise.bias,
+            summary: newsSurprise.note,
+        }
+        : undefined;
     // Build projected Future-Path Trajectory for the TradingView Chart whitespace!
     const dir = aria15m.candidateDirection !== 'NEUTRAL'
         ? aria15m.candidateDirection
@@ -431,6 +448,24 @@ export function buildLookAheadSignal(params) {
         readyScore = Math.max(readyScore, 96);
     if (leadLag.active && leadLag.bias === dir)
         readyScore += 5;
+    if (tickDelta?.absorptionDetected && tickDelta.absorptionSide === dir && dir !== 'NEUTRAL') {
+        readyScore += 7;
+    }
+    else if (tickDelta?.live && tickDelta.bias === dir && dir !== 'NEUTRAL') {
+        readyScore += 3;
+    }
+    if (orderFlow?.active && dir !== 'NEUTRAL') {
+        if (orderFlow.bias === dir)
+            readyScore += 6;
+        else if (orderFlow.bias !== 'NEUTRAL')
+            readyScore -= 6;
+    }
+    if (newsSurpriseObj?.active && dir !== 'NEUTRAL') {
+        if (newsSurpriseObj.bias === dir)
+            readyScore += 6;
+        else
+            readyScore -= 5;
+    }
     readyScore = Math.max(10, Math.min(99, readyScore));
     let status = 'IDLE';
     if (micro5m.lookaheadTriggerReady)
@@ -458,6 +493,9 @@ export function buildLookAheadSignal(params) {
         squeeze,
         magnets,
         leadLag,
+        tickDelta,
+        orderFlow,
+        newsSurprise: newsSurpriseObj,
         forecastPath: {
             primaryPoints,
             invalidationPoints,

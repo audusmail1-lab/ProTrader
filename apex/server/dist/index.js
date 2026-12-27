@@ -170,6 +170,18 @@ async function bootstrap() {
         });
         res.json(report);
     });
+    app.post('/api/quant/evolve', async (_req, res) => {
+        const report = await coordinator.runNightlyEvolution('MANUAL');
+        res.json({ report, snapshot: coordinator.getSnapshot() });
+    });
+    app.get('/api/macro', (_req, res) => {
+        const snap = coordinator.getSnapshot();
+        res.json({
+            macroIntel: snap.macroIntel,
+            newsShield: snap.newsShield,
+            lookahead: snap.lookahead,
+        });
+    });
     app.post('/api/autopilot/config', (req, res) => {
         const { autopilotAllSymbols, enabledSymbols, toggleSymbol } = req.body;
         coordinator.setAutopilotConfig({ autopilotAllSymbols, enabledSymbols, toggleSymbol });

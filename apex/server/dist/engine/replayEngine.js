@@ -337,6 +337,23 @@ export function generateMultiSymbolUniverse() {
             decimals: 2,
             seed: 1001,
         }),
+        '1HZ50V': buildCandlesFromWaypoints({
+            waypoints: [
+                { bar: 0, price: 324500 },
+                { bar: 24, price: 326100 },
+                { bar: 46, price: 325200 },
+                { bar: 68, price: 328400 },
+                { bar: 82, price: 327100 },
+                { bar: 108, price: 330900 },
+                { bar: 135, price: 329600 },
+                { bar: 160, price: 333400 },
+            ],
+            startUnix: baseUnix,
+            intervalSec: step,
+            volatility: 680,
+            decimals: 2,
+            seed: 1050,
+        }),
         '1HZ75V': buildCandlesFromWaypoints({
             waypoints: [
                 { bar: 0, price: 2710 },

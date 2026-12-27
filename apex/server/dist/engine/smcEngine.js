@@ -153,6 +153,8 @@ export function getTypicalSpread(symbol) {
             return 22.0;
         case 'R_50':
             return 0.03;
+        case '1HZ50V':
+            return 12.0;
         case '1HZ100V':
             return 1.8;
         case '1HZ75V':

@@ -589,6 +589,7 @@ _APEX_TO_PT_SYM: dict[str, tuple[str, str, float]] = {
     "GBP/USD": ("frxGBPUSD", "GBP/USD", 100000.0),
     "USD/JPY": ("frxUSDJPY", "USD/JPY", 650.0),
     "BTC/USD": ("cryBTCUSD", "BTC/USD", 1.0),
+    "1HZ50V": ("1HZ50V", "Vol 50 (1s)", 1.0),
     "R_100": ("R_100", "Vol 100", 1.0),
     "R_75": ("R_75", "Vol 75", 1.0),
     "R_50": ("R_50", "Vol 50", 100.0),

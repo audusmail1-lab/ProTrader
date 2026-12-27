@@ -5,6 +5,7 @@ const SYMBOL_CLUSTER = {
     'USD/JPY': { id: 'USD_CLUSTER', label: 'USD Forex Cluster' },
     'XAU/USD': { id: 'METALS', label: 'Precious Metals (Gold)' },
     'BTC/USD': { id: 'CRYPTO', label: 'Crypto Liquidity' },
+    '1HZ50V': { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
     R_100: { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
     R_75: { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
     R_50: { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
@@ -125,6 +126,8 @@ export function getContractMultiplier(symbol) {
             return 1;
         case 'R_50':
             return 100;
+        case '1HZ50V':
+            return 1;
         case '1HZ100V':
         case '1HZ75V':
             return 10;
@@ -162,10 +165,11 @@ export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, p
         takeProfit1 = nearestOpposingOB
             ? Math.min(price - riskDist * 1.35, Math.max(nearestOpposingOB.high, price - riskDist * 1.85))
             : price - riskDist * 1.5;
+        // Joel $900->$26k Asymmetric Runner DNA: bank 50% at TP1 (+1.5R), let 50% runner trail cleanly toward +4.5R liquidity!
         takeProfit2 = majorLiquidity
-            ? Math.min(price - riskDist * 2.6, Math.max(majorLiquidity.price, price - riskDist * 3.1))
-            : price - riskDist * 2.8;
-        takeProfit3 = price - riskDist * 3.6;
+            ? Math.min(price - riskDist * 3.4, Math.max(majorLiquidity.price, price - riskDist * 4.8))
+            : price - riskDist * 4.5;
+        takeProfit3 = price - riskDist * 6.0;
     }
     else {
         const structuralFloor = Math.min(tech.ema50, tech.latestCandle.low, nearestAlignedFvg ? nearestAlignedFvg.low : tech.ema50);
@@ -177,9 +181,9 @@ export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, p
             ? Math.max(price + riskDist * 1.35, Math.min(nearestOpposingOB.low, price + riskDist * 1.85))
             : price + riskDist * 1.5;
         takeProfit2 = majorLiquidity
-            ? Math.max(price + riskDist * 2.6, Math.min(majorLiquidity.price, price + riskDist * 3.1))
-            : price + riskDist * 2.8;
-        takeProfit3 = price + riskDist * 3.6;
+            ? Math.max(price + riskDist * 3.4, Math.min(majorLiquidity.price, price + riskDist * 4.8))
+            : price + riskDist * 4.5;
+        takeProfit3 = price + riskDist * 6.0;
     }
     const riskDist = Math.abs(price - stopLoss);
     const rr1 = Number((Math.abs(takeProfit1 - price) / Math.max(riskDist, 1e-6)).toFixed(2));
@@ -474,6 +478,17 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
         severity: 'HARD_RAIL',
         actual: `1 : ${plan.riskReward2.toFixed(2)}`,
         limit: `≥ 1 : ${config.minRiskReward.toFixed(2)}`,
+    });
+    // 7B. Research Lab H2 — Spread-to-Stop Cost Cap (skip trades where spread eats > 14% of initial stop!)
+    const stopDist = Math.max(Math.abs(plan.entryPrice - plan.stopLoss), 1e-6);
+    const spreadToStopPct = Number(((tech.spread / stopDist) * 100).toFixed(1));
+    const costCapPassed = spreadToStopPct <= 14.0;
+    checks.push({
+        rule: 'Spread-to-Stop Cost Cap (H2)',
+        passed: costCapPassed,
+        severity: 'HARD_RAIL',
+        actual: `${spreadToStopPct}% of stop distance`,
+        limit: '≤ 14.0% spread friction',
     });
     // --- STRATEGY SIGNALS (HARD RAIL ONLY IN SNIPER / WHEN EXPLICITLY ENABLED; OTHERWISE ADVISORY TO DESK) ---
     // 8. Candle-close rule
