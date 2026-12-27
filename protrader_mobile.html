@@ -17325,6 +17325,18 @@ window.APEX_SYNC = (function () {
   function saveSyncedSet(set) {
     try { localStorage.setItem(SYNC_KEY, JSON.stringify([...set].slice(-2000))); } catch (_) {}
   }
+  function stableApexPosId(apexId, used) {
+    const s = String(apexId || '');
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    let id = 900000000 + ((h >>> 0) % 99999999);
+    while (used.has(id)) id += 1;
+    used.add(id);
+    return id;
+  }
 
   async function pull(forceUi = false) {
     if (busy || typeof S === 'undefined' || typeof TR === 'undefined' || typeof OT === 'undefined') return;
@@ -17357,7 +17369,8 @@ window.APEX_SYNC = (function () {
               if ((f.closeTime || 0) >= todayUtc0) {
                 S.pnlToday = Number(((S.pnlToday || 0) + pnl).toFixed(2));
               }
-              if (pnl >= 0) S.wins = (S.wins || 0) + 1; else S.losses = (S.losses || 0) + 1;
+              if (pnl > 0.005) S.wins = (S.wins || 0) + 1;
+              else if (pnl < -0.005) S.losses = (S.losses || 0) + 1;
               if (typeof posTally === 'function') { try { posTally(pnl, f.risk0); } catch (_) {} }
               addedPnl += pnl;
             }
@@ -17385,11 +17398,12 @@ window.APEX_SYNC = (function () {
       const remoteOpen = Array.isArray(d.openPositions) ? d.openPositions : [];
       const nextSig = JSON.stringify(remoteOpen.map(p => [p.apexId, p.sl, p.tp, p.volume, p.unrealizedPnl, p.trailingActive]));
       const posChanged = nextSig !== lastPosSig;
+      const manualOnly = TR.positions.filter(p => !p._apexManaged);
       if (posChanged || forceUi) {
         lastPosSig = nextSig;
-        const manualOnly = TR.positions.filter(p => !p._apexManaged);
-        const mirrored = remoteOpen.map((p, idx) => ({
-          id: 900000 + idx + 1,
+        const usedIds = new Set(manualOnly.map(p => Number(p.id)));
+        const mirrored = remoteOpen.map((p) => ({
+          id: stableApexPosId(p.apexId || `${p.symbol}:${p.openTime || 0}:${p.entry || 0}`, usedIds),
           apexId: p.apexId,
           _apexManaged: true,
           _apexUpl: Number(p.unrealizedPnl || 0),
@@ -17414,13 +17428,29 @@ window.APEX_SYNC = (function () {
         TR.positions = [...manualOnly, ...mirrored];
       }
 
-      if (addedCount > 0) {
-        saveSyncedSet(synced);
-        OT.save();
-        try { window.JV3?.onClose?.(); } catch (_) {}
+      // 4. Reconcile Paper balance cleanly against APEX ledger when no manual paper trades/positions exist (prevents cleared-cache / multi-device drift)
+      let balanceReconciled = false;
+      const remoteBal = Number(d.balance);
+      const hasManualTrades = (S.trades || []).some(t => t && t.mode !== 'apex' && t.source !== 'apex');
+      if (
+        d.activeAccountKind === 'paper' &&
+        Number.isFinite(remoteBal) &&
+        remoteBal > 0 &&
+        !hasManualTrades &&
+        manualOnly.length === 0 &&
+        Math.abs(Number(S.balance || 0) - remoteBal) >= 0.01
+      ) {
+        S.balance = Number(remoteBal.toFixed(2));
+        balanceReconciled = true;
       }
 
-      if (addedCount > 0 || posChanged || forceUi) {
+      if (addedCount > 0 || balanceReconciled) {
+        if (addedCount > 0) saveSyncedSet(synced);
+        OT.save();
+        if (addedCount > 0) { try { window.JV3?.onClose?.(); } catch (_) {} }
+      }
+
+      if (addedCount > 0 || balanceReconciled || posChanged || forceUi) {
         if (typeof updateBalDisplay === 'function') updateBalDisplay();
         if (typeof renderPortfolio === 'function') renderPortfolio();
         OT.renderBook();

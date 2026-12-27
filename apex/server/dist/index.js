@@ -250,6 +250,8 @@ async function bootstrap() {
                 newsSources: s.newsShield.liveSources ?? [],
                 geminiModel: s.portfolio.geminiActiveModel ?? 'QUANT_ENGINE',
             },
+            externalTools: s.externalTools,
+            geminiAudit: s.externalTools?.geminiAudit ?? null,
         });
     });
     app.post('/api/autopilot/config', (req, res) => {
@@ -278,8 +280,18 @@ async function bootstrap() {
         res.json(coordinator.getSnapshot());
     });
     app.post('/api/settings/integrations', async (req, res) => {
-        const { geminiApiKey, geminiModel, derivAppId, derivToken } = req.body;
-        await coordinator.configureIntegrations({ geminiApiKey, geminiModel, derivAppId, derivToken });
+        const { geminiApiKey, geminiModel, derivAppId, derivToken, twelveDataApiKey, polygonApiKey, coinglassApiKey, telegramBotToken, telegramChatId, } = req.body;
+        await coordinator.configureIntegrations({
+            geminiApiKey,
+            geminiModel,
+            derivAppId,
+            derivToken,
+            twelveDataApiKey,
+            polygonApiKey,
+            coinglassApiKey,
+            telegramBotToken,
+            telegramChatId,
+        });
         res.json(coordinator.getSnapshot());
     });
     // --- APEX CORTEX Persistent Second Brain API ---
@@ -344,15 +356,46 @@ async function bootstrap() {
     }
     const server = http.createServer(app);
     const wss = new WebSocketServer({ server, path: '/ws' });
+    const aliveClients = new WeakMap();
     wss.on('connection', (ws) => {
+        aliveClients.set(ws, true);
+        ws.on('pong', () => {
+            aliveClients.set(ws, true);
+        });
         ws.send(JSON.stringify({ type: 'snapshot', data: coordinator.getSnapshot() }));
     });
-    coordinator.on('snapshot', (snap) => {
+    // 30s WebSocket heartbeat reaper (#6 Finding #7): terminate dead/half-open clients cleanly overnight
+    const wsHeartbeat = setInterval(() => {
+        for (const client of wss.clients) {
+            if (aliveClients.get(client) === false) {
+                client.terminate();
+                continue;
+            }
+            aliveClients.set(client, false);
+            try {
+                client.ping();
+            }
+            catch {
+                client.terminate();
+            }
+        }
+    }, 30_000);
+    wsHeartbeat.unref?.();
+    // CRITICAL (#6 Finding #7): Skip getSnapshot() & JSON serialization completely when wss.clients.size === 0,
+    // and drop slow backpressured clients (bufferedAmount > 2MB) so overnight Render RAM stays flat!
+    coordinator.on('update', () => {
+        if (wss.clients.size === 0)
+            return;
+        const snap = coordinator.getSnapshot();
         const payload = JSON.stringify({ type: 'snapshot', data: snap });
         for (const client of wss.clients) {
-            if (client.readyState === WebSocket.OPEN) {
-                client.send(payload);
+            if (client.readyState !== WebSocket.OPEN)
+                continue;
+            if (client.bufferedAmount > 2_000_000) {
+                client.terminate();
+                continue;
             }
+            client.send(payload);
         }
     });
     server.listen(PORT, '127.0.0.1', () => {

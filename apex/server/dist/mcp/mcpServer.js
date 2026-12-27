@@ -9,12 +9,15 @@ const SYMBOL_ENUM = z.enum([
     'GBP/USD',
     'USD/JPY',
     'BTC/USD',
+    'US100',
     '1HZ50V',
     'R_100',
     'R_75',
     'R_50',
     '1HZ100V',
     '1HZ75V',
+    'BOOM1000',
+    'JD25',
 ]);
 async function main() {
     const coordinator = new ApexCoordinator();

@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { buildDeterministicTradePlan, evaluateRiskFirewall } from '../engine/riskFirewall.js';
+import { countRecentConsecutiveLosses } from '../engine/convictionSizer.js';
 const GEMINI_DESK_SCHEMA = {
     type: 'object',
     properties: {
@@ -62,7 +63,26 @@ export class MultiAgentTradingDesk {
     async conveneDesk(params) {
         const { tech, aria, sentinel, oracle, portfolio, openPositions, riskConfig, journal, cortexContext, playbook, newsShield, activeDirectionalLock, symbolPolicy, marketRegime, lookahead, allowLlm = true, } = params;
         const now = Date.now();
-        const plan = buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, playbook, symbolPolicy);
+        const pbMatch = playbook;
+        const reg = pbMatch?.regimeSelection;
+        const strategyEngine = reg?.engineId && reg.engineId !== 'NONE'
+            ? reg.engineId
+            : playbook?.id === 'LIQUIDITY_SWEEP_RECLAIM'
+                ? 'SWEEP_RECLAIM'
+                : playbook?.id === 'VOLATILITY_SQUEEZE_IGNITION'
+                    ? 'SQUEEZE_IGNITION'
+                    : 'TREND_CONTINUATION';
+        const vwapAligned = Boolean(reg?.vwapAligned ?? (pbMatch?.vwapProfile && pbMatch.vwapProfile.pricePosition !== 'AT_POC'));
+        const plan = buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, playbook, symbolPolicy, {
+            openPositions,
+            lookahead: lookahead ?? null,
+            recentConsecutiveLosses: countRecentConsecutiveLosses(journal.getEntries()),
+            strategyEngine,
+            vwapAligned,
+            regimeEngineConfirmed: Boolean(reg?.active),
+            newsSurpriseBias: newsShield?.macroSurpriseBias,
+            newsSurpriseActive: Boolean(newsShield?.macroSurpriseBias && newsShield.macroSurpriseBias !== 'NEUTRAL'),
+        });
         const firewallResult = plan
             ? evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfolio, openPositions, riskConfig, newsShield, activeDirectionalLock, symbolPolicy, playbook, marketRegime)
             : null;

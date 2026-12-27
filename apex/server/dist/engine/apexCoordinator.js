@@ -7,12 +7,14 @@ import { buildScannerCandidate, evaluateAriaChecklist, evaluateOracle, evaluateS
 import { JournalLearner } from './journalLearner.js';
 import { ApexCortexBrain } from './apexBrain.js';
 import { ExecutionEngine } from './executionEngine.js';
-import { computeClusterExposure } from './riskFirewall.js';
+import { computeClusterExposure, evaluateRiskFirewall } from './riskFirewall.js';
 import { selectBestPlaybook } from './playbooks.js';
 import { MacroNewsShield } from './newsShield.js';
 import { MacroIntelEngine } from './macroIntel.js';
 import { runNightlyWalkForwardEvolution } from './quantLab.js';
 import { MultiAgentTradingDesk } from '../agents/tradingDesk.js';
+import { computeConvictionSizing, countRecentConsecutiveLosses, evaluateWinnerPyramidOpportunity, } from './convictionSizer.js';
+import { ExternalToolsHub } from './externalTools.js';
 import { generateMultiSymbolUniverse, generateScenarioSeries, SCENARIO_PRESETS, } from './replayEngine.js';
 import { ALL_SYMBOLS, DerivLiveFeed, isSyntheticSymbol, REGULAR_SYMBOLS, SYNTHETIC_SYMBOLS, } from './derivFeed.js';
 import { evaluateMarketRegime } from './marketRouter.js';
@@ -23,6 +25,7 @@ export class ApexCoordinator extends EventEmitter {
     brain;
     newsShield;
     macroIntel;
+    externalTools;
     disableNetworkServices = false;
     evolutionTimer = null;
     lastEvolutionUtcDay = '';
@@ -55,8 +58,15 @@ export class ApexCoordinator extends EventEmitter {
     activityFeed = [];
     lastAnalysisCandleKeyBySymbol = new Map();
     activeEvaluations = new Set();
+    symbolEvalQueues = new Map();
+    approvingDecisionIds = new Set();
+    closingPositionIds = new Set();
+    flushingBrokerActions = false;
+    alertedRunnerIds = new Set();
+    analysisCache = new Map();
     broadcastTimer = null;
     liveHuntTimer = null;
+    liveHuntBootTimer = null;
     constructor(options) {
         super();
         this.journal = new JournalLearner(true);
@@ -64,6 +74,10 @@ export class ApexCoordinator extends EventEmitter {
         this.brain = new ApexCortexBrain({ persistToDisk: !options?.disableEnvLoad });
         this.newsShield = new MacroNewsShield();
         this.macroIntel = new MacroIntelEngine();
+        this.externalTools = new ExternalToolsHub({
+            disableEnvFile: Boolean(options?.disableEnvLoad),
+            envFilePath: this.getEnvFilePath(),
+        });
         const persisted = this.brain.loadFromDisk();
         if (persisted?.journalEntries && persisted.journalEntries.length > 0) {
             this.journal.hydrate(persisted.journalEntries);
@@ -142,7 +156,7 @@ export class ApexCoordinator extends EventEmitter {
                 }
             },
             onCandleUpdate: (sym, candle) => {
-                this.macroIntel.recordTick(sym, candle.close);
+                // Tick-delta CVD is fed exclusively from the 5m stream (#6 Finding #15) to avoid cross-timeframe tick oscillation
                 const list = this.liveCandlesBySymbol.get(sym);
                 if (!list || list.length === 0)
                     return;
@@ -165,12 +179,22 @@ export class ApexCoordinator extends EventEmitter {
                 }
                 const prevPos = this.execution.getPositions().find((p) => p.symbol === sym);
                 const prevSl = prevPos?.stopLoss;
+                const prevBeLocked = prevPos
+                    ? prevPos.direction === 'BUY'
+                        ? prevPos.stopLoss >= prevPos.entryPrice
+                        : prevPos.stopLoss <= prevPos.entryPrice
+                    : false;
                 const liveAtr = computeAtr14(list);
                 const techSnap = closedSnapshot ? analyzeSmc(sym, closedSnapshot) : undefined;
                 const symPolicy = this.brain.getSymbolPolicy(sym, this.journal.getEntries(), this.execution.getRiskConfig().minAriaScore);
                 const closedTrades = this.execution.processMarketCandle(sym, candle, liveAtr, techSnap, Boolean(closedSnapshot), symPolicy);
                 void this.flushBrokerSyncActions();
                 const nextPos = this.execution.getPositions().find((p) => p.symbol === sym);
+                const nextBeLocked = nextPos
+                    ? nextPos.direction === 'BUY'
+                        ? nextPos.stopLoss >= nextPos.entryPrice
+                        : nextPos.stopLoss <= nextPos.entryPrice
+                    : false;
                 if (prevPos &&
                     nextPos &&
                     prevSl !== undefined &&
@@ -180,9 +204,50 @@ export class ApexCoordinator extends EventEmitter {
                         this.pushActivity(sym, 'SCAN', `TRAIL SL ratcheted on ${sym} → ${nextPos.stopLoss} (+${nextPos.lockedProfitR ?? 0}R locked)`, `Monotonic ${this.execution.getRiskConfig().trailingAtrMultiple}× ATR trailing stop tightening behind price ${candle.close}.`);
                     }
                 }
+                if (nextPos && !prevBeLocked && nextBeLocked) {
+                    void this.externalTools.dispatchAlert({
+                        type: 'BE_LOCK',
+                        symbol: sym,
+                        direction: nextPos.direction,
+                        entryPrice: nextPos.entryPrice,
+                        stopLoss: nextPos.stopLoss,
+                        rMultiple: nextPos.rMultiple,
+                        lockedProfitR: nextPos.lockedProfitR ?? 0,
+                        detail: 'Risk-free Breakeven Shield armed — downside risk eliminated.',
+                    });
+                }
+                if (nextPos &&
+                    nextPos.rMultiple >= 4.0 &&
+                    !this.alertedRunnerIds.has(nextPos.id)) {
+                    this.alertedRunnerIds.add(nextPos.id);
+                    if (this.alertedRunnerIds.size > 100) {
+                        this.alertedRunnerIds.clear();
+                    }
+                    void this.externalTools.dispatchAlert({
+                        type: 'RUNNER_MILESTONE',
+                        symbol: sym,
+                        direction: nextPos.direction,
+                        rMultiple: nextPos.rMultiple,
+                        pnlDollars: Number((nextPos.realizedPnl + nextPos.unrealizedPnl).toFixed(2)),
+                        stopLoss: nextPos.stopLoss,
+                        lockedProfitR: nextPos.lockedProfitR ?? 0,
+                        detail: 'Asymmetric +4R runner milestone achieved!',
+                    });
+                }
                 for (const ct of closedTrades) {
                     this.brain.learnFromClosedTrade(ct, this.journal.getEntries());
                     this.pushActivity(sym, 'TRADE_CLOSED', `${sym} ${ct.outcome} (${(ct.pnlDollars ?? 0) >= 0 ? '+' : ''}$${(ct.pnlDollars ?? 0).toFixed(2)} / ${ct.rMultiple}R) · Brain Learned`, ct.notes);
+                    if ((ct.rMultiple ?? 0) >= 3.5) {
+                        void this.externalTools.dispatchAlert({
+                            type: 'RUNNER_MILESTONE',
+                            symbol: sym,
+                            direction: ct.direction === 'SELL' ? 'SELL' : 'BUY',
+                            rMultiple: ct.rMultiple,
+                            pnlDollars: ct.pnlDollars,
+                            stopLoss: ct.exitPrice,
+                            detail: ct.notes,
+                        });
+                    }
                     this.runAutoOptimizeIfEnabled();
                 }
                 if (closedTrades.length > 0) {
@@ -240,6 +305,46 @@ export class ApexCoordinator extends EventEmitter {
                                 : { ...c });
                             this.pushActivity(sym, 'SCAN', `5m LOOK-AHEAD IGNITION on ${sym} @ ${closed5mBar.close}`, `${la.micro5m.summary} Evaluating 10-Gate Risk Firewall 5-10m ahead of 15m close...`);
                             void this.evaluateSymbolDesk(sym, true, false, true, proxyCandles, true);
+                        }
+                    }
+                    else if (shouldHunt &&
+                        alreadyOpen &&
+                        this.execution.getPortfolio().executionMode === 'AUTOPILOT' &&
+                        this.execution.getPortfolio().activeAccountKind === 'paper' &&
+                        live15 &&
+                        live15.length >= 30) {
+                        // Winner-Only House-Money Pyramid check on already BE-locked +1.15R+ winners (NEVER averages down!)
+                        const openBase = this.execution
+                            .getPositions()
+                            .find((p) => p.symbol === sym && p.status === 'OPEN' && !p.isPyramidLeg);
+                        if (openBase) {
+                            const la = this.computeLookAheadForSymbol(sym, closed5mSeries);
+                            const { technical } = this.analyzeSymbol(sym);
+                            const pyr = this.execution.openWinnerPyramidLeg({
+                                symbol: sym,
+                                direction: openBase.direction,
+                                currentPrice: closed5mBar.close,
+                                candleTime: closed5mBar.time,
+                                decisionId: `pyr-${Date.now()}`,
+                                lookahead: la,
+                                tech: technical,
+                            });
+                            if (pyr.decision.approved && pyr.position) {
+                                this.persistRuntimeState();
+                                this.pushActivity(sym, 'EXECUTED', `HOUSE-MONEY PYRAMID (0.50x) ${pyr.position.direction} ${sym} @ ${pyr.position.entryPrice}`, pyr.decision.rationale);
+                                void this.externalTools.dispatchAlert({
+                                    type: 'APEX_ENTRY',
+                                    symbol: sym,
+                                    direction: pyr.position.direction,
+                                    isPyramidAddOn: true,
+                                    riskPct: pyr.decision.riskPct,
+                                    entryPrice: pyr.position.entryPrice,
+                                    stopLoss: pyr.position.stopLoss,
+                                    takeProfit2: pyr.position.takeProfit2,
+                                    pillarsSummary: pyr.decision.rationale,
+                                });
+                                this.broadcastUpdate();
+                            }
                         }
                     }
                 }
@@ -301,6 +406,10 @@ export class ApexCoordinator extends EventEmitter {
             }, this.journal.getEntries());
         }
         this.brain.setLastEvolution(report, this.journal.getEntries());
+        void this.externalTools.dispatchAlert({
+            type: 'NIGHTLY_EVOLUTION',
+            evolutionReport: report,
+        });
         this.pushActivity(this.activeSymbol, 'SCAN', report.promoted
             ? `WALK-FORWARD EVOLVED → ${report.bestCandidateName}`
             : `Nightly Walk-Forward Audit: Held Incumbent`, report.summary);
@@ -568,7 +677,31 @@ export class ApexCoordinator extends EventEmitter {
         if (params.derivToken && params.derivToken.trim().length > 0) {
             nextEnv.DERIV_TOKEN = params.derivToken.trim();
         }
+        if (params.twelveDataApiKey !== undefined && params.twelveDataApiKey.trim().length > 0) {
+            nextEnv.TWELVEDATA_API_KEY = params.twelveDataApiKey.trim();
+        }
+        if (params.polygonApiKey !== undefined && params.polygonApiKey.trim().length > 0) {
+            nextEnv.POLYGON_API_KEY = params.polygonApiKey.trim();
+        }
+        if (params.coinglassApiKey !== undefined && params.coinglassApiKey.trim().length > 0) {
+            nextEnv.COINGLASS_API_KEY = params.coinglassApiKey.trim();
+        }
+        if (params.telegramBotToken !== undefined && params.telegramBotToken.trim().length > 0) {
+            nextEnv.TELEGRAM_BOT_TOKEN = params.telegramBotToken.trim();
+        }
+        if (params.telegramChatId !== undefined && params.telegramChatId.trim().length > 0) {
+            nextEnv.TELEGRAM_CHAT_ID = params.telegramChatId.trim();
+        }
         this.saveLocalEnv(nextEnv);
+        this.externalTools.updateConfig({
+            ...(params.geminiApiKey?.trim() ? { geminiApiKey: params.geminiApiKey.trim() } : {}),
+            ...(params.geminiModel?.trim() ? { geminiModel: params.geminiModel.trim() } : {}),
+            ...(params.twelveDataApiKey?.trim() ? { twelveDataApiKey: params.twelveDataApiKey.trim() } : {}),
+            ...(params.polygonApiKey?.trim() ? { polygonApiKey: params.polygonApiKey.trim() } : {}),
+            ...(params.coinglassApiKey?.trim() ? { coinglassApiKey: params.coinglassApiKey.trim() } : {}),
+            ...(params.telegramBotToken?.trim() ? { telegramBotToken: params.telegramBotToken.trim() } : {}),
+            ...(params.telegramChatId?.trim() ? { telegramChatId: params.telegramChatId.trim() } : {}),
+        });
         this.execution.setGeminiStatus(this.desk.isGeminiEnabled(), this.desk.getModelName(), null, this.desk.isGeminiEnabled() ? this.desk.getActiveModelName() : 'QUANT_ENGINE');
         if (params.derivAppId !== undefined || params.derivToken !== undefined) {
             this.derivFeed.configure(params.derivAppId, params.derivToken);
@@ -618,31 +751,43 @@ export class ApexCoordinator extends EventEmitter {
         void this.evaluateSymbolDesk(this.activeSymbol, false, false, true);
     }
     resetSession() {
-        this.execution.resetSessionPaper();
-        this.pendingApprovals = [];
+        const didReset = this.execution.resetSessionPaper();
+        if (didReset) {
+            this.pendingApprovals = [];
+        }
         this.broadcastUpdate();
     }
     async closePosition(positionId) {
-        const pos = this.execution.getPositions().find((p) => p.id === positionId);
-        if (pos?.brokerPositionId) {
-            const res = await this.ctrader.closePosition({
-                brokerPositionId: pos.brokerPositionId,
-                actionId: `man-${pos.brokerPositionId}-${Date.now().toString(36)}`,
-            });
-            if (!res.ok) {
-                this.pushActivity(pos.symbol, 'FIREWALL_BLOCK', `cTrader Close Rejected (#${pos.brokerPositionId})`, res.reason || 'Broker did not confirm close.');
-                this.broadcastUpdate();
+        if (this.closingPositionIds.has(positionId))
+            return;
+        this.closingPositionIds.add(positionId);
+        try {
+            const pos = this.execution.getPositions().find((p) => p.id === positionId);
+            if (!pos)
                 return;
+            if (pos.brokerPositionId) {
+                const res = await this.ctrader.closePosition({
+                    brokerPositionId: pos.brokerPositionId,
+                    actionId: `man-${pos.brokerPositionId}-${Date.now().toString(36)}`,
+                });
+                if (!res.ok) {
+                    this.pushActivity(pos.symbol, 'FIREWALL_BLOCK', `cTrader Close Rejected (#${pos.brokerPositionId})`, res.reason || 'Broker did not confirm close.');
+                    this.broadcastUpdate();
+                    return;
+                }
             }
+            const entry = this.execution.closePositionManual(positionId);
+            if (entry) {
+                this.brain.learnFromClosedTrade(entry, this.journal.getEntries());
+                this.pushActivity(entry.symbol, 'TRADE_CLOSED', `Manually closed ${entry.symbol}${pos.brokerPositionId ? ` (cTrader #${pos.brokerPositionId})` : ''} (${(entry.pnlDollars ?? 0) >= 0 ? '+' : ''}$${(entry.pnlDollars ?? 0).toFixed(2)}) · Brain Learned`, entry.notes);
+                this.runAutoOptimizeIfEnabled();
+            }
+            this.persistRuntimeState();
+            this.broadcastUpdate();
         }
-        const entry = this.execution.closePositionManual(positionId);
-        if (entry) {
-            this.brain.learnFromClosedTrade(entry, this.journal.getEntries());
-            this.pushActivity(entry.symbol, 'TRADE_CLOSED', `Manually closed ${entry.symbol}${pos?.brokerPositionId ? ` (cTrader #${pos.brokerPositionId})` : ''} (${(entry.pnlDollars ?? 0) >= 0 ? '+' : ''}$${(entry.pnlDollars ?? 0).toFixed(2)}) · Brain Learned`, entry.notes);
-            this.runAutoOptimizeIfEnabled();
+        finally {
+            this.closingPositionIds.delete(positionId);
         }
-        this.persistRuntimeState();
-        this.broadcastUpdate();
     }
     setReplayPlayback(playing, speed) {
         if (speed !== undefined) {
@@ -772,10 +917,19 @@ export class ApexCoordinator extends EventEmitter {
                 return;
             void this.sweepAllSymbols(true, false);
         };
-        setTimeout(runHunt, 5000);
+        this.liveHuntBootTimer = setTimeout(() => {
+            this.liveHuntBootTimer = null;
+            runHunt();
+        }, 5000);
+        this.liveHuntBootTimer.unref?.();
         this.liveHuntTimer = setInterval(runHunt, 45_000);
+        this.liveHuntTimer.unref?.();
     }
     stopLiveOpportunityHunter() {
+        if (this.liveHuntBootTimer) {
+            clearTimeout(this.liveHuntBootTimer);
+            this.liveHuntBootTimer = null;
+        }
         if (this.liveHuntTimer) {
             clearInterval(this.liveHuntTimer);
             this.liveHuntTimer = null;
@@ -818,25 +972,52 @@ export class ApexCoordinator extends EventEmitter {
     }
     analyzeSymbol(symbol, candlesOverride) {
         const candles = candlesOverride ?? this.getActiveCandles(symbol);
+        const last = candles[candles.length - 1];
+        const cacheKey = last
+            ? `${candles.length}:${last.time}:${last.open}:${last.high}:${last.low}:${last.close}:${last.isClosed ? 1 : 0}`
+            : 'empty';
+        if (!candlesOverride) {
+            const cached = this.analysisCache.get(symbol);
+            if (cached && cached.key === cacheKey) {
+                return cached.result;
+            }
+        }
         const technical = analyzeSmc(symbol, candles);
         const aria = evaluateAriaChecklist(technical);
         const sentinel = evaluateSentinel(technical);
         const oracle = evaluateOracle(technical, aria, sentinel);
-        return { candles, technical, aria, sentinel, oracle };
+        const result = { candles, technical, aria, sentinel, oracle };
+        if (!candlesOverride) {
+            this.analysisCache.set(symbol, { key: cacheKey, result });
+        }
+        return result;
     }
     scanAllMarkets() {
         const openPositions = this.execution.getPositions();
         const order = { 'A+': 4, A: 3, B: 2, WAIT: 1 };
         return ALL_SYMBOLS.map((sym) => {
-            const { technical, aria, sentinel, oracle } = this.analyzeSymbol(sym);
+            const { candles, technical, aria, sentinel, oracle } = this.analyzeSymbol(sym);
             const dec = this.decisionsBySymbol.get(sym);
-            return buildScannerCandidate(technical, aria, sentinel, oracle, {
+            const pb = selectBestPlaybook(candles, technical, sentinel, {
+                candles5m: this.live5mCandlesBySymbol.get(sym),
+                aria,
+                oracle,
+            });
+            const activeEngine = pb.regimeSelection?.engineId && pb.regimeSelection.engineId !== 'NONE'
+                ? pb.regimeSelection.engineId
+                : 'TREND_CONTINUATION';
+            const candidate = buildScannerCandidate(technical, aria, sentinel, oracle, {
                 autopilotEnabled: this.enabledSymbols.has(sym),
                 isLiveFeed: this.feedSource === 'DERIV_LIVE' && this.liveCandlesBySymbol.has(sym),
                 hasOpenPosition: openPositions.some((p) => p.symbol === sym),
                 lastVerdict: dec?.verdict,
                 lastConfidence: dec?.confidence,
             });
+            return {
+                ...candidate,
+                activeEngine,
+                convictionTier: dec?.plan?.convictionTier,
+            };
         }).sort((a, b) => order[b.grade] - order[a.grade] || b.ariaScore - a.ariaScore);
     }
     async evaluateDeskOnCurrentState(allowAutoExecute, forceLlm = false, skipLlm = false) {
@@ -892,10 +1073,23 @@ export class ApexCoordinator extends EventEmitter {
             .sort((a, b) => b.preFire.readyScore - a.preFire.readyScore)
             .slice(0, 6);
     }
-    async evaluateSymbolDesk(symbol, allowAutoExecute, forceLlm = false, skipLlm = false, candlesOverride, is5mLookAhead = false) {
-        if (this.activeEvaluations.has(symbol) && this.decisionsBySymbol.has(symbol)) {
-            return this.decisionsBySymbol.get(symbol);
-        }
+    evaluateSymbolDesk(symbol, allowAutoExecute, forceLlm = false, skipLlm = false, candlesOverride, is5mLookAhead = false) {
+        // CRITICAL (#6 Finding #5): Unconditional per-symbol async serial queue!
+        // Never bypasses mutex when decisionsBySymbol is empty (prevents double-entry)
+        // and never silently drops an incoming closed-bar 15m evaluation!
+        const prev = this.symbolEvalQueues.get(symbol) ?? Promise.resolve(null);
+        const next = prev
+            .catch(() => null)
+            .then(() => this.runEvaluateSymbolDesk(symbol, allowAutoExecute, forceLlm, skipLlm, candlesOverride, is5mLookAhead));
+        this.symbolEvalQueues.set(symbol, next);
+        void next.finally(() => {
+            if (this.symbolEvalQueues.get(symbol) === next) {
+                this.symbolEvalQueues.delete(symbol);
+            }
+        });
+        return next;
+    }
+    async runEvaluateSymbolDesk(symbol, allowAutoExecute, forceLlm = false, skipLlm = false, candlesOverride, is5mLookAhead = false) {
         this.activeEvaluations.add(symbol);
         try {
             // CRITICAL: Never auto-execute on closed markets in DERIV_LIVE (where candles would fall back to replay data!)
@@ -903,7 +1097,11 @@ export class ApexCoordinator extends EventEmitter {
             const effectiveAutoExecute = allowAutoExecute && !isClosedInLive;
             const { technical, aria, sentinel, oracle } = this.analyzeSymbol(symbol, candlesOverride);
             const candles = candlesOverride ?? this.getActiveCandles(symbol);
-            const playbook = selectBestPlaybook(candles, technical, sentinel);
+            const playbook = selectBestPlaybook(candles, technical, sentinel, {
+                candles5m: this.live5mCandlesBySymbol.get(symbol),
+                aria,
+                oracle,
+            });
             const newsStatus = this.newsShield.evaluateForSymbol(symbol);
             const newsSummary = {
                 blackoutActive: newsStatus.blackoutActive,
@@ -923,9 +1121,9 @@ export class ApexCoordinator extends EventEmitter {
             const symbolPolicy = this.brain.getSymbolPolicy(symbol, this.journal.getEntries(), this.execution.getRiskConfig().minAriaScore);
             const marketRegime = this.computeMarketRegime();
             const lookahead = this.computeLookAheadForSymbol(symbol);
-            // When triggered by verified 5m Micro-BOS Look-Ahead inside a forming 15m bar,
-            // credit the confirmed 5m close into ARIA so 70% forming (= 80% on close) clears cleanly through the Risk Firewall!
-            const effectiveAria = is5mLookAhead
+            // Gate 5m Look-Ahead boost strictly on pre-boost aria >= 70% & non-NEUTRAL (#6 Finding #5)
+            const canBoost5m = is5mLookAhead && aria.scorePct >= 70 && aria.candidateDirection !== 'NEUTRAL';
+            const effectiveAria = canBoost5m
                 ? {
                     ...aria,
                     scorePct: Math.min(100, Math.max(aria.scorePct, 80)),
@@ -952,17 +1150,27 @@ export class ApexCoordinator extends EventEmitter {
                 lookahead,
                 allowLlm: !skipLlm && (forceLlm || (this.desk.isGeminiEnabled() && candleKey !== prevKey)),
             });
-            this.execution.setGeminiStatus(this.desk.isGeminiEnabled(), this.desk.getModelName(), this.desk.getLastError(), decision.poweredBy === 'GEMINI'
+            const activeGeminiModel = decision.poweredBy === 'GEMINI'
                 ? decision.modelUsed || this.desk.getActiveModelName()
                 : this.desk.isGeminiEnabled()
                     ? this.desk.getActiveModelName()
-                    : 'QUANT_ENGINE');
+                    : 'QUANT_ENGINE';
+            this.execution.setGeminiStatus(this.desk.isGeminiEnabled(), this.desk.getModelName(), this.desk.getLastError(), activeGeminiModel);
+            this.externalTools.recordGeminiRuntimeObservation({
+                configuredModel: this.desk.getModelName(),
+                activeModel: activeGeminiModel,
+                lastError: this.desk.getLastError(),
+            });
             this.lastAnalysisCandleKeyBySymbol.set(symbol, candleKey);
             this.decisionsBySymbol.set(symbol, decision);
             this.recentDecisions.unshift(decision);
             if (this.recentDecisions.length > 30) {
                 this.recentDecisions = this.recentDecisions.slice(0, 30);
             }
+            const live15Series = this.liveCandlesBySymbol.get(symbol);
+            const midBar15mTime = is5mLookAhead && live15Series && live15Series.length > 0
+                ? live15Series[live15Series.length - 1].time
+                : undefined;
             const mode = this.execution.getPortfolio().executionMode;
             if (effectiveAutoExecute &&
                 (decision.verdict === 'EXECUTE' || decision.verdict === 'SET_LIMIT') &&
@@ -989,6 +1197,7 @@ export class ApexCoordinator extends EventEmitter {
                             session: technical.session,
                             oracleAgreed: oracle.agreesWithAria,
                             candleTime: technical.latestCandle.time,
+                            openedMidBar15mTime: midBar15mTime,
                             sourceLabel: 'AUTOPILOT',
                             playbookLabel: `${playbook.name} (${playbook.fractal.alignedCount}/4 TF)`,
                         });
@@ -1066,7 +1275,7 @@ export class ApexCoordinator extends EventEmitter {
                 return false;
             }
             if (!this.ctrader.isSymbolSupported(params.plan.symbol)) {
-                this.pushActivity(params.plan.symbol, 'SCAN', `Skipped ${params.plan.symbol} on cTrader`, 'R_100 is a Deriv-only synthetic index; cTrader trades XAU/USD, EUR/USD, GBP/USD, USD/JPY & BTC/USD.');
+                this.pushActivity(params.plan.symbol, 'SCAN', `Skipped ${params.plan.symbol} on cTrader`, `${params.plan.symbol} is a Deriv-only synthetic index; cTrader trades XAU/USD, EUR/USD, GBP/USD, USD/JPY, BTC/USD & US100.`);
                 return false;
             }
             const fill = await this.ctrader.placeOrder({
@@ -1091,6 +1300,7 @@ export class ApexCoordinator extends EventEmitter {
                 session: params.session,
                 oracleAgreed: params.oracleAgreed,
                 candleTime: params.candleTime,
+                openedMidBar15mTime: params.openedMidBar15mTime,
                 brokerFill: {
                     brokerPositionId: fill.brokerPositionId,
                     entryPrice: fill.entryPrice,
@@ -1104,6 +1314,19 @@ export class ApexCoordinator extends EventEmitter {
             this.pendingApprovals = this.pendingApprovals.filter((p) => p.symbol !== params.plan.symbol);
             this.persistRuntimeState();
             this.pushActivity(params.plan.symbol, 'EXECUTED', `CTRADER ${fill.live ? 'LIVE' : 'DEMO'} FILL #${fill.brokerPositionId}: ${pos.direction} ${params.plan.symbol} @ ${pos.entryPrice} (${pos.lotSize} lots)`, `${params.sourceLabel} · ${params.playbookLabel} · SL ${pos.stopLoss} · TP2 ${pos.takeProfit2}`);
+            void this.externalTools.dispatchAlert({
+                type: 'APEX_ENTRY',
+                symbol: params.plan.symbol,
+                direction: pos.direction,
+                convictionTier: params.plan.convictionTier,
+                riskPct: params.plan.convictionRiskPct,
+                entryPrice: pos.entryPrice,
+                stopLoss: pos.stopLoss,
+                takeProfit1: pos.takeProfit1,
+                takeProfit2: pos.takeProfit2,
+                riskReward: params.plan.riskReward2,
+                pillarsSummary: params.plan.convictionPillars?.join(' · '),
+            });
             this.broadcastUpdate();
             return true;
         }
@@ -1115,43 +1338,74 @@ export class ApexCoordinator extends EventEmitter {
             session: params.session,
             oracleAgreed: params.oracleAgreed,
             candleTime: params.candleTime,
+            openedMidBar15mTime: params.openedMidBar15mTime,
         });
         this.pendingApprovals = this.pendingApprovals.filter((p) => p.symbol !== params.plan.symbol);
         this.persistRuntimeState();
         this.pushActivity(params.plan.symbol, 'EXECUTED', `${params.sourceLabel} ${pos.direction} ${params.plan.symbol} @ ${pos.entryPrice} (${pos.lotSize} lots)`, `${params.playbookLabel} · ARIA ${params.ariaScore}% · SL ${pos.stopLoss} · TP2 ${pos.takeProfit2}`);
+        void this.externalTools.dispatchAlert({
+            type: 'APEX_ENTRY',
+            symbol: params.plan.symbol,
+            direction: pos.direction,
+            convictionTier: params.plan.convictionTier,
+            riskPct: params.plan.convictionRiskPct,
+            entryPrice: pos.entryPrice,
+            stopLoss: pos.stopLoss,
+            takeProfit1: pos.takeProfit1,
+            takeProfit2: pos.takeProfit2,
+            riskReward: params.plan.riskReward2,
+            pillarsSummary: params.plan.convictionPillars?.join(' · '),
+        });
         this.broadcastUpdate();
         return true;
     }
     async flushBrokerSyncActions() {
-        const actions = this.execution.drainBrokerActions();
-        for (const act of actions) {
-            if (act.kind === 'AMEND_SL' && act.sl !== undefined) {
-                const res = await this.ctrader.amendStopLoss({
-                    brokerPositionId: act.brokerPositionId,
-                    sl: act.sl,
-                    tp: act.tp,
-                    actionId: act.actionId,
-                });
-                this.pushActivity(act.symbol, res.ok ? 'SCAN' : 'FIREWALL_BLOCK', res.ok ? `cTrader SL Synced #${act.brokerPositionId} → ${act.sl}` : `cTrader SL Amend Failed #${act.brokerPositionId}`, res.ok ? act.reason : (res.reason || 'Broker rejected SL update'));
+        if (this.flushingBrokerActions)
+            return;
+        this.flushingBrokerActions = true;
+        try {
+            const actions = this.execution.drainBrokerActions();
+            for (const act of actions) {
+                if (act.kind === 'AMEND_SL' && act.sl !== undefined) {
+                    const res = await this.ctrader.amendStopLoss({
+                        brokerPositionId: act.brokerPositionId,
+                        sl: act.sl,
+                        tp: act.tp,
+                        actionId: act.actionId,
+                    });
+                    if (res.ok) {
+                        this.execution.confirmBrokerSlSynced(act.positionId, act.sl);
+                    }
+                    else {
+                        this.execution.clearPendingBrokerSlSync(act.positionId);
+                    }
+                    this.pushActivity(act.symbol, res.ok ? 'SCAN' : 'FIREWALL_BLOCK', res.ok ? `cTrader SL Synced #${act.brokerPositionId} → ${act.sl}` : `cTrader SL Amend Failed #${act.brokerPositionId}`, res.ok ? act.reason : (res.reason || 'Broker rejected SL update'));
+                }
+                else if (act.kind === 'PARTIAL_CLOSE') {
+                    const res = await this.ctrader.closePosition({
+                        brokerPositionId: act.brokerPositionId,
+                        fraction: act.fraction ?? 0.5,
+                        actionId: act.actionId,
+                    });
+                    this.pushActivity(act.symbol, res.ok ? 'EXECUTED' : 'FIREWALL_BLOCK', res.ok ? `cTrader TP1 50% Partial Banked #${act.brokerPositionId}` : `cTrader Partial Close Warning #${act.brokerPositionId}`, res.ok ? act.reason : (res.reason || 'Broker rejected partial close'));
+                }
+                else if (act.kind === 'FULL_CLOSE') {
+                    const res = await this.ctrader.closePosition({
+                        brokerPositionId: act.brokerPositionId,
+                        actionId: act.actionId,
+                    });
+                    if (!res.ok) {
+                        this.execution.clearClosingPosition(act.positionId);
+                    }
+                    this.pushActivity(act.symbol, res.ok ? 'TRADE_CLOSED' : 'FIREWALL_BLOCK', res.ok ? `cTrader Position Closed #${act.brokerPositionId}` : `cTrader Close Warning #${act.brokerPositionId}`, res.ok ? act.reason : (res.reason || 'Broker rejected close'));
+                }
             }
-            else if (act.kind === 'PARTIAL_CLOSE') {
-                const res = await this.ctrader.closePosition({
-                    brokerPositionId: act.brokerPositionId,
-                    fraction: act.fraction ?? 0.5,
-                    actionId: act.actionId,
-                });
-                this.pushActivity(act.symbol, res.ok ? 'EXECUTED' : 'FIREWALL_BLOCK', res.ok ? `cTrader TP1 50% Partial Banked #${act.brokerPositionId}` : `cTrader Partial Close Warning #${act.brokerPositionId}`, res.ok ? act.reason : (res.reason || 'Broker rejected partial close'));
-            }
-            else if (act.kind === 'FULL_CLOSE') {
-                const res = await this.ctrader.closePosition({
-                    brokerPositionId: act.brokerPositionId,
-                    actionId: act.actionId,
-                });
-                this.pushActivity(act.symbol, res.ok ? 'TRADE_CLOSED' : 'FIREWALL_BLOCK', res.ok ? `cTrader Position Closed #${act.brokerPositionId}` : `cTrader Close Warning #${act.brokerPositionId}`, res.ok ? act.reason : (res.reason || 'Broker rejected close'));
-            }
+            if (actions.length > 0)
+                this.broadcastUpdate();
         }
-        if (actions.length > 0)
-            this.broadcastUpdate();
+        finally {
+            this.flushingBrokerActions = false;
+        }
     }
     linkCtraderAccount(params) {
         const acc = this.execution.linkCtraderAccount(params);
@@ -1211,22 +1465,55 @@ export class ApexCoordinator extends EventEmitter {
         if (!target || !target.plan || !target.firewallResult?.approved) {
             return false;
         }
-        const { technical, aria, oracle } = this.analyzeSymbol(target.symbol);
-        const ok = await this.dispatchPlanExecution({
-            plan: target.plan,
-            decision: target,
-            ariaScore: aria.scorePct,
-            session: technical.session,
-            oracleAgreed: oracle.agreesWithAria,
-            candleTime: technical.latestCandle.time,
-            sourceLabel: 'CO-PILOT APPROVED',
-            playbookLabel: target.plan.setupName,
-        });
-        if (ok) {
-            this.pendingApprovals = this.pendingApprovals.filter((p) => p.id !== target.id);
-            this.broadcastUpdate();
+        if (this.approvingDecisionIds.has(target.id)) {
+            return false;
         }
-        return ok;
+        this.approvingDecisionIds.add(target.id);
+        try {
+            // CRITICAL (#6 Finding #5): Re-verify live Risk Firewall before executing Co-Pilot approval!
+            const { candles, technical, aria, sentinel, oracle } = this.analyzeSymbol(target.symbol);
+            const playbook = selectBestPlaybook(candles, technical, sentinel, {
+                candles5m: this.live5mCandlesBySymbol.get(target.symbol),
+                aria,
+                oracle,
+            });
+            const newsStatus = this.newsShield.evaluateForSymbol(target.symbol);
+            const activeLock = this.brain.getActiveDirectionalLock(target.symbol, target.plan.direction);
+            const symbolPolicy = this.brain.getSymbolPolicy(target.symbol, this.journal.getEntries(), this.execution.getRiskConfig().minAriaScore);
+            const liveFirewall = evaluateRiskFirewall(target.plan, technical, aria, sentinel, oracle, this.execution.getPortfolio(), this.execution.getPositions(), this.execution.getRiskConfig(), {
+                blackoutActive: newsStatus.blackoutActive,
+                preNewsDefense: newsStatus.preNewsDefense,
+                minutesToNextHighImpact: newsStatus.minutesToNextHighImpact,
+                nextEventTitle: newsStatus.nextEvent?.title ?? null,
+                nextEventCurrency: newsStatus.nextEvent?.currency ?? null,
+                summary: newsStatus.summary,
+                upcomingEvents: newsStatus.upcomingEvents,
+            }, activeLock, symbolPolicy, playbook, this.computeMarketRegime());
+            if (!liveFirewall.approved) {
+                this.pendingApprovals = this.pendingApprovals.filter((p) => p.id !== target.id);
+                this.pushActivity(target.symbol, 'FIREWALL_BLOCK', `Co-Pilot Approval Blocked on Live Firewall Re-Check (${target.symbol})`, `Blocked by: ${liveFirewall.blockedBy.join(', ')}`);
+                this.broadcastUpdate();
+                return false;
+            }
+            const ok = await this.dispatchPlanExecution({
+                plan: target.plan,
+                decision: target,
+                ariaScore: aria.scorePct,
+                session: technical.session,
+                oracleAgreed: oracle.agreesWithAria,
+                candleTime: technical.latestCandle.time,
+                sourceLabel: 'CO-PILOT APPROVED',
+                playbookLabel: target.plan.setupName,
+            });
+            if (ok) {
+                this.pendingApprovals = this.pendingApprovals.filter((p) => p.id !== target.id);
+                this.broadcastUpdate();
+            }
+            return ok;
+        }
+        finally {
+            this.approvingDecisionIds.delete(target.id);
+        }
     }
     rejectPendingCoPilot(decisionId) {
         const idx = decisionId
@@ -1299,14 +1586,15 @@ export class ApexCoordinator extends EventEmitter {
         const accounts = this.execution.getAccounts();
         const paperAcc = accounts.find((a) => a.id === 'paper-primary');
         const portfolio = this.execution.getPortfolio();
-        const isPaperActive = portfolio.activeAccountKind === 'paper';
-        const openPositions = isPaperActive
-            ? this.execution.getPositions().filter((p) => !p.brokerPositionId)
-            : [];
+        // CRITICAL (#6 Finding #6): Always read paper-primary ledger positions & closed trades directly!
+        const openPositions = this.execution
+            .getAccountLedgerPositions('paper-primary')
+            .filter((p) => !p.brokerPositionId);
         const closedTrades = this.journal
             .getEntries()
             .filter((e) => !e.id.startsWith('jrn-seed-') &&
             !e.id.startsWith('jrn-ct-') &&
+            (e.accountId === undefined || e.accountId === 'paper-primary') &&
             e.action === 'EXECUTED' &&
             (e.outcome === 'WIN' || e.outcome === 'LOSS' || e.outcome === 'BREAKEVEN'));
         return {
@@ -1324,10 +1612,122 @@ export class ApexCoordinator extends EventEmitter {
             closedTrades,
         };
     }
+    getExternalToolsSnapshot() {
+        const status = this.externalTools.getStatusSnapshot();
+        const volAdapter = status.adapters.find((a) => a.id === 'market_volume');
+        const cgAdapter = status.adapters.find((a) => a.id === 'coinglass');
+        const alertAdapter = status.adapters.find((a) => a.id === 'alerts');
+        const gem = status.geminiAudit;
+        const mapStatus = (s) => {
+            if (s === 'ACTIVE')
+                return 'ACTIVE';
+            if (s === 'FALLBACK_HYPERLIQUID')
+                return 'FALLBACK';
+            if (s === 'DEGRADED')
+                return 'DEGRADED';
+            if (s === 'ERROR')
+                return 'OFFLINE';
+            return 'READY_NEEDS_KEY';
+        };
+        const geminiAudit = {
+            status: !gem.keyPresent
+                ? 'UNCONFIGURED'
+                : gem.tierClassification === 'PAID_TIER_HEALTHY'
+                    ? 'HEALTHY'
+                    : gem.tierClassification === 'FALLBACK_ACTIVE'
+                        ? 'FALLBACK_LITE'
+                        : gem.tierClassification === 'FREE_TIER_LIMITED' || gem.needsBillingUpgrade
+                            ? 'QUOTA_LIMITED'
+                            : 'HEALTHY',
+            configuredModel: gem.configuredModel,
+            activeModel: gem.activeModel,
+            tierEstimate: gem.freeTierCapDetected
+                ? `Free Tier (${gem.freeTierCapDetected})`
+                : gem.tierClassification,
+            recommendation: gem.actionableRecommendation,
+            lastError: gem.lastObservedError,
+        };
+        const tools = [
+            {
+                id: 'twelvedata',
+                name: 'TwelveData Real Volume & VWAP',
+                category: 'MARKET_DATA',
+                status: volAdapter?.configured && volAdapter.provider === 'TwelveData'
+                    ? mapStatus(volAdapter.status)
+                    : 'READY_NEEDS_KEY',
+                configured: Boolean(volAdapter?.configured && volAdapter.provider === 'TwelveData'),
+                activeSource: volAdapter?.provider,
+                detail: volAdapter?.detail ?? 'Plug in TWELVEDATA_API_KEY for live intraday FX/Gold/US100 volume & VWAP.',
+                hint: 'TWELVEDATA_API_KEY',
+                lastSyncAt: volAdapter?.lastUpdatedAt ?? undefined,
+            },
+            {
+                id: 'polygon',
+                name: 'Polygon.io Institutional Quotes',
+                category: 'MARKET_DATA',
+                status: volAdapter?.configured && volAdapter.provider === 'Polygon.io'
+                    ? mapStatus(volAdapter.status)
+                    : 'READY_NEEDS_KEY',
+                configured: Boolean(volAdapter?.configured && volAdapter.provider === 'Polygon.io'),
+                activeSource: volAdapter?.provider,
+                detail: volAdapter?.configured && volAdapter.provider === 'Polygon.io'
+                    ? volAdapter.detail
+                    : 'Optional Polygon.io adapter ready when POLYGON_API_KEY is configured.',
+                hint: 'POLYGON_API_KEY',
+                lastSyncAt: volAdapter?.lastUpdatedAt ?? undefined,
+            },
+            {
+                id: 'coinglass',
+                name: 'Coinglass BTC Liquidation Heatmap',
+                category: 'ORDER_FLOW',
+                status: mapStatus(cgAdapter?.status),
+                configured: Boolean(cgAdapter?.configured),
+                activeSource: cgAdapter?.provider ?? 'Hyperliquid Fallback',
+                detail: cgAdapter?.detail ?? 'Active on free Hyperliquid liquidation clusters.',
+                hint: 'COINGLASS_API_KEY',
+                lastSyncAt: cgAdapter?.lastUpdatedAt ?? undefined,
+            },
+            {
+                id: 'telegram',
+                name: 'Telegram & ProTrader Live Alerts',
+                category: 'ALERTS',
+                status: mapStatus(alertAdapter?.status),
+                configured: Boolean(alertAdapter?.configured),
+                activeSource: alertAdapter?.provider,
+                detail: alertAdapter?.detail ?? 'Add TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID for live alerts.',
+                hint: 'TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID',
+                lastSyncAt: alertAdapter?.lastUpdatedAt ?? undefined,
+            },
+            {
+                id: 'gemini',
+                name: 'Gemini Multi-Agent AI Desk',
+                category: 'AI_ENGINE',
+                status: mapStatus(gem.status),
+                configured: gem.keyPresent,
+                activeSource: `${gem.configuredModel} → ${gem.activeModel}`,
+                detail: gem.summary,
+                hint: 'GEMINI_API_KEY',
+                lastSyncAt: gem.timestamp,
+            },
+        ];
+        return {
+            tools,
+            geminiAudit,
+            coinglassSummary: cgAdapter?.detail ?? null,
+            realVolumeSource: volAdapter?.configured ? volAdapter.provider : 'Deriv Native Tick-Volume',
+            telegramEnabled: Boolean(alertAdapter?.configured),
+            updatedAt: status.timestamp,
+        };
+    }
     getSnapshot() {
         const { candles, technical, aria, sentinel, oracle } = this.analyzeSymbol(this.activeSymbol);
         const latestDecision = this.decisionsBySymbol.get(this.activeSymbol) ?? this.recentDecisions[0] ?? null;
-        const playbook = selectBestPlaybook(candles, technical, sentinel);
+        const candles5m = this.live5mCandlesBySymbol.get(this.activeSymbol);
+        const playbook = selectBestPlaybook(candles, technical, sentinel, {
+            candles5m,
+            aria,
+            oracle,
+        });
         const newsStatus = this.newsShield.evaluateForSymbol(this.activeSymbol);
         const portfolio = this.execution.getPortfolio();
         const riskConfig = this.execution.getRiskConfig();
@@ -1337,6 +1737,160 @@ export class ApexCoordinator extends EventEmitter {
         const preFireRadar = this.computePreFireRadar();
         const lookahead = preFireRadar.find((l) => l.symbol === this.activeSymbol) ??
             this.computeLookAheadForSymbol(this.activeSymbol);
+        const macroSnap = this.macroIntel.getSnapshot();
+        const macroLead = this.macroIntel.getMacroLeadForSymbol(this.activeSymbol);
+        // Attach VWAP / Volume Profile cleanly onto technical & top-level snapshot (#7 parity)
+        const vwapProfile = playbook.vwapProfile;
+        const enrichedTechnical = vwapProfile
+            ? { ...technical, vwapProfile }
+            : technical;
+        // Multi-Regime Strategy Engine state (#7 parity)
+        const reg = playbook.regimeSelection;
+        const activeEngineId = reg?.engineId && reg.engineId !== 'NONE'
+            ? reg.engineId
+            : playbook.id === 'LIQUIDITY_SWEEP_RECLAIM'
+                ? 'SWEEP_RECLAIM'
+                : playbook.id === 'VOLATILITY_SQUEEZE_IGNITION'
+                    ? 'SQUEEZE_IGNITION'
+                    : 'TREND_CONTINUATION';
+        const strategyEngine = {
+            activeEngine: activeEngineId,
+            label: activeEngineId === 'SWEEP_RECLAIM'
+                ? 'Sweep & Reclaim (Engine B)'
+                : activeEngineId === 'SQUEEZE_IGNITION'
+                    ? 'Squeeze Ignition (Engine C)'
+                    : 'Trend Continuation (Engine A)',
+            direction: reg?.direction ?? aria.candidateDirection,
+            confidence: reg?.confidence ?? playbook.score,
+            vwapConfluence: vwapProfile?.summary,
+            rationale: reg?.rationale ?? playbook.rationale,
+            sweepReclaim: reg?.sweepSignal,
+            squeezeIgnition: reg?.squeezeSignal,
+        };
+        // Dynamic Conviction Sizing state (#7 + #8 parity)
+        const symbolPolicy = this.brain.getSymbolPolicy(this.activeSymbol, this.journal.getEntries(), riskConfig.minAriaScore);
+        const convDir = aria.candidateDirection === 'SELL' ? 'SELL' : 'BUY';
+        const conv = computeConvictionSizing({
+            symbol: this.activeSymbol,
+            direction: convDir,
+            ariaScore: aria.scorePct,
+            portfolio,
+            riskConfig,
+            playbook,
+            lookahead,
+            tickDelta: lookahead.tickDelta ?? null,
+            macroBias: macroLead?.bias,
+            orderFlowBias: lookahead.orderFlow?.active ? lookahead.orderFlow.bias : undefined,
+            newsSurpriseBias: newsStatus.macroSurpriseBias,
+            newsSurpriseActive: Boolean(newsStatus.macroSurpriseBias && newsStatus.macroSurpriseBias !== 'NEUTRAL'),
+            symbolPolicy,
+            recentConsecutiveLosses: countRecentConsecutiveLosses(this.journal.getEntries()),
+            openPositions: positions,
+            vwapAligned: Boolean(vwapProfile && vwapProfile.pricePosition !== 'AT_POC'),
+            regimeEngineConfirmed: Boolean(reg?.active),
+        });
+        const convictionSizing = {
+            tier: conv.tier,
+            label: conv.badge,
+            riskPct: conv.riskPct,
+            multiplier: conv.multiplier,
+            score: conv.convictionScore,
+            pillarsMatched: conv.pillars.filter((p) => p.aligned).map((p) => p.label),
+            throttled: conv.throttled,
+            throttleReason: conv.throttleReasons[0] ?? null,
+            summary: conv.summary,
+        };
+        // Winner-Only House-Money Pyramid status (#7 + #8 parity)
+        const activeBasePos = positions.find((p) => p.symbol === this.activeSymbol && p.status === 'OPEN' && !p.isPyramidLeg);
+        const pyrEval = activeBasePos
+            ? evaluateWinnerPyramidOpportunity({
+                symbol: this.activeSymbol,
+                direction: activeBasePos.direction,
+                position: activeBasePos,
+                currentPrice: technical.price,
+                existingPyramidLegs: activeBasePos.pyramidLegs ?? 0,
+                portfolio,
+                riskConfig,
+                lookahead,
+                tech: technical,
+            })
+            : null;
+        const pyramidStatus = activeBasePos && pyrEval
+            ? {
+                eligible: pyrEval.approved,
+                symbol: this.activeSymbol,
+                activeLegs: activeBasePos.pyramidLegs ?? 0,
+                maxLegs: 1,
+                scaleInMultiplier: 0.5,
+                riskFreeLocked: pyrEval.houseMoneyLockedR >= 0,
+                unrealizedR: pyrEval.unrealizedR,
+                statusLabel: pyrEval.approved
+                    ? 'HOUSE-MONEY PYRAMID READY (0.50x)'
+                    : pyrEval.houseMoneyLockedR >= 0
+                        ? `BE LOCKED (+${pyrEval.unrealizedR.toFixed(2)}R) · AWAITING +1.15R / 5M BOS`
+                        : 'ZERO AVG DOWN · AWAITING BE LOCK',
+                reason: pyrEval.rationale,
+            }
+            : {
+                eligible: false,
+                symbol: this.activeSymbol,
+                activeLegs: 0,
+                maxLegs: 1,
+                scaleInMultiplier: 0.5,
+                riskFreeLocked: false,
+                unrealizedR: 0,
+                statusLabel: 'STANDBY · WINNER-ONLY PYRAMID GUARD',
+                reason: 'Scale-in activates ONLY after an open winner locks risk-free at Breakeven and reaches ≥ +1.15R.',
+            };
+        // External Tools + Gemini Quota Audit (#7 + #8 parity)
+        const externalTools = this.getExternalToolsSnapshot();
+        // AGI Mind Stream executive summary (#7 parity)
+        const blockedReason = latestDecision?.firewallResult && !latestDecision.firewallResult.approved
+            ? latestDecision.firewallResult.blockedBy.join(' · ')
+            : null;
+        const agiStance = portfolio.killSwitchEngaged
+            ? 'DEFENSIVE_GUARD'
+            : activeBasePos
+                ? 'IN_POSITION'
+                : lookahead.preFire.status === 'FIRING_5M_LOOKAHEAD' ||
+                    latestDecision?.verdict === 'EXECUTE'
+                    ? 'READY_TO_FIRE'
+                    : aria.scorePct >= 70 || lookahead.preFire.readyScore >= 65
+                        ? 'STALKING'
+                        : 'SCANNING';
+        const recentDecisionsNarrative = this.recentDecisions
+            .slice(0, 6)
+            .map((d) => ({
+            id: d.id,
+            timestamp: d.timestamp,
+            symbol: d.symbol,
+            kind: d.verdict === 'EXECUTE'
+                ? 'FIRED'
+                : d.firewallResult && !d.firewallResult.approved
+                    ? 'GUARDED'
+                    : d.verdict === 'WAIT_CONFIRMATION'
+                        ? 'STALKING'
+                        : 'GUARDED',
+            headline: `${d.symbol} · ${d.verdict} (${d.confidence}%)`,
+            reasoning: d.summary,
+            engine: d.plan?.strategyEngine ?? 'TREND_CONTINUATION',
+            convictionTier: d.plan?.convictionTier,
+        }));
+        const agiMind = {
+            stance: agiStance,
+            stalkingSummary: activeBasePos
+                ? `Managing live ${activeBasePos.direction} ${this.activeSymbol} (${activeBasePos.rMultiple >= 0 ? '+' : ''}${activeBasePos.rMultiple}R · SL ${activeBasePos.stopLoss}) under ${strategyEngine.label}.`
+                : `${strategyEngine.label} tracking ${this.activeSymbol} (${aria.scorePct}% ARIA · ${conv.badge} ${conv.riskPct.toFixed(2)}% · ${vwapProfile?.pricePosition ?? 'VALUE'}).`,
+            nextSingleTrigger: lookahead.preFire.triggerCondition ||
+                (aria.candidateDirection !== 'NEUTRAL'
+                    ? `Closed 15m/5m ${aria.candidateDirection} displacement with ≥${riskConfig.minAriaScore}% ARIA.`
+                    : `Waiting for HTF/LTF structure alignment on ${this.activeSymbol}.`),
+            triggerPrice: lookahead.preFire.triggerPrice,
+            guardReason: portfolio.killSwitchEngaged
+                ? portfolio.killSwitchReason
+                : blockedReason,
+            recentDecisionsNarrative,
+        };
         return {
             timestamp: Date.now(),
             activeSymbol: this.activeSymbol,
@@ -1355,11 +1909,17 @@ export class ApexCoordinator extends EventEmitter {
             accounts: this.execution.getAccounts(),
             riskConfig,
             candles: candles.slice(-110),
-            technical,
+            technical: enrichedTechnical,
             playbook,
+            strategyEngine,
+            vwapProfile,
+            convictionSizing,
+            pyramidStatus,
+            externalTools,
+            agiMind,
             lookahead,
             preFireRadar,
-            macroIntel: this.macroIntel.getSnapshot(),
+            macroIntel: macroSnap,
             newsShield: {
                 blackoutActive: newsStatus.blackoutActive,
                 preNewsDefense: newsStatus.preNewsDefense,
@@ -1419,7 +1979,13 @@ export class ApexCoordinator extends EventEmitter {
             clearTimeout(this.broadcastTimer);
             this.broadcastTimer = null;
         }
-        this.emit('snapshot', this.getSnapshot());
+        // CRITICAL (#6 Finding #7): Never run heavy getSnapshot() when zero listeners/clients are connected!
+        if (this.listenerCount('update') > 0) {
+            this.emit('update');
+        }
+        if (this.listenerCount('snapshot') > 0) {
+            this.emit('snapshot', this.getSnapshot());
+        }
     }
     getEnvFilePath() {
         const dir = path.dirname(fileURLToPath(import.meta.url));

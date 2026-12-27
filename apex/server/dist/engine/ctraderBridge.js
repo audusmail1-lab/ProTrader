@@ -4,12 +4,15 @@ const SYMBOL_TO_CTRADER = {
     'GBP/USD': { symbol: 'GBPUSD', label: 'GBP/USD', supported: true },
     'USD/JPY': { symbol: 'USDJPY', label: 'USD/JPY', supported: true },
     'BTC/USD': { symbol: 'BTCUSD', label: 'BTC/USD', supported: true },
+    US100: { symbol: 'USTEC', label: 'US100', supported: true },
     '1HZ50V': { symbol: '1HZ50V', label: 'Volatility 50 (1s)', supported: false },
     R_100: { symbol: 'R_100', label: 'Volatility 100', supported: false },
     R_75: { symbol: 'R_75', label: 'Volatility 75', supported: false },
     R_50: { symbol: 'R_50', label: 'Volatility 50', supported: false },
     '1HZ100V': { symbol: '1HZ100V', label: 'Volatility 100 (1s)', supported: false },
     '1HZ75V': { symbol: '1HZ75V', label: 'Volatility 75 (1s)', supported: false },
+    BOOM1000: { symbol: 'BOOM1000', label: 'Boom 1000', supported: false },
+    JD25: { symbol: 'JD25', label: 'Jump 25', supported: false },
 };
 export function mapCtraderSymbolToApex(raw) {
     const clean = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -23,6 +26,9 @@ export function mapCtraderSymbolToApex(raw) {
         return 'USD/JPY';
     if (clean.includes('BTCUSD'))
         return 'BTC/USD';
+    if (clean.includes('USTEC') || clean.includes('US100') || clean.includes('NAS100') || clean.includes('NDX')) {
+        return 'US100';
+    }
     return null;
 }
 /**

@@ -1,6 +1,7 @@
 import { analyzeSmc } from './smcEngine.js';
 import { evaluateAriaChecklist, evaluateOracle, evaluateSentinel } from './protraderTools.js';
 import { DEFAULT_RISK_CONFIG, getContractMultiplier, RISK_PROFILES, } from './riskFirewall.js';
+import { evaluateWinnerPyramidOpportunity, } from './convictionSizer.js';
 import { JournalLearner } from './journalLearner.js';
 import { MultiAgentTradingDesk } from '../agents/tradingDesk.js';
 import { generateScenarioSeries, SCENARIO_PRESETS } from './replayEngine.js';
@@ -13,6 +14,9 @@ export class ExecutionEngine {
     positions = [];
     pendingOrders = [];
     pendingBrokerActions = [];
+    pendingSlSyncByPosId = new Map();
+    closingPositionIds = new Set();
+    midBarEntryBarTimeByPosId = new Map();
     journal;
     constructor(journal, initialConfig) {
         this.journal = journal;
@@ -29,6 +33,8 @@ export class ExecutionEngine {
                 todayPnl: 0,
                 todayTrades: 0,
                 tradingDayUtc: todayUtc,
+                killSwitchEngaged: false,
+                killSwitchReason: null,
                 positions: [],
                 pendingOrders: [],
                 rights: {
@@ -51,6 +57,8 @@ export class ExecutionEngine {
                 todayPnl: 0,
                 todayTrades: 0,
                 tradingDayUtc: todayUtc,
+                killSwitchEngaged: false,
+                killSwitchReason: null,
                 positions: [],
                 pendingOrders: [],
                 rights: {
@@ -73,6 +81,8 @@ export class ExecutionEngine {
                 todayPnl: 0,
                 todayTrades: 0,
                 tradingDayUtc: todayUtc,
+                killSwitchEngaged: false,
+                killSwitchReason: null,
                 positions: [],
                 pendingOrders: [],
                 rights: {
@@ -95,6 +105,8 @@ export class ExecutionEngine {
                 todayPnl: 0,
                 todayTrades: 0,
                 tradingDayUtc: todayUtc,
+                killSwitchEngaged: false,
+                killSwitchReason: null,
                 positions: [],
                 pendingOrders: [],
                 rights: {
@@ -146,6 +158,8 @@ export class ExecutionEngine {
         ledger.balance = this.portfolio.balance;
         ledger.todayPnl = this.portfolio.todayPnl;
         ledger.todayTrades = this.portfolio.todayTrades;
+        ledger.killSwitchEngaged = this.portfolio.killSwitchEngaged;
+        ledger.killSwitchReason = this.portfolio.killSwitchReason;
         ledger.positions = this.positions;
         ledger.pendingOrders = this.pendingOrders;
         ledger.rights.executionMode = this.portfolio.executionMode;
@@ -153,6 +167,24 @@ export class ExecutionEngine {
         ledger.rights.maxDailyTrades = this.riskConfig.maxDailyTrades;
         ledger.rights.riskPerTradePct = this.riskConfig.riskPerTradePct;
         ledger.rights.managementAuthorized = this.portfolio.managementAuthorized;
+    }
+    getAccountLedgerPositions(accountId) {
+        this.saveCurrentToLedger();
+        const ledger = this.accounts.get(accountId);
+        return ledger ? ledger.positions.map((p) => ({ ...p })) : [];
+    }
+    confirmBrokerSlSynced(positionId, sl) {
+        this.pendingSlSyncByPosId.delete(positionId);
+        const pos = this.positions.find((p) => p.id === positionId);
+        if (pos) {
+            pos.lastSyncedSl = sl;
+        }
+    }
+    clearPendingBrokerSlSync(positionId) {
+        this.pendingSlSyncByPosId.delete(positionId);
+    }
+    clearClosingPosition(positionId) {
+        this.closingPositionIds.delete(positionId);
     }
     getAccounts() {
         this.saveCurrentToLedger();
@@ -210,6 +242,8 @@ export class ExecutionEngine {
         this.portfolio.balance = next.balance;
         this.portfolio.todayPnl = next.todayPnl;
         this.portfolio.todayTrades = next.todayTrades;
+        this.portfolio.killSwitchEngaged = next.killSwitchEngaged;
+        this.portfolio.killSwitchReason = next.killSwitchReason;
         this.portfolio.executionMode = next.rights.executionMode;
         this.riskConfig.maxDailyLossDollars = next.rights.maxDailyLossDollars;
         this.riskConfig.maxDailyTrades = next.rights.maxDailyTrades;
@@ -329,7 +363,9 @@ export class ExecutionEngine {
         }
         ledger.lastBrokerSyncAt = Date.now();
         ledger.lastBrokerError = null;
-        if (typeof params.balance === 'number' && Number.isFinite(params.balance)) {
+        const prevBalance = this.portfolio.balance;
+        const hasNewBalance = typeof params.balance === 'number' && Number.isFinite(params.balance);
+        if (hasNewBalance) {
             this.portfolio.balance = Number(params.balance.toFixed(2));
             ledger.balance = this.portfolio.balance;
         }
@@ -337,6 +373,8 @@ export class ExecutionEngine {
         const remoteById = new Map(remoteList.map((r) => [String(r.id), r]));
         const closedEntries = [];
         const kept = [];
+        const settledBrokerPositions = this.positions.filter((p) => Boolean(p.brokerPositionId) && !remoteById.has(p.brokerPositionId));
+        const balanceDelta = hasNewBalance ? Number((this.portfolio.balance - prevBalance).toFixed(2)) : 0;
         for (const pos of this.positions) {
             if (!pos.brokerPositionId) {
                 kept.push(pos);
@@ -359,11 +397,22 @@ export class ExecutionEngine {
             }
             else {
                 // Position closed on cTrader servers (SL, TP, or manual broker close)!
-                const totalPnl = Number((pos.realizedPnl + pos.unrealizedPnl).toFixed(2));
+                this.closingPositionIds.delete(pos.id);
+                this.pendingSlSyncByPosId.delete(pos.id);
+                this.midBarEntryBarTimeByPosId.delete(pos.id);
+                const estPnl = Number((pos.realizedPnl + pos.unrealizedPnl).toFixed(2));
+                // Prefer exact real broker balance delta when a single position settled and local PnL was stale/zero
+                const totalPnl = settledBrokerPositions.length === 1 && hasNewBalance && balanceDelta !== 0
+                    ? balanceDelta
+                    : estPnl;
                 const rMult = Number((totalPnl / Math.max(pos.riskDollars, 1)).toFixed(2));
                 const outcome = Math.abs(rMult) <= 0.1 ? 'BREAKEVEN' : totalPnl > 0 ? 'WIN' : 'LOSS';
+                // CRITICAL (#6 Finding #2): Update todayPnl on cTrader settlement so Daily Loss Circuit Breaker trips on real cTrader losses!
+                this.portfolio.todayPnl = Number((this.portfolio.todayPnl + totalPnl).toFixed(2));
+                ledger.todayPnl = this.portfolio.todayPnl;
                 const entry = {
                     id: `jrn-ct-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                    accountId: this.activeAccountId,
                     timestamp: pos.openedAt,
                     closedAt: Math.floor(Date.now() / 1000),
                     symbol: pos.symbol,
@@ -519,9 +568,22 @@ export class ExecutionEngine {
     setKillSwitch(engaged, reason = null) {
         this.portfolio.killSwitchEngaged = engaged;
         this.portfolio.killSwitchReason = engaged ? reason ?? 'Manual Operator Kill Switch' : null;
+        const ledger = this.accounts.get(this.activeAccountId);
+        if (ledger) {
+            ledger.killSwitchEngaged = this.portfolio.killSwitchEngaged;
+            ledger.killSwitchReason = this.portfolio.killSwitchReason;
+        }
     }
     resetSessionPaper() {
+        // CRITICAL (#6 Finding #6): Strictly Paper-only! Never wipe a cTrader account's positions or balance.
+        if (this.portfolio.activeAccountKind !== 'paper') {
+            return false;
+        }
         this.positions = [];
+        this.pendingOrders = [];
+        this.closingPositionIds.clear();
+        this.pendingSlSyncByPosId.clear();
+        this.midBarEntryBarTimeByPosId.clear();
         this.portfolio.balance = this.riskConfig.startingEquity;
         this.portfolio.equity = this.riskConfig.startingEquity;
         this.portfolio.floatingPnl = 0;
@@ -530,6 +592,8 @@ export class ExecutionEngine {
         this.portfolio.dailyLossRemaining = this.riskConfig.maxDailyLossDollars;
         this.portfolio.killSwitchEngaged = false;
         this.portfolio.killSwitchReason = null;
+        this.saveCurrentToLedger();
+        return true;
     }
     getTradingDayUtc() {
         return this.accounts.get(this.activeAccountId)?.tradingDayUtc ?? new Date().toISOString().slice(0, 10);
@@ -547,6 +611,10 @@ export class ExecutionEngine {
             if (e.id.startsWith('jrn-seed-'))
                 continue;
             if (e.action !== 'EXECUTED')
+                continue;
+            // CRITICAL (#6 Finding #6): Scope strictly to activeAccountId (legacy non-ct entries map to paper-primary)
+            const entryAccountId = e.accountId ?? (e.id.startsWith('jrn-ct-') ? 'ctrader-demo' : 'paper-primary');
+            if (entryAccountId !== this.activeAccountId)
                 continue;
             const t = e.closedAt ?? e.timestamp;
             const tSec = t > 1e12 ? Math.floor(t / 1000) : t;
@@ -578,6 +646,10 @@ export class ExecutionEngine {
             this.portfolio.todayPnl > -this.riskConfig.maxDailyLossDollars) {
             this.portfolio.killSwitchEngaged = false;
             this.portfolio.killSwitchReason = null;
+            if (ledger) {
+                ledger.killSwitchEngaged = false;
+                ledger.killSwitchReason = null;
+            }
         }
         this.recomputePortfolio();
     }
@@ -589,6 +661,10 @@ export class ExecutionEngine {
                 acc.tradingDayUtc = curUtc;
                 acc.todayTrades = 0;
                 acc.todayPnl = 0;
+                if (acc.killSwitchEngaged && acc.killSwitchReason?.startsWith('Auto Circuit Breaker:')) {
+                    acc.killSwitchEngaged = false;
+                    acc.killSwitchReason = null;
+                }
                 rolled = true;
             }
         }
@@ -614,7 +690,7 @@ export class ExecutionEngine {
         this.recomputePortfolio();
     }
     executeApprovedPlan(params) {
-        const { plan, decision, ariaScore, session, oracleAgreed, candleTime, brokerFill } = params;
+        const { plan, decision, ariaScore, session, oracleAgreed, candleTime, openedMidBar15mTime, brokerFill, } = params;
         const actualEntry = brokerFill?.entryPrice ?? plan.entryPrice;
         const actualSl = brokerFill?.stopLoss ?? plan.stopLoss;
         const actualTp2 = brokerFill?.takeProfit ?? plan.takeProfit2;
@@ -645,16 +721,94 @@ export class ExecutionEngine {
             sessionAtEntry: session,
             oracleAgreedAtEntry: oracleAgreed,
             decisionId: decision.id,
+            convictionTier: plan.convictionTier,
+            strategyEngine: plan.strategyEngine,
+            pyramidLegs: 0,
+            maxPyramidLegs: 1,
+            isPyramidLeg: false,
+            houseMoneyLocked: false,
             brokerPositionId: brokerFill?.brokerPositionId,
             brokerLive: brokerFill?.live,
             brokerAccountNumber: brokerFill?.accountNumber,
             lastSyncedSl: brokerFill ? actualSl : undefined,
         };
+        if (openedMidBar15mTime !== undefined) {
+            this.midBarEntryBarTimeByPosId.set(pos.id, openedMidBar15mTime);
+        }
         this.positions.push(pos);
         this.portfolio.todayTrades += 1;
         this.saveCurrentToLedger();
         this.recomputePortfolio();
         return pos;
+    }
+    /**
+     * STRICT WINNER-ONLY HOUSE-MONEY PYRAMID ADD-ON (0.50x).
+     * Gated 100% by `evaluateWinnerPyramidOpportunity`:
+     *  - NEVER averages down on losing or un-breakevened positions!
+     *  - Max 1 pyramid leg per base position, only when SL is locked risk-free at BE+ and unrealizedR >= 1.15R.
+     */
+    openWinnerPyramidLeg(params) {
+        const basePos = this.positions.find((p) => p.symbol === params.symbol && p.status === 'OPEN' && !p.isPyramidLeg);
+        const existingLegs = Math.max(basePos?.pyramidLegs ?? 0, this.positions.filter((p) => p.symbol === params.symbol && Boolean(p.isPyramidLeg)).length);
+        const decision = evaluateWinnerPyramidOpportunity({
+            symbol: params.symbol,
+            direction: params.direction,
+            position: basePos,
+            currentPrice: params.currentPrice,
+            existingPyramidLegs: existingLegs,
+            portfolio: this.portfolio,
+            riskConfig: this.riskConfig,
+            lookahead: params.lookahead ?? null,
+            tech: params.tech ?? null,
+            fresh5mConfirmation: params.fresh5mConfirmation,
+            fresh15mConfirmation: params.fresh15mConfirmation,
+            proposedStopLoss: params.proposedStopLoss,
+            maxPyramidLegs: 1,
+        });
+        if (!decision.approved || !basePos || decision.proposedStopLoss === null) {
+            return { decision, position: null };
+        }
+        const addOnPos = {
+            id: `pos-pyr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            symbol: basePos.symbol,
+            direction: basePos.direction,
+            status: 'OPEN',
+            entryPrice: params.currentPrice,
+            currentPrice: params.currentPrice,
+            stopLoss: decision.proposedStopLoss,
+            originalStopLoss: decision.proposedStopLoss,
+            takeProfit1: basePos.takeProfit2,
+            takeProfit2: basePos.takeProfit2,
+            tp1Hit: true, // Pyramid add-on rides directly with base runner's TP2 / trailing stop
+            lotSize: decision.proposedLotSize,
+            remainingSize: decision.proposedLotSize,
+            riskDollars: decision.riskDollars,
+            unrealizedPnl: 0,
+            realizedPnl: 0,
+            rMultiple: 0,
+            mae: 0,
+            mfe: 0,
+            openedAt: params.candleTime,
+            setupName: `${basePos.setupName} [0.50x Winner Pyramid]`,
+            ariaScoreAtEntry: basePos.ariaScoreAtEntry,
+            sessionAtEntry: basePos.sessionAtEntry,
+            oracleAgreedAtEntry: basePos.oracleAgreedAtEntry,
+            decisionId: params.decisionId,
+            convictionTier: basePos.convictionTier,
+            strategyEngine: basePos.strategyEngine,
+            pyramidLegs: 1,
+            maxPyramidLegs: 1,
+            isPyramidLeg: true,
+            houseMoneyLocked: true,
+        };
+        basePos.pyramidLegs = existingLegs + 1;
+        basePos.maxPyramidLegs = 1;
+        basePos.houseMoneyLocked = true;
+        this.positions.push(addOnPos);
+        this.portfolio.todayTrades += 1;
+        this.saveCurrentToLedger();
+        this.recomputePortfolio();
+        return { decision, position: addOnPos };
     }
     /**
      * Mark-to-market all open positions on a candle update, triggering TP1 (50% partial + BE),
@@ -665,11 +819,13 @@ export class ExecutionEngine {
         const closedEntries = [];
         const remaining = [];
         const mult = getContractMultiplier(symbol);
-        const decimals = symbol.includes('JPY')
+        const decimals = symbol.includes('JPY') || symbol === 'BOOM1000'
             ? 3
             : symbol === 'EUR/USD' || symbol === 'GBP/USD'
                 ? 5
-                : 2;
+                : symbol === 'R_50'
+                    ? 4
+                    : 2;
         const roundP = (v) => Number(v.toFixed(decimals));
         // Process resting Institutional OB/FVG Equilibrium Limit Orders first
         const keptOrders = [];
@@ -733,9 +889,18 @@ export class ExecutionEngine {
             }
             const isSell = pos.direction === 'SELL';
             const initialRiskDist = Math.max(Math.abs(pos.entryPrice - pos.originalStopLoss), 1e-6);
+            // Protect mid-bar 5m entries from pre-entry 15m bar wicks (#6 Finding #5):
+            // While still on the exact 15m candle where a mid-bar 5m trade opened, evaluate post-entry close price only!
+            const midBarTime = this.midBarEntryBarTimeByPosId.get(pos.id);
+            const useCloseOnly = midBarTime !== undefined && candle.time === midBarTime;
+            if (midBarTime !== undefined && (candle.time > midBarTime || isBarClose)) {
+                this.midBarEntryBarTimeByPosId.delete(pos.id);
+            }
+            const evalHigh = useCloseOnly ? candle.close : candle.high;
+            const evalLow = useCloseOnly ? candle.close : candle.low;
             // Track MAE & MFE in R-multiples
-            const worstPrice = isSell ? candle.high : candle.low;
-            const bestPrice = isSell ? candle.low : candle.high;
+            const worstPrice = isSell ? evalHigh : evalLow;
+            const bestPrice = isSell ? evalLow : evalHigh;
             const adverseR = isSell
                 ? (pos.entryPrice - worstPrice) / initialRiskDist
                 : (worstPrice - pos.entryPrice) / initialRiskDist;
@@ -747,9 +912,9 @@ export class ExecutionEngine {
             // Only defer SL/TP settlement to cTrader when broker reconciliation is actively authorized!
             const activeLedger = this.accounts.get(this.activeAccountId);
             const isBrokerPos = Boolean(pos.brokerPositionId && activeLedger?.brokerAuthorized);
-            const hitSl = !isBrokerPos && (isSell ? candle.high >= pos.stopLoss : candle.low <= pos.stopLoss);
-            const hitTp1 = !pos.tp1Hit && (isSell ? candle.low <= pos.takeProfit1 : candle.high >= pos.takeProfit1);
-            const hitTp2 = !isBrokerPos && (isSell ? candle.low <= pos.takeProfit2 : candle.high >= pos.takeProfit2);
+            const hitSl = !isBrokerPos && (isSell ? evalHigh >= pos.stopLoss : evalLow <= pos.stopLoss);
+            const hitTp1 = !pos.tp1Hit && (isSell ? evalLow <= pos.takeProfit1 : evalHigh >= pos.takeProfit1);
+            const hitTp2 = !isBrokerPos && (isSell ? evalLow <= pos.takeProfit2 : evalHigh >= pos.takeProfit2);
             if (hitSl) {
                 const exitPrice = pos.stopLoss;
                 const move = isSell ? pos.entryPrice - exitPrice : exitPrice - pos.entryPrice;
@@ -761,6 +926,7 @@ export class ExecutionEngine {
                 const outcome = Math.abs(rMult) <= 0.12 ? 'BREAKEVEN' : totalPnl > 0 ? 'WIN' : 'LOSS';
                 const entry = {
                     id: `jrn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    accountId: this.activeAccountId,
                     timestamp: pos.openedAt,
                     closedAt: candle.time,
                     symbol: pos.symbol,
@@ -799,31 +965,40 @@ export class ExecutionEngine {
                 closedEntries.push(entry);
                 continue;
             }
-            // Check TP1 partial + Breakeven shift
+            // Check TP1 partial + Breakeven shift (CRITICAL #6 Finding #3: skip 50% partial when remainingSize < 0.02!)
             if (hitTp1) {
                 pos.tp1Hit = true;
-                const partialLots = Number((pos.remainingSize * 0.5).toFixed(2));
-                const move1 = isSell ? pos.entryPrice - pos.takeProfit1 : pos.takeProfit1 - pos.entryPrice;
-                const partialPnl = Number((move1 * partialLots * mult).toFixed(2));
-                pos.realizedPnl = Number((pos.realizedPnl + partialPnl).toFixed(2));
-                pos.remainingSize = Number((pos.remainingSize - partialLots).toFixed(2));
-                this.portfolio.balance = Number((this.portfolio.balance + partialPnl).toFixed(2));
-                this.portfolio.todayPnl = Number((this.portfolio.todayPnl + partialPnl).toFixed(2));
+                const canPartial = pos.remainingSize >= 0.02;
+                if (!isBrokerPos && canPartial) {
+                    const partialLots = Number((pos.remainingSize * 0.5).toFixed(2));
+                    if (partialLots > 0 && pos.remainingSize - partialLots >= 0.01) {
+                        const move1 = isSell ? pos.entryPrice - pos.takeProfit1 : pos.takeProfit1 - pos.entryPrice;
+                        const partialPnl = Number((move1 * partialLots * mult).toFixed(2));
+                        pos.realizedPnl = Number((pos.realizedPnl + partialPnl).toFixed(2));
+                        pos.remainingSize = Number((pos.remainingSize - partialLots).toFixed(2));
+                        this.portfolio.balance = Number((this.portfolio.balance + partialPnl).toFixed(2));
+                        this.portfolio.todayPnl = Number((this.portfolio.todayPnl + partialPnl).toFixed(2));
+                    }
+                }
                 if (this.riskConfig.autoBreakevenAtTp1) {
                     pos.stopLoss = pos.entryPrice;
+                    pos.houseMoneyLocked = true;
                 }
                 if (pos.brokerPositionId) {
-                    this.pendingBrokerActions.push({
-                        kind: 'PARTIAL_CLOSE',
-                        symbol: pos.symbol,
-                        positionId: pos.id,
-                        brokerPositionId: pos.brokerPositionId,
-                        fraction: 0.5,
-                        reason: `TP1 hit @ ${pos.takeProfit1} — banking 50% real broker profit`,
-                        actionId: `tp1-${pos.brokerPositionId}`,
-                    });
+                    if (canPartial) {
+                        this.pendingBrokerActions.push({
+                            kind: 'PARTIAL_CLOSE',
+                            symbol: pos.symbol,
+                            positionId: pos.id,
+                            brokerPositionId: pos.brokerPositionId,
+                            fraction: 0.5,
+                            reason: `TP1 hit @ ${pos.takeProfit1} — banking 50% real broker profit`,
+                            actionId: `tp1-${pos.brokerPositionId}`,
+                        });
+                    }
                     if (this.riskConfig.autoBreakevenAtTp1) {
-                        pos.lastSyncedSl = pos.entryPrice;
+                        // Do NOT set pos.lastSyncedSl yet (#6 Finding #11) — confirmed only after ctrader.amendStopLoss returns ok!
+                        this.pendingSlSyncByPosId.set(pos.id, pos.entryPrice);
                         this.pendingBrokerActions.push({
                             kind: 'AMEND_SL',
                             symbol: pos.symbol,
@@ -837,7 +1012,7 @@ export class ExecutionEngine {
                     }
                 }
             }
-            if (hitTp2 || pos.remainingSize <= 0) {
+            if (!isBrokerPos && (hitTp2 || pos.remainingSize <= 0)) {
                 const exitPrice = pos.takeProfit2;
                 const move2 = isSell ? pos.entryPrice - exitPrice : exitPrice - pos.entryPrice;
                 const legPnl = move2 * pos.remainingSize * mult;
@@ -847,6 +1022,7 @@ export class ExecutionEngine {
                 this.portfolio.todayPnl = Number((this.portfolio.todayPnl + legPnl).toFixed(2));
                 const entry = {
                     id: `jrn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    accountId: this.activeAccountId,
                     timestamp: pos.openedAt,
                     closedAt: candle.time,
                     symbol: pos.symbol,
@@ -898,11 +1074,15 @@ export class ExecutionEngine {
                 if (!alreadyProtected) {
                     pos.stopLoss = pos.entryPrice;
                 }
+                pos.houseMoneyLocked = true;
             }
             // Step 2: Monotonic Dynamic ATR Trailing Stop (activates once stop is at/past Breakeven!)
             const isAtOrPastBe = isSell
                 ? pos.stopLoss <= pos.entryPrice
                 : pos.stopLoss >= pos.entryPrice;
+            if (isAtOrPastBe) {
+                pos.houseMoneyLocked = true;
+            }
             if (this.riskConfig.trailingStopEnabled && isAtOrPastBe) {
                 const trailMult = Math.max(0.4, Math.min(2.5, this.riskConfig.trailingAtrMultiple || 1.0));
                 const trailDist = atr14 && atr14 > 0 ? atr14 * trailMult : initialRiskDist * 0.65;
@@ -928,12 +1108,17 @@ export class ExecutionEngine {
                 }
             }
             // Sync real cTrader SL whenever Early 1R BE or Monotonic ATR Trail tightens SL meaningfully
-            if (pos.brokerPositionId && pos.stopLoss !== prevSlBeforeShield) {
+            // (#6 Finding #11: NEVER optimistically overwrite pos.lastSyncedSl before broker confirms ok!)
+            if (pos.brokerPositionId) {
                 const prevSynced = pos.lastSyncedSl ?? pos.originalStopLoss;
+                const pendingTarget = this.pendingSlSyncByPosId.get(pos.id);
                 const minStep = atr14 && atr14 > 0 ? atr14 * 0.12 : initialRiskDist * 0.08;
                 const improved = isSell ? pos.stopLoss < prevSynced : pos.stopLoss > prevSynced;
-                if (improved && Math.abs(pos.stopLoss - prevSynced) >= minStep) {
-                    pos.lastSyncedSl = pos.stopLoss;
+                const notAlreadyQueued = pendingTarget === undefined || Math.abs(pendingTarget - pos.stopLoss) >= minStep * 0.5;
+                if (improved &&
+                    notAlreadyQueued &&
+                    (Math.abs(pos.stopLoss - prevSynced) >= minStep || pos.stopLoss !== prevSlBeforeShield)) {
+                    this.pendingSlSyncByPosId.set(pos.id, pos.stopLoss);
                     this.pendingBrokerActions.push({
                         kind: 'AMEND_SL',
                         symbol: pos.symbol,
@@ -975,21 +1160,28 @@ export class ExecutionEngine {
                         latestStruct.direction === 'BEARISH' &&
                         latestStruct.time >= pos.openedAt;
                 if (opposingFlip) {
-                    if (pos.brokerPositionId) {
-                        this.pendingBrokerActions.push({
-                            kind: 'FULL_CLOSE',
-                            symbol: pos.symbol,
-                            positionId: pos.id,
-                            brokerPositionId: pos.brokerPositionId,
-                            reason: `Structure-Invalidation Early Cut on cTrader #${pos.brokerPositionId}`,
-                            actionId: `cut-${pos.brokerPositionId}`,
-                        });
+                    if (isBrokerPos && pos.brokerPositionId) {
+                        // CRITICAL (#6 Finding #3): Do not locally delete or mutate balance on broker positions before broker confirmation!
+                        if (!this.closingPositionIds.has(pos.id)) {
+                            this.closingPositionIds.add(pos.id);
+                            this.pendingBrokerActions.push({
+                                kind: 'FULL_CLOSE',
+                                symbol: pos.symbol,
+                                positionId: pos.id,
+                                brokerPositionId: pos.brokerPositionId,
+                                reason: `Structure-Invalidation Early Cut on cTrader #${pos.brokerPositionId}`,
+                                actionId: `cut-${pos.brokerPositionId}`,
+                            });
+                        }
+                        remaining.push(pos);
+                        continue;
                     }
                     const totalPnl = Number((pos.realizedPnl + pos.unrealizedPnl).toFixed(2));
                     this.portfolio.balance = Number((this.portfolio.balance + pos.unrealizedPnl).toFixed(2));
                     this.portfolio.todayPnl = Number((this.portfolio.todayPnl + pos.unrealizedPnl).toFixed(2));
                     const entry = {
                         id: `jrn-cut-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                        accountId: this.activeAccountId,
                         timestamp: pos.openedAt,
                         closedAt: candle.time,
                         symbol: pos.symbol,
@@ -1023,21 +1215,27 @@ export class ExecutionEngine {
                 (pos.barsHeld ?? 0) >= this.riskConfig.deadTradeTimeStopBars &&
                 Math.abs(pos.rMultiple) < 0.25 &&
                 !pos.tp1Hit) {
-                if (pos.brokerPositionId) {
-                    this.pendingBrokerActions.push({
-                        kind: 'FULL_CLOSE',
-                        symbol: pos.symbol,
-                        positionId: pos.id,
-                        brokerPositionId: pos.brokerPositionId,
-                        reason: `Dead-Trade Time Stop exit on cTrader #${pos.brokerPositionId}`,
-                        actionId: `time-${pos.brokerPositionId}`,
-                    });
+                if (isBrokerPos && pos.brokerPositionId) {
+                    if (!this.closingPositionIds.has(pos.id)) {
+                        this.closingPositionIds.add(pos.id);
+                        this.pendingBrokerActions.push({
+                            kind: 'FULL_CLOSE',
+                            symbol: pos.symbol,
+                            positionId: pos.id,
+                            brokerPositionId: pos.brokerPositionId,
+                            reason: `Dead-Trade Time Stop exit on cTrader #${pos.brokerPositionId}`,
+                            actionId: `time-${pos.brokerPositionId}`,
+                        });
+                    }
+                    remaining.push(pos);
+                    continue;
                 }
                 const totalPnl = Number((pos.realizedPnl + pos.unrealizedPnl).toFixed(2));
                 this.portfolio.balance = Number((this.portfolio.balance + pos.unrealizedPnl).toFixed(2));
                 this.portfolio.todayPnl = Number((this.portfolio.todayPnl + pos.unrealizedPnl).toFixed(2));
                 const entry = {
                     id: `jrn-time-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                    accountId: this.activeAccountId,
                     timestamp: pos.openedAt,
                     closedAt: candle.time,
                     symbol: pos.symbol,
@@ -1087,6 +1285,7 @@ export class ExecutionEngine {
         this.recomputePortfolio();
         const entry = {
             id: `jrn-man-${Date.now()}`,
+            accountId: this.activeAccountId,
             timestamp: pos.openedAt,
             closedAt: Math.floor(Date.now() / 1000),
             symbol: pos.symbol,
@@ -1124,6 +1323,11 @@ export class ExecutionEngine {
             this.portfolio.todayPnl <= -this.riskConfig.maxDailyLossDollars) {
             this.portfolio.killSwitchEngaged = true;
             this.portfolio.killSwitchReason = `Auto Circuit Breaker: Daily loss cap (-$${this.riskConfig.maxDailyLossDollars.toFixed(2)}) reached`;
+            const ledger = this.accounts.get(this.activeAccountId);
+            if (ledger) {
+                ledger.killSwitchEngaged = true;
+                ledger.killSwitchReason = this.portfolio.killSwitchReason;
+            }
         }
     }
 }

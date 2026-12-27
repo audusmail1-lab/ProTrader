@@ -7,12 +7,15 @@ const SYMBOL_CURRENCIES = {
     'GBP/USD': ['GBP', 'USD', 'ALL'],
     'USD/JPY': ['USD', 'JPY', 'ALL'],
     'BTC/USD': ['USD', 'ALL'],
+    US100: ['USD', 'ALL'],
     '1HZ50V': [],
     R_100: [], // Deriv synthetic index — unaffected by macro fiat releases!
     R_75: [],
     R_50: [],
     '1HZ100V': [],
     '1HZ75V': [],
+    BOOM1000: [],
+    JD25: [],
 };
 function parseNumericVal(raw) {
     if (raw === undefined || raw === null)
@@ -45,7 +48,7 @@ function mapCurrencySurpriseToSymbol(symbol, currency, currencyBias) {
     if (currencyBias === 'NEUTRAL' || isSyntheticSymbol(symbol))
         return 'NEUTRAL';
     const bull = currencyBias === 'BULLISH';
-    if (symbol === 'XAU/USD' || symbol === 'BTC/USD') {
+    if (symbol === 'XAU/USD' || symbol === 'BTC/USD' || symbol === 'US100') {
         if (currency === 'USD')
             return bull ? 'SELL' : 'BUY';
         return 'NEUTRAL';
@@ -86,6 +89,7 @@ export class MacroNewsShield {
     blackoutMinutesBefore = 30;
     blackoutMinutesAfter = 15;
     manualBlackoutUntil = 0;
+    seededUtcDay = '';
     pollTimer = null;
     constructor() {
         this.seedDailyMacroCalendar();
@@ -318,15 +322,17 @@ export class MacroNewsShield {
      * Seeds recurring daily institutional macro release windows in UTC as fallback baseline
      * (automatically superseded as soon as live TradingView/ForexFactory calendar syncs).
      */
-    seedDailyMacroCalendar() {
-        const now = new Date();
+    seedDailyMacroCalendar(nowMs = Date.now()) {
+        const now = new Date(nowMs);
         const y = now.getUTCFullYear();
         const m = now.getUTCMonth();
         const d = now.getUTCDate();
+        this.seededUtcDay = now.toISOString().slice(0, 10);
         const utcTs = (h, min) => Math.floor(Date.UTC(y, m, d, h, min, 0) / 1000);
-        this.events = [
+        const preserved = this.events.filter((e) => e.source !== 'Macro Calendar');
+        const dailyFallback = [
             {
-                id: 'news-eu-pmi',
+                id: `news-eu-pmi-${this.seededUtcDay}`,
                 timeUnix: utcTs(9, 0),
                 currency: 'EUR',
                 impact: 'MEDIUM',
@@ -334,7 +340,7 @@ export class MacroNewsShield {
                 source: 'Macro Calendar',
             },
             {
-                id: 'news-us-open-macro',
+                id: `news-us-open-macro-${this.seededUtcDay}`,
                 timeUnix: utcTs(13, 30),
                 currency: 'USD',
                 impact: 'HIGH',
@@ -342,7 +348,7 @@ export class MacroNewsShield {
                 source: 'Macro Calendar',
             },
             {
-                id: 'news-us-ism',
+                id: `news-us-ism-${this.seededUtcDay}`,
                 timeUnix: utcTs(15, 0),
                 currency: 'USD',
                 impact: 'HIGH',
@@ -350,7 +356,7 @@ export class MacroNewsShield {
                 source: 'Macro Calendar',
             },
             {
-                id: 'news-fomc-window',
+                id: `news-fomc-window-${this.seededUtcDay}`,
                 timeUnix: utcTs(19, 0),
                 currency: 'USD',
                 impact: 'HIGH',
@@ -358,6 +364,7 @@ export class MacroNewsShield {
                 source: 'Macro Calendar',
             },
         ];
+        this.events = [...preserved, ...dailyFallback].sort((a, b) => a.timeUnix - b.timeUnix);
     }
     syncExternalEvents(events) {
         if (Array.isArray(events) && events.length > 0) {
@@ -384,6 +391,15 @@ export class MacroNewsShield {
         this.manualBlackoutUntil = 0;
     }
     evaluateForSymbol(symbol, nowUnix = Math.floor(Date.now() / 1000)) {
+        // Auto-refresh fallback daily UTC macro calendar whenever UTC date rolls over
+        // (skip when only external/ProTrader official calendar events are active so fixes/news wrapper never gets wiped)
+        const evalUtcDay = new Date(nowUnix * 1000).toISOString().slice(0, 10);
+        if (evalUtcDay !== this.seededUtcDay) {
+            this.seededUtcDay = evalUtcDay;
+            if (this.events.some((e) => e.source === 'Macro Calendar')) {
+                this.seedDailyMacroCalendar(nowUnix * 1000);
+            }
+        }
         const relevantCurrencies = SYMBOL_CURRENCIES[symbol] || [];
         const upcoming = this.events
             .filter((e) => e.timeUnix >= nowUnix - this.blackoutMinutesAfter * 60)

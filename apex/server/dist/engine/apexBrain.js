@@ -214,7 +214,9 @@ export class ApexCortexBrain {
                 portfolio: this.persistedPortfolio,
                 preferences: this.preferences,
             };
-            fs.writeFileSync(this.storagePath, JSON.stringify(payload, null, 2), 'utf8');
+            const tmpPath = `${this.storagePath}.tmp.${process.pid}.${Date.now()}`;
+            fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf8');
+            fs.renameSync(tmpPath, this.storagePath);
         }
         catch {
             // ignore disk write issues in read-only environments

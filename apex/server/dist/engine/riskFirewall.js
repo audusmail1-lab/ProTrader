@@ -1,8 +1,10 @@
 import { isSyntheticSymbol } from './derivFeed.js';
+import { computeConvictionSizing, computeOpenUnbreakevenedRiskDollars, } from './convictionSizer.js';
 const SYMBOL_CLUSTER = {
     'EUR/USD': { id: 'USD_CLUSTER', label: 'USD Forex Cluster' },
     'GBP/USD': { id: 'USD_CLUSTER', label: 'USD Forex Cluster' },
     'USD/JPY': { id: 'USD_CLUSTER', label: 'USD Forex Cluster' },
+    US100: { id: 'USD_CLUSTER', label: 'USD Macro / Tech Index' },
     'XAU/USD': { id: 'METALS', label: 'Precious Metals (Gold)' },
     'BTC/USD': { id: 'CRYPTO', label: 'Crypto Liquidity' },
     '1HZ50V': { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
@@ -11,6 +13,8 @@ const SYMBOL_CLUSTER = {
     R_50: { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
     '1HZ100V': { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
     '1HZ75V': { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
+    BOOM1000: { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
+    JD25: { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
 };
 export function computeClusterExposure(positions, equity, maxClusterRiskPct) {
     const groups = [
@@ -131,11 +135,15 @@ export function getContractMultiplier(symbol) {
         case '1HZ100V':
         case '1HZ75V':
             return 10;
+        case 'BOOM1000':
+        case 'JD25':
+        case 'US100':
+            return 1;
         default:
             return 10;
     }
 }
-export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, playbook, symbolPolicy) {
+export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, playbook, symbolPolicy, convictionContext) {
     if (aria.candidateDirection === 'NEUTRAL')
         return null;
     const dir = aria.candidateDirection;
@@ -189,13 +197,51 @@ export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, p
     const rr1 = Number((Math.abs(takeProfit1 - price) / Math.max(riskDist, 1e-6)).toFixed(2));
     const rr2 = Number((Math.abs(takeProfit2 - price) / Math.max(riskDist, 1e-6)).toFixed(2));
     const atrMult = Number((riskDist / atr).toFixed(2));
-    // Position sizing bounded by both riskPerTradePct and remaining daily loss headroom
-    const targetRiskDollars = Math.min(portfolio.equity * (riskConfig.riskPerTradePct / 100), Math.max(10, portfolio.dailyLossRemaining * 0.65));
+    // Dynamic Multi-Pillar Conviction Sizing (0.50% A / 1.00% A+ / 1.40% A+++ APEX LOCK)
+    // Auto-throttles to 0.50% on >40% daily DD or loss streaks, and caps strictly within remaining daily loss headroom.
+    const inferredEngine = convictionContext?.strategyEngine ??
+        (playbook?.id === 'LIQUIDITY_SWEEP_RECLAIM'
+            ? 'SWEEP_RECLAIM'
+            : playbook?.id === 'VOLATILITY_SQUEEZE_IGNITION'
+                ? 'SQUEEZE_IGNITION'
+                : 'TREND_CONTINUATION');
+    const conviction = computeConvictionSizing({
+        symbol: tech.symbol,
+        direction: dir,
+        ariaScore: aria.scorePct,
+        portfolio,
+        riskConfig,
+        playbook,
+        lookahead: convictionContext?.lookahead ?? null,
+        tickDelta: convictionContext?.lookahead?.tickDelta ?? null,
+        orderFlowBias: convictionContext?.lookahead?.orderFlow?.active
+            ? convictionContext.lookahead.orderFlow.bias
+            : undefined,
+        macroBias: convictionContext?.lookahead?.leadLag?.active
+            ? convictionContext.lookahead.leadLag.bias
+            : undefined,
+        newsSurpriseBias: convictionContext?.newsSurpriseBias,
+        newsSurpriseActive: convictionContext?.newsSurpriseActive,
+        symbolPolicy: symbolPolicy ?? null,
+        recentConsecutiveLosses: convictionContext?.recentConsecutiveLosses ?? 0,
+        openPositions: convictionContext?.openPositions ?? [],
+        vwapAligned: convictionContext?.vwapAligned ?? false,
+        regimeEngineConfirmed: convictionContext?.regimeEngineConfirmed ?? inferredEngine !== 'TREND_CONTINUATION',
+        entryPrice: price,
+        stopLoss,
+    });
+    const isZeroBudget = conviction.riskDollars <= 0 &&
+        (conviction.headroomCapped || portfolio.killSwitchEngaged || portfolio.dailyLossRemaining <= 0);
+    const targetRiskDollars = isZeroBudget
+        ? 0
+        : conviction.riskDollars > 0
+            ? conviction.riskDollars
+            : Math.min(portfolio.equity * (riskConfig.riskPerTradePct / 100), Math.max(0, portfolio.dailyLossRemaining * 0.65));
     const multiplier = getContractMultiplier(tech.symbol);
-    const rawLots = targetRiskDollars / Math.max(riskDist * multiplier, 1e-6);
-    const lotSize = Number(Math.max(0.01, Math.min(5.0, rawLots)).toFixed(2));
-    const actualRiskDollars = Number((lotSize * riskDist * multiplier).toFixed(2));
-    const decimals = tech.symbol.includes('JPY')
+    const rawLots = targetRiskDollars > 0 ? targetRiskDollars / Math.max(riskDist * multiplier, 1e-6) : 0;
+    const lotSize = isZeroBudget ? 0.01 : Number(Math.max(0.01, Math.min(5.0, rawLots)).toFixed(2));
+    const actualRiskDollars = isZeroBudget ? 0 : Number((lotSize * riskDist * multiplier).toFixed(2));
+    const decimals = tech.symbol.includes('JPY') || tech.symbol === 'BOOM1000'
         ? 3
         : tech.symbol === 'EUR/USD' || tech.symbol === 'GBP/USD'
             ? 5
@@ -220,7 +266,11 @@ export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, p
         atrMultipleSl: atrMult,
         lotSize,
         riskDollars: actualRiskDollars,
-        rationale: `${dir} ${aria.setupName} into ${aria.confluenceZone?.label ?? 'EMA value'} targeting ${r(takeProfit1)} (TP1 / BE shift) and ${r(takeProfit2)} (TP2 liquidity).`,
+        convictionTier: conviction.tier,
+        convictionRiskPct: conviction.riskPct,
+        convictionPillars: conviction.pillars.filter((p) => p.aligned).map((p) => p.label),
+        strategyEngine: inferredEngine,
+        rationale: `${dir} ${aria.setupName} [${conviction.badge} ${conviction.riskPct.toFixed(2)}%] into ${aria.confluenceZone?.label ?? 'EMA value'} targeting ${r(takeProfit1)} (TP1 / BE shift) and ${r(takeProfit2)} (TP2 liquidity).`,
         triggers: [
             `Closed 15m ${isSell ? 'bearish' : 'bullish'} confirmation rejecting ${tech.ema20.toFixed(2)}`,
             `Stochastic aligned (${tech.stochBias}) with ARIA ≥ ${riskConfig.minAriaScore}%`,
@@ -254,13 +304,16 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
         actual: portfolio.killSwitchEngaged ? `ENGAGED (${portfolio.killSwitchReason})` : 'ARMED / CLEAR',
         limit: 'Not Engaged',
     });
-    // 2. Daily loss cap
-    const projectedDailyLoss = Math.abs(Math.min(0, portfolio.todayPnl)) + plan.riskDollars;
+    // 2. Daily loss cap (Invariant #2: includes realized loss + open un-breakevened risk + floating drawdown + new risk, zero slack!)
+    const openUnbreakevenedRisk = computeOpenUnbreakevenedRiskDollars(openPositions);
+    const floatingLoss = Math.abs(Math.min(0, portfolio.floatingPnl));
+    const realizedLoss = Math.abs(Math.min(0, portfolio.todayPnl));
+    const projectedDailyLoss = Number((realizedLoss + openUnbreakevenedRisk + floatingLoss + plan.riskDollars).toFixed(2));
     checks.push({
         rule: 'Daily Loss Circuit Breaker',
-        passed: portfolio.dailyLossRemaining > 0 && projectedDailyLoss <= config.maxDailyLossDollars * 1.05,
+        passed: portfolio.dailyLossRemaining > 0 && projectedDailyLoss <= config.maxDailyLossDollars,
         severity: 'HARD_RAIL',
-        actual: `Today $${portfolio.todayPnl.toFixed(2)} + Risk $${plan.riskDollars.toFixed(2)}`,
+        actual: `Today $${portfolio.todayPnl.toFixed(2)} + OpenRisk $${openUnbreakevenedRisk.toFixed(2)}${floatingLoss > 0 ? ` + Float -$${floatingLoss.toFixed(2)}` : ''} + New $${plan.riskDollars.toFixed(2)} = $${projectedDailyLoss.toFixed(2)}`,
         limit: `Max -$${config.maxDailyLossDollars.toFixed(2)}`,
     });
     // 3. Max daily trades
@@ -399,19 +452,23 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
         actual: exhaustionDetail,
         limit: `Within ±${maxExtAtr}× ATR of E20 · RSI 22–78`,
     });
-    // 5G. Dead-Liquidity Stagnation Guard (Skip flat holiday/dead-session FX chop <0.25% move; route capital to active liquidity / Synthetics!)
+    // 5G. Dead-Liquidity Stagnation Guard + US100 Cash-Session Impulse Gate (per OOS audit: restrict US100 to active LDN/NY cash hours!)
     const isSynSymbol = isSyntheticSymbol(plan.symbol);
     const isStagnantRegular = !isSynSymbol &&
         plan.symbol !== 'BTC/USD' &&
         Math.abs(tech.changePct) < 0.25;
+    const isUs100OffSession = plan.symbol === 'US100' &&
+        !(tech.session === 'LDN' || tech.session === 'NY' || tech.session === 'LDN_NY_OVERLAP');
     checks.push({
         rule: 'Liquidity Impulse Quality Guard',
-        passed: !isStagnantRegular,
+        passed: !isStagnantRegular && !isUs100OffSession,
         severity: 'HARD_RAIL',
-        actual: isStagnantRegular
-            ? `Flat/Low-Impulse FX (${plan.symbol} ${tech.changePct >= 0 ? '+' : ''}${tech.changePct}% < 0.25%) — route to active markets`
-            : `${isSynSymbol ? '24/7 Synthetic Flow' : 'Active Impulse'} (${tech.changePct >= 0 ? '+' : ''}${tech.changePct}% · ATR ${tech.atrPct}%)`,
-        limit: 'Regular FX/Gold ≥ 0.25% move (or 24/7 Synthetic/BTC)',
+        actual: isUs100OffSession
+            ? `US100 Off-Hours (${tech.session}) — restricted to LDN/NY cash-session impulse`
+            : isStagnantRegular
+                ? `Flat/Low-Impulse FX (${plan.symbol} ${tech.changePct >= 0 ? '+' : ''}${tech.changePct}% < 0.25%) — route to active markets`
+                : `${isSynSymbol ? '24/7 Synthetic Flow' : 'Active Impulse'} (${tech.changePct >= 0 ? '+' : ''}${tech.changePct}% · ATR ${tech.atrPct}%)`,
+        limit: 'Regular FX/Gold ≥ 0.25% move · US100 LDN/NY only (or 24/7 Synthetic/BTC)',
     });
     // 5H. Proven Institutional Confirmation Guard (5,176-bar Walk-Forward Verified: PF 1.44, +0.131R, 59% OOS WR!)
     // Enforces: 4H macro alignment + Confirmed EMA20 breakaway (>=0.28 ATR) + Strong displacement close (>=0.58) + Aligned RSI (>=46)

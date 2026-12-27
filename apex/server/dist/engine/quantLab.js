@@ -15,6 +15,21 @@ import { selectBestPlaybook } from './playbooks.js';
 export async function fetchDerivHistoricalCandles(symbol, count = 500) {
     const derivSym = SYMBOL_TO_DERIV[symbol];
     return new Promise((resolve, reject) => {
+        let settled = false;
+        const finishResolve = (candles) => {
+            if (settled)
+                return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(candles);
+        };
+        const finishReject = (err) => {
+            if (settled)
+                return;
+            settled = true;
+            clearTimeout(timer);
+            reject(err);
+        };
         const ws = new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public', {
             headers: { 'User-Agent': 'PROTrader-APEX-QuantLab/1.0', Origin: 'https://app.deriv.com' },
             handshakeTimeout: 7000,
@@ -26,7 +41,7 @@ export async function fetchDerivHistoricalCandles(symbol, count = 500) {
             catch {
                 // ignore
             }
-            reject(new Error('Deriv historical fetch timeout'));
+            finishReject(new Error('Deriv historical fetch timeout'));
         }, 9000);
         ws.on('open', () => {
             ws.send(JSON.stringify({
@@ -42,9 +57,8 @@ export async function fetchDerivHistoricalCandles(symbol, count = 500) {
             try {
                 const m = JSON.parse(raw.toString());
                 if (m.error) {
-                    clearTimeout(timer);
                     ws.close();
-                    reject(new Error(m.error.message));
+                    finishReject(new Error(m.error.message));
                     return;
                 }
                 if (m.msg_type === 'candles' && Array.isArray(m.candles)) {
@@ -57,9 +71,8 @@ export async function fetchDerivHistoricalCandles(symbol, count = 500) {
                         volume: 1000,
                         isClosed: true,
                     }));
-                    clearTimeout(timer);
                     ws.close();
-                    resolve(candles);
+                    finishResolve(candles);
                 }
             }
             catch {
@@ -67,8 +80,10 @@ export async function fetchDerivHistoricalCandles(symbol, count = 500) {
             }
         });
         ws.on('error', (err) => {
-            clearTimeout(timer);
-            reject(err);
+            finishReject(err instanceof Error ? err : new Error(String(err)));
+        });
+        ws.on('close', () => {
+            finishReject(new Error('Deriv historical WS closed before candles received'));
         });
     });
 }
@@ -201,6 +216,8 @@ export async function runWalkForwardQuantLab(params) {
         const windowStart = Math.max(0, i - 140);
         const slice = candles.slice(windowStart, i + 1).map((c) => ({ ...c, isClosed: true }));
         const currCandle = slice[slice.length - 1];
+        // Refresh UTC daily loss & frequency caps at each simulated UTC midnight so IS days never freeze OOS!
+        btExec.ensureUtcDayFresh(currCandle.time * 1000);
         const tech = analyzeSmc(symbol, slice);
         btExec.processMarketCandle(symbol, currCandle, tech.atr14, tech, true);
         const aria = evaluateAriaChecklist(tech);
@@ -294,7 +311,7 @@ export async function runWalkForwardQuantLab(params) {
  * AND OOS Profit Factor >= 1.25 AND OOS Win Rate >= 45%.
  */
 export async function runNightlyWalkForwardEvolution(params) {
-    const { currentConfig, symbols = ['1HZ50V', '1HZ100V', 'BTC/USD', 'XAU/USD'], useLiveDerivHistory = true, trigger = 'MANUAL', } = params;
+    const { currentConfig, symbols = ['1HZ50V', '1HZ100V', 'BOOM1000', 'BTC/USD', 'XAU/USD'], useLiveDerivHistory = true, trigger = 'MANUAL', } = params;
     const candidates = [
         { name: 'Incumbent Baseline', patch: {} },
         {

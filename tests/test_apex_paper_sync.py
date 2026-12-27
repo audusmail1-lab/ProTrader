@@ -168,3 +168,113 @@ def test_apex_paper_sync_blocks_non_owner(tmp_path: Path, monkeypatch: pytest.Mo
     res = client.get("/api/apex/paper-sync")
     assert res.status_code == 200
     assert res.json() == {"online": False, "locked": True}
+
+
+def test_apex_paper_sync_integer_entry_note_key_parity_and_fingerprint_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Integer entry prices (e.g. 3500.0) must match JS String(Number(en)) ('@3500', not '@3500.0'),
+    and unchanged 12s polls must hit the in-memory fingerprint cache without re-opening SQLite."""
+    apex_bridge._PAPER_SYNC_FINGERPRINTS.clear()
+    payload = {
+        "activeAccountKind": "paper",
+        "executionMode": "AUTOPILOT",
+        "balance": 10050.0,
+        "equity": 10050.0,
+        "openPositions": [],
+        "closedTrades": [
+            {
+                "id": "jrn-int-entry-1",
+                "timestamp": 1798340000,
+                "closedAt": 1798341000,
+                "symbol": "XAU/USD",
+                "direction": "BUY",
+                "entryPrice": 3500.0,
+                "exitPrice": 3510.5,
+                "stopLoss": 3490.0,
+                "takeProfit": 3530.0,
+                "lotSize": 0.1,
+                "pnlDollars": 50.0,
+                "rMultiple": 0.5,
+                "outcome": "WIN",
+            }
+        ],
+    }
+    monkeypatch.setattr(
+        apex_bridge,
+        "_fetch_apex_json",
+        lambda path, timeout=2.5: payload if path == "/api/sync/paper" else None,
+    )
+    client = _make_client(tmp_path, monkeypatch, is_teacher=True)
+
+    r1 = client.get("/api/apex/paper-sync")
+    assert r1.status_code == 200
+    notes = r1.json()["notes"]
+    assert "trade:paper|idapex-jrn-int-entry-1@3500" in notes
+    assert "trade:paper|idapex-jrn-int-entry-1@3500.0" not in notes
+
+    # Second identical poll should skip _jstore._db() via in-memory fingerprint cache
+    db_calls = 0
+    orig_db = journal_store._db
+
+    def _counting_db():
+        nonlocal db_calls
+        db_calls += 1
+        return orig_db()
+
+    monkeypatch.setattr(journal_store, "_db", _counting_db)
+    r2 = client.get("/api/apex/paper-sync")
+    assert r2.status_code == 200
+    assert db_calls == 0
+
+
+def test_ctrader_internal_order_rejects_missing_or_non_positive_sl(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Iron Stop Law: POST /api/apex/ctrader/internal/order must reject HTTP 400 unless sl > 0 is finite."""
+    client = _make_client(tmp_path, monkeypatch, is_teacher=True)
+    monkeypatch.setattr(apex_bridge, "APEX_INTERNAL_TOKEN", "test-internal-token-123")
+    monkeypatch.setattr(
+        apex_bridge,
+        "_CTRADER_GRANT",
+        {
+            "uid": "owner-1",
+            "ctraderAccountId": "ct-1",
+            "live": False,
+            "maxLots": 1.0,
+        },
+    )
+
+    forwarded: list[dict] = []
+
+    async def _fake_call(endpoint, method="POST", payload=None, query=None, timeout=20.0):
+        forwarded.append(payload or {})
+        return 200, {"ok": True, "filled": True}
+
+    monkeypatch.setattr(apex_bridge, "_call_owner_ctrader", _fake_call)
+    headers = {"X-Apex-Internal-Token": "test-internal-token-123"}
+
+    # Missing, null, zero, negative, non-numeric, boolean, NaN/Inf SL must all be rejected with 400
+    for bad_body in [
+        {"symbol": "XAU/USD", "side": "buy", "lots": 0.1, "live": False},
+        {"symbol": "XAU/USD", "side": "buy", "lots": 0.1, "live": False, "sl": None},
+        {"symbol": "XAU/USD", "side": "buy", "lots": 0.1, "live": False, "sl": 0},
+        {"symbol": "XAU/USD", "side": "buy", "lots": 0.1, "live": False, "sl": -10},
+        {"symbol": "XAU/USD", "side": "buy", "lots": 0.1, "live": False, "sl": "abc"},
+        {"symbol": "XAU/USD", "side": "buy", "lots": 0.1, "live": False, "sl": True},
+    ]:
+        resp = client.post("/api/apex/ctrader/internal/order", json=bad_body, headers=headers)
+        assert resp.status_code == 400, f"Expected 400 for {bad_body}, got {resp.status_code}"
+        assert "Iron Stop Law" in resp.json().get("error", "")
+
+    assert forwarded == []
+
+    # Valid positive finite SL succeeds and forwards cleanly
+    ok_resp = client.post(
+        "/api/apex/ctrader/internal/order",
+        json={"symbol": "XAU/USD", "side": "buy", "lots": 0.1, "live": False, "sl": 3490.5, "tp": 3530.0},
+        headers=headers,
+    )
+    assert ok_resp.status_code == 200
+    assert len(forwarded) == 1
+    assert forwarded[0]["sl"] == 3490.5

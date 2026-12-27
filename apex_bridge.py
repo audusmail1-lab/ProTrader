@@ -17,7 +17,9 @@ Provides:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import math
 import os
 import secrets
 import time
@@ -54,7 +56,19 @@ if APEX_INTERNAL_TOKEN in _KNOWN_TOKENS:
 _ACCOUNTS_MOD: Any = None
 _CTRADER_STORE: Any = None
 _CTRADER_GRANT: dict[str, Any] | None = None
+_PAPER_SYNC_FINGERPRINTS: dict[str, str] = {}
 REPORT_V = "v159-apex-report"
+
+
+def _fmt_js_num(v: float) -> str:
+    """Formats a float identically to JS String(Number(v)) (e.g. 3500.0 -> '3500')."""
+    if not math.isfinite(v):
+        return str(v)
+    if v == 0.0:
+        return "0"
+    if v.is_integer():
+        return str(int(v))
+    return f"{v:g}" if (abs(v) >= 1e15 or abs(v) < 1e-6) else format(v, ".12f").rstrip("0").rstrip(".")
 
 _PERSIST_GRANT_KEYS = (
     "uid",
@@ -589,12 +603,15 @@ _APEX_TO_PT_SYM: dict[str, tuple[str, str, float]] = {
     "GBP/USD": ("frxGBPUSD", "GBP/USD", 100000.0),
     "USD/JPY": ("frxUSDJPY", "USD/JPY", 650.0),
     "BTC/USD": ("cryBTCUSD", "BTC/USD", 1.0),
+    "US100": ("OTC_NDX", "US Tech 100", 1.0),
     "1HZ50V": ("1HZ50V", "Vol 50 (1s)", 1.0),
     "R_100": ("R_100", "Vol 100", 1.0),
     "R_75": ("R_75", "Vol 75", 1.0),
     "R_50": ("R_50", "Vol 50", 100.0),
     "1HZ100V": ("1HZ100V", "Vol 100 (1s)", 10.0),
     "1HZ75V": ("1HZ75V", "Vol 75 (1s)", 10.0),
+    "BOOM1000": ("BOOM1000", "Boom 1000", 1.0),
+    "JD25": ("JD25", "Jump 25", 1.0),
 }
 
 
@@ -713,7 +730,7 @@ def apex_paper_sync(request: Request):
         fills.append(fill_obj)
 
         # Auto-journal note keyed identically to journal-v3.js (`trade:paper|id<id>@<entry>`)
-        note_key = f"trade:paper|id{fid}@{en}"
+        note_key = f"trade:paper|id{fid}@{_fmt_js_num(en)}"
         parts = [f"Taken autonomously by PROTrader APEX ({setup_name} · ARIA {int(round(aria_pct))}%)."]
         if notes_txt:
             parts.append(notes_txt)
@@ -771,27 +788,40 @@ def apex_paper_sync(request: Request):
         try:
             import journal_store as _jstore
             uid = str(user["id"])
-            with _jstore._db() as con:
-                for f in fills:
-                    cf = _jstore.clean_fill(f)
-                    if not cf:
-                        continue
-                    fk = _jstore.fill_key(cf)
-                    con.execute(
-                        "INSERT OR IGNORE INTO fills(uid, k, close_time, body) VALUES(?, ?, ?, ?)",
-                        (uid, fk, cf["closeTime"], json.dumps(cf, separators=(",", ":"))),
-                    )
-                now_ts = time.time()
-                for nk, nb in notes_map.items():
-                    if not _jstore.NOTE_KEY.match(nk):
-                        continue
-                    cn = _jstore.clean_note(nk, nb)
-                    if not cn:
-                        continue
-                    con.execute(
-                        "INSERT OR IGNORE INTO notes(uid, k, body, updated) VALUES(?, ?, ?, ?)",
-                        (uid, nk, json.dumps(cn, separators=(",", ":")), now_ts),
-                    )
+            db_scope = os.environ.get("JOURNAL_DB", "")
+            cache_key = f"{uid}|{db_scope}"
+            fp = hashlib.sha256(
+                json.dumps(
+                    {"fills": fills, "notes": notes_map},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+            if _PAPER_SYNC_FINGERPRINTS.get(cache_key) != fp:
+                with _jstore._db() as con:
+                    for f in fills:
+                        cf = _jstore.clean_fill(f)
+                        if not cf:
+                            continue
+                        fk = _jstore.fill_key(cf)
+                        con.execute(
+                            "INSERT OR IGNORE INTO fills(uid, k, close_time, body) VALUES(?, ?, ?, ?)",
+                            (uid, fk, cf["closeTime"], json.dumps(cf, separators=(",", ":"))),
+                        )
+                    now_ts = time.time()
+                    for nk, nb in notes_map.items():
+                        if not _jstore.NOTE_KEY.match(nk):
+                            continue
+                        cn = _jstore.clean_note(nk, nb)
+                        if not cn:
+                            continue
+                        con.execute(
+                            "INSERT OR IGNORE INTO notes(uid, k, body, updated) VALUES(?, ?, ?, ?)",
+                            (uid, nk, json.dumps(cn, separators=(",", ":")), now_ts),
+                        )
+                _PAPER_SYNC_FINGERPRINTS[cache_key] = fp
+                if len(_PAPER_SYNC_FINGERPRINTS) > 128:
+                    _PAPER_SYNC_FINGERPRINTS.pop(next(iter(_PAPER_SYNC_FINGERPRINTS)))
         except Exception:
             pass
 
@@ -1184,6 +1214,22 @@ async def apex_ctrader_internal_order(request: Request):
             content={"error": "Account mismatch between APEX selection and authorized cTrader grant."},
         )
 
+    # Iron Stop Law: every real broker order MUST carry a valid positive finite Stop-Loss!
+    raw_sl = body.get("sl")
+    try:
+        sl_val = (
+            float(raw_sl)
+            if raw_sl is not None and not isinstance(raw_sl, bool)
+            else float("nan")
+        )
+    except (TypeError, ValueError):
+        sl_val = float("nan")
+    if not math.isfinite(sl_val) or sl_val <= 0:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Iron Stop Law: valid positive finite stop-loss (sl > 0) is required."},
+        )
+
     max_lots = float(_CTRADER_GRANT.get("maxLots", 0.5))
     lots = min(max_lots, max(0.01, float(body.get("lots") or 0.01)))
     quick_payload: dict[str, Any] = {
@@ -1194,9 +1240,8 @@ async def apex_ctrader_internal_order(request: Request):
         "maxLots": max_lots,
         "tf": str(body.get("tf") or "15m"),
         "decisionId": str(body.get("decisionId") or "")[:64],
+        "sl": sl_val,
     }
-    if body.get("sl") is not None:
-        quick_payload["sl"] = body["sl"]
     if body.get("tp") is not None:
         quick_payload["tp"] = body["tp"]
     if _CTRADER_GRANT.get("live"):
@@ -1902,6 +1947,8 @@ async def apex_ws_proxy(websocket: WebSocket):
             done, pending = await asyncio.wait({t1, t2, t3}, return_when=asyncio.FIRST_COMPLETED)
             for p in pending:
                 p.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
             if t3 in done:
                 await websocket.close(code=1008)
     except Exception:

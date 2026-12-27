@@ -1,4 +1,6 @@
 import { computeEmaSeries } from './smcEngine.js';
+import { computeSessionVwapAndProfile, selectRegimeEngine, } from './regimeEngines.js';
+export { computeSessionVwapAndProfile, selectRegimeEngine } from './regimeEngines.js';
 function aggregateBars(candles15m, groupSize) {
     const out = [];
     for (let i = 0; i < candles15m.length; i += groupSize) {
@@ -83,13 +85,21 @@ export function evaluateFractalAlignment(candles15m, tech) {
  * Dynamically scores 3 distinct institutional playbooks based on live SMC + Sentinel Regime
  * and selects the highest-edge playbook for the current market microstructure!
  */
-export function selectBestPlaybook(candles15m, tech, sentinel) {
+export function selectBestPlaybook(candles15m, tech, sentinel, opts) {
     const fractal = evaluateFractalAlignment(candles15m, tech);
     const atr = Math.max(tech.atr14, 1e-6);
     const last = tech.latestCandle;
     const prevBars = candles15m.slice(-14, -1);
     const recentHigh = prevBars.length ? Math.max(...prevBars.map((c) => c.high)) : tech.dayHigh;
     const recentLow = prevBars.length ? Math.min(...prevBars.map((c) => c.low)) : tech.dayLow;
+    const priceDec = tech.symbol.includes('JPY') || tech.symbol === 'BOOM1000'
+        ? 3
+        : tech.symbol === 'EUR/USD' || tech.symbol === 'GBP/USD'
+            ? 5
+            : tech.symbol === 'R_50'
+                ? 4
+                : 2;
+    const vwapProfile = computeSessionVwapAndProfile(candles15m);
     const candidates = [];
     // Playbook 1: BOS + Order Block Continuation (Trending / Pullback specialist)
     const dir1 = tech.ltfBias !== 'NEUTRAL' ? tech.ltfBias : fractal.dominantDirection;
@@ -104,15 +114,18 @@ export function selectBestPlaybook(candles15m, tech, sentinel) {
         score1 += 10;
     if (tech.stochBias === dir1)
         score1 += 5;
+    if (vwapProfile.pricePosition === 'AT_POC')
+        score1 -= 6;
     candidates.push({
         id: 'BOS_OB_CONTINUATION',
         name: 'BOS + Order Block Continuation',
         direction: dir1,
-        score: Math.min(98, score1),
+        score: Math.max(10, Math.min(98, score1)),
         entryStyle: 'MARKET',
         preferredEntryPrice: tech.price,
-        rationale: `Classic trend continuation aligned with ${fractal.alignedCount}/4 fractal timeframes and ${alignedOB ? alignedOB.type : 'E20/E50'} value.`,
+        rationale: `Classic trend continuation aligned with ${fractal.alignedCount}/4 fractal timeframes and ${alignedOB ? alignedOB.type : 'E20/E50'} value (${vwapProfile.pricePosition}).`,
         fractal,
+        vwapProfile,
     });
     // Playbook 2: Liquidity Sweep & Reclaim Reversal (ICT Judas Swing / Stop-Hunt specialist)
     const sweptHighAndReclaimed = last.high > recentHigh && last.close < recentHigh && last.high - last.close > atr * 0.35;
@@ -134,9 +147,10 @@ export function selectBestPlaybook(candles15m, tech, sentinel) {
             entryStyle: 'MARKET',
             preferredEntryPrice: tech.price,
             rationale: sweptHighAndReclaimed
-                ? `Stop-hunt wick swept buy-side liquidity above ${recentHigh.toFixed(2)} and snapped back inside range — prime institutional reversal.`
-                : `Stop-hunt wick swept sell-side liquidity below ${recentLow.toFixed(2)} and reclaimed structure — trapped shorts fueling reversal.`,
+                ? `Stop-hunt wick swept buy-side liquidity above ${recentHigh.toFixed(priceDec)} and snapped back inside range — prime institutional reversal.`
+                : `Stop-hunt wick swept sell-side liquidity below ${recentLow.toFixed(priceDec)} and reclaimed structure — trapped shorts fueling reversal.`,
             fractal,
+            vwapProfile,
         });
     }
     // Playbook 3: Displacement FVG Equilibrium Retest (Smart Limit Order Specialist!)
@@ -160,12 +174,56 @@ export function selectBestPlaybook(candles15m, tech, sentinel) {
             direction: fvgDir,
             score: Math.min(97, score3),
             entryStyle: distToMid > 0.35 ? 'LIMIT_EQ' : 'MARKET',
-            preferredEntryPrice: Number(activeFvg.mid.toFixed(tech.symbol.includes('JPY') ? 3 : tech.symbol === 'EUR/USD' || tech.symbol === 'GBP/USD' ? 5 : 2)),
+            preferredEntryPrice: Number(activeFvg.mid.toFixed(priceDec)),
             rationale: `Unfilled ${activeFvg.type} (${activeFvg.low}–${activeFvg.high}) equilibrium at ${activeFvg.mid} offers tight institutional re-entry into displacement.`,
             fractal,
+            vwapProfile,
         });
     }
     candidates.sort((a, b) => b.score - a.score);
-    return candidates[0];
+    const topCandidate = candidates[0];
+    // Unified 3-Engine Multi-Regime Selector (Trend Continuation / Sweep Reclaim / Squeeze Ignition + VWAP/POC)
+    const regimeSelection = selectRegimeEngine({
+        candles15m,
+        candles5m: opts?.candles5m,
+        tech,
+        aria: opts?.aria,
+        sentinel,
+        oracle: opts?.oracle,
+        playbook: topCandidate,
+    });
+    if (regimeSelection.active && regimeSelection.engineId === 'SQUEEZE_IGNITION') {
+        return {
+            id: 'VOLATILITY_SQUEEZE_IGNITION',
+            name: 'Volatility Squeeze Ignition',
+            direction: regimeSelection.direction,
+            score: regimeSelection.confidence,
+            entryStyle: 'MARKET',
+            preferredEntryPrice: tech.price,
+            rationale: regimeSelection.rationale,
+            fractal,
+            vwapProfile: regimeSelection.vwapProfile,
+            regimeSelection,
+        };
+    }
+    if (regimeSelection.active && regimeSelection.engineId === 'SWEEP_RECLAIM') {
+        return {
+            id: 'LIQUIDITY_SWEEP_RECLAIM',
+            name: 'Liquidity Sweep & Reclaim (Engine B)',
+            direction: regimeSelection.direction,
+            score: regimeSelection.confidence,
+            entryStyle: 'MARKET',
+            preferredEntryPrice: tech.price,
+            rationale: regimeSelection.rationale,
+            fractal,
+            vwapProfile: regimeSelection.vwapProfile,
+            regimeSelection,
+        };
+    }
+    return {
+        ...topCandidate,
+        vwapProfile: regimeSelection.vwapProfile,
+        regimeSelection,
+    };
 }
 //# sourceMappingURL=playbooks.js.map

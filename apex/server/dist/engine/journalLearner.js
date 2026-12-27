@@ -237,15 +237,38 @@ export class JournalLearner {
     constructor(seed = true) {
         this.entries = seed ? createSeededJournal() : [];
     }
+    trimEntries() {
+        // Never let noisy REJECTED_BY_FIREWALL / SKIPPED logs evict real EXECUTED trades!
+        // Retain up to 200 EXECUTED trades + up to 50 non-executed diagnostic logs (250 total cap).
+        const kept = [];
+        let execCount = 0;
+        let nonExecCount = 0;
+        for (const entry of this.entries) {
+            if (entry.action === 'EXECUTED') {
+                if (execCount < 200) {
+                    kept.push(entry);
+                    execCount += 1;
+                }
+            }
+            else if (nonExecCount < 50) {
+                kept.push(entry);
+                nonExecCount += 1;
+            }
+            if (execCount >= 200 && nonExecCount >= 50)
+                break;
+        }
+        this.entries = kept;
+    }
     hydrate(entries) {
         if (Array.isArray(entries) && entries.length > 0) {
-            this.entries = entries.slice(0, 250);
+            this.entries = [...entries];
+            this.trimEntries();
         }
     }
     addEntry(entry) {
         this.entries.unshift(entry);
         if (this.entries.length > 250) {
-            this.entries = this.entries.slice(0, 250);
+            this.trimEntries();
         }
     }
     getEntries() {

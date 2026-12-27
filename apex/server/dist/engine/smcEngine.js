@@ -147,6 +147,8 @@ export function getTypicalSpread(symbol) {
             return 0.008;
         case 'BTC/USD':
             return 14.0;
+        case 'US100':
+            return 1.5;
         case 'R_100':
             return 0.3;
         case 'R_75':
@@ -159,6 +161,10 @@ export function getTypicalSpread(symbol) {
             return 1.8;
         case '1HZ75V':
             return 1.4;
+        case 'BOOM1000':
+            return 0.45;
+        case 'JD25':
+            return 16.0;
     }
 }
 export function analyzeSmc(symbol, candles) {
