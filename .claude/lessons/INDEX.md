@@ -14,3 +14,4 @@ before relying on it, and delete it when it turns out wrong.
 | Playwright: "Executable doesn't exist at /opt/pw-browsers/..." | `entries/2026-12-07-playwright-version-match.md` |
 | A module saves to an account-synced localStorage key | `entries/2026-12-07-no-blank-saves-in-synced-keys.md` |
 | Bumping `CACHE_VERSION` after a `protrader_mobile.html` shell change | `entries/2026-12-25-shell-build-cache-version-must-move-together.md` |
+| Writing a PR/commit body that describes a verification step as done | `entries/2026-12-27-verify-claims-in-pr-text-must-be-real.md` |
