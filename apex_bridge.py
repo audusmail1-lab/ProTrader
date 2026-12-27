@@ -24,6 +24,7 @@ import time
 import urllib.error
 import urllib.request
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 from fastapi import APIRouter, Request, Response, WebSocket, WebSocketDisconnect
@@ -51,15 +52,295 @@ if APEX_INTERNAL_TOKEN in _KNOWN_TOKENS:
     APEX_INTERNAL_TOKEN = ""
 
 _ACCOUNTS_MOD: Any = None
+_CTRADER_STORE: Any = None
 _CTRADER_GRANT: dict[str, Any] | None = None
+REPORT_V = "v159-apex-report"
+
+_PERSIST_GRANT_KEYS = (
+    "uid",
+    "email",
+    "role",
+    "ctraderAccountId",
+    "number",
+    "broker",
+    "currency",
+    "live",
+    "confirmReal",
+    "maxLots",
+    "executionMode",
+    "authorizedAt",
+    "startingBalance",
+)
+
+
+def _data_dir() -> Path:
+    custom = (os.getenv("APEX_DATA_DIR") or "").strip()
+    if custom:
+        p = Path(custom)
+        if p.exists() and os.access(p, os.W_OK):
+            return p
+    vd = Path("/var/data")
+    if vd.exists() and os.access(vd, os.W_OK):
+        return vd
+    return Path(__file__).resolve().parent
+
+
+def _grant_file_path() -> Path:
+    env_p = (os.getenv("APEX_GRANT_PATH") or "").strip()
+    if env_p:
+        return Path(env_p)
+    return _data_dir() / "apex_grant.json"
+
+
+def _report_meta_path() -> Path:
+    env_p = (os.getenv("APEX_REPORT_META_PATH") or "").strip()
+    if env_p:
+        return Path(env_p)
+    return _data_dir() / "apex_report_meta.json"
+
+
+def _atomic_write_json(target: Path, data: dict[str, Any]) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(target.suffix + ".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2, sort_keys=True)
+        os.replace(str(tmp), str(target))
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
+
+
+def _save_grant_to_disk(grant: dict[str, Any] | None) -> None:
+    """Persists non-secret grant metadata (never cookies or OAuth tokens) atomically."""
+    p = _grant_file_path()
+    if not grant:
+        try:
+            p.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return
+    clean = {k: grant[k] for k in _PERSIST_GRANT_KEYS if k in grant}
+    clean["lockedByUser"] = True
+    try:
+        _atomic_write_json(p, clean)
+    except Exception as exc:
+        print(f"[APEX] Failed to persist grant metadata: {type(exc).__name__}: {exc}")
+
+
+def _load_grant_from_disk() -> dict[str, Any] | None:
+    p = _grant_file_path()
+    if not p.exists():
+        return None
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict) or not raw.get("uid") or not raw.get("ctraderAccountId"):
+            return None
+        clean = {k: raw[k] for k in _PERSIST_GRANT_KEYS if k in raw}
+        # Never trust any cookie that might have been written manually
+        clean.pop("cookie", None)
+        return clean
+    except Exception:
+        return None
+
+
+def _load_report_meta() -> dict[str, Any]:
+    p = _report_meta_path()
+    if not p.exists():
+        return {}
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_report_meta(meta: dict[str, Any]) -> None:
+    try:
+        _atomic_write_json(_report_meta_path(), meta)
+    except Exception as exc:
+        print(f"[APEX] Failed to persist report metadata: {type(exc).__name__}: {exc}")
+
+
+def _owner_user_dict(grant: dict[str, Any]) -> dict[str, Any]:
+    uid_raw = grant.get("uid")
+    if _ACCOUNTS_MOD is not None and hasattr(_ACCOUNTS_MOD, "get_user_by_id"):
+        try:
+            found = _ACCOUNTS_MOD.get_user_by_id(int(uid_raw))
+            if isinstance(found, dict) and found.get("id"):
+                return found
+        except Exception:
+            pass
+    return {
+        "id": uid_raw,
+        "email": str(grant.get("email") or ""),
+        "role": str(grant.get("role") or "teacher"),
+    }
+
+
+def _normalize_app_symbol(raw_sym: str, app_sym: str = "") -> str:
+    clean = (app_sym or raw_sym or "").upper().replace("/", "").replace("_", "").replace("-", "")
+    mapping = {
+        "XAUUSD": "XAU/USD",
+        "GOLD": "XAU/USD",
+        "EURUSD": "EUR/USD",
+        "GBPUSD": "GBP/USD",
+        "USDJPY": "USD/JPY",
+        "BTCUSD": "BTC/USD",
+    }
+    for k, v in mapping.items():
+        if k in clean:
+            return v
+    return str(raw_sym or app_sym or "")
+
+
+def _normalize_closed_deals(raw_deals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for d in raw_deals:
+        if not isinstance(d, dict) or d.get("kind") != "close":
+            continue
+        t_raw = d.get("time") or 0
+        try:
+            t_num = int(t_raw)
+        except (TypeError, ValueError):
+            t_num = 0
+        closed_sec = t_num // 1000 if t_num > 1_000_000_000_000 else t_num
+        pnl = d.get("pnl")
+        try:
+            pnl_val = round(float(pnl), 2) if pnl is not None else 0.0
+        except (TypeError, ValueError):
+            pnl_val = 0.0
+        entry_px = d.get("entry")
+        exit_px = d.get("price")
+        raw_sym = str(d.get("symbol") or "")
+        app_sym = _normalize_app_symbol(raw_sym, str(d.get("app") or ""))
+        out.append(
+            {
+                "dealId": str(d.get("deal") or ""),
+                "positionId": str(d.get("position") or ""),
+                "symbol": raw_sym,
+                "appSymbol": app_sym,
+                "side": str(d.get("side") or "buy").upper(),
+                "volume": d.get("volume"),
+                "lots": d.get("lots"),
+                "entryPrice": float(entry_px) if entry_px is not None else None,
+                "exitPrice": float(exit_px) if exit_px is not None else None,
+                "pnl": pnl_val,
+                "gross": float(d["gross"]) if d.get("gross") is not None else None,
+                "swap": float(d["swap"]) if d.get("swap") is not None else None,
+                "commission": float(d["commission"]) if d.get("commission") is not None else None,
+                "fee": float(d["fee"]) if d.get("fee") is not None else None,
+                "closedAt": closed_sec,
+                "closedAtMs": t_num if t_num > 1_000_000_000_000 else t_num * 1000,
+                "fromApp": bool(d.get("fromApp")),
+                "tf": d.get("tf"),
+            }
+        )
+    out.sort(key=lambda r: int(r.get("closedAtMs") or 0), reverse=True)
+    return out
+
+
+async def _call_owner_ctrader(
+    route: str,
+    *,
+    method: str = "GET",
+    payload: dict[str, Any] | None = None,
+    query: dict[str, Any] | None = None,
+    grant: dict[str, Any] | None = None,
+    timeout: float = 22.0,
+) -> tuple[int, dict[str, Any]]:
+    """Dispatches an owner broker request pinned to the grant's ctraderAccountId without requiring browser cookies."""
+    g = grant or _CTRADER_GRANT
+    if not g:
+        return 409, {"error": "No active cTrader execution grant."}
+    if _CTRADER_STORE is not None and hasattr(_CTRADER_STORE, "owner_server_call"):
+        allow_live = bool(g.get("live")) and bool(g.get("confirmReal"))
+        user = await asyncio.to_thread(_owner_user_dict, g)
+        return await _CTRADER_STORE.owner_server_call(
+            route,
+            user,
+            str(g["ctraderAccountId"]),
+            data=payload,
+            query=query,
+            allow_live=allow_live,
+        )
+    if g.get("cookie"):
+        sub = "close-all" if route == "close_all" else route
+        if query:
+            qs = "&".join(f"{k}={v}" for k, v in query.items())
+            sub = f"{sub}?{qs}"
+        return await asyncio.to_thread(
+            _call_ctrader_local_sync,
+            method,
+            sub,
+            cookie=g["cookie"],
+            host=g.get("host", f"127.0.0.1:{PROTRADER_PORT}"),
+            origin=g.get("origin", PROTRADER_LOCAL_URL),
+            payload=payload,
+            timeout=timeout,
+        )
+    return 409, {"error": "cTrader server-side store is unavailable; reconnect in ProTrader."}
+
+
+async def _rearm_persisted_grant_loop() -> None:
+    """After a server restart, waits for the APEX Node engine to come online and re-arms the persisted grant."""
+    g = _CTRADER_GRANT
+    if not g or _CTRADER_STORE is None:
+        return
+    for _ in range(30):
+        health = await asyncio.to_thread(_fetch_apex_json, "/api/health", 1.5)
+        if health and health.get("ok"):
+            break
+        await asyncio.sleep(1.0)
+    else:
+        print("[APEX] Engine did not become healthy in time to auto-rearm persisted cTrader grant.")
+        return
+    try:
+        st_code, st_data = await _call_owner_ctrader("state", grant=g, timeout=18.0)
+        if st_code != 200:
+            print(f"[APEX] Auto-rearm cTrader state read returned HTTP {st_code}: {st_data.get('error')}")
+            return
+        sync_payload = {
+            "ctraderAccountId": str(g["ctraderAccountId"]),
+            "accountNumber": str(g.get("number") or g["ctraderAccountId"]),
+            "brokerName": str(g.get("broker") or "cTrader"),
+            "currency": str(st_data.get("currency") or g.get("currency") or "USD"),
+            "live": bool(g.get("live")),
+            "maxLots": float(g.get("maxLots") or 0.5),
+            "executionMode": str(g.get("executionMode") or ("COPILOT" if g.get("live") else "AUTOPILOT")),
+            "balance": float(st_data.get("balance") or 0),
+            "equity": float(st_data.get("equity") or st_data.get("balance") or 0),
+            "positions": st_data.get("positions") or [],
+        }
+        code, _, _ = await asyncio.to_thread(
+            _proxy_http_sync,
+            f"{APEX_ENGINE_URL}/api/accounts/link-ctrader",
+            "POST",
+            json.dumps(sync_payload).encode("utf-8"),
+            "application/json",
+            None,
+            10.0,
+        )
+        if code == 200:
+            print(f"[APEX] Auto-rearmed persisted cTrader {'LIVE' if g.get('live') else 'DEMO'} account #{g.get('number')}")
+    except Exception as exc:
+        print(f"[APEX] Auto-rearm error: {type(exc).__name__}: {exc}")
 
 
 def mount(app, *, accounts_mod=None, ctrader_store=None) -> None:
     """Mounts APEX bridge routes onto ProTrader FastAPI with authenticated user lookup."""
-    global _ACCOUNTS_MOD
+    global _ACCOUNTS_MOD, _CTRADER_STORE, _CTRADER_GRANT
     _ACCOUNTS_MOD = accounts_mod
+    _CTRADER_STORE = ctrader_store
     app.include_router(router)
     if ctrader_store is not None:              # APEX for members needs cTrader trading to be on
+        loaded = _load_grant_from_disk()
+        if loaded:
+            _CTRADER_GRANT = loaded
         apex_follow.SELF = apex_follow.Follow(ctrader_store)
         _attach_follow(app)
 
@@ -71,6 +352,8 @@ def _attach_follow(app) -> None:
     @asynccontextmanager
     async def lifespan(a):
         work = [asyncio.create_task(apex_follow.SELF.run())]
+        if _CTRADER_GRANT is not None:
+            work.append(asyncio.create_task(_rearm_persisted_grant_loop()))
         if os.getenv("APEX_MEMBERS", "1") != "0":
             try:                                              # its book cannot be read: members see that APEX is not running, the app starts
                 work.append(asyncio.create_task(apex_slow.Slow(apex_follow.SELF.path).run(apex_follow.SELF.ingest, sentinel_core.DERIV_WS_URL)))
@@ -252,7 +535,10 @@ def _grant_summary() -> dict[str, Any]:
         "live": bool(_CTRADER_GRANT.get("live")),
         "confirmReal": bool(_CTRADER_GRANT.get("confirmReal")),
         "maxLots": float(_CTRADER_GRANT.get("maxLots", 0.5)),
+        "executionMode": _CTRADER_GRANT.get("executionMode"),
         "authorizedAt": _CTRADER_GRANT.get("authorizedAt"),
+        "startingBalance": _CTRADER_GRANT.get("startingBalance"),
+        "persistent": _grant_file_path().exists(),
     }
 
 
@@ -406,14 +692,27 @@ async def apex_ctrader_authorize(request: Request):
     host, origin = _derive_host_origin(request)
 
     # 1. Verify account exists in user's connected cTrader grant
-    st_code, st_data = await asyncio.to_thread(
-        _call_ctrader_local_sync, "GET", "status", cookie=cookie, host=host, origin=origin, timeout=8.0
-    )
-    if st_code != 200 or not st_data.get("connected"):
-        return JSONResponse(
-            status_code=409,
-            content={"error": st_data.get("error") or "Connect your cTrader account in ProTrader first."},
+    if _CTRADER_STORE is not None and hasattr(_CTRADER_STORE, "all_accounts"):
+        acct_info = await asyncio.to_thread(_CTRADER_STORE.all_accounts, str(user["id"]))
+        if not acct_info.get("connected"):
+            return JSONResponse(
+                status_code=409,
+                content={"error": "Connect your cTrader account in ProTrader first."},
+            )
+        st_data = {
+            "connected": True,
+            "accounts": acct_info.get("accounts") or [],
+            "selected": acct_info.get("selected"),
+        }
+    else:
+        st_code, st_data = await asyncio.to_thread(
+            _call_ctrader_local_sync, "GET", "status", cookie=cookie, host=host, origin=origin, timeout=8.0
         )
+        if st_code != 200 or not st_data.get("connected"):
+            return JSONResponse(
+                status_code=409,
+                content={"error": st_data.get("error") or "Connect your cTrader account in ProTrader first."},
+            )
 
     acct_entry = next(
         (a for a in (st_data.get("accounts") or []) if str(a.get("id")) == ctrader_account_id),
@@ -432,54 +731,70 @@ async def apex_ctrader_authorize(request: Request):
             content={"error": "Live real-money cTrader accounts require explicit Real-Money confirmation."},
         )
 
-    # 2. Select this account in ProTrader's ctrader_trade module
-    sel_code, sel_data = await asyncio.to_thread(
-        _call_ctrader_local_sync,
-        "POST",
-        "select",
-        cookie=cookie,
-        host=host,
-        origin=origin,
-        payload={"account": ctrader_account_id},
-        timeout=10.0,
-    )
-    if sel_code != 200:
-        return JSONResponse(
-            status_code=sel_code,
-            content={"error": sel_data.get("error") or "Failed to select cTrader account."},
+    broker_name = str(acct_entry.get("broker") or acct_entry.get("brokerName") or "cTrader")
+    acct_num = str(acct_entry.get("number") or acct_entry.get("login") or ctrader_account_id)
+    execution_mode = str(payload.get("executionMode") or ("COPILOT" if is_live else "AUTOPILOT"))
+    if execution_mode not in ("AUTOPILOT", "COPILOT", "SHADOW"):
+        execution_mode = "COPILOT"
+
+    # 2. Read real live broker balance, equity & open positions pinned to this exact cTrader account
+    # (When _CTRADER_STORE is available, we pin ctraderAccountId directly in ServerRequest without disturbing the main ProTrader chart!)
+    candidate_grant = {
+        "uid": str(user["id"]),
+        "email": str(user.get("email") or ""),
+        "role": str(user.get("role") or "teacher"),
+        "ctraderAccountId": ctrader_account_id,
+        "number": acct_num,
+        "broker": broker_name,
+        "currency": str(acct_entry.get("currency") or "USD"),
+        "live": is_live,
+        "confirmReal": confirm_real if is_live else False,
+        "maxLots": max_lots,
+        "executionMode": execution_mode,
+        "cookie": cookie,
+        "host": host,
+        "origin": origin,
+        "authorizedAt": int(time.time() * 1000),
+    }
+
+    if _CTRADER_STORE is not None and hasattr(_CTRADER_STORE, "owner_server_call"):
+        state_code, state_data = await _call_owner_ctrader("state", grant=candidate_grant, timeout=18.0)
+    else:
+        sel_code, sel_data = await asyncio.to_thread(
+            _call_ctrader_local_sync,
+            "POST",
+            "select",
+            cookie=cookie,
+            host=host,
+            origin=origin,
+            payload={"account": ctrader_account_id},
+            timeout=10.0,
+        )
+        if sel_code != 200:
+            return JSONResponse(
+                status_code=sel_code,
+                content={"error": sel_data.get("error") or "Failed to select cTrader account."},
+            )
+        state_code, state_data = await asyncio.to_thread(
+            _call_ctrader_local_sync, "GET", "state", cookie=cookie, host=host, origin=origin, timeout=18.0
         )
 
-    # 3. Read real live broker balance, equity & open positions from cTrader
-    state_code, state_data = await asyncio.to_thread(
-        _call_ctrader_local_sync, "GET", "state", cookie=cookie, host=host, origin=origin, timeout=18.0
-    )
     if state_code != 200:
         return JSONResponse(
             status_code=state_code,
             content={"error": state_data.get("error") or "Could not read live cTrader account state."},
         )
 
-    broker_name = str(acct_entry.get("broker") or acct_entry.get("brokerName") or "cTrader")
-    acct_num = str(acct_entry.get("number") or acct_entry.get("login") or ctrader_account_id)
     currency = str(state_data.get("currency") or acct_entry.get("currency") or "USD")
-    execution_mode = str(payload.get("executionMode") or ("COPILOT" if is_live else "AUTOPILOT"))
-    if execution_mode not in ("AUTOPILOT", "COPILOT", "SHADOW"):
-        execution_mode = "COPILOT"
-
-    _CTRADER_GRANT = {
-        "uid": str(user["id"]),
-        "ctraderAccountId": ctrader_account_id,
-        "number": acct_num,
-        "broker": broker_name,
-        "currency": currency,
-        "live": is_live,
-        "confirmReal": confirm_real if is_live else False,
-        "maxLots": max_lots,
-        "cookie": cookie,
-        "host": host,
-        "origin": origin,
-        "authorizedAt": int(time.time() * 1000),
-    }
+    prev_baseline = None
+    if _CTRADER_GRANT and str(_CTRADER_GRANT.get("ctraderAccountId")) == ctrader_account_id:
+        prev_baseline = _CTRADER_GRANT.get("startingBalance")
+    candidate_grant["currency"] = currency
+    candidate_grant["startingBalance"] = float(
+        prev_baseline if prev_baseline not in (None, 0) else (state_data.get("balance") or 0)
+    )
+    _CTRADER_GRANT = candidate_grant
+    _save_grant_to_disk(_CTRADER_GRANT)
 
     # 4. Sync real broker account + live balance/positions directly into APEX engine
     sync_payload = {
@@ -536,6 +851,7 @@ async def apex_ctrader_revoke(request: Request):
 
     prev_live = bool(_CTRADER_GRANT.get("live")) if _CTRADER_GRANT else False
     _CTRADER_GRANT = None
+    _save_grant_to_disk(None)
 
     apex_snap = None
     try:
@@ -564,17 +880,9 @@ async def apex_ctrader_internal_state(request: Request):
         return JSONResponse(status_code=403, content={"error": "Unauthorized internal bridge token."})
     if not _CTRADER_GRANT:
         return JSONResponse(status_code=409, content={"error": "No active cTrader execution grant."})
-    code, data = await asyncio.to_thread(
-        _call_ctrader_local_sync,
-        "GET",
-        "state",
-        cookie=_CTRADER_GRANT["cookie"],
-        host=_CTRADER_GRANT["host"],
-        origin=_CTRADER_GRANT["origin"],
-        timeout=18.0,
-    )
+    code, data = await _call_owner_ctrader("state", method="GET", timeout=18.0)
     if code == 401:
-        return JSONResponse(status_code=401, content={"error": "ProTrader session expired; re-authorize in Accts."})
+        return JSONResponse(status_code=401, content={"error": "cTrader authorization expired; reconnect in ProTrader."})
     return JSONResponse(
         status_code=code,
         content={
@@ -584,6 +892,48 @@ async def apex_ctrader_internal_state(request: Request):
             "brokerName": _CTRADER_GRANT.get("broker"),
             "maxLots": _CTRADER_GRANT.get("maxLots"),
         },
+    )
+
+
+@router.get("/api/apex/ctrader/internal/deals")
+async def apex_ctrader_internal_deals(request: Request):
+    """Returns normalized closed cTrader deals for the pinned APEX account."""
+    if not _verify_internal_token(request):
+        return JSONResponse(status_code=403, content={"error": "Unauthorized internal bridge token."})
+    if not _CTRADER_GRANT:
+        return JSONResponse(status_code=409, content={"error": "No active cTrader execution grant."})
+    try:
+        days = max(1, min(90, int(request.query_params.get("days", "30") or 30)))
+    except (TypeError, ValueError):
+        days = 30
+    cached_only = request.query_params.get("cached") == "1"
+    uid = str(_CTRADER_GRANT["uid"])
+    acct = str(_CTRADER_GRANT["ctraderAccountId"])
+
+    merged: dict[str, dict[str, Any]] = {}
+    if _CTRADER_STORE is not None and hasattr(_CTRADER_STORE, "deals"):
+        try:
+            for r in _CTRADER_STORE.deals(uid, acct):
+                if isinstance(r, dict) and r.get("deal"):
+                    merged[str(r["deal"])] = r
+        except Exception:
+            pass
+    if not cached_only:
+        code, data = await _call_owner_ctrader("history", method="GET", query={"days": str(days)}, timeout=20.0)
+        if code == 200 and isinstance(data.get("deals"), list):
+            for r in data["deals"]:
+                if isinstance(r, dict) and r.get("deal"):
+                    merged[str(r["deal"])] = r
+        elif not merged:
+            return JSONResponse(status_code=code, content=data)
+
+    closed = _normalize_closed_deals(list(merged.values()))
+    return JSONResponse(
+        content={
+            "ctraderAccountId": acct,
+            "count": len(closed),
+            "deals": closed,
+        }
     )
 
 
@@ -623,16 +973,7 @@ async def apex_ctrader_internal_order(request: Request):
             return JSONResponse(status_code=403, content={"error": "Real-money confirmation missing."})
         quick_payload["confirmReal"] = True
 
-    code, data = await asyncio.to_thread(
-        _call_ctrader_local_sync,
-        "POST",
-        "quick",
-        cookie=_CTRADER_GRANT["cookie"],
-        host=_CTRADER_GRANT["host"],
-        origin=_CTRADER_GRANT["origin"],
-        payload=quick_payload,
-        timeout=22.0,
-    )
+    code, data = await _call_owner_ctrader("quick", method="POST", payload=quick_payload, timeout=22.0)
     return JSONResponse(status_code=code, content=data)
 
 
@@ -656,16 +997,7 @@ async def apex_ctrader_internal_amend(request: Request):
     if body.get("clientActionId"):
         amend_payload["clientActionId"] = str(body["clientActionId"])[:64]
 
-    code, data = await asyncio.to_thread(
-        _call_ctrader_local_sync,
-        "POST",
-        "amend",
-        cookie=_CTRADER_GRANT["cookie"],
-        host=_CTRADER_GRANT["host"],
-        origin=_CTRADER_GRANT["origin"],
-        payload=amend_payload,
-        timeout=18.0,
-    )
+    code, data = await _call_owner_ctrader("amend", method="POST", payload=amend_payload, timeout=18.0)
     return JSONResponse(status_code=code, content=data)
 
 
@@ -684,16 +1016,7 @@ async def apex_ctrader_internal_close(request: Request):
     if body.get("clientActionId"):
         close_payload["clientActionId"] = str(body["clientActionId"])[:64]
 
-    code, data = await asyncio.to_thread(
-        _call_ctrader_local_sync,
-        "POST",
-        "close",
-        cookie=_CTRADER_GRANT["cookie"],
-        host=_CTRADER_GRANT["host"],
-        origin=_CTRADER_GRANT["origin"],
-        payload=close_payload,
-        timeout=18.0,
-    )
+    code, data = await _call_owner_ctrader("close", method="POST", payload=close_payload, timeout=18.0)
     return JSONResponse(status_code=code, content=data)
 
 
@@ -705,17 +1028,403 @@ async def apex_ctrader_internal_close_all(request: Request):
     if not _CTRADER_GRANT:
         return JSONResponse(status_code=409, content={"error": "cTrader execution is not authorized."})
 
-    code, data = await asyncio.to_thread(
-        _call_ctrader_local_sync,
-        "POST",
-        "close-all",
-        cookie=_CTRADER_GRANT["cookie"],
-        host=_CTRADER_GRANT["host"],
-        origin=_CTRADER_GRANT["origin"],
-        payload={},
-        timeout=25.0,
-    )
+    close_all_payload: dict[str, Any] = {}
+    if _CTRADER_GRANT.get("live") and _CTRADER_GRANT.get("confirmReal"):
+        close_all_payload["confirmReal"] = True
+    code, data = await _call_owner_ctrader("close_all", method="POST", payload=close_all_payload, timeout=25.0)
     return JSONResponse(status_code=code, content=data)
+
+
+# ── Owner-Authenticated Per-Account Progress Report & Complete Trade History ──
+
+def _build_account_report_payload(
+    snap: dict[str, Any],
+    *,
+    broker_deals: list[dict[str, Any]] | None = None,
+    meta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    portfolio = snap.get("portfolio") or {}
+    accounts = snap.get("accounts") or []
+    active_id = str(portfolio.get("activeAccountId") or "paper-primary")
+    active_acct = next((a for a in accounts if str(a.get("id")) == active_id), None) or {
+        "id": active_id,
+        "label": portfolio.get("activeAccountLabel") or active_id,
+        "kind": portfolio.get("activeAccountKind") or "paper",
+        "balance": float(portfolio.get("balance") or 0),
+        "equity": float(portfolio.get("equity") or 0),
+        "floatingPnl": float(portfolio.get("floatingPnl") or 0),
+        "todayPnl": float(portfolio.get("todayPnl") or 0),
+        "todayTrades": int(portfolio.get("todayTrades") or 0),
+        "rights": {
+            "managementAuthorized": bool(portfolio.get("managementAuthorized")),
+            "executionMode": portfolio.get("executionMode") or "SHADOW",
+            "maxDailyLossDollars": float(portfolio.get("dailyLossLimit") or 0),
+            "maxDailyTrades": int(portfolio.get("maxDailyTrades") or 0),
+        },
+        "brokerAuthorized": bool(portfolio.get("brokerAuthorized")),
+    }
+    report_meta = meta if meta is not None else _load_report_meta()
+    acct_meta = report_meta.get(active_id) if isinstance(report_meta.get(active_id), dict) else {}
+
+    # Engine-provided progressReport (already account-scoped when apex/fixes v159+ is active)
+    eng_report = snap.get("progressReport") if isinstance(snap.get("progressReport"), dict) else {}
+    raw_journal = snap.get("journal") if isinstance(snap.get("journal"), list) else []
+
+    # Collect executed trades strictly matching active account
+    trades: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    seen_pos_ids: set[str] = set()
+    seen_deal_ids: set[str] = set()
+    for e in raw_journal:
+        if not isinstance(e, dict):
+            continue
+        eid = str(e.get("id") or "")
+        if eid.startswith("jrn-seed-"):
+            continue
+        if e.get("action") != "EXECUTED":
+            continue
+        e_acct = e.get("accountId")
+        if e_acct and str(e_acct) != active_id:
+            continue
+        if eid in seen_ids:
+            continue
+        seen_ids.add(eid)
+        pos_id = str(e.get("brokerPositionId") or "").strip()
+        deal_id = str(e.get("dealId") or "").strip()
+        if pos_id:
+            seen_pos_ids.add(pos_id)
+        if deal_id:
+            seen_deal_ids.add(deal_id)
+        closed_raw = e.get("closedAt") or e.get("timestamp") or 0
+        try:
+            closed_num = int(closed_raw)
+        except (TypeError, ValueError):
+            closed_num = 0
+        closed_sec = closed_num // 1000 if closed_num > 1_000_000_000_000 else closed_num
+        trades.append(
+            {
+                "id": eid,
+                "symbol": str(e.get("symbol") or ""),
+                "side": str(e.get("direction") or "").upper(),
+                "entryPrice": e.get("entryPrice"),
+                "exitPrice": e.get("exitPrice"),
+                "stopLoss": e.get("stopLoss"),
+                "takeProfit": e.get("takeProfit"),
+                "lots": e.get("lots") or e.get("lotSize"),
+                "pnlDollars": round(float(e.get("pnlDollars") or 0), 2),
+                "rMultiple": round(float(e.get("rMultiple") or 0), 2),
+                "outcome": str(e.get("outcome") or "CLOSED").upper(),
+                "setupName": str(e.get("setupName") or "APEX Trade"),
+                "session": e.get("session"),
+                "ariaScore": e.get("ariaScore"),
+                "source": str(e.get("source") or ("CTRADER" if pos_id else "APEX_PAPER")),
+                "brokerPositionId": pos_id or None,
+                "dealId": deal_id or None,
+                "closedAt": closed_sec,
+                "openedAt": int(e.get("timestamp") or 0),
+                "notes": str(e.get("notes") or ""),
+            }
+        )
+
+    # Merge any cTrader closed deals not already in APEX journal
+    if broker_deals:
+        for d in broker_deals:
+            did = str(d.get("dealId") or "").strip()
+            pid = str(d.get("positionId") or "").strip()
+            if (did and did in seen_deal_ids) or (pid and pid in seen_pos_ids):
+                continue
+            if did:
+                seen_deal_ids.add(did)
+            if pid:
+                seen_pos_ids.add(pid)
+            pnl_v = round(float(d.get("pnl") or 0), 2)
+            outcome = "BREAKEVEN" if abs(pnl_v) < 0.05 else ("WIN" if pnl_v > 0 else "LOSS")
+            trades.append(
+                {
+                    "id": f"ct-deal-{did or pid}",
+                    "symbol": str(d.get("appSymbol") or d.get("symbol") or ""),
+                    "side": str(d.get("side") or "").upper(),
+                    "entryPrice": d.get("entryPrice"),
+                    "exitPrice": d.get("exitPrice"),
+                    "stopLoss": None,
+                    "takeProfit": None,
+                    "lots": d.get("lots"),
+                    "pnlDollars": pnl_v,
+                    "rMultiple": 0.0,
+                    "outcome": outcome,
+                    "setupName": "cTrader Broker Deal" if not d.get("fromApp") else "PROTrader / APEX",
+                    "session": None,
+                    "ariaScore": None,
+                    "source": "CTRADER",
+                    "brokerPositionId": pid or None,
+                    "dealId": did or None,
+                    "closedAt": int(d.get("closedAt") or 0),
+                    "openedAt": int(d.get("closedAt") or 0),
+                    "notes": f"Synced from cTrader closed deal #{did}" + (f" (position #{pid})" if pid else ""),
+                }
+            )
+
+    trades.sort(key=lambda t: int(t.get("closedAt") or 0), reverse=True)
+
+    # Compute exact summary from merged per-account trade list
+    total = len(trades)
+    wins = sum(1 for t in trades if t["outcome"] == "WIN")
+    losses = sum(1 for t in trades if t["outcome"] == "LOSS")
+    breakevens = total - wins - losses
+    win_rate = round((wins / total) * 100.0, 1) if total > 0 else 0.0
+    gross_profit = round(sum(t["pnlDollars"] for t in trades if t["pnlDollars"] > 0), 2)
+    gross_loss = round(abs(sum(t["pnlDollars"] for t in trades if t["pnlDollars"] < 0)), 2)
+    profit_factor = round(gross_profit / gross_loss, 2) if gross_loss > 0 else (4.0 if gross_profit > 0 else 0.0)
+    r_vals = [float(t.get("rMultiple") or 0) for t in trades if t.get("rMultiple") not in (None, 0) or t["source"] != "CTRADER"]
+    avg_r = round(sum(r_vals) / len(r_vals), 2) if r_vals else 0.0
+    pnl_list = [t["pnlDollars"] for t in trades]
+    best_trade = round(max(pnl_list), 2) if pnl_list else 0.0
+    worst_trade = round(min(pnl_list), 2) if pnl_list else 0.0
+    total_closed_pnl = round(sum(pnl_list), 2)
+    expectancy_dollars = round(total_closed_pnl / total, 2) if total > 0 else 0.0
+
+    current_balance = float(active_acct.get("balance") or portfolio.get("balance") or 0)
+    current_equity = float(active_acct.get("equity") or portfolio.get("equity") or current_balance)
+    floating_pnl = round(current_equity - current_balance, 2)
+    starting_balance = acct_meta.get("baselineBalance")
+    if starting_balance is None:
+        starting_balance = eng_report.get("startingBalance")
+    if starting_balance is None:
+        starting_balance = active_acct.get("startingBalance")
+    if starting_balance is None and _CTRADER_GRANT and str(_CTRADER_GRANT.get("ctraderAccountId")) == str(active_acct.get("ctraderAccountId") or ""):
+        starting_balance = _CTRADER_GRANT.get("startingBalance")
+    if not starting_balance or float(starting_balance) <= 0:
+        starting_balance = max(0.01, current_balance - total_closed_pnl) if current_balance > 0 else 10000.0
+    starting_balance = round(float(starting_balance), 2)
+    net_pnl = round(current_equity - starting_balance, 2)
+    net_pnl_pct = round((net_pnl / starting_balance) * 100.0, 2) if starting_balance > 0 else 0.0
+
+    # Derive lock & execution status
+    rights = active_acct.get("rights") or {}
+    exec_mode = str(rights.get("executionMode") or portfolio.get("executionMode") or "SHADOW")
+    is_broker = active_acct.get("kind") != "paper"
+    authorized = bool(active_acct.get("brokerAuthorized")) if is_broker else bool(rights.get("managementAuthorized", True))
+    kill_on = bool(portfolio.get("killSwitchEngaged"))
+    daily_loss_rem = float(portfolio.get("dailyLossRemaining") if portfolio.get("dailyLossRemaining") is not None else rights.get("maxDailyLossDollars", 0))
+    today_trades = int(active_acct.get("todayTrades") if active_acct.get("todayTrades") is not None else (portfolio.get("todayTrades") or 0))
+    max_daily_trades = int(rights.get("maxDailyTrades") or portfolio.get("maxDailyTrades") or 0)
+
+    if kill_on:
+        status = "PAUSED"
+        status_reason = str(portfolio.get("killSwitchReason") or "Kill switch engaged — new entries paused.")
+    elif not authorized:
+        status = "NOT_AUTHORIZED"
+        status_reason = "This broker account is not armed yet. Open Accts → authorize APEX to execute & sync on this account."
+    elif is_broker and not _CTRADER_GRANT:
+        status = "NOT_AUTHORIZED"
+        status_reason = "cTrader execution grant is inactive. Authorize this account inside Accts to resume live trading."
+    elif max_daily_trades > 0 and today_trades >= max_daily_trades:
+        status = "PAUSED"
+        status_reason = f"Daily trade limit reached ({today_trades}/{max_daily_trades}). Resumes automatically at 00:00 UTC."
+    elif exec_mode == "SHADOW":
+        status = "SHADOW_ONLY"
+        status_reason = "Running in SHADOW mode — APEX logs signals without opening real trades. Switch to AUTOPILOT or COPILOT to execute."
+    elif exec_mode == "COPILOT":
+        status = "COPILOT_READY"
+        status_reason = "Co-Pilot active — APEX prepares approved setups for your 1-click confirmation."
+    else:
+        status = "ARMED_RUNNING"
+        status_reason = f"Autopilot armed and locked on {active_acct.get('label') or active_id}."
+
+    last_visited_at = int(acct_meta.get("lastVisitedAt") or eng_report.get("lastVisitedAt") or 0)
+    new_since = [t for t in trades if last_visited_at > 0 and int(t.get("closedAt") or 0) > last_visited_at]
+    since_last_visit = {
+        "lastVisitedAt": last_visited_at,
+        "tradesCount": len(new_since),
+        "wins": sum(1 for t in new_since if t["outcome"] == "WIN"),
+        "losses": sum(1 for t in new_since if t["outcome"] == "LOSS"),
+        "netPnlDollars": round(sum(t["pnlDollars"] for t in new_since), 2),
+    }
+
+    open_positions = snap.get("positions") if isinstance(snap.get("positions"), list) else []
+    locked = bool(eng_report.get("locked", active_acct.get("locked", True)))
+
+    return {
+        "generatedAt": int(time.time()),
+        "account": active_acct,
+        "locked": locked,
+        "lockStatus": status,
+        "statusReason": status_reason,
+        "grant": _grant_summary(),
+        "summary": {
+            "startingBalance": starting_balance,
+            "currentBalance": round(current_balance, 2),
+            "currentEquity": round(current_equity, 2),
+            "floatingPnl": floating_pnl,
+            "netPnlDollars": net_pnl,
+            "netPnlPct": net_pnl_pct,
+            "todayPnl": round(float(active_acct.get("todayPnl") if active_acct.get("todayPnl") is not None else (portfolio.get("todayPnl") or 0)), 2),
+            "todayTrades": today_trades,
+            "maxDailyTrades": max_daily_trades,
+            "dailyLossLimit": round(float(rights.get("maxDailyLossDollars") or portfolio.get("dailyLossLimit") or 0), 2),
+            "dailyLossRemaining": round(daily_loss_rem, 2),
+            "totalTrades": total,
+            "wins": wins,
+            "losses": losses,
+            "breakevens": breakevens,
+            "winRate": win_rate,
+            "profitFactor": profit_factor,
+            "avgR": avg_r,
+            "expectancyDollars": expectancy_dollars,
+            "grossProfit": gross_profit,
+            "grossLoss": gross_loss,
+            "totalClosedPnl": total_closed_pnl,
+            "bestTradeDollars": best_trade,
+            "worstTradeDollars": worst_trade,
+            "openPositionsCount": len(open_positions),
+            "lastTradeAt": int(trades[0]["closedAt"]) if trades else 0,
+            "lastBrokerSyncAt": active_acct.get("lastBrokerSyncAt"),
+            "lastBrokerError": active_acct.get("lastBrokerError"),
+            "baselineSetAt": acct_meta.get("baselineSetAt") or eng_report.get("baselineSetAt"),
+        },
+        "sinceLastVisit": since_last_visit,
+        "openPositions": open_positions,
+        "trades": trades,
+        "accounts": accounts,
+    }
+
+
+async def _fetch_broker_deals_for_account(active_acct: dict[str, Any], *, refresh: bool = False, days: int = 30) -> list[dict[str, Any]]:
+    ct_id = str(active_acct.get("ctraderAccountId") or "").strip()
+    if not ct_id and _CTRADER_GRANT and active_acct.get("kind") != "paper":
+        ct_id = str(_CTRADER_GRANT.get("ctraderAccountId") or "").strip()
+    if not ct_id:
+        return []
+    uid = str(_CTRADER_GRANT.get("uid") or "") if _CTRADER_GRANT else ""
+    merged: dict[str, dict[str, Any]] = {}
+    if _CTRADER_STORE is not None and uid and hasattr(_CTRADER_STORE, "deals"):
+        try:
+            for r in _CTRADER_STORE.deals(uid, ct_id):
+                if isinstance(r, dict) and r.get("deal"):
+                    merged[str(r["deal"])] = r
+        except Exception:
+            pass
+    if refresh and _CTRADER_GRANT and str(_CTRADER_GRANT.get("ctraderAccountId")) == ct_id:
+        code, data = await _call_owner_ctrader("history", method="GET", query={"days": str(days)}, timeout=20.0)
+        if code == 200 and isinstance(data.get("deals"), list):
+            for r in data["deals"]:
+                if isinstance(r, dict) and r.get("deal"):
+                    merged[str(r["deal"])] = r
+    return _normalize_closed_deals(list(merged.values()))
+
+
+@router.get("/apex/api/account-report")
+async def apex_account_report(request: Request):
+    """Owner-only per-account Progress Report & complete closed trade history."""
+    if (no := await _guard(request)) is not None:
+        return no
+    sync_now = request.query_params.get("sync") == "1"
+    if sync_now:
+        try:
+            await asyncio.to_thread(
+                _proxy_http_sync,
+                f"{APEX_ENGINE_URL}/api/accounts/reconcile-ctrader",
+                "POST",
+                b"{}",
+                "application/json",
+                None,
+                15.0,
+            )
+        except Exception:
+            pass
+    snap = await asyncio.to_thread(_fetch_apex_json, "/api/snapshot", 4.0)
+    if not snap:
+        return JSONResponse(status_code=503, content={"error": "APEX engine is not reachable yet."})
+    portfolio = snap.get("portfolio") or {}
+    accounts = snap.get("accounts") or []
+    active_id = str(portfolio.get("activeAccountId") or "paper-primary")
+    active_acct = next((a for a in accounts if str(a.get("id")) == active_id), {})
+    deals = await _fetch_broker_deals_for_account(active_acct, refresh=sync_now, days=30)
+    payload = _build_account_report_payload(snap, broker_deals=deals)
+    return JSONResponse(content=payload, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/apex/api/account-report/sync")
+async def apex_account_report_sync(request: Request):
+    """Refreshes cTrader deal history & reconciles the active APEX account."""
+    if (no := await _guard(request)) is not None:
+        return no
+    snap_before = await asyncio.to_thread(_fetch_apex_json, "/api/snapshot", 4.0)
+    if not snap_before:
+        return JSONResponse(status_code=503, content={"error": "APEX engine is not reachable yet."})
+    portfolio = snap_before.get("portfolio") or {}
+    accounts = snap_before.get("accounts") or []
+    active_id = str(portfolio.get("activeAccountId") or "paper-primary")
+    active_acct = next((a for a in accounts if str(a.get("id")) == active_id), {})
+    deals = await _fetch_broker_deals_for_account(active_acct, refresh=True, days=90)
+    try:
+        await asyncio.to_thread(
+            _proxy_http_sync,
+            f"{APEX_ENGINE_URL}/api/accounts/reconcile-ctrader",
+            "POST",
+            b"{}",
+            "application/json",
+            None,
+            18.0,
+        )
+    except Exception:
+        pass
+    snap_after = await asyncio.to_thread(_fetch_apex_json, "/api/snapshot", 4.0) or snap_before
+    payload = _build_account_report_payload(snap_after, broker_deals=deals)
+    return JSONResponse(content=payload, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/apex/api/account-report/mark-visited")
+async def apex_account_report_mark_visited(request: Request):
+    """Marks the active account's Progress Report as reviewed right now."""
+    if (no := await _guard(request)) is not None:
+        return no
+    try:
+        body = await _small_json(request)
+    except ValueError:
+        body = {}
+    acct_id = str(body.get("accountId") or "").strip()
+    if not acct_id:
+        snap = await asyncio.to_thread(_fetch_apex_json, "/api/snapshot", 3.0)
+        acct_id = str(((snap or {}).get("portfolio") or {}).get("activeAccountId") or "paper-primary")
+    meta = _load_report_meta()
+    cur = meta.get(acct_id) if isinstance(meta.get(acct_id), dict) else {}
+    cur["lastVisitedAt"] = int(time.time())
+    meta[acct_id] = cur
+    _save_report_meta(meta)
+    return JSONResponse(content={"ok": True, "accountId": acct_id, "lastVisitedAt": cur["lastVisitedAt"]}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/apex/api/account-report/reset-baseline")
+async def apex_account_report_reset_baseline(request: Request):
+    """Sets the active account's starting balance baseline to its current balance."""
+    if (no := await _guard(request)) is not None:
+        return no
+    global _CTRADER_GRANT
+    try:
+        body = await _small_json(request)
+    except ValueError:
+        body = {}
+    snap = await asyncio.to_thread(_fetch_apex_json, "/api/snapshot", 3.0)
+    if not snap:
+        return JSONResponse(status_code=503, content={"error": "APEX engine is not reachable yet."})
+    portfolio = snap.get("portfolio") or {}
+    accounts = snap.get("accounts") or []
+    acct_id = str(body.get("accountId") or portfolio.get("activeAccountId") or "paper-primary")
+    acct = next((a for a in accounts if str(a.get("id")) == acct_id), None)
+    bal = float((acct or portfolio).get("balance") or 0)
+    if bal <= 0:
+        return JSONResponse(status_code=400, content={"error": "Account balance must be positive to reset baseline."})
+    meta = _load_report_meta()
+    cur = meta.get(acct_id) if isinstance(meta.get(acct_id), dict) else {}
+    cur["baselineBalance"] = round(bal, 2)
+    cur["baselineSetAt"] = int(time.time())
+    meta[acct_id] = cur
+    _save_report_meta(meta)
+    if _CTRADER_GRANT and acct and str(_CTRADER_GRANT.get("ctraderAccountId")) == str(acct.get("ctraderAccountId") or ""):
+        _CTRADER_GRANT["startingBalance"] = round(bal, 2)
+        _save_grant_to_disk(_CTRADER_GRANT)
+    return JSONResponse(content={"ok": True, "accountId": acct_id, "baselineBalance": round(bal, 2), "baselineSetAt": cur["baselineSetAt"]}, headers={"Cache-Control": "no-store"})
 
 
 # ── APEX on a member's own cTrader demo account (apex_follow.py) ──
@@ -846,7 +1555,15 @@ async def apex_index(request: Request):
         status, raw, ctype = await asyncio.to_thread(
             _proxy_http_sync, f"{APEX_ENGINE_URL}/", "GET", None, None, None, 4.0
         )
-        return Response(content=raw, status_code=status, media_type=ctype.split(";")[0], headers={"Cache-Control": "no-store"})
+        media = ctype.split(";")[0].strip().lower()
+        if status == 200 and media == "text/html" and b"</body>" in raw:
+            inject = (
+                f'<link rel="stylesheet" href="/static/apex-report-v1.css?v={REPORT_V}">'
+                f'<script defer src="/static/apex-report-v1.js?v={REPORT_V}"></script>'
+                f'</body>'
+            ).encode("utf-8")
+            raw = raw.replace(b"</body>", inject, 1)
+        return Response(content=raw, status_code=status, media_type=media, headers={"Cache-Control": "no-store"})
     except Exception:
         return HTMLResponse(
             f"""<!doctype html>

@@ -10,8 +10,8 @@ const at = f => import(pathToFileURL(path.join(__dirname, '..', 'apex', f)).href
   process.env.PROTRADER_ECON_CALENDAR = path.join(__dirname, '..', 'econ_calendar.json');
   const {install} = await at('fixes/index.mjs'), report = await install();
   assert.deepStrictEqual(report.off, [], 'every repair must be on for this build');
-  assert.deepStrictEqual(report.on, ['prices', 'limits', 'spread', 'day', 'examples', 'news', 'markets']);
-  assert.strictEqual((await install()).on.length, 7, 'putting them on twice changes nothing');
+  assert.deepStrictEqual(report.on, ['prices', 'limits', 'spread', 'day', 'examples', 'news', 'markets', 'account_lock', 'account_state', 'account_journal']);
+  assert.strictEqual((await install()).on.length, 10, 'putting them on twice changes nothing');
   const {ExecutionEngine} = await at('server/dist/engine/executionEngine.js'), {JournalLearner} = await at('server/dist/engine/journalLearner.js'), {ApexCoordinator} = await at('server/dist/engine/apexCoordinator.js'), {MacroNewsShield} = await at('server/dist/engine/newsShield.js');
 
   const engine = () => { const j = new JournalLearner(true), x = new ExecutionEngine(j); x.setFeedStatus('DERIV_LIVE', true, false, '', 5); return {j, x}; };

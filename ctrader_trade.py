@@ -1411,12 +1411,14 @@ def public(acct: dict) -> dict:
 
 # ── The routes ──────────────────────────────────────────────────────────────
 class ServerRequest:
-    """A request the server makes for one member (apex_follow.py), so that a trade placed for them goes through the same
-    checks as one they place themselves. It is made here only: nothing a browser sends can become one. It is pinned to the
-    demo account the member chose, whatever account their app shows now, and real-money accounts are refused."""
+    """A request the server makes for one user (apex_follow.py for members, apex_bridge.py for the owner), so that a
+    trade placed goes through the same checks as one they place themselves. It is made here only: nothing a browser sends
+    can become one. It is pinned to the chosen account, whatever account their app shows now. Live real-money accounts
+    are refused unless allow_live=True AND cfg.is_live_owner(user) is True."""
 
-    def __init__(self, app, host, origin, user, account, data=None, query=None):
+    def __init__(self, app, host, origin, user, account, data=None, query=None, *, allow_live: bool = False):
         self.app, self.user, self.account = app, user, str(account)
+        self.allow_live = bool(allow_live)
         self.headers, self.cookies, self.query_params = {"host": host, "origin": origin}, {}, dict(query or {})
         self.state, self._data = SimpleNamespace(), dict(data or {})
 
@@ -1447,7 +1449,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             return None, reply({"error": "Sign in to PROTrader first."}, 401)
         if write and req.headers.get("origin") != cfg.origin:
             return None, reply({"error": "Request refused."}, 403)
-        req.state.ctr_live_owner = not ours and cfg.is_live_owner(user)      # decided per request, never cached
+        req.state.ctr_live_owner = ((not ours) or bool(getattr(req, "allow_live", False))) and cfg.is_live_owner(user)      # decided per request, never cached
         return str(user["id"]), None
 
     def limited(uid, kind, per_minute):
@@ -3116,11 +3118,16 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                 acct = await read_account(gw, s, with_history=False)
                 return {"broker_account_id": target, "live": live, "state": public(acct)}
 
-    routes = {"state": state, "history": history, "review": review, "send": send, "amend": amend, "close": close}
+    routes = {"state": state, "history": history, "review": review, "send": send, "quick": quick, "amend": amend, "close": close, "close_all": close_all}
 
     async def server_call(route: str, user: dict, account: str, data=None, query=None) -> tuple[int, dict]:
-        """One step for one member, through the route they would use themselves. Never raises for a refusal."""
-        res = await routes[route](ServerRequest(app, host, cfg.origin, {"id": user["id"]}, account, data, query))
+        """One step for one member, through the route they would use themselves. Demo-only; never raises for a refusal."""
+        res = await routes[route](ServerRequest(app, host, cfg.origin, {"id": user["id"]}, account, data, query, allow_live=False))
+        return res.status_code, json.loads(res.body)
+
+    async def owner_server_call(route: str, user: dict, account: str, data=None, query=None, *, allow_live: bool = False) -> tuple[int, dict]:
+        """One step for the owner's pinned APEX account without a browser cookie. Live still requires allow_live=True and cfg.is_live_owner(user)."""
+        res = await routes[route](ServerRequest(app, host, cfg.origin, user, account, data, query, allow_live=allow_live))
         return res.status_code, json.loads(res.body)
 
     def demo_accounts(uid) -> dict:
@@ -3131,9 +3138,19 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
         rows = [] if row["invalid"] else [a for a in json.loads(row["accounts"]) if not a.get("live")]
         return {"connected": not row["invalid"], "reconnect": bool(row["invalid"]), "accounts": rows}
 
+    def all_accounts(uid) -> dict:
+        """All connected cTrader accounts (demo & live) for the owner's server-side bridge."""
+        row = store.grant(str(uid))
+        if not row:
+            return {"connected": False, "reconnect": False, "accounts": [], "selected": None}
+        rows = [] if row["invalid"] else list(json.loads(row["accounts"]))
+        return {"connected": not row["invalid"], "reconnect": bool(row["invalid"]), "accounts": rows, "selected": row["selected"]}
+
     store.fetch_live_state = _fetch_live_state
     store.server_call = server_call
+    store.owner_server_call = owner_server_call
     store.demo_accounts = demo_accounts
+    store.all_accounts = all_accounts
     store.ctrader_config = cfg
     return store
 
