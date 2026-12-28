@@ -2,7 +2,7 @@
 #rv,.trp{font-family:var(--font-display);color:var(--tx-1);font-size:14px;line-height:1.45;font-variant-numeric:tabular-nums}
 #rv *,.trp *{box-sizing:border-box;min-width:0}
 #rv button,#rv textarea,.trp button{font:inherit;color:inherit}
-#rvHd svg:not(.pico-f),.trp-ic svg,.trp-play svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+#rvHd svg:not(.pico-f):not(.pico-s),.trp-ic svg,.trp-play svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 #rv .pos,.trp .pos{color:var(--green)}#rv .neg,.trp .neg{color:var(--red)}
 #rv :focus-visible,.trp :focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 #rv{position:fixed;inset:0;z-index:20400;overflow-y:auto;overscroll-behavior:contain;background:var(--bg-1);outline:none;color-scheme:dark}[data-theme=light] #rv{color-scheme:light}

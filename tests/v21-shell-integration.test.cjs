@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v162-ctrader-retry', () => {
-  assert.match(html, /const SHELL_BUILD = 'v162-ctrader-retry';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v162-ctrader-retry';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v182-quant-icons', () => {
+  assert.match(html, /const SHELL_BUILD = 'v182-quant-icons';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v182-quant-icons';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -31,7 +31,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v162
     '/static/ctrader-trade.js?v=v162-ctrader-retry',
     '/static/journal-pro-v1.css?v=v136-20261223',
     '/static/journal-pro-v1.js?v=v137-20261223',
-    '/static/journal-v3.js?v=v160-apex-sync',
+    '/static/journal-v3.js?v=v180-apex-setup',
     '/static/events-v1.js?v=v155-20261225',
     '/static/paper-sync.js?v=v136-20261223',
     '/static/day-core.js?v=v137-20261223',
@@ -42,7 +42,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v162
     '/static/day-v1.js?v=v161-playbook-prop',
     '/static/replay-core.js?v=v136-20261223',
     '/static/trade-review-v1.js?v=v147-20261224',
-    '/static/trade-review-v1.css?v=v136-20261223',
+    '/static/trade-review-v1.css?v=v182-quant-icons',
     '/static/day-v1.css?v=v161-playbook-prop',
     '/static/sessions-v1.js?v=v103-20261215',
     '/static/frvp-poc-v1.js?v=v145-20261224',
@@ -360,4 +360,44 @@ test('Prop Mode v1: DOM anchors, OT/CTR hooks, zero hardcoded colors in JS, and 
   mockCtrAcct = { id: '777777' };
   assert.equal(isoCtx.PROP.active(), true, 'exact matching ctrader_demo account ID MUST activate Prop profile');
   assert.equal(isoCtx.PROP.validateTicket({ sym: 'frxEURUSD', side: 'buy', slOn: true, sl: 1.0950, volume: 0.1, riskPct: 1 }).reason_code, 'ACCOUNT_BREACHED');
+});
+
+test('Quant Medallion SVG icons cover all Metals, Volatility, Synthetic, and Basket pairs deterministically', () => {
+  const pairsSrc = section('const PAIRS = [', 'const PAIR_MAP = {};');
+  const iconsSrc = section('const FLAG_SVG = {', 'function symChipHTML(');
+  const ctx = vm.createContext({});
+  vm.runInContext(`${pairsSrc}\n${iconsSrc}\nthis.PAIRS = PAIRS; this.pairIcon = pairIcon; this.symSubtitle = symSubtitle;`, ctx);
+
+  const targetGroups = new Set([
+    'Metals', 'Volatility', 'Volatility (1s)', 'Crash', 'Boom',
+    'Jump', 'Step', 'Range Break', 'Daily Reset', 'Baskets',
+  ]);
+  const map = {};
+  let checked = 0;
+  for (const g of ctx.PAIRS) {
+    if (!targetGroups.has(g.g)) continue;
+    for (const p of g.items) {
+      map[p.id] = p;
+      const svg = ctx.pairIcon(p);
+      assert.match(svg, /<svg\b/, `${g.g} ${p.id} must render an inline <svg>`);
+      assert.doesNotMatch(svg, /pico-emoji/, `${g.g} ${p.id} must not fall back to emoji`);
+      assert.equal(svg, ctx.pairIcon(p), `${p.id} icon must be deterministic`);
+      checked += 1;
+    }
+  }
+  assert.ok(checked >= 40, `expected >= 40 covered instruments, got ${checked}`);
+
+  assert.match(ctx.pairIcon(map.R_75), /V75/);
+  assert.doesNotMatch(ctx.pairIcon(map.R_75), />1s</);
+  assert.match(ctx.pairIcon(map['1HZ75V']), /V75/);
+  assert.match(ctx.pairIcon(map['1HZ75V']), />1s</);
+
+  assert.match(ctx.pairIcon(map.frxXPTUSD), />Pt</);
+  assert.match(ctx.pairIcon(map.frxXPDUSD), />Pd</);
+  assert.equal((ctx.pairIcon(map.frxXPTUSD).match(/class="pico-f"/g) || []).length, 2);
+  assert.equal((ctx.pairIcon(map.frxXPDUSD).match(/class="pico-f"/g) || []).length, 2);
+  assert.equal(ctx.symSubtitle(map.frxXPTUSD), 'Platinum · US Dollar');
+  assert.equal(ctx.symSubtitle(map.frxXPDUSD), 'Palladium · US Dollar');
+  assert.equal(ctx.symSubtitle(map.R_75), 'Synthetic · Volatility');
+  assert.equal(ctx.symSubtitle(map['1HZ75V']), 'Synthetic · Volatility 1s');
 });
