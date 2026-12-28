@@ -21,6 +21,7 @@ Rules this module keeps (see .claude/skills/live-orders/SKILL.md):
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
 import re
@@ -688,9 +689,56 @@ async def _close_writer(writer) -> None:
 class Gateway:
     """Opens bounded cTrader sessions and talks to cTrader's token endpoint."""
 
+    _POOL_IDLE_TTL = 25.0
+    _POOL_MAX_AGE = 180.0
+    _POOL_MAX = 16
+
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self._details, self._lists, self._assets = {}, {}, {}
+        self._pool: dict[tuple[int, bool, int], dict] = {}
+
+    @staticmethod
+    def _access_tag(access: str) -> str:
+        return hashlib.sha256(str(access).encode("utf-8")).hexdigest()[:16]
+
+    def _prune_pool(self, now: float) -> list:
+        stale = []
+        for k, entry in list(self._pool.items()):
+            lp = entry["loop_ref"]() if entry.get("loop_ref") else None
+            if (
+                lp is None
+                or lp.is_closed()
+                or entry["writer"].is_closing()
+                or entry["session"].reader.at_eof()
+                or (now - entry["used"]) >= self._POOL_IDLE_TTL
+                or (now - entry["created"]) >= self._POOL_MAX_AGE
+            ):
+                stale.append(self._pool.pop(k))
+        if len(self._pool) > self._POOL_MAX:
+            for k in sorted(self._pool, key=lambda kk: self._pool[kk]["used"])[:len(self._pool) - self._POOL_MAX]:
+                stale.append(self._pool.pop(k))
+        return stale
+
+    async def evict(self, account: str | int | None = None, live: bool | None = None) -> None:
+        acct_int = int(account) if account is not None else None
+        cur_loop = asyncio.get_running_loop()
+        for k in list(self._pool.keys()):
+            if acct_int is not None and k[0] != acct_int:
+                continue
+            if live is not None and k[1] != bool(live):
+                continue
+            entry = self._pool.pop(k, None)
+            if not entry:
+                continue
+            lp = entry["loop_ref"]() if entry.get("loop_ref") else None
+            if lp is cur_loop:
+                await _close_writer(entry["writer"])
+            else:
+                try:
+                    entry["writer"].close()
+                except Exception:
+                    pass
 
     async def _connect(self, live=False):
         c = self.cfg
@@ -726,29 +774,104 @@ class Gateway:
                 await _close_writer(writer)
 
     @asynccontextmanager
-    async def open(self, access, account: str, *, live=False, check_scope=False):
+    async def open(self, access, account: str, *, live=False, check_scope=False, pooled=False):
         from ctrader_proto import OpenApiMessages_pb2 as p
         acct = int(account)
-        async with asyncio.timeout(45):
-            reader, writer = await self._connect(live)
-            s = Session(reader, writer, acct)
-            try:
-                await self._app_auth(s)
-                if check_scope:
-                    # Before anything that changes the account: trading permission, this account,
-                    # and cTrader's own live flag matching what we think the account is.
-                    from ctrader_proto import OpenApiModelMessages_pb2 as m
-                    res = await s.request(p.ProtoOAGetAccountListByAccessTokenReq(accessToken=access),
-                                          p.ProtoOAGetAccountListByAccessTokenRes)
-                    if not res.HasField("permissionScope") or res.permissionScope != m.SCOPE_TRADE:
-                        raise Reconnect("cTrader permission no longer allows trading. Connect again.")
-                    mine = [a for a in res.ctidTraderAccount if a.ctidTraderAccountId == acct]
-                    if not mine or not mine[0].HasField("isLive") or bool(mine[0].isLive) != bool(live):
-                        raise Blocked("cTrader reports this account differently than when it was linked. Connect again.")
-                await s.request(p.ProtoOAAccountAuthReq(ctidTraderAccountId=acct, accessToken=access),
-                                p.ProtoOAAccountAuthRes)
-                yield s
-            finally:
+        is_live = bool(live)
+        loop = asyncio.get_running_loop()
+        use_pool = bool(pooled and not check_scope)
+        key = (acct, is_live, id(loop))
+        tag = self._access_tag(access)
+        now = time.monotonic()
+
+        entry = None
+        reader = writer = s = None
+        if use_pool:
+            for stale in self._prune_pool(now):
+                lp = stale["loop_ref"]() if stale.get("loop_ref") else None
+                if lp is loop:
+                    await _close_writer(stale["writer"])
+                else:
+                    try:
+                        stale["writer"].close()
+                    except Exception:
+                        pass
+            cand = self._pool.pop(key, None)
+            if cand is not None:
+                if (
+                    cand["access_hash"] == tag
+                    and not cand["writer"].is_closing()
+                    and not cand["session"].reader.at_eof()
+                    and (now - cand["used"]) < self._POOL_IDLE_TTL
+                    and (now - cand["created"]) < self._POOL_MAX_AGE
+                ):
+                    entry = cand
+                    s, writer = entry["session"], entry["writer"]
+                else:
+                    await _close_writer(cand["writer"])
+
+        if entry is None:
+            async with asyncio.timeout(45):
+                reader, writer = await self._connect(is_live)
+                s = Session(reader, writer, acct)
+                try:
+                    await self._app_auth(s)
+                    if check_scope:
+                        # Before anything that changes the account: trading permission, this account,
+                        # and cTrader's own live flag matching what we think the account is.
+                        from ctrader_proto import OpenApiModelMessages_pb2 as m
+                        res = await s.request(p.ProtoOAGetAccountListByAccessTokenReq(accessToken=access),
+                                              p.ProtoOAGetAccountListByAccessTokenRes)
+                        if not res.HasField("permissionScope") or res.permissionScope != m.SCOPE_TRADE:
+                            raise Reconnect("cTrader permission no longer allows trading. Connect again.")
+                        mine = [a for a in res.ctidTraderAccount if a.ctidTraderAccountId == acct]
+                        if not mine or not mine[0].HasField("isLive") or bool(mine[0].isLive) != is_live:
+                            raise Blocked("cTrader reports this account differently than when it was linked. Connect again.")
+                    await s.request(p.ProtoOAAccountAuthReq(ctidTraderAccountId=acct, accessToken=access),
+                                    p.ProtoOAAccountAuthRes)
+                except BaseException:
+                    await _close_writer(writer)
+                    raise
+                entry = {
+                    "session": s,
+                    "writer": writer,
+                    "access_hash": tag,
+                    "loop_ref": weakref.ref(loop),
+                    "created": time.monotonic(),
+                    "used": time.monotonic(),
+                }
+
+        ok = False
+        try:
+            yield s
+            ok = True
+        finally:
+            now_end = time.monotonic()
+            keep = (
+                use_pool
+                and ok
+                and not writer.is_closing()
+                and not s.reader.at_eof()
+                and (now_end - entry["created"]) < self._POOL_MAX_AGE
+            )
+            if keep:
+                s.executions.clear()
+                s.errors.clear()
+                entry["used"] = now_end
+                old = self._pool.pop(key, None)
+                if old is not None and old["writer"] is not writer:
+                    await _close_writer(old["writer"])
+                self._pool[key] = entry
+                for stale in self._prune_pool(now_end):
+                    lp = stale["loop_ref"]() if stale.get("loop_ref") else None
+                    if lp is loop:
+                        await _close_writer(stale["writer"])
+                    else:
+                        try:
+                            stale["writer"].close()
+                        except Exception:
+                            pass
+            else:
                 await _close_writer(writer)
 
     # cached broker reference data (per account; refreshed every 30 minutes, bounded for 512 MB hosts)
@@ -1478,6 +1601,29 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
     def account_entry(row, account):
         return next((a for a in json.loads(row["accounts"]) if a["id"] == account), None)
 
+    _state_cache: dict[tuple[str, str, bool], tuple[float, dict]] = {}
+    _STATE_COALESCE_SEC = 2.0
+    _STATE_FALLBACK_SEC = 30.0
+    _STATE_CACHE_MAX = 64
+
+    def _clear_state_cache(uid_str: str) -> None:
+        for k in [k for k in _state_cache if k[0] == uid_str]:
+            _state_cache.pop(k, None)
+
+    def _save_state_cache(key: tuple[str, str, bool], payload: dict) -> None:
+        _state_cache[key] = (time.monotonic(), copy.deepcopy(payload))
+        if len(_state_cache) > _STATE_CACHE_MAX:
+            for k in sorted(_state_cache, key=lambda kk: _state_cache[kk][0])[:len(_state_cache) - _STATE_CACHE_MAX]:
+                _state_cache.pop(k, None)
+
+    def _is_dropped_socket(exc: BaseException) -> bool:
+        if isinstance(exc, (OSError, asyncio.IncompleteReadError, TimeoutError)):
+            return True
+        if isinstance(exc, Blocked):
+            msg = str(exc).lower()
+            return ("ended this connection" in msg) or ("disconnected this account session" in msg)
+        return False
+
     async def _ensure_fresh_access(uid_str: str, row) -> str:
         if row["expires"] - time.time() >= 3 * 86400:
             return store.tokens(row)["access"]
@@ -1490,10 +1636,12 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                     fresh = await asyncio.to_thread(gw.refresh, tokens["refresh"])
                 except Blocked:
                     if row["expires"] <= time.time():
+                        _clear_state_cache(uid_str)
                         store.invalidate(uid_str)
                         raise Reconnect("Your cTrader permission expired. Connect again.") from None
                 else:
                     store.replace_tokens(uid_str, row["encrypted"], fresh)
+                    _clear_state_cache(uid_str)
                     tokens = fresh
             return tokens["access"]
 
@@ -1515,13 +1663,19 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
         access = await _ensure_fresh_access(uid, row)
         return access, account, live
 
-    async def guarded(uid, fn, req=None):
+    async def guarded(uid, fn, req=None, *, mutates=False):
         # APEX's work for a member has a line of its own, so the member's own order (Direct above all) never waits for it.
         lock = locks.setdefault("apex:" + uid if isinstance(req, ServerRequest) else uid, asyncio.Lock())
         async with lock:
             try:
-                return await fn()
+                res = await fn()
+                if mutates:
+                    _clear_state_cache(uid)
+                return res
             except Reconnect as e:
+                _clear_state_cache(uid)
+                if hasattr(gw, "evict"):
+                    await gw.evict()
                 store.invalidate(uid)
                 return reply({"error": str(e), "reconnect": True}, 409)
             except Blocked as e:
@@ -1618,14 +1772,20 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             return reply({"error": "That account is not one you connected."}, 403)
         if not store.select(uid, account):
             return reply({"error": "That account is not one you connected."}, 403)
+        _clear_state_cache(uid)
         store.audit(uid, account, "selected_live" if entry and entry.get("live") else "selected")
         return reply({"selected": account, "live": bool(entry and entry.get("live"))})
 
     @app.post(API + "/disconnect", include_in_schema=False)
-    def disconnect(req: Request):
+    async def disconnect(req: Request):
         uid, bad = who(req, write=True)
         if bad:
             return bad
+        row = store.grant(uid)
+        _clear_state_cache(uid)
+        if row and hasattr(gw, "evict"):
+            for acct_row in json.loads(row["accounts"] or "[]"):
+                await gw.evict(acct_row.get("id"), acct_row.get("live"))
         store.disconnect(uid)
         store.audit(uid, None, "disconnected")
         return reply({"connected": False})
@@ -1642,50 +1802,74 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
 
         async def run():
             access, account, live = await access_for(uid, req)
-            async with gw.open(access, account, live=live) as s:
-                acct = await read_account(gw, s, with_history=history)
-                pending = store.unresolved(uid, account)
-                if pending:
-                    await settle(uid, account, s, acct, pending)
-                out = public(acct)
-                out["live"] = bool(live)
-                meta_by_pos: dict[str, dict] = {}
-                for rv in store.sent_reviews(uid, str(account)):
-                    try:
-                        flds = json.loads(rv["fields"])
-                        pln = json.loads(rv["plan"])
-                    except (TypeError, ValueError):
-                        continue
-                    meta_by_pos[str(rv["position"])] = {
-                        "tf": _clean_tf(flds.get("tf")) or None,
-                        "sl0": float(pln["stop"]) if pln.get("stop") else None,
-                        "tp0": float(pln["target"]) if pln.get("target") else None,
-                        "risk0": float(pln["risk"]) if pln.get("risk") else None,
-                        "decisionId": flds.get("decision_id"),
-                    }
-                for pos in out.get("positions") or []:
-                    meta = meta_by_pos.get(str(pos.get("id") or ""))
-                    if meta:
-                        if meta["tf"]:
-                            pos["tf"] = meta["tf"]
-                        pos["sl0"] = meta["sl0"]
-                        pos["tp0"] = meta["tp0"]
-                        pos["risk0"] = meta["risk0"]
-                        if meta["decisionId"]:
-                            pos["decisionId"] = meta["decisionId"]
-                        if (pos.get("rMultiple") is None or pos.get("atBreakeven")) and meta["risk0"] and meta["risk0"] > 0:
-                            pos["rMultiple"] = round(float(pos["pnl"]) / float(meta["risk0"]), 2)
-                out["checking"] = [{"review": r["id"], "since": r["dispatched"]} for r in store.unresolved(uid, account)]
-                out["limits"] = {"perTradePct": float(MAX_RISK_PCT), "openPct": float(OPEN_RISK_PCT),
-                                 "dailyLossPct": float(DAILY_LOSS_PCT), "maxLosses": MAX_LOSSES}
-                hooks = _get_prop_hooks(getattr(req, "app", None))
-                on_state = hooks.get("on_state") if hooks else None
-                if callable(on_state):
-                    try:
-                        on_state(uid=uid, broker_account_id=str(account), live=bool(live), state=out)
-                    except Exception:
-                        pass
-                return reply(out)
+            cache_key = (uid, str(account), bool(live))
+            pending = store.unresolved(uid, account)
+
+            async def _read_once(use_pool: bool):
+                async with gw.open(access, account, live=live, pooled=use_pool) as s:
+                    acct = await read_account(gw, s, with_history=history)
+                    pend = store.unresolved(uid, account)
+                    if pend:
+                        await settle(uid, account, s, acct, pend)
+                    out = public(acct)
+                    out["live"] = bool(live)
+                    meta_by_pos: dict[str, dict] = {}
+                    for rv in store.sent_reviews(uid, str(account)):
+                        try:
+                            flds = json.loads(rv["fields"])
+                            pln = json.loads(rv["plan"])
+                        except (TypeError, ValueError):
+                            continue
+                        meta_by_pos[str(rv["position"])] = {
+                            "tf": _clean_tf(flds.get("tf")) or None,
+                            "sl0": float(pln["stop"]) if pln.get("stop") else None,
+                            "tp0": float(pln["target"]) if pln.get("target") else None,
+                            "risk0": float(pln["risk"]) if pln.get("risk") else None,
+                            "decisionId": flds.get("decision_id"),
+                        }
+                    for pos in out.get("positions") or []:
+                        meta = meta_by_pos.get(str(pos.get("id") or ""))
+                        if meta:
+                            if meta["tf"]:
+                                pos["tf"] = meta["tf"]
+                            pos["sl0"] = meta["sl0"]
+                            pos["tp0"] = meta["tp0"]
+                            pos["risk0"] = meta["risk0"]
+                            if meta["decisionId"]:
+                                pos["decisionId"] = meta["decisionId"]
+                            if (pos.get("rMultiple") is None or pos.get("atBreakeven")) and meta["risk0"] and meta["risk0"] > 0:
+                                pos["rMultiple"] = round(float(pos["pnl"]) / float(meta["risk0"]), 2)
+                    out["checking"] = [{"review": r["id"], "since": r["dispatched"]} for r in store.unresolved(uid, account)]
+                    out["limits"] = {"perTradePct": float(MAX_RISK_PCT), "openPct": float(OPEN_RISK_PCT),
+                                     "dailyLossPct": float(DAILY_LOSS_PCT), "maxLosses": MAX_LOSSES}
+                    hooks = _get_prop_hooks(getattr(req, "app", None))
+                    on_state = hooks.get("on_state") if hooks else None
+                    if callable(on_state):
+                        try:
+                            on_state(uid=uid, broker_account_id=str(account), live=bool(live), state=out)
+                        except Exception:
+                            pass
+                    return out
+
+            try:
+                out = await _read_once(True)
+            except Exception as first_exc:
+                if not _is_dropped_socket(first_exc):
+                    raise
+                if hasattr(gw, "evict"):
+                    await gw.evict(account, live)
+                try:
+                    out = await _read_once(False)
+                except Exception as second_exc:
+                    if _is_dropped_socket(second_exc):
+                        hit_fb = _state_cache.get(cache_key)
+                        if hit_fb and not pending and (time.monotonic() - hit_fb[0]) < _STATE_FALLBACK_SEC:
+                            fb = copy.deepcopy(hit_fb[1])
+                            fb["cached"] = True
+                            return reply(fb)
+                    raise
+            _save_state_cache(cache_key, out)
+            return reply(out)
         return await guarded(uid, run, req)
 
     async def settle(uid, account, s, acct, pending):
@@ -1736,25 +1920,34 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
         async def run():
             from ctrader_proto import OpenApiMessages_pb2 as p
             access, account, live = await access_for(uid, req)
-            async with gw.open(access, account, live=live) as s:
-                table = await gw.symbols(s)
-                end = now_ms()
-                rows, more = await deal_rows(s, table, end - days * 86400000, end)
-                store.save_deals(uid, str(account), rows)
-                tf_by_pos: dict[str, str] = {}
-                for rv in store.sent_reviews(uid, str(account)):
-                    try:
-                        flds = json.loads(rv["fields"])
-                    except (TypeError, ValueError):
-                        continue
-                    tf_v = _clean_tf(flds.get("tf"))
-                    if tf_v:
-                        tf_by_pos[str(rv["position"])] = tf_v
-                for row in rows:
-                    tf_v = tf_by_pos.get(row.get("position") or "")
-                    if tf_v:
-                        row["tf"] = tf_v
-                return reply({"deals": rows, "more": more})
+            async def _hist_once(use_pool: bool):
+                async with gw.open(access, account, live=live, pooled=use_pool) as s:
+                    table = await gw.symbols(s)
+                    end = now_ms()
+                    return await deal_rows(s, table, end - days * 86400000, end)
+            try:
+                rows, more = await _hist_once(True)
+            except Exception as first_exc:
+                if not _is_dropped_socket(first_exc):
+                    raise
+                if hasattr(gw, "evict"):
+                    await gw.evict(account, live)
+                rows, more = await _hist_once(False)
+            store.save_deals(uid, str(account), rows)
+            tf_by_pos: dict[str, str] = {}
+            for rv in store.sent_reviews(uid, str(account)):
+                try:
+                    flds = json.loads(rv["fields"])
+                except (TypeError, ValueError):
+                    continue
+                tf_v = _clean_tf(flds.get("tf"))
+                if tf_v:
+                    tf_by_pos[str(rv["position"])] = tf_v
+            for row in rows:
+                tf_v = tf_by_pos.get(row.get("position") or "")
+                if tf_v:
+                    row["tf"] = tf_v
+            return reply({"deals": rows, "more": more})
         return await guarded(uid, run, req)
 
     async def deal_rows(s, table, start, end):
@@ -2149,7 +2342,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                     except Exception:
                         pass
             return reply(result)
-        return await guarded(uid, run, req)
+        return await guarded(uid, run, req, mutates=True)
 
     @app.post(API + "/quick", include_in_schema=False)
     async def quick(req: Request):
@@ -2328,7 +2521,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                 safety_tasks.add(task)
                 task.add_done_callback(safety_tasks.discard)
             return reply(result)
-        return await guarded(uid, run, req)
+        return await guarded(uid, run, req, mutates=True)
 
     safety_tasks: set = set()
 
@@ -2527,7 +2720,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             if out["state"] == "closed":
                 _fire_prop_exec(req, uid, account, out)
             return reply(out)
-        return await guarded(uid, run, req)
+        return await guarded(uid, run, req, mutates=True)
 
     @app.post(API + "/close-all", include_in_schema=False)
     async def close_all(req: Request):
@@ -2602,7 +2795,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                 store.finish_action(uid, "close_all", caid, out)
             store.audit(uid, account, "close_all_result", f"{n_closed}/{len(results)}")
             return reply(out)
-        return await guarded(uid, run, req)
+        return await guarded(uid, run, req, mutates=True)
 
     @app.post(API + "/breakeven", include_in_schema=False)
     async def breakeven(req: Request):
@@ -2688,7 +2881,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             if out["state"] == "amended":
                 _fire_prop_exec(req, uid, account, out)
             return reply(out)
-        return await guarded(uid, run, req)
+        return await guarded(uid, run, req, mutates=True)
 
     @app.post(API + "/trail", include_in_schema=False)
     async def trail(req: Request):
@@ -2763,7 +2956,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             if out["state"] == "amended":
                 _fire_prop_exec(req, uid, account, out)
             return reply(out)
-        return await guarded(uid, run, req)
+        return await guarded(uid, run, req, mutates=True)
 
     @app.post(API + "/amend", include_in_schema=False)
     async def amend(req: Request):
@@ -2906,7 +3099,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             if out["state"] == "amended":
                 _fire_prop_exec(req, uid, account, out)
             return reply(out)
-        return await guarded(uid, run, req)
+        return await guarded(uid, run, req, mutates=True)
 
     @app.post(API + "/amend-order", include_in_schema=False)
     async def amend_order(req: Request):
@@ -3016,7 +3209,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             if out["state"] == "amended":
                 _fire_prop_exec(req, uid, account, out)
             return reply(out)
-        return await guarded(uid, run, req)
+        return await guarded(uid, run, req, mutates=True)
 
     @app.post(API + "/cancel", include_in_schema=False)
     async def cancel(req: Request):
@@ -3080,7 +3273,7 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
             if out["state"] == "cancelled":
                 _fire_prop_exec(req, uid, account, out)
             return reply(out)
-        return await guarded(uid, run, req)
+        return await guarded(uid, run, req, mutates=True)
 
     async def _fetch_live_state(uid: Any, broker_account_id: Optional[str] = None, user: Optional[dict] = None) -> dict:
         """Fetch live balance, equity, and open positions for one linked cTrader account."""
@@ -3108,15 +3301,31 @@ def install(app, session_user, env, *, data=Path("/var/data"), require_mount=Tru
                     u = None
             if not cfg.is_live_owner(u):
                 raise Blocked("Live cTrader accounts require CTRADER_TRADE_LIVE_OWNER authorization.")
+        cache_key = (uid_str, target, live)
+        hit = _state_cache.get(cache_key)
+        if hit and (time.monotonic() - hit[0]) < _STATE_COALESCE_SEC:
+            return {"broker_account_id": target, "live": live, "state": copy.deepcopy(hit[1])}
         lock = locks.setdefault(uid_str, asyncio.Lock())
         async with lock:
             row = store.grant(uid_str)
             if not row or row["invalid"]:
                 raise Reconnect("Connect your cTrader account first.")
             access = await _ensure_fresh_access(uid_str, row)
-            async with gw.open(access, target, live=live) as s:
-                acct = await read_account(gw, s, with_history=False)
-                return {"broker_account_id": target, "live": live, "state": public(acct)}
+            async def _fetch_once(use_pool: bool):
+                async with gw.open(access, target, live=live, pooled=use_pool) as s:
+                    acct = await read_account(gw, s, with_history=False)
+                    return public(acct)
+            try:
+                pub = await _fetch_once(True)
+            except Exception as first_exc:
+                if not _is_dropped_socket(first_exc):
+                    raise
+                if hasattr(gw, "evict"):
+                    await gw.evict(target, live)
+                pub = await _fetch_once(False)
+            pub["live"] = live
+            _save_state_cache(cache_key, pub)
+            return {"broker_account_id": target, "live": live, "state": pub}
 
     routes = {"state": state, "history": history, "review": review, "send": send, "quick": quick, "amend": amend, "close": close, "close_all": close_all}
 

@@ -23,7 +23,7 @@
 
   const CTR = {
     enabled: false, signedOut: false, status: null, mode: false,
-    state: null, deals: null, err: '', lastUpdatedAt: null, poll: null, hpoll: null, inflight: false, _pollFails: 0, _retryDelayMs: 1200, _queuedRefresh: false, _queuedDay: false, _refreshSeq: 0, _bound: false, pending: null, closing: new Set(),
+    state: null, deals: null, err: '', lastUpdatedAt: null, poll: null, hpoll: null, inflight: false, reconnecting: false, _hadBanner: false, _fastPollTimer: null, _staleGraceMs: 25000, _pollFails: 0, _retryDelayMs: 1200, _queuedRefresh: false, _queuedDay: false, _refreshSeq: 0, _bound: false, pending: null, closing: new Set(),
 
     newActionId(prefix) {
       const p = String(prefix || 'act').replace(/[^a-z0-9_-]/gi, '').slice(0, 12) || 'act';
@@ -105,26 +105,39 @@
       return status === 0 || status === 502 || status === 503 || status === 504;
     },
 
-    async api(path, body) {
+    async api(path, body, opts) {
+      const retryTransient = !!(opts && opts.retryTransient);
+      const maxRetries = retryTransient ? Math.max(0, Number(opts.retries) || 2) : 0;
       const opt = body === undefined
         ? { cache: 'no-store', credentials: 'same-origin' }
         : { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
-      let r;
-      try { r = await fetch(API + path, opt); }
-      catch (_) { const e = new Error('PROTrader could not be reached. Check your connection.'); e.status = 0; throw e; }
-      let j = {};
-      try { j = await r.json(); } catch (_) {}
-      if (!r.ok) {
-        const fallback = r.status === 401
-          ? 'Sign in to PROTrader first.'
-          : (r.status === 502 || r.status === 503 || r.status === 504
-            ? 'Reconnecting to PROTrader server…'
-            : 'The cTrader request did not complete.');
-        const e = new Error(j.error || fallback);
-        e.status = r.status; e.reconnect = !!j.reconnect;
-        throw e;
+      for (let attempt = 0; ; attempt += 1) {
+        let r;
+        let lastErr;
+        try {
+          r = await fetch(API + path, opt);
+        } catch (_) {
+          lastErr = new Error('PROTrader could not be reached. Check your connection.');
+          lastErr.status = 0;
+        }
+        if (!lastErr) {
+          let j = {};
+          try { j = await r.json(); } catch (_) {}
+          if (r.ok) return j;
+          const fallback = r.status === 401
+            ? 'Sign in to PROTrader first.'
+            : (r.status === 502 || r.status === 503 || r.status === 504
+              ? 'Reconnecting to PROTrader server…'
+              : 'The cTrader request did not complete.');
+          lastErr = new Error(j.error || fallback);
+          lastErr.status = r.status; lastErr.reconnect = !!j.reconnect;
+        }
+        if (attempt < maxRetries && !lastErr.reconnect && this._isTransientStatus(lastErr.status)) {
+          if (this._retryDelayMs > 0) await new Promise(res => setTimeout(res, this._retryDelayMs * (attempt + 1)));
+          continue;
+        }
+        throw lastErr;
       }
-      return j;
     },
 
     async loadStatus() {
@@ -204,8 +217,9 @@
       this.mode = true;
       // A real-money account is never chosen again by itself after a reload.
       try { if (this.isLive()) sessionStorage.removeItem(KEY); else sessionStorage.setItem(KEY, '1'); } catch (_) {}
-      this.state = null; this.deals = null; this.err = ''; this.lastUpdatedAt = null; this._pollFails = 0;
+      this.state = null; this.deals = null; this.err = ''; this.lastUpdatedAt = null; this.reconnecting = false; this._hadBanner = false; this._pollFails = 0;
       clearInterval(this.poll); clearInterval(this.hpoll);
+      if (this._fastPollTimer) { clearTimeout(this._fastPollTimer); this._fastPollTimer = null; }
       this.poll = setInterval(() => { if (!document.hidden) this.refresh(false); }, 6000);
       this.hpoll = setInterval(() => { if (!document.hidden) { this.refresh(true); this.loadHistory(); } }, 60000);
       this.refresh(true); this.loadHistory();
@@ -220,11 +234,14 @@
     off() {
       this.mode = false;
       this.lastUpdatedAt = null;
+      this.reconnecting = false;
+      this._hadBanner = false;
       this._pollFails = 0;
       this._queuedRefresh = false; this._queuedDay = false;
       this.closing.clear();
       try { sessionStorage.removeItem(KEY); } catch (_) {}
       clearInterval(this.poll); clearInterval(this.hpoll); this.poll = this.hpoll = null;
+      if (this._fastPollTimer) { clearTimeout(this._fastPollTimer); this._fastPollTimer = null; }
       const jBox = document.getElementById('ctrJournalDeals');
       if (jBox) { jBox.innerHTML = ''; jBox.hidden = true; }
       this.closeSheet();
@@ -266,7 +283,10 @@
         if (!this.routing() || seq !== this._refreshSeq) return;
         if (!day && this.state) { st.lossesToday = this.state.lossesToday; st.realizedToday = this.state.realizedToday; st.startBalance = this.state.startBalance; st.limits = this.state.limits; st.openedToday = this.state.openedToday; }
         const before = this.state;
-        this.state = st; this._pollFails = 0; this.err = ''; this.lastUpdatedAt = Date.now();
+        const recovered = this._hadBanner;
+        this.state = st; this._pollFails = 0; this.reconnecting = false; this._hadBanner = false; this.err = ''; this.lastUpdatedAt = Date.now();
+        if (this._fastPollTimer) { clearTimeout(this._fastPollTimer); this._fastPollTimer = null; }
+        if (recovered) toast('cTrader feed reconnected.', 3500);
         if (before) {
           this.announce(before, st);
           const left = new Set((st.positions || []).map(q => q.id)), gone = (before.positions || []).filter(q => !left.has(q.id));
@@ -275,7 +295,24 @@
       } catch (e) {
         if (e.reconnect) { this.inflight = false; this._queuedRefresh = false; this._queuedDay = false; return this.lost(e.message); }
         this._pollFails += 1;
-        if (this._pollFails >= 2 || e.status === 401 || !this.state) this.err = e.message;
+        const transient = this._isTransientStatus(e.status);
+        const ageMs = this.lastUpdatedAt ? (Date.now() - this.lastUpdatedAt) : Infinity;
+        if (transient && this.state) {
+          this.reconnecting = true;
+          if (!this._fastPollTimer && this.routing() && !document.hidden) {
+            this._fastPollTimer = setTimeout(() => {
+              this._fastPollTimer = null;
+              if (this.routing() && !document.hidden) this.refresh(false);
+            }, 3000);
+          }
+          if (this._pollFails >= 3 && ageMs >= this._staleGraceMs) {
+            this.err = e.message;
+            this._hadBanner = true;
+          }
+        } else if (!transient || this._pollFails >= 2) {
+          this.err = e.message;
+          this._hadBanner = true;
+        }
       } finally { this.inflight = false; }
       this.renderAll();
       if (typeof QX !== 'undefined' && QX.render) { try { QX.render(); } catch (_) {} }
@@ -644,7 +681,7 @@
             const payload = sendFull
               ? { position: p.id, clientActionId }
               : { position: p.id, lots: String(Number(chosen.toFixed(dp))), clientActionId };
-            r = await this.api('/close', payload);
+            r = await this.api('/close', payload, { retryTransient: true });
           } catch (e) {
             if (sendFull) this.closing.delete(p.id);
             this.closeSheet();
@@ -708,7 +745,7 @@
         async () => {
           let r;
           ps.forEach(p => this.closing.add(p.id));
-          try { r = await this.api('/close-all', { clientActionId, ...(real ? { confirmReal: true } : {}) }); }
+          try { r = await this.api('/close-all', { clientActionId, ...(real ? { confirmReal: true } : {}) }, { retryTransient: true }); }
           catch (e) { ps.forEach(p => this.closing.delete(p.id)); this.closeSheet(); if (e.reconnect) return this.lost(e.message); return toast('✕ ' + e.message, 5000); }
           if (r.state !== 'closed' && r.state !== 'checking') ps.forEach(p => this.closing.delete(p.id));
           this.closeSheet();
@@ -738,7 +775,7 @@
         'Moves the stop loss to your entry price so this position cannot lose at the stop (apart from slippage/swaps).',
         'Move to breakeven', async () => {
           let r;
-          try { r = await this.api('/breakeven', { position: p.id, clientActionId }); }
+          try { r = await this.api('/breakeven', { position: p.id, clientActionId }, { retryTransient: true }); }
           catch (e) { this.closeSheet(); if (e.reconnect) return this.lost(e.message); return toast('✕ ' + e.message, 5200); }
           this.closeSheet();
           toast(r.state === 'amended' ? `✓ ${p.symbol}: stop moved to breakeven (${this.px(p.app, r.sl, p.digits)}).` : (r.reason || 'Not moved.'), 5000);
@@ -756,7 +793,7 @@
           : `Stops trailing on ${p.symbol} and keeps your stop fixed at ${this.px(p.app, p.sl, p.digits)}.`,
         next ? 'Enable trailing stop' : 'Turn off trailing', async () => {
           let r;
-          try { r = await this.api('/trail', { position: p.id, enabled: next, clientActionId }); }
+          try { r = await this.api('/trail', { position: p.id, enabled: next, clientActionId }, { retryTransient: true }); }
           catch (e) { this.closeSheet(); if (e.reconnect) return this.lost(e.message); return toast('✕ ' + e.message, 5200); }
           this.closeSheet();
           toast(r.state === 'amended' ? `✓ ${p.symbol}: trailing stop ${r.trailingStop ? 'ON ↟' : 'OFF'}.` : (r.reason || 'Not updated.'), 5000);
@@ -781,7 +818,7 @@
           const trEl = el.querySelector('#ctrTrail');
           const trailingStop = trEl ? !!trEl.checked : undefined;
           let r;
-          try { r = await this.api('/amend', { position: p.id, sl, tp, trailingStop, clientActionId }); }
+          try { r = await this.api('/amend', { position: p.id, sl, tp, trailingStop, clientActionId }, { retryTransient: true }); }
           catch (e) { this.closeSheet(); if (e.reconnect) return this.lost(e.message); return toast('✕ ' + e.message, 5500); }
           this.closeSheet();
           toast(r.state === 'amended' ? `✓ ${p.symbol}: stop ${r.sl}${r.tp ? ', target ' + r.tp : ', no target'}${r.trailingStop ? ' · trailing ↟' : ''}.` : (r.reason || 'Not changed.'), 5000);
@@ -808,7 +845,7 @@
       try {
         const body = { position: p.id, sl: sl == null ? '' : String(sl), tp: tp == null ? '' : String(tp), clientActionId };
         if (typeof trailingStop === 'boolean') body.trailingStop = trailingStop;
-        const r = await this.api('/amend', body);
+        const r = await this.api('/amend', body, { retryTransient: true });
         if (r.state === 'amended' || r.state === 'checking') {
           this.refresh(false);
           return { ok: true, data: r };
@@ -837,7 +874,7 @@
           const sl = el.querySelector('#ctrOrdSl').value.trim();
           const tp = el.querySelector('#ctrOrdTp').value.trim();
           let r;
-          try { r = await this.api('/amend-order', { order: o.id, price, sl, tp, clientActionId }); }
+          try { r = await this.api('/amend-order', { order: o.id, price, sl, tp, clientActionId }, { retryTransient: true }); }
           catch (e) { this.closeSheet(); if (e.reconnect) return this.lost(e.message); return toast('✕ ' + e.message, 5500); }
           this.closeSheet();
           toast(r.state === 'amended' ? `✓ Updated ${o.symbol} ${o.kind} @ ${this.px(o.app, r.price, o.digits)}.` : (r.reason || 'Order not updated.'), 5000);
@@ -855,7 +892,7 @@
           sl: (sl == null && o.sl != null) ? String(o.sl) : (sl == null ? '' : String(sl)),
           tp: tp === undefined ? (o.tp != null ? String(o.tp) : '') : (tp == null ? '' : String(tp)),
           clientActionId,
-        });
+        }, { retryTransient: true });
         if (r.state === 'amended' || r.state === 'checking') {
           this.refresh(false);
           return { ok: true, data: r };
@@ -871,7 +908,7 @@
       const clientActionId = this.newActionId('cancel');
       this.confirmBox(`Cancel ${o.symbol} ${o.side} ${o.kind}`, `The order at ${this.px(o.app, o.price)} is removed from cTrader.`, 'Cancel on cTrader', async () => {
         let r;
-        try { r = await this.api('/cancel', { order: o.id, clientActionId }); } catch (e) { this.closeSheet(); if (e.reconnect) return this.lost(e.message); return toast('✕ ' + e.message, 5000); }
+        try { r = await this.api('/cancel', { order: o.id, clientActionId }, { retryTransient: true }); } catch (e) { this.closeSheet(); if (e.reconnect) return this.lost(e.message); return toast('✕ ' + e.message, 5000); }
         this.closeSheet();
         toast(r.state === 'cancelled' ? '✓ Order cancelled on cTrader.' : (r.reason || 'Not cancelled.'), 5000);
         this.refresh(false);
@@ -890,7 +927,7 @@
       const riskTxt = st.openRisk != null && st.openRisk > 0 ? ` · open risk ${this.money(st.openRisk)}` : '';
       const freshTag = isStale
         ? ` · <span class="ct-stale" data-ctr-stale="1">Stale${stamp ? ` · last updated ${esc(stamp)}` : ''}${this.err ? ` (${esc(this.err)})` : ''}</span>`
-        : (stamp ? ` · <span class="ct-updated" data-ctr-updated="${this.lastUpdatedAt}">updated ${esc(stamp)}</span>` : '');
+        : (this.reconnecting ? ` · <span class="ct-updated">Syncing…</span>` : (stamp ? ` · <span class="ct-updated" data-ctr-updated="${this.lastUpdatedAt}">updated ${esc(stamp)}</span>` : ''));
       const closeAllBtn = (st.positions || []).length > 1
         ? ` <button type="button" class="pos-act danger ct-closeall" data-ctr-action="closeAll">Close all</button>` : '';
       return `<div class="ct-acct"><b>${esc(this.acctName())}</b> · balance ${this.money(st.balance)} · equity ${this.money(st.equity)}${marginTxt}${riskTxt}${day}${freshTag}${(st.checking || []).length ? ' · <span class="ct-wait">confirming an order…</span>' : ''}${closeAllBtn}</div>`;
@@ -1102,7 +1139,7 @@
     },
     async quickClose(posId) {
       const clientActionId = 'qx_close_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
-      const r = await this.api('/close', { position: String(posId), clientActionId });
+      const r = await this.api('/close', { position: String(posId), clientActionId }, { retryTransient: true });
       this.refresh(true);
       if (typeof window !== 'undefined' && window.PROP && typeof window.PROP.refresh === 'function') window.PROP.refresh();
       return r;

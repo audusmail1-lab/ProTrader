@@ -249,10 +249,12 @@ test('ctrader-trade.js generates clientActionId, tracks lastUpdatedAt/stale, run
   assert.ok(toasts.some(t => /cTrader ID/i.test(t) && /id\.ctrader\.com/i.test(t)));
 });
 
-test('ctrader-trade.js retries transient 502/503/504 state polls once and debounces stale banner until 2 failed cycles', async () => {
+test('ctrader-trade.js retries transient 502/503/504 polls, holds 25s deploy-swap grace, and retries idempotent trade actions', async () => {
   const code = fs.readFileSync(path.join(ROOT, 'static/ctrader-trade.js'), 'utf8');
   const queue = [];
+  const amendQueue = [];
   let stateCalls = 0;
+  let amendCalls = 0;
   let bannerCalls = 0;
   const toasts = [];
   const doc = {
@@ -281,7 +283,7 @@ test('ctrader-trade.js retries transient 502/503/504 state polls once and deboun
     renderChartStatusBanner: () => { bannerCalls += 1; },
     setInterval: () => 1,
     clearInterval() {},
-    setTimeout: (fn) => { fn(); return 1; },
+    setTimeout: (fn, ms) => { if (!ms) fn(); return 1; },
     clearTimeout() {},
     URLSearchParams,
     fetch: async (url) => {
@@ -289,6 +291,12 @@ test('ctrader-trade.js retries transient 502/503/504 state polls once and deboun
         stateCalls += 1;
         const next = queue.shift();
         if (!next) throw new Error('unexpected state fetch');
+        return next;
+      }
+      if (url.includes('/amend')) {
+        amendCalls += 1;
+        const next = amendQueue.shift();
+        if (!next) throw new Error('unexpected amend fetch');
         return next;
       }
       return { ok: true, status: 200, json: async () => ({ connected: false }) };
@@ -311,6 +319,7 @@ test('ctrader-trade.js retries transient 502/503/504 state polls once and deboun
   queue.push(okResp());
   await CTR.refresh();
   assert.equal(CTR.err, '');
+  assert.equal(CTR.reconnecting, false);
   assert.equal(CTR._pollFails, 0);
   assert.ok(CTR.state);
 
@@ -320,29 +329,49 @@ test('ctrader-trade.js retries transient 502/503/504 state polls once and deboun
   await CTR.refresh();
   assert.equal(stateCalls, 2);
   assert.equal(CTR.err, '');
+  assert.equal(CTR.reconnecting, false);
   assert.equal(CTR._pollFails, 0);
 
-  // 3. First full failed cycle (502 + retry 502) keeps err cleared
+  // 3. Transient 502 cycles inside 25s grace keep err cleared and mark reconnecting
   queue.push(bad502(), bad502());
   await CTR.refresh();
   assert.equal(CTR._pollFails, 1);
+  assert.equal(CTR.reconnecting, true);
   assert.equal(CTR.err, '');
+  assert.match(CTR.acctLine(), /Syncing…/);
+  assert.doesNotMatch(CTR.acctLine(), /data-ctr-stale="1"/);
 
-  // 4. Second consecutive failed cycle surfaces stale error and refreshes banner
-  bannerCalls = 0;
   queue.push(bad502(), bad502());
   await CTR.refresh();
   assert.equal(CTR._pollFails, 2);
+  assert.equal(CTR.reconnecting, true);
+  assert.equal(CTR.err, '');
+
+  // 4. Once >= 3 failed cycles AND >= 25s since lastUpdatedAt, banner surfaces
+  CTR.lastUpdatedAt = Date.now() - 26000;
+  bannerCalls = 0;
+  queue.push(bad502(), bad502());
+  await CTR.refresh();
+  assert.equal(CTR._pollFails, 3);
   assert.equal(CTR.err, 'Reconnecting to PROTrader server…');
   assert.ok(bannerCalls >= 1);
 
-  // 5. Recovery clears err and resets failure counter
+  // 5. Recovery clears err, resets flags, and toasts reconnection
   queue.push(okResp());
   await CTR.refresh();
   assert.equal(CTR.err, '');
+  assert.equal(CTR.reconnecting, false);
   assert.equal(CTR._pollFails, 0);
+  assert.ok(toasts.some(t => /reconnected/i.test(t)));
 
-  // 6. Auth reconnect failure logs out immediately without waiting for 2 failures
+  // 6. Idempotent trade-management actions retry transient 502 and succeed
+  amendCalls = 0;
+  amendQueue.push(bad502(), { ok: true, status: 200, json: async () => ({ state: 'amended', sl: '1.0830' }) });
+  const amendRes = await CTR.api('/amend', { clientActionId: 'a1' }, { retryTransient: true });
+  assert.equal(amendCalls, 2);
+  assert.equal(amendRes.state, 'amended');
+
+  // 7. Auth reconnect failure logs out immediately without waiting for grace
   queue.push(auth401());
   await CTR.refresh();
   assert.equal(CTR.mode, false);

@@ -782,3 +782,81 @@ class BarsTests(Base):
         self.assertEqual(self.get(c, symbol="NOPE", start=now - 600, end=now).status_code, 409)
         for q in ({"gran": "7"}, {"start": now, "end": now - 5}, {"start": "x", "end": now}, {"start": now - 86400 * 30, "end": now}):
             self.assertEqual(self.get(c, **{"start": now - 600, "end": now, **q}).status_code, 400, q)
+
+
+class ResilienceTests(Base):
+    """Session pooling, short-TTL state coalescing, write invalidation, and transient-disconnect fallback."""
+
+    def test_state_reuses_pooled_session_and_invalidates_cache_on_write(self):
+        c = self.linked()
+        c.__enter__()
+        self.addCleanup(c.__exit__, None, None, None)
+
+        r1 = c.get(API + "/state")
+        self.assertEqual(r1.status_code, 200, r1.text)
+        self.assertEqual(r1.json()["positions"], [])
+
+        # Immediate second /state returns coalesced fresh snapshot with no cached flag
+        r2 = c.get(API + "/state")
+        self.assertEqual(r2.status_code, 200, r2.text)
+        self.assertEqual(r2.json()["positions"], [])
+        self.assertFalse(r2.json().get("cached", False))
+
+        # Write route (/quick) must immediately invalidate the cached fallback snapshot
+        q = self.post(c, "/quick", {
+            "symbol": "frxEURUSD", "label": "EUR/USD", "side": "buy", "lots": "0.01", "unrestricted": True,
+        })
+        self.assertEqual(q.status_code, 200, q.text)
+        self.assertEqual(q.json()["state"], "filled")
+
+        r3 = c.get(API + "/state")
+        self.assertEqual(r3.status_code, 200, r3.text)
+        self.assertEqual(len(r3.json()["positions"]), 1, "write must invalidate state cache immediately")
+
+        pid = r3.json()["positions"][0]["id"]
+        cl = self.post(c, "/close", {"position": pid, "clientActionId": "res-close-1"})
+        self.assertEqual(cl.status_code, 200, cl.text)
+
+        r4 = c.get(API + "/state")
+        self.assertEqual(r4.status_code, 200, r4.text)
+        self.assertEqual(r4.json()["positions"], [], "close must invalidate state cache immediately")
+
+    def test_state_recovers_from_dropped_pooled_socket_and_falls_back_to_recent_cache(self):
+        import asyncio
+        from unittest.mock import patch
+
+        c = self.linked()
+        c.__enter__()
+        self.addCleanup(c.__exit__, None, None, None)
+
+        # Warm the cache with an initial valid state read
+        r1 = c.get(API + "/state")
+        self.assertEqual(r1.status_code, 200, r1.text)
+        self.assertEqual(float(r1.json()["balance"]), 10000.0)
+
+        # Force bypass of 2s coalesce TTL using a shifted monotonic clock? Better: test via day=1 + read failure
+        # First, verify dropped pooled socket transparently retries once on a fresh socket
+        orig_read = ct.read_account
+        calls = {"n": 0}
+
+        async def flaky_read(gw, s, *, with_history=True, with_quotes=True):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise asyncio.IncompleteReadError(b"", 4)
+            return await orig_read(gw, s, with_history=with_history, with_quotes=with_quotes)
+
+        with patch.object(ct, "read_account", side_effect=flaky_read):
+            r2 = c.get(API + "/state?day=1")
+        self.assertEqual(r2.status_code, 200, r2.text)
+        self.assertEqual(calls["n"], 2, "must retry once on fresh socket after IncompleteReadError")
+        self.assertFalse(r2.json().get("cached", False))
+
+        # Now simulate full broker outage on both pooled & fresh attempts: must fall back to <30s cache with 200
+        async def down_read(gw, s, *, with_history=True, with_quotes=True):
+            raise OSError("broker unreachable")
+
+        with patch.object(ct, "read_account", side_effect=down_read):
+            r3 = c.get(API + "/state?day=1")
+        self.assertEqual(r3.status_code, 200, r3.text)
+        self.assertTrue(r3.json().get("cached"), "must return recent cached state instead of 502")
+        self.assertEqual(float(r3.json()["balance"]), 10000.0)
