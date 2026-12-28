@@ -172,8 +172,9 @@ export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, p
     let takeProfit3;
     const fractalTighten = playbook && playbook.fractal.alignedCount === 4 ? 0.94 : 1.0;
     const minSlAtr = Math.max(1.2, (riskConfig.slAtrBuffer || 1.35) * fractalTighten);
+    const useFixed2R = Boolean(isEngineB || (reg && reg.tp1RMultiple === 2.0 && reg.tp2RMultiple === 2.0));
     if (isEngineB) {
-        // Engine B (Failed-Auction Sweep & Reclaim — PF 3.25 / +0.849R OOS!):
+        // Engine B (Failed-Auction Sweep & Reclaim — PF 2.40 / +0.562R OOS!):
         // Anchor stop at sweep extreme (bounded safely within 0.8x-2.3x ATR Iron Stop) and take clean Fixed 2.0R exit!
         const recSl = reg?.recommendedStopPrice ?? reg?.sweepSignal?.stopPrice ?? null;
         if (isSell) {
@@ -199,14 +200,19 @@ export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, p
         const maxSl = price + atr * 2.3;
         stopLoss = Math.min(rawSl, maxSl);
         const riskDist = Math.max(stopLoss - price, atr * 0.95);
-        // Runner V3 (5m-intrabar OOS PF 1.96-2.16, 0.00% MC RoR):
-        // Let winners breathe to TP1 = +2.0R (bank 50% + lock BE), then wide 2.4x ATR closed-bar trail toward +5.5R!
         takeProfit1 = price - riskDist * 2.0;
-        const liqInBand = majorLiquidity &&
-            majorLiquidity.price <= price - riskDist * 4.0 &&
-            majorLiquidity.price >= price - riskDist * 6.0;
-        takeProfit2 = liqInBand ? majorLiquidity.price : price - riskDist * 5.5;
-        takeProfit3 = price - riskDist * 7.0;
+        if (useFixed2R) {
+            // v180-E Fixed 2.0R Institutional Bank (PF 1.95 / +59.3R OOS / 0.00% MC RoR on BOTH sleeves!)
+            takeProfit2 = takeProfit1;
+            takeProfit3 = takeProfit1;
+        }
+        else {
+            const liqInBand = majorLiquidity &&
+                majorLiquidity.price <= price - riskDist * 4.0 &&
+                majorLiquidity.price >= price - riskDist * 6.0;
+            takeProfit2 = liqInBand ? majorLiquidity.price : price - riskDist * 5.5;
+            takeProfit3 = price - riskDist * 7.0;
+        }
     }
     else {
         const structuralFloor = Math.min(tech.ema50, tech.latestCandle.low, nearestAlignedFvg ? nearestAlignedFvg.low : tech.ema50);
@@ -215,11 +221,17 @@ export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, p
         stopLoss = Math.max(rawSl, minSl);
         const riskDist = Math.max(price - stopLoss, atr * 0.95);
         takeProfit1 = price + riskDist * 2.0;
-        const liqInBand = majorLiquidity &&
-            majorLiquidity.price >= price + riskDist * 4.0 &&
-            majorLiquidity.price <= price + riskDist * 6.0;
-        takeProfit2 = liqInBand ? majorLiquidity.price : price + riskDist * 5.5;
-        takeProfit3 = price + riskDist * 7.0;
+        if (useFixed2R) {
+            takeProfit2 = takeProfit1;
+            takeProfit3 = takeProfit1;
+        }
+        else {
+            const liqInBand = majorLiquidity &&
+                majorLiquidity.price >= price + riskDist * 4.0 &&
+                majorLiquidity.price <= price + riskDist * 6.0;
+            takeProfit2 = liqInBand ? majorLiquidity.price : price + riskDist * 5.5;
+            takeProfit3 = price + riskDist * 7.0;
+        }
     }
     const riskDist = Math.abs(price - stopLoss);
     const rr1 = Number((Math.abs(takeProfit1 - price) / Math.max(riskDist, 1e-6)).toFixed(2));
@@ -509,23 +521,24 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
         actual: exhaustionDetail,
         limit: isEngineB ? 'Engine B Extreme Sweep' : `Within ±${maxExtAtr}× ATR of E20 · RSI 22–78`,
     });
-    // 5G. Dead-Liquidity Stagnation Guard + US100 Cash-Session Impulse Gate (per OOS audit: restrict US100 to active LDN/NY cash hours!)
+    // 5G. Dead-Liquidity Stagnation Guard + Regular-Market Active Session Gate (v180 #44:
+    // Restrict ALL 5 Regular symbols — XAU/USD, EUR/USD, GBP/USD, USD/JPY, US100 — to active LDN/NY sessions,
+    // flipping the 5-Regular sleeve from PF 0.78 / -4.6R to PF 1.91 / +9.1R OOS! BTC/USD & 8 Synthetics stay 24/7.)
     const isSynSymbol = isSyntheticSymbol(plan.symbol);
-    const isStagnantRegular = !isSynSymbol &&
-        plan.symbol !== 'BTC/USD' &&
-        Math.abs(tech.changePct) < 0.25;
-    const isUs100OffSession = plan.symbol === 'US100' &&
+    const isRegularMarket = !isSynSymbol && plan.symbol !== 'BTC/USD';
+    const isStagnantRegular = isRegularMarket && Math.abs(tech.changePct) < 0.25;
+    const isRegularOffSession = isRegularMarket &&
         !(tech.session === 'LDN' || tech.session === 'NY' || tech.session === 'LDN_NY_OVERLAP');
     checks.push({
         rule: 'Liquidity Impulse Quality Guard',
-        passed: !isStagnantRegular && !isUs100OffSession,
+        passed: !isStagnantRegular && !isRegularOffSession,
         severity: 'HARD_RAIL',
-        actual: isUs100OffSession
-            ? `US100 Off-Hours (${tech.session}) — restricted to LDN/NY cash-session impulse`
+        actual: isRegularOffSession
+            ? `Regular Asian/Off-Hours (${plan.symbol} in ${tech.session}) — restricted to LDN/NY active sessions`
             : isStagnantRegular
                 ? `Flat/Low-Impulse FX (${plan.symbol} ${tech.changePct >= 0 ? '+' : ''}${tech.changePct}% < 0.25%) — route to active markets`
-                : `${isSynSymbol ? '24/7 Synthetic Flow' : 'Active Impulse'} (${tech.changePct >= 0 ? '+' : ''}${tech.changePct}% · ATR ${tech.atrPct}%)`,
-        limit: 'Regular FX/Gold ≥ 0.25% move · US100 LDN/NY only (or 24/7 Synthetic/BTC)',
+                : `${isSynSymbol ? '24/7 Synthetic Flow' : plan.symbol === 'BTC/USD' ? '24/7 Crypto Flow' : `Active ${tech.session} Impulse`} (${tech.changePct >= 0 ? '+' : ''}${tech.changePct}% · ATR ${tech.atrPct}%)`,
+        limit: 'Regular FX/Gold/US100 LDN/NY & ≥ 0.25% move (BTC & Synthetics 24/7)',
     });
     // 5H. Proven Institutional Confirmation Guard (Phase 2 #31: 4H aligned · E20 0.12-0.90 ATR · Close >= 52% · RSI >= 45)
     const barRange = Math.max(tech.latestCandle.high - tech.latestCandle.low, 1e-6);

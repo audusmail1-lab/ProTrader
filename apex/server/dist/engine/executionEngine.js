@@ -811,7 +811,68 @@ export class ExecutionEngine {
         return { decision, position: addOnPos };
     }
     /**
-     * Mark-to-market all open positions on a candle update, triggering TP1 (50% partial + BE),
+     * v180-friday-super-fusion: Non-Choking Friday Stage-1 Risk-Cut Shield evaluated strictly on CLOSED 5m bars.
+     * When !pos.tp1Hit && MFE >= +0.85R, slides SL monotonically to -0.35R (cutting reversal losses by 65%)
+     * while keeping ZERO pre-TP1 BE and ZERO pre-TP1 trailing so winners smash TP1 = +2.0R freely!
+     */
+    processClosed5mRiskCut(symbol, closed5mBar) {
+        if (!closed5mBar.isClosed)
+            return [];
+        const decimals = symbol.includes('JPY') || symbol === 'BOOM1000'
+            ? 3
+            : symbol === 'EUR/USD' || symbol === 'GBP/USD'
+                ? 5
+                : symbol === 'R_50'
+                    ? 4
+                    : 2;
+        const roundP = (v) => Number(v.toFixed(decimals));
+        const updated = [];
+        for (const pos of this.positions) {
+            if (pos.symbol !== symbol || pos.status !== 'OPEN' || pos.tp1Hit)
+                continue;
+            const isSell = pos.direction === 'SELL';
+            const initialRiskDist = Math.max(Math.abs(pos.entryPrice - pos.originalStopLoss), 1e-6);
+            const bestPrice = isSell ? closed5mBar.low : closed5mBar.high;
+            const favorableR = isSell
+                ? (pos.entryPrice - bestPrice) / initialRiskDist
+                : (bestPrice - pos.entryPrice) / initialRiskDist;
+            pos.mfe = Number(Math.max(pos.mfe, favorableR).toFixed(2));
+            if (pos.mfe >= 0.85) {
+                const reducedSl = roundP(isSell
+                    ? pos.entryPrice + initialRiskDist * 0.35
+                    : pos.entryPrice - initialRiskDist * 0.35);
+                const improves = isSell ? reducedSl < pos.stopLoss : reducedSl > pos.stopLoss;
+                if (improves) {
+                    pos.stopLoss = reducedSl;
+                    updated.push({ ...pos });
+                    if (pos.brokerPositionId) {
+                        const prevSynced = pos.lastSyncedSl ?? pos.originalStopLoss;
+                        const pendingTarget = this.pendingSlSyncByPosId.get(pos.id);
+                        const brokerImproves = isSell ? reducedSl < prevSynced : reducedSl > prevSynced;
+                        if (brokerImproves && pendingTarget !== reducedSl) {
+                            this.pendingSlSyncByPosId.set(pos.id, reducedSl);
+                            this.pendingBrokerActions.push({
+                                kind: 'AMEND_SL',
+                                symbol: pos.symbol,
+                                positionId: pos.id,
+                                brokerPositionId: pos.brokerPositionId,
+                                sl: reducedSl,
+                                tp: pos.takeProfit2,
+                                reason: `Friday Stage-1 Risk-Cut Shield (+${pos.mfe.toFixed(2)}R MFE) → cTrader SL ${reducedSl} (-0.35R cap)`,
+                                actionId: `stg1-${pos.brokerPositionId}-${Math.round(reducedSl * 100000)}`,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        if (updated.length > 0) {
+            this.saveCurrentToLedger();
+        }
+        return updated;
+    }
+    /**
+     * Mark-to-market all open positions on a candle update, triggering TP1 (50% partial + BE or Fixed 2.0R full exit),
      * Early 1.0R Breakeven Shield, Monotonic Dynamic ATR Trailing Stop after Breakeven,
      * TP2 (full exit), or Stop Loss, and recording closed trades to the Journal Learner.
      */
@@ -1017,8 +1078,14 @@ export class ExecutionEngine {
                         mae: pos.mae,
                         mfe: pos.mfe,
                         outcome: 'WIN',
-                        notes: `Engine B Fixed +2.0R target hit @ ${exitPrice} for +${rMult}R ($${totalPnl}) — 100% banked cleanly.`,
-                        lessons: [`Failed-Auction Sweep & Reclaim delivered clean full +${rMult}R payoff.`],
+                        notes: pos.strategyEngine === 'SWEEP_RECLAIM'
+                            ? `Engine B Fixed +2.0R target hit @ ${exitPrice} for +${rMult}R ($${totalPnl}) — 100% banked cleanly.`
+                            : `v180-E Fixed +2.0R target hit @ ${exitPrice} for +${rMult}R ($${totalPnl}) — 100% banked cleanly.`,
+                        lessons: [
+                            pos.strategyEngine === 'SWEEP_RECLAIM'
+                                ? `Failed-Auction Sweep & Reclaim delivered clean full +${rMult}R payoff.`
+                                : `v180-E Pullback-Into-Value banked clean full +${rMult}R target.`,
+                        ],
                     };
                     this.journal.addEntry(entry);
                     closedEntries.push(entry);
@@ -1109,8 +1176,20 @@ export class ExecutionEngine {
                 closedEntries.push(entry);
                 continue;
             }
-            // Step 1A: Stage-1 Dynamic Risk-Cut Shield (cuts max drawdown by 65% once trade reaches +0.60R / +0.50R MFE!)
+            // Step 1A: Non-Choking Friday Stage-1 Risk-Cut Shield (v180-friday-super-fusion)
+            // Safety net on closed 15m bars (primary fires on closed 5m bars via processClosed5mRiskCut):
+            // At >= +0.85R MFE before TP1, slides SL monotonically to -0.35R WITHOUT locking BE or trailing!
             const prevSlBeforeShield = pos.stopLoss;
+            if (isBarClose && !pos.tp1Hit && pos.mfe >= 0.85) {
+                const reducedSl = roundP(isSell
+                    ? pos.entryPrice + initialRiskDist * 0.35
+                    : pos.entryPrice - initialRiskDist * 0.35);
+                const improves = isSell ? reducedSl < pos.stopLoss : reducedSl > pos.stopLoss;
+                if (improves) {
+                    pos.stopLoss = reducedSl;
+                }
+            }
+            // Optional legacy early BE (off by default in v175/v180!)
             const riskCutTrigger = symbolPolicy?.riskCutMfeR ?? 0.6;
             const earlyBeTrigger = symbolPolicy?.earlyBeMfeR ?? 1.0;
             if (this.riskConfig.earlyBreakevenAt1R && pos.mfe >= riskCutTrigger && pos.mfe < earlyBeTrigger) {

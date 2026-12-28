@@ -301,24 +301,25 @@ export class ApexCoordinator extends EventEmitter {
                     if (list5.length > 160)
                         list5.shift();
                 }
-                // 5m Sub-Bar Micro-Structure Look-Ahead Trigger (fires 5-10m BEFORE 15m close when 4H+1H+15m+5m Micro-BOS ignites!)
+                // v180-friday-super-fusion: Closed-5m bars are strictly for:
+                // (1) Non-choking Friday Stage-1 Risk-Cut Shield (+0.85R MFE -> -0.35R SL, zero pre-TP1 BE/trail!)
+                // (2) Pre-Fire Radar UI + Conviction Sizer Pillar
+                // (3) Winner-Only House-Money Pyramid on already BE-locked winners!
+                // ZERO mid-15m-bar auto-execution of new entries (all new entries fire strictly on real closed 15m candles!).
                 if (closed5mBar && closed5mSeries) {
-                    const is15mBoundary = (closed5mBar.time + 300) % 900 === 0;
+                    const cutPositions = this.execution.processClosed5mRiskCut(sym, closed5mBar);
+                    if (cutPositions.length > 0) {
+                        this.persistRuntimeState();
+                        for (const cp of cutPositions) {
+                            this.pushActivity(sym, 'SCAN', `FRIDAY STAGE-1 RISK-CUT SHIELD on ${sym} → SL ${cp.stopLoss} (-0.35R max loss)`, `Closed 5m bar reached +${cp.mfe.toFixed(2)}R MFE (≥+0.85R) — tightened SL to -0.35R with full breathing room to TP1.`);
+                        }
+                        void this.flushBrokerSyncActions();
+                        this.scheduleBroadcast();
+                    }
                     const shouldHunt = (this.autopilotAllSymbols && this.enabledSymbols.has(sym)) || sym === this.activeSymbol;
                     const alreadyOpen = this.execution.getPositions().some((p) => p.symbol === sym);
                     const live15 = this.liveCandlesBySymbol.get(sym);
-                    if (!is15mBoundary && shouldHunt && !alreadyOpen && live15 && live15.length >= 30) {
-                        const la = this.computeLookAheadForSymbol(sym, closed5mSeries);
-                        if (la.micro5m.lookaheadTriggerReady) {
-                            // Build closed-5m lookahead candle proxy for strict Risk Firewall validation (never bypasses any hard rail!)
-                            const proxyCandles = live15.map((c, idx) => idx === live15.length - 1
-                                ? { ...closed5mBar, isClosed: true }
-                                : { ...c });
-                            this.pushActivity(sym, 'SCAN', `5m LOOK-AHEAD IGNITION on ${sym} @ ${closed5mBar.close}`, `${la.micro5m.summary} Evaluating 10-Gate Risk Firewall 5-10m ahead of 15m close...`);
-                            void this.evaluateSymbolDesk(sym, true, false, true, proxyCandles, true);
-                        }
-                    }
-                    else if (shouldHunt &&
+                    if (shouldHunt &&
                         alreadyOpen &&
                         this.execution.getPortfolio().executionMode === 'AUTOPILOT' &&
                         this.execution.getPortfolio().activeAccountKind === 'paper' &&

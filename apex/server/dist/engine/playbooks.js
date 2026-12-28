@@ -182,7 +182,7 @@ export function selectBestPlaybook(candles15m, tech, sentinel, opts) {
     }
     candidates.sort((a, b) => b.score - a.score);
     const topCandidate = candidates[0];
-    // Unified 3-Engine Multi-Regime Selector (Trend Continuation / Sweep Reclaim / Squeeze Ignition + VWAP/POC)
+    // Unified Multi-Regime Selector (v180-friday-super-fusion: Engine A Value Pullback + Engine B Failed-Auction Sweep; Engine C Radar-only)
     const regimeSelection = selectRegimeEngine({
         candles15m,
         candles5m: opts?.candles5m,
@@ -192,20 +192,6 @@ export function selectBestPlaybook(candles15m, tech, sentinel, opts) {
         oracle: opts?.oracle,
         playbook: topCandidate,
     });
-    if (regimeSelection.active && regimeSelection.engineId === 'SQUEEZE_IGNITION') {
-        return {
-            id: 'VOLATILITY_SQUEEZE_IGNITION',
-            name: 'Volatility Squeeze Ignition',
-            direction: regimeSelection.direction,
-            score: regimeSelection.confidence,
-            entryStyle: 'MARKET',
-            preferredEntryPrice: tech.price,
-            rationale: regimeSelection.rationale,
-            fractal,
-            vwapProfile: regimeSelection.vwapProfile,
-            regimeSelection,
-        };
-    }
     if (regimeSelection.active && regimeSelection.engineId === 'SWEEP_RECLAIM') {
         return {
             id: 'LIQUIDITY_SWEEP_RECLAIM',

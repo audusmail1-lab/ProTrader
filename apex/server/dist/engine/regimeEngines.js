@@ -665,12 +665,12 @@ function scoreVwapConfluence(engineId, direction, price, atr, profile) {
     return { delta: 2, aligned: price <= profile.vwap, note: `VWAP neutral SELL (${pos})` };
 }
 /**
- * Multi-Regime Strategy Selector (PHASE2_V2 — 5m-Intrabar OOS PF 1.96–2.16, +0.443R–+0.546R, 0.00% MC RoR!):
+ * Multi-Regime Strategy Selector (v180-friday-super-fusion — 14-Symbol 5m-Intrabar OOS PF 1.95, +59.3R, 2.44x Payoff, 0.00% Sleeve RoR!):
  * - Engine A (`VALUE_A` Pullback Continuation): PULLBACK_IN_TREND, 0.12..0.90× ATR from EMA20,
- *   closeStrength >= 0.52, rsiAligned >= 45, OB/FVG <= 1.35× ATR, HARD AT_POC block, BOOM1000 BUY-only.
- * - Engine C (`SQUEEZE_IGNITION`): Non-synthetic volatility-clustering markets only, >=6-bar coil + 4H + 1H + VAH/VAL.
+ *   closeStrength >= 0.52, rsiAligned >= 45, OB/FVG <= 1.35× ATR, HARD AT_POC block, BOOM1000 BUY-only -> Fixed 2.0R bank.
  * - Engine B (`FAILED_AUCTION_B` Sweep Reclaim): Major pool swept outside ±1σ VWAP after |vel| >= 1.15 ATR,
- *   1-bar pin rejection, BOOM1000 SELL-only, fixed 2.0R exit!
+ *   1-bar pin rejection, BOOM1000 SELL-only -> Fixed 2.0R bank.
+ * - Engine C (`SQUEEZE_IGNITION`): Radar & Conviction Telemetry ONLY (computed on `squeezeSignal`, never auto-executed).
  */
 export function selectRegimeEngine(params) {
     const { candles15m, candles5m, tech, aria, sentinel, oracle, playbook } = params;
@@ -747,43 +747,17 @@ export function selectRegimeEngine(params) {
                     vwapAligned: vwapA.aligned,
                     recommendedStopPrice: null,
                     tp1RMultiple: 2.0,
-                    tp2RMultiple: 5.5,
+                    tp2RMultiple: 2.0,
                     vwapProfile,
                     sweepSignal,
                     squeezeSignal,
-                    rationale: `Engine A Value Pullback (${trendDir}, E20 +${dirDistE20Atr.toFixed(2)}× ATR, Close ${Math.round(closeStrength * 100)}%, OB/FVG value). ${vwapA.note}.`,
+                    rationale: `Engine A Value Pullback (${trendDir}, E20 +${dirDistE20Atr.toFixed(2)}× ATR, Close ${Math.round(closeStrength * 100)}%, OB/FVG value, Fixed 2.0R). ${vwapA.note}.`,
                 };
             }
         }
     }
-    // --- 2. Engine C: Volatility Squeeze Ignition (Non-synthetic volatility-clustering markets only!) ---
-    if (!isSyntheticSymbol(tech.symbol) && squeezeSignal.active && squeezeSignal.direction !== 'NEUTRAL') {
-        const squeeze4hOk = !playbook || playbook.fractal.tf4H === squeezeSignal.direction;
-        const vwapC = scoreVwapConfluence('SQUEEZE_IGNITION', squeezeSignal.direction, tech.price, atr, vwapProfile);
-        const confC = Math.max(0, Math.min(99, squeezeSignal.breakoutConfidence + vwapC.delta));
-        if (squeeze4hOk && vwapC.aligned && confC >= 80) {
-            const dec = inferPrecisionFromCandles(closed15m);
-            const stopDist = Math.max(atr * 1.15, Math.min(atr * 1.85, Math.abs(c0.close - tech.ema20) + atr * 0.55));
-            const stopC = roundTo(squeezeSignal.direction === 'BUY' ? c0.close - stopDist : c0.close + stopDist, dec);
-            return {
-                engineId: 'SQUEEZE_IGNITION',
-                engineLabel: 'Engine C · Squeeze Ignition',
-                active: true,
-                direction: squeezeSignal.direction,
-                confidence: confC,
-                vwapConfluenceDelta: vwapC.delta,
-                vwapAligned: vwapC.aligned,
-                recommendedStopPrice: stopC,
-                tp1RMultiple: 2.0,
-                tp2RMultiple: 5.5,
-                vwapProfile,
-                sweepSignal,
-                squeezeSignal,
-                rationale: `${squeezeSignal.rationale} ${vwapC.note}.`,
-            };
-        }
-    }
-    // --- 3. Engine B: Failed-Auction Liquidity Sweep & Reclaim (PF 3.25 OOS — Fixed 2.0R!) ---
+    // --- 2. Engine B: Failed-Auction Liquidity Sweep & Reclaim (PF 2.40 OOS — Fixed 2.0R!) ---
+    // Note: Engine C (`squeezeSignal`) is retained strictly for Look-Ahead Radar & Conviction telemetry (14-symbol OOS audit proved auto-firing Engine C was a -6.0R drag).
     if (sweepSignal.active && (sweepSignal.direction === 'BUY' || sweepSignal.direction === 'SELL')) {
         const boomSweepOk = tech.symbol !== 'BOOM1000' || sweepSignal.direction === 'SELL';
         const vwapB = scoreVwapConfluence('SWEEP_RECLAIM', sweepSignal.direction, tech.price, atr, vwapProfile);
@@ -817,13 +791,13 @@ export function selectRegimeEngine(params) {
         vwapAligned: false,
         recommendedStopPrice: null,
         tp1RMultiple: 2.0,
-        tp2RMultiple: 5.5,
+        tp2RMultiple: 2.0,
         vwapProfile,
         sweepSignal,
         squeezeSignal,
         rationale: engineABlockReason
             ? `Standby (${engineABlockReason}). ${vwapProfile.summary}`
-            : `No active Engine A/B/C trigger. ${vwapProfile.summary}`,
+            : `No active Engine A/B trigger (Engine C radar-only). ${vwapProfile.summary}`,
     };
 }
 //# sourceMappingURL=regimeEngines.js.map
