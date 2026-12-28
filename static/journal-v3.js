@@ -264,8 +264,9 @@
         const key = 'paper|' + (t.id != null ? 'id' + t.id : t.sym + '|' + t.type) + '@' + t.entry;
         let p = g.get(key);
         if (!p) g.set(key, p = {key, account: 'paper', sym: t.sym, pair: t.pair, side: t.type, entry: t.entry, sl0: t.sl0, tp0: t.tp0, risk0: t.risk0 > 0 ? t.risk0 : null,
-          openTime: t.openTime, closeTime: 0, decisionId: t.decisionId, fromApp: true, ref: '#' + t.id, fills: [], tf: t.tf ? String(t.tf).trim().toLowerCase() : null, bal0: t.bal0 || null, spread0: t.spread0 ?? null, aria0: t.aria0 ?? null,
+          openTime: t.openTime, closeTime: 0, decisionId: t.decisionId, fromApp: true, ref: '#' + t.id, fills: [], tf: t.tf ? String(t.tf).trim().toLowerCase() : null, bal0: t.bal0 || null, spread0: t.spread0 ?? null, aria0: t.aria0 ?? null, setupName: t.setupName || null,
           mode: (t.mode === 'apex' || String(t.id || '').startsWith('apex-') || String(t.reason || '').startsWith('APEX')) ? 'apex' : t.mode === 'quick' ? 'quick' : 'guided'});
+        if (!p.setupName && t.setupName) p.setupName = t.setupName;
         if (t.mx != null) { p.tracked = true; p.mx = p.mx == null ? t.mx : Math.max(p.mx, t.mx); } if (t.mn != null) p.mn = p.mn == null ? t.mn : Math.min(p.mn, t.mn);
         if (p.bal0 == null && t.bal0) p.bal0 = t.bal0;
         p.fills.push({closeTime: t.closeTime, c: cents(t.pnl), volume: t.volume, exit: t.exit, reason: t.reason});
@@ -301,7 +302,7 @@
         p.r = p.risk0 ? (p.c / 100) / p.risk0 : null;
         p.dec = p.decisionId ? D.decisions[p.decisionId] || null : null;
         if (!p.tf && p.dec && p.dec.timeframe) p.tf = String(p.dec.timeframe).trim().toLowerCase();
-        p.setup = p.dec && p.dec.pre && p.dec.pre.reasons && p.dec.pre.reasons[0] || null;
+        p.setup = (p.dec && p.dec.pre && p.dec.pre.reasons && p.dec.pre.reasons[0]) || p.setupName || null;
         p.aria = p.dec && p.dec.aria ? p.dec.aria.score : null;
         p.reviewed = !!(p.dec && p.dec.review && p.dec.review.status === 'reviewed');
         p.tags = p.dec ? (p.dec.tags || []).slice() : [];

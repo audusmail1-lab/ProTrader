@@ -40,7 +40,7 @@ _writes: dict[str, list[float]] = {}
 
 NUM_KEYS = ("volume", "entry", "exit", "pnl", "sl0", "tp0", "risk0", "r", "mx", "mn", "bal0", "spread0", "aria0")
 INT_KEYS = ("openTime", "closeTime")
-STR_KEYS = {"sym": 32, "pair": 32, "reason": 24, "tf": 8, "decisionId": 64}
+STR_KEYS = {"sym": 32, "pair": 32, "reason": 24, "tf": 8, "decisionId": 64, "setupName": 80}
 NOTE_KEY = re.compile(
     r"^(trade:[A-Za-z0-9|@._:-]{1,120}|day:(?:[A-Za-z0-9._:-]{1,64}:)?\d{4}-\d{2}-\d{2}|rule:\d{4}-\d{2}-\d{2}"
     r"|review:[A-Za-z0-9._:-]{1,64}:[dwm]:\d{4}-\d{2}-\d{2})$"
