@@ -846,6 +846,10 @@ export class ApexCoordinator extends EventEmitter {
                     for (const ct of closed) {
                         this.brain.learnFromClosedTrade(ct, this.journal.getEntries());
                         this.pushActivity(sym, 'TRADE_CLOSED', `${sym} ${ct.outcome} (${(ct.pnlDollars ?? 0) >= 0 ? '+' : ''}$${(ct.pnlDollars ?? 0).toFixed(2)} / ${ct.rMultiple}R) · Brain Learned`, ct.notes);
+                        this.runAutoOptimizeIfEnabled();
+                    }
+                    if (closed.length > 0) {
+                        this.persistRuntimeState();
                     }
                 }
             }
@@ -1807,6 +1811,7 @@ export class ApexCoordinator extends EventEmitter {
             openPositions: positions,
             vwapAligned: Boolean(vwapProfile && vwapProfile.pricePosition !== 'AT_POC'),
             regimeEngineConfirmed: Boolean(reg?.active),
+            strategyEngine: activeEngineId,
         });
         const convictionSizing = {
             tier: conv.tier,

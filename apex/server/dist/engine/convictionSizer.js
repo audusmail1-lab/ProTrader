@@ -112,7 +112,7 @@ export function countRecentConsecutiveLosses(journalEntries, symbol) {
  *  3. Strictly caps effective dollar risk so remaining daily loss headroom is NEVER breached.
  */
 export function computeConvictionSizing(params) {
-    const { symbol, direction, ariaScore, portfolio, riskConfig, playbook, lookahead, tickDelta, macroBias, orderFlowBias, newsSurpriseBias, newsSurpriseActive, symbolPolicy, recentConsecutiveLosses = 0, openPositions = [], vwapAligned = false, regimeEngineConfirmed = false, entryPrice, stopLoss, } = params;
+    const { symbol, direction, ariaScore, portfolio, riskConfig, playbook, lookahead, tickDelta, macroBias, orderFlowBias, newsSurpriseBias, newsSurpriseActive, symbolPolicy, recentConsecutiveLosses = 0, openPositions = [], vwapAligned = false, regimeEngineConfirmed = false, strategyEngine, entryPrice, stopLoss, } = params;
     const pillars = [];
     // Pillar 1: ARIA Confluence Score (0..22)
     const ariaPoints = ariaScore >= 90 ? 22 : ariaScore >= 85 ? 16 : ariaScore >= 80 ? 10 : 0;
@@ -305,16 +305,37 @@ export function computeConvictionSizing(params) {
                     : 'Multi-Regime confirmation active',
         });
     }
+    // Optional Pillar 10: Engine-Edge Calibration (v181-B: Engine B PF 2.40 OOS gets 1.00% A+ priority!)
+    if (strategyEngine === 'SWEEP_RECLAIM') {
+        pillars.push({
+            id: 'strategy_engine_edge',
+            label: 'Engine B Sweep-Reclaim Edge',
+            points: 14,
+            maxPoints: 14,
+            aligned: true,
+            detail: 'Failed-auction Sweep & Reclaim (PF 2.40 OOS — 1.00% A+ priority)',
+        });
+    }
     const rawScore = pillars.reduce((sum, p) => sum + p.points, 0);
     const convictionScore = Math.max(0, Math.min(100, Math.round(rawScore)));
     const alignedPillarsCount = pillars.filter((p) => p.aligned).length;
-    // Determine unthrottled raw conviction tier
+    // Determine unthrottled raw conviction tier (v181-B Engine-Edge Weighting)
     let rawTier = 'STANDARD_A';
     if (convictionScore >= 74 &&
         ariaScore >= 85 &&
         alignedPillarsCount >= 5 &&
         !newsOpposing) {
         rawTier = 'APEX_LOCK_A_PLUS_PLUS';
+    }
+    else if (strategyEngine === 'SWEEP_RECLAIM') {
+        if (!newsOpposing && ariaScore >= 76) {
+            rawTier = 'HIGH_A_PLUS';
+        }
+    }
+    else if (strategyEngine === 'TREND_CONTINUATION') {
+        if (convictionScore >= 60 && ariaScore >= 80 && alignedPillarsCount >= 4) {
+            rawTier = 'HIGH_A_PLUS';
+        }
     }
     else if (convictionScore >= 50 && ariaScore >= 80 && alignedPillarsCount >= 3) {
         rawTier = 'HIGH_A_PLUS';

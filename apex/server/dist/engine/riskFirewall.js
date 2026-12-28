@@ -271,6 +271,7 @@ export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, p
         openPositions: convictionContext?.openPositions ?? [],
         vwapAligned: convictionContext?.vwapAligned ?? Boolean(reg?.vwapAligned),
         regimeEngineConfirmed: convictionContext?.regimeEngineConfirmed ?? Boolean(reg?.active || isEngineB || isEngineC),
+        strategyEngine: inferredEngine,
         entryPrice: price,
         stopLoss,
     });
@@ -457,16 +458,20 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
                 : `COUNTER-TREND BLOCKED (${plan.direction} vs Slope ${tech.ema20Slope}, Vel ${tech.recentVelocityAtr} ATR, Swing ${tech.swingTrend})`,
         limit: isEngineB ? 'Engine B Failed-Auction Exempt' : 'Never fight falling/rising EMA20 + swing trend',
     });
-    // 5E. CORTEX Forensic Directional Lockout (Quarantines repeated losing direction on any symbol!)
+    // 5E. CORTEX Forensic Directional Lockout (v181-B: HARD_RAIL on Engine A trend trades; exempts verified Engine B Sweep & Reclaim!)
     const lockedByForensics = Boolean(activeDirectionalLock?.active);
     checks.push({
         rule: 'CORTEX Forensic Directional Lockout',
-        passed: !lockedByForensics,
-        severity: 'HARD_RAIL',
-        actual: lockedByForensics
-            ? `QUARANTINED (${activeDirectionalLock?.lossCount}× ${plan.direction} losses, avg MFE +${activeDirectionalLock?.avgMfe}R)`
-            : `Clear (${plan.symbol} ${plan.direction})`,
-        limit: 'No quarantined losing direction',
+        passed: isEngineB ? true : !lockedByForensics,
+        severity: isEngineB ? 'ADVISORY' : 'HARD_RAIL',
+        actual: isEngineB
+            ? lockedByForensics
+                ? 'Engine B Sweep & Reclaim (exempt from Engine A trend lockout)'
+                : 'Clear (Engine B Sweep & Reclaim)'
+            : lockedByForensics
+                ? `QUARANTINED (${activeDirectionalLock?.lossCount}× ${plan.direction} losses, avg MFE +${activeDirectionalLock?.avgMfe}R)`
+                : `Clear (${plan.symbol} ${plan.direction})`,
+        limit: isEngineB ? 'Engine B Failed-Auction Exempt' : 'No quarantined losing direction',
     });
     // 5F. Anti-Exhaustion & Pullback-Into-Value Guard (Phase 2: Engine A capped at 0.90x ATR from E20 — ends -17.7R late-chase bleed!)
     const atrSafe = Math.max(tech.atr14, 1e-6);

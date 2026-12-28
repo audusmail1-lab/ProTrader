@@ -419,10 +419,12 @@ export class ApexCortexBrain {
                     Math.max(1, closed.filter((e) => e.oracleAgreed).length)).toFixed(2)}R when aligned.`, 'RISK_REDUCTION');
             }
         }
-        // 4. FORENSIC COUNTER-TREND KNIFE-CATCH & CONSECUTIVE-LOSS IMMUNITY DETECTOR (ALL PAIRS!)
-        // Scans every (symbol, direction) pair for repeated losses or low-MFE (<0.30R) knife-catch failures
+        // 4. FORENSIC COUNTER-TREND KNIFE-CATCH & CONSECUTIVE-LOSS IMMUNITY DETECTOR (ALL 14 SYMBOLS, LIVE ONLY!)
+        // Scans every (symbol, direction) pair for repeated real live losses or low-MFE (<0.32R) knife-catch failures
         const pairGroups = new Map();
         for (const entry of closed) {
+            if (entry.id.startsWith('jrn-seed-'))
+                continue;
             if (entry.direction !== 'BUY' && entry.direction !== 'SELL')
                 continue;
             const key = `${entry.symbol}::${entry.direction}`;
@@ -486,7 +488,7 @@ export class ApexCortexBrain {
                             lockedUntil: expiresAt,
                             active: true,
                         });
-                        recordOptimization(`lockout:${sym} ${dir}`, 'UNRESTRICTED', `QUARANTINED (${lockHours}h)`, `Forensic autopsy blocked repeated ${sym} ${dir} knife-catch losses.`, `${consecutiveLosses} consecutive loss(es), avg MFE only +${avgMfe}R before hitting SL. Slope & swing-trend filter engaged across all 6 pairs.`, 'RISK_REDUCTION');
+                        recordOptimization(`lockout:${sym} ${dir}`, 'UNRESTRICTED', `QUARANTINED (${lockHours}h)`, `Forensic autopsy blocked repeated ${sym} ${dir} knife-catch losses.`, `${consecutiveLosses} consecutive loss(es), avg MFE only +${avgMfe}R before hitting SL. Engine A directional quarantine & slope guard engaged across all 14 symbols.`, 'RISK_REDUCTION');
                         const opposingStructure = dir === 'SELL' ? 'higher highs/higher lows' : 'lower highs/lower lows';
                         if (consecutiveLosses >= 2) {
                             this.upsertAutoRule(`${sym} ${dir} Counter-Trend Immunity`, sym, `Do NOT ${dir} ${sym} while EMA20 slopes against entry or price prints ${opposingStructure}. Forensic audit caught ${consecutiveLosses} consecutive ${dir} losses with avg MFE +${avgMfe}R.`, 96);
@@ -558,11 +560,11 @@ export class ApexCortexBrain {
             if (knifeCatches.length > 0) {
                 const syms = Array.from(new Set(knifeCatches.map((k) => `${k.symbol} ${k.direction}`))).join(', ');
                 const avgMfe = (knifeCatches.reduce((a, k) => a + (k.mfe ?? 0), 0) / knifeCatches.length).toFixed(2);
-                lossAutopsies.push(`Knife-Catch Forensics (${syms}): ${knifeCatches.length} loss(es) averaged only +${avgMfe}R MFE before SL → Slope-aware bias, Anti-Knife-Catch rail & Directional Quarantine armed across all 6 pairs.`);
+                lossAutopsies.push(`Knife-Catch Forensics (${syms}): ${knifeCatches.length} loss(es) averaged only +${avgMfe}R MFE before SL → Slope-aware bias, Anti-Knife-Catch rail & Engine A Directional Quarantine armed across all 14 symbols.`);
             }
             const sweepLoss = losses.find((l) => (l.mfe ?? 0) >= 0.45);
             if (sweepLoss) {
-                lossAutopsies.push(`${sweepLoss.symbol} (${sweepLoss.session}) reached +${sweepLoss.mfe}R before liquidity sweep hit stop → ATR stop buffer raised to 1.30× + 1.0R Early BE armed.`);
+                lossAutopsies.push(`${sweepLoss.symbol} (${sweepLoss.session}) reached +${sweepLoss.mfe}R before liquidity sweep hit stop → ATR stop buffer raised to 1.30× + Friday Stage-1 Risk-Cut Shield (+0.85R → -0.35R) armed.`);
             }
         }
         else if (closed.length > 0) {
@@ -593,9 +595,9 @@ export class ApexCortexBrain {
         }
         else if (entry.outcome === 'LOSS') {
             if (mfe >= 0.85) {
-                summary = `${entry.symbol} hit SL (${r}R) AFTER reaching +${mfe}R favorable excursion — profit gave back before BE.`;
+                summary = `${entry.symbol} hit SL (${r}R) AFTER reaching +${mfe}R favorable excursion — profit gave back before target.`;
                 extractedTitle = `${entry.symbol} Give-Back Protection`;
-                extractedRule = `On ${entry.symbol}, lock stop to breakeven at +1.0R MFE so winners never turn into full -1.0R losses.`;
+                extractedRule = `On ${entry.symbol}, Friday Stage-1 Risk-Cut Shield (+0.85R MFE → -0.35R SL) protects give-backs without choking +2.0R winners.`;
             }
             else if (mfe < 0.32) {
                 summary = `KNIFE-CATCH AUTOPSY: ${entry.symbol} ${entry.direction} stopped out (${r}R) with only +${mfe}R MFE in ${entry.session} — price moved straight against entry.`;
