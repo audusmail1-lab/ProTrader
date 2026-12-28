@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v161-playbook-prop', () => {
-  assert.match(html, /const SHELL_BUILD = 'v161-playbook-prop';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v161-playbook-prop';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v162-ctrader-retry', () => {
+  assert.match(html, /const SHELL_BUILD = 'v162-ctrader-retry';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v162-ctrader-retry';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -28,7 +28,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v161
     '/static/support-privacy.js?v=v136-20261223',
     '/static/oracle-evidence.js?v=v84-20261209',
     '/static/oracle-analyst.js?v=v84-20261209',
-    '/static/ctrader-trade.js?v=v143-quick',
+    '/static/ctrader-trade.js?v=v162-ctrader-retry',
     '/static/journal-pro-v1.css?v=v136-20261223',
     '/static/journal-pro-v1.js?v=v137-20261223',
     '/static/journal-v3.js?v=v160-apex-sync',

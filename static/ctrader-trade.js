@@ -23,7 +23,7 @@
 
   const CTR = {
     enabled: false, signedOut: false, status: null, mode: false,
-    state: null, deals: null, err: '', lastUpdatedAt: null, poll: null, hpoll: null, inflight: false, _queuedRefresh: false, _queuedDay: false, _refreshSeq: 0, _bound: false, pending: null, closing: new Set(),
+    state: null, deals: null, err: '', lastUpdatedAt: null, poll: null, hpoll: null, inflight: false, _pollFails: 0, _retryDelayMs: 1200, _queuedRefresh: false, _queuedDay: false, _refreshSeq: 0, _bound: false, pending: null, closing: new Set(),
 
     newActionId(prefix) {
       const p = String(prefix || 'act').replace(/[^a-z0-9_-]/gi, '').slice(0, 12) || 'act';
@@ -101,6 +101,10 @@
       return a ? `${this.label()} ${a.login || a.id}` : this.label();
     },
 
+    _isTransientStatus(status) {
+      return status === 0 || status === 502 || status === 503 || status === 504;
+    },
+
     async api(path, body) {
       const opt = body === undefined
         ? { cache: 'no-store', credentials: 'same-origin' }
@@ -111,7 +115,12 @@
       let j = {};
       try { j = await r.json(); } catch (_) {}
       if (!r.ok) {
-        const e = new Error(j.error || (r.status === 401 ? 'Sign in to PROTrader first.' : 'The cTrader request did not complete.'));
+        const fallback = r.status === 401
+          ? 'Sign in to PROTrader first.'
+          : (r.status === 502 || r.status === 503 || r.status === 504
+            ? 'Reconnecting to PROTrader server…'
+            : 'The cTrader request did not complete.');
+        const e = new Error(j.error || fallback);
         e.status = r.status; e.reconnect = !!j.reconnect;
         throw e;
       }
@@ -195,7 +204,7 @@
       this.mode = true;
       // A real-money account is never chosen again by itself after a reload.
       try { if (this.isLive()) sessionStorage.removeItem(KEY); else sessionStorage.setItem(KEY, '1'); } catch (_) {}
-      this.state = null; this.deals = null; this.err = ''; this.lastUpdatedAt = null;
+      this.state = null; this.deals = null; this.err = ''; this.lastUpdatedAt = null; this._pollFails = 0;
       clearInterval(this.poll); clearInterval(this.hpoll);
       this.poll = setInterval(() => { if (!document.hidden) this.refresh(false); }, 6000);
       this.hpoll = setInterval(() => { if (!document.hidden) { this.refresh(true); this.loadHistory(); } }, 60000);
@@ -211,6 +220,7 @@
     off() {
       this.mode = false;
       this.lastUpdatedAt = null;
+      this._pollFails = 0;
       this._queuedRefresh = false; this._queuedDay = false;
       this.closing.clear();
       try { sessionStorage.removeItem(KEY); } catch (_) {}
@@ -240,11 +250,23 @@
       this.inflight = true;
       const seq = ++this._refreshSeq;
       try {
-        const st = await this.api('/state' + (day ? '?day=1' : ''));
+        let st;
+        const ep = '/state' + (day ? '?day=1' : '');
+        try {
+          st = await this.api(ep);
+        } catch (firstErr) {
+          if (!firstErr.reconnect && this._isTransientStatus(firstErr.status)) {
+            if (this._retryDelayMs > 0) await new Promise(r => setTimeout(r, this._retryDelayMs));
+            if (!this.routing() || seq !== this._refreshSeq) return;
+            st = await this.api(ep);
+          } else {
+            throw firstErr;
+          }
+        }
         if (!this.routing() || seq !== this._refreshSeq) return;
         if (!day && this.state) { st.lossesToday = this.state.lossesToday; st.realizedToday = this.state.realizedToday; st.startBalance = this.state.startBalance; st.limits = this.state.limits; st.openedToday = this.state.openedToday; }
         const before = this.state;
-        this.state = st; this.err = ''; this.lastUpdatedAt = Date.now();
+        this.state = st; this._pollFails = 0; this.err = ''; this.lastUpdatedAt = Date.now();
         if (before) {
           this.announce(before, st);
           const left = new Set((st.positions || []).map(q => q.id)), gone = (before.positions || []).filter(q => !left.has(q.id));
@@ -252,7 +274,8 @@
         }
       } catch (e) {
         if (e.reconnect) { this.inflight = false; this._queuedRefresh = false; this._queuedDay = false; return this.lost(e.message); }
-        this.err = e.message;
+        this._pollFails += 1;
+        if (this._pollFails >= 2 || e.status === 401 || !this.state) this.err = e.message;
       } finally { this.inflight = false; }
       this.renderAll();
       if (typeof QX !== 'undefined' && QX.render) { try { QX.render(); } catch (_) {} }
@@ -287,6 +310,7 @@
         if (typeof renderPortfolio === 'function') renderPortfolio();
         if (typeof WS !== 'undefined' && WS.summary) WS.summary();
         if (typeof CH !== 'undefined' && CH.ready) { CH._levelSig = ''; CH.refreshLevels(); }
+        if (typeof renderChartStatusBanner === 'function') renderChartStatusBanner();
       } catch (_) {}
       this.renderOption();
     },

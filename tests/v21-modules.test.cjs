@@ -249,6 +249,106 @@ test('ctrader-trade.js generates clientActionId, tracks lastUpdatedAt/stale, run
   assert.ok(toasts.some(t => /cTrader ID/i.test(t) && /id\.ctrader\.com/i.test(t)));
 });
 
+test('ctrader-trade.js retries transient 502/503/504 state polls once and debounces stale banner until 2 failed cycles', async () => {
+  const code = fs.readFileSync(path.join(ROOT, 'static/ctrader-trade.js'), 'utf8');
+  const queue = [];
+  let stateCalls = 0;
+  let bannerCalls = 0;
+  const toasts = [];
+  const doc = {
+    readyState: 'complete',
+    hidden: false,
+    head: { appendChild() {} },
+    body: { appendChild() {} },
+    addEventListener() {},
+    createElement() {
+      return {
+        id: '', className: '', innerHTML: '', hidden: false,
+        setAttribute() {}, addEventListener() {}, remove() {},
+        querySelector() { return null; },
+      };
+    },
+    getElementById() { return null; },
+  };
+  const sandbox = {
+    window: {},
+    document: doc,
+    location: { search: '', pathname: '/mobile', hash: '' },
+    history: { replaceState() {} },
+    navigator: { userAgent: 'test' },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    showToast: msg => toasts.push(msg),
+    renderChartStatusBanner: () => { bannerCalls += 1; },
+    setInterval: () => 1,
+    clearInterval() {},
+    setTimeout: (fn) => { fn(); return 1; },
+    clearTimeout() {},
+    URLSearchParams,
+    fetch: async (url) => {
+      if (url.includes('/state')) {
+        stateCalls += 1;
+        const next = queue.shift();
+        if (!next) throw new Error('unexpected state fetch');
+        return next;
+      }
+      return { ok: true, status: 200, json: async () => ({ connected: false }) };
+    },
+  };
+  sandbox.window = sandbox;
+  vm.runInNewContext(code, sandbox);
+  await new Promise(r => setImmediate(r));
+  const CTR = sandbox.CTR;
+  CTR._retryDelayMs = 0;
+  CTR.status = { connected: true, selected: '1', accounts: [{ id: '1', live: false }] };
+  CTR.enabled = true;
+  CTR.mode = true;
+
+  const okResp = () => ({ ok: true, status: 200, json: async () => ({ balance: 10000, equity: 10000, positions: [], orders: [] }) });
+  const bad502 = () => ({ ok: false, status: 502, json: async () => { throw new SyntaxError('HTML'); } });
+  const auth401 = () => ({ ok: false, status: 401, json: async () => ({ error: 'Expired', reconnect: true }) });
+
+  // 1. Initial successful poll
+  queue.push(okResp());
+  await CTR.refresh();
+  assert.equal(CTR.err, '');
+  assert.equal(CTR._pollFails, 0);
+  assert.ok(CTR.state);
+
+  // 2. Single 502 followed by 200 retry succeeds quietly
+  stateCalls = 0;
+  queue.push(bad502(), okResp());
+  await CTR.refresh();
+  assert.equal(stateCalls, 2);
+  assert.equal(CTR.err, '');
+  assert.equal(CTR._pollFails, 0);
+
+  // 3. First full failed cycle (502 + retry 502) keeps err cleared
+  queue.push(bad502(), bad502());
+  await CTR.refresh();
+  assert.equal(CTR._pollFails, 1);
+  assert.equal(CTR.err, '');
+
+  // 4. Second consecutive failed cycle surfaces stale error and refreshes banner
+  bannerCalls = 0;
+  queue.push(bad502(), bad502());
+  await CTR.refresh();
+  assert.equal(CTR._pollFails, 2);
+  assert.equal(CTR.err, 'Reconnecting to PROTrader server…');
+  assert.ok(bannerCalls >= 1);
+
+  // 5. Recovery clears err and resets failure counter
+  queue.push(okResp());
+  await CTR.refresh();
+  assert.equal(CTR.err, '');
+  assert.equal(CTR._pollFails, 0);
+
+  // 6. Auth reconnect failure logs out immediately without waiting for 2 failures
+  queue.push(auth401());
+  await CTR.refresh();
+  assert.equal(CTR.mode, false);
+  assert.ok(toasts.some(t => /Expired/.test(t)));
+});
+
 /* ── 4. CandleStore LRU & fallback (Task 1.3) ── */
 
 test('ProTraderCandleStore enforces bounded LRU eviction and gracefully falls back without IndexedDB', async () => {
