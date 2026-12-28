@@ -395,6 +395,16 @@ def mount(
             raise HTTPException(404, "Prop account not found.")
         return _reply({"ok": True, "account": _enrich(updated, symbol=body.get("symbol"))})
 
+    @router.post("/accounts/{account_id}/reset-breach")
+    async def reset_account_breach(account_id: str, request: Request) -> JSONResponse:
+        user = _require_user(request, accounts_mod, write=True)
+        raw = await request.body()
+        body = await _read_json(request) if raw else {}
+        updated = prop_store.reset_breach(user["id"], account_id, disable=bool(body.get("disable", False)))
+        if not updated:
+            raise HTTPException(404, "Prop account not found.")
+        return _reply({"ok": True, "account": _enrich(updated, symbol=body.get("symbol"))})
+
     @router.post("/accounts/{account_id}/simulate")
     async def simulate_event(account_id: str, request: Request) -> JSONResponse:
         user = _require_user(request, accounts_mod, write=True)

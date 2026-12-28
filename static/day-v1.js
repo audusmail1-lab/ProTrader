@@ -329,7 +329,7 @@
     hush();      // m.now: a setup is worth more than a greeting
     o.ids.push(id); try { localStorage.setItem(TOLD, JSON.stringify(o)); } catch (_) {}
     const el = document.createElement('section'); el.id = 'dxSay'; el.className = 'dx-pop'; el.setAttribute('role', 'status');
-    el.innerHTML = `<div class="dx-askhd">${m.ico || ''}<div class="grow"><b>${esc(m.t)}</b></div><button type="button" class="dx-x" data-dx="hush" aria-label="Close">✕</button></div><p>${esc(m.s)}</p>${m.act ? `<div class="dx-askft"><button type="button" class="dx-btn pri" data-dx="${m.act[1]}" ${m.act[2] ? `data-v="${esc(m.act[2])}"` : ''}>${esc(m.act[0])}</button><button type="button" class="dx-btn ghost" data-dx="hush">Not now</button></div>` : ''}`;
+    el.innerHTML = `<div class="dx-askhd">${m.ico || ''}<div class="grow"><b>${esc(m.t)}</b></div><button type="button" class="dx-x" data-dx="hush" aria-label="Close">✕</button></div><p>${esc(m.s)}</p>${m.act ? `<div class="dx-askft"><button type="button" class="dx-btn pri" data-dx="${m.act[1]}" ${m.act[2] ? `data-v="${esc(m.act[2])}"` : ''}>${esc(m.act[0])}</button>${m.act2 ? `<button type="button" class="dx-btn ghost" data-dx="${m.act2[1]}" ${m.act2[2] ? `data-v="${esc(m.act2[2])}"` : ''}>${esc(m.act2[0])}</button>` : ''}<button type="button" class="dx-btn ghost" data-dx="hush">Not now</button></div>` : ''}`;
     document.body.appendChild(el); st.say = id;
     const gone = () => { if (el.matches(':hover') || el.contains(document.activeElement)) st.sayT = setTimeout(gone, 4000); else hush(); }; st.sayT = setTimeout(gone, m.ms || 14000);
     return true;
@@ -808,7 +808,8 @@
   /* A setup is news only while a trade could follow it: not past a limit, and not in a market already open. */
   const wantsSetup = sym => !hits().length && !openTrades().some(p => p.sym === sym);
   const bookScore = pb => { trades(); return byEng && window.JPRO ? safe(() => window.JPRO.scorePlaybooks(books(), byEng.POS, []).find(x => x.pb.id === pb.id), null) : null; };
-  window.TDAY = {hush, tell, wantsSetup, did, isOpen, bookScore, activeBook: active, review, process, flagNames, acctName: id => safe(() => byEng.acctShort(id), ''), endDay: () => { ACT.endday(); open('today'); }, open, close, gate, mark, onOrder, onPaperClose, onCtrClose, renderTicket, ticketCtx, reason: () => st.why.trim(), activePlaybook: () => (active() ? P.active : null), paint, reload: load, view: d => view(d || today()), broke, rulesOf,
+  const markPlanRead = () => { planSet(o => { o.read = Date.now(); }); did('playbook'); paint(); };
+  window.TDAY = {hush, tell, wantsSetup, did, isOpen, bookScore, activeBook: active, markPlanRead, review, process, flagNames, acctName: id => safe(() => byEng.acctShort(id), ''), endDay: () => { ACT.endday(); open('today'); }, open, close, gate, mark, onOrder, onPaperClose, onCtrClose, renderTicket, ticketCtx, reason: () => st.why.trim(), activePlaybook: () => (active() ? P.active : null), paint, reload: load, view: d => view(d || today()), broke, rulesOf,
     _state: () => ({P, DAYS, st, TZ, signed, ready}), _facts: () => { fcAt = 0; return facts(); }};
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(boot, 0)); else setTimeout(boot, 0);
 })();

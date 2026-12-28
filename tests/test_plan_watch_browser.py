@@ -122,11 +122,16 @@ def run(pg, phone):
     lb = pg.evaluate(LABELS)                # covered: pixels of the last 14 candles under a label. Two label heights at most; fixed spots gave 123 here and one label on another
     check(len(lb["names"]) == 4 and lb["clash"] == 0 and lb["covered"] <= 34, f"{who}: the labels keep off each other and off the newest candles", lb)
     check(pg.evaluate("TK.slOn") is False, f"{who}: the ticket is untouched until asked")
+    check(pg.evaluate("!!document.getElementById('pwChartCta') && document.getElementById('pwChartCta').innerText.includes('Apply to trade')"), f"{who}: floating chart pill shows Apply to trade")
 
     pg.click("#planPane [data-dx=pwfill]"); pg.wait_for_timeout(500)
-    v = pg.evaluate(PLAN); t = pg.evaluate("({side: TK.side, sl: TK.sl, tp: TK.tp, on: TK.slOn && TK.tpOn, sent: PWSENT})")
-    check(v["score"] == "5/5" and v["head"] == "Matches your plan" and t["side"] == "buy" and t["on"] and t["sl"] < 1.08 < t["tp"], f"{who}: the stop and target on the ticket finish the plan", (v, t))
+    t = pg.evaluate("({side: TK.side, sl: TK.sl, tp: TK.tp, on: TK.slOn && TK.tpOn, sent: PWSENT, applied: JSON.parse(localStorage.getItem('protrader.planwatch.applied.v1') || '[]').length, read: !!JSON.parse(localStorage.getItem('protrader.plan.v1') || '{}').read})")
+    check(t["side"] == "buy" and t["on"] and t["sl"] < 1.08 < t["tp"], f"{who}: Apply to trade fills the ticket", t)
     check(t["sent"] == 0, f"{who}: filling the ticket sends nothing", t)
+    check(t["applied"] >= 1 and t["read"], f"{who}: Apply logs the setup and marks plan read", t)
+    pg.evaluate(back); pg.wait_for_timeout(400)
+    v = pg.evaluate(PLAN)
+    check(v["score"] == "5/5" and v["head"] == "Matches your plan", f"{who}: the stop and target on the ticket finish the plan", v)
     ticks = pg.evaluate("JPRO.getTicketSelection().checkedRules.length"); check(ticks == 5, f"{who}: the ticks travel with the trade into the journal", ticks)
     if SHOTS:
         os.makedirs(SHOTS, exist_ok=True); pg.screenshot(path=f"{SHOTS}/{who}.png")

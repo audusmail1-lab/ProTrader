@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v158-video-fast', () => {
-  assert.match(html, /const SHELL_BUILD = 'v158-video-fast';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v158-video-fast';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v161-playbook-prop', () => {
+  assert.match(html, /const SHELL_BUILD = 'v161-playbook-prop';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v161-playbook-prop';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -31,19 +31,19 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v158
     '/static/ctrader-trade.js?v=v143-quick',
     '/static/journal-pro-v1.css?v=v136-20261223',
     '/static/journal-pro-v1.js?v=v137-20261223',
-    '/static/journal-v3.js?v=v136-20261223',
+    '/static/journal-v3.js?v=v160-apex-sync',
     '/static/events-v1.js?v=v155-20261225',
     '/static/paper-sync.js?v=v136-20261223',
     '/static/day-core.js?v=v137-20261223',
-    '/static/plan-watch.js?v=v146-20261224',
-    '/static/plan-watch-v1.js?v=v146-20261224',
+    '/static/plan-watch.js?v=v161-playbook-prop',
+    '/static/plan-watch-v1.js?v=v161-playbook-prop',
     '/static/plan-story.js?v=v146-20261224',
     '/static/plan-story-v1.js?v=v146-20261224',
-    '/static/day-v1.js?v=v152-20261225',
+    '/static/day-v1.js?v=v161-playbook-prop',
     '/static/replay-core.js?v=v136-20261223',
     '/static/trade-review-v1.js?v=v147-20261224',
     '/static/trade-review-v1.css?v=v136-20261223',
-    '/static/day-v1.css?v=v153-20261225',
+    '/static/day-v1.css?v=v161-playbook-prop',
     '/static/sessions-v1.js?v=v103-20261215',
     '/static/frvp-poc-v1.js?v=v145-20261224',
     '/static/multichart-v1.js?v=v151-20261225',
@@ -55,7 +55,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v158
     '/static/patterns-v1.css?v=v110-20261215',
     '/static/patterns-v1.js?v=v136-20261223',
     '/static/prop-mode-v1.css?v=v119-20261216',
-    '/static/prop-mode-v1.js?v=v117-20261216',
+    '/static/prop-mode-v1.js?v=v161-playbook-prop',
     '/static/pro-indicators-v1.css?v=v133-20261222',
     '/static/pro-indicators-schema.js?v=v133-20261222',
     '/static/pro-indicators-engine.js?v=v133-20261222',
@@ -312,4 +312,52 @@ test('Prop Mode v1: DOM anchors, OT/CTR hooks, zero hardcoded colors in JS, and 
   assert.equal(disc.block, true);
   assert.equal(disc.reason_code, 'STREAM_DISCONNECTED');
   assert.equal(disc.is_lockout, true);
+
+  // 4. Strict workspace isolation: breached ctrader_demo profile MUST NOT block paper, mt5, or another cTrader account
+  let mockRoute = { kind: 'paper', real: false };
+  let mockCtrAcct = { id: '999999' };
+  const isoCtx = vm.createContext({
+    window: {},
+    document: { readyState: 'complete', addEventListener() {}, getElementById: () => null, querySelectorAll: () => [] },
+    localStorage: { getItem: () => null, setItem() {} },
+    acctRoute: () => mockRoute,
+    CTR: { account: () => mockCtrAcct, routing: () => mockRoute.kind === 'ctr' },
+    LIVE: { routing: () => mockRoute.kind === 'mt5' },
+    S: { sym: 'frxEURUSD', balance: 10000, riskPct: 1 },
+    TK: { side: 'buy', slOn: true, sl: 1.0950, volume: 0.1 },
+    OT: { entryRef: () => 1.1000, render() {}, renderRisk() {} },
+    otSpec: () => ({ label: 'EUR/USD', dp: 5, pip: 0.0001, lotStep: 0.01, minLot: 0.01, maxLot: 50 }),
+    otPipValue: () => 10,
+    otPnl: () => -50,
+    fetch: async () => ({ ok: false, status: 404 }),
+    setInterval: () => 1, clearInterval() {}, setTimeout: () => 1,
+    Intl, Math, Date, Number, Array, Object, JSON,
+  });
+  isoCtx.window = isoCtx;
+  vm.runInContext(propJs, isoCtx);
+  isoCtx.PROP._state.accounts.push({
+    id: 'breached-demo', firm: 'FTMO', program: '2-Step Standard', phase: 'phase_1',
+    is_enabled: true, is_breached: true, status: 'breached',
+    broker_type: 'ctrader_demo', broker_account_id: '777777',
+    initial_balance: 10000, balance: 204.71, equity: 204.71,
+    rules_config: { drawdown_model: 'STATIC', reset_timezone: 'Europe/Prague', phases: { phase_1: { daily_loss_pct: 5, max_loss_pct: 10 } } },
+  });
+  isoCtx.PROP._state.activeId = 'breached-demo';
+  assert.equal(isoCtx.PROP.active(), false, 'paper must NOT inherit breached ctrader_demo Prop profile');
+  assert.equal(isoCtx.PROP.validateTicket({ sym: 'frxEURUSD', side: 'buy', slOn: true, sl: 1.0950, volume: 0.1, riskPct: 1 }).block, false);
+
+  mockRoute = { kind: 'mt5', real: true };
+  assert.equal(isoCtx.PROP.active(), false, 'mt5 must NOT inherit breached ctrader_demo Prop profile');
+
+  mockRoute = { kind: 'ctr', real: true };
+  mockCtrAcct = { id: '777777' };
+  assert.equal(isoCtx.PROP.active(), false, 'ctrader_live must NOT inherit ctrader_demo Prop profile');
+
+  mockRoute = { kind: 'ctr', real: false };
+  mockCtrAcct = { id: '888888' };
+  assert.equal(isoCtx.PROP.active(), false, 'different ctrader_demo account ID must NOT inherit Prop profile');
+
+  mockCtrAcct = { id: '777777' };
+  assert.equal(isoCtx.PROP.active(), true, 'exact matching ctrader_demo account ID MUST activate Prop profile');
+  assert.equal(isoCtx.PROP.validateTicket({ sym: 'frxEURUSD', side: 'buy', slOn: true, sl: 1.0950, volume: 0.1, riskPct: 1 }).reason_code, 'ACCOUNT_BREACHED');
 });

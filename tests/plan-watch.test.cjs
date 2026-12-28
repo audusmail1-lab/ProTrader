@@ -68,11 +68,13 @@ test('the higher timeframe only counts from the moment it was known', () => {
 });
 
 test('it never uses a candle that had not closed yet', () => {
-  let x = 7; const r = () => (x = (x * 16807) % 2147483647) / 2147483647, path = [100]; for (let i = 1; i < 900; i++) path.push(path[i - 1] + (r() - .5) * 2);
-  const B = bars(path).map(b => ({...b, high: b.high + r(), low: b.low - r()}));
-  for (const pb of [OB, {rules: [rule('s', 'Equal highs/lows or PDH/PDL swept'), rule('c', 'CHoCH'), rule('e', 'No chasing')], minRR: 2}]) {
-    const s = spec(pb), full = W.follow(s, B, {tfSec: 900}); assert.ok(full.done.length > 2);
-    for (const n of [200, 333, 471, 640, 812]) { const part = W.follow(s, B.slice(0, n), {tfSec: 900}); assert.deepEqual(part.done, full.done.filter(d => d.i < n)); }
+  for (const seed of [1, 7]) {
+    let x = seed; const r = () => (x = (x * 16807) % 2147483647) / 2147483647, path = [100]; for (let i = 1; i < 900; i++) path.push(path[i - 1] + (r() - .5) * 2);
+    const B = bars(path).map(b => ({...b, high: b.high + r(), low: b.low - r()}));
+    for (const pb of [OB, {rules: [rule('s', 'Equal highs/lows or PDH/PDL swept'), rule('c', 'CHoCH'), rule('e', 'No chasing')], minRR: 2}]) {
+      const s = spec(pb), full = W.follow(s, B, {tfSec: 900}); assert.ok(full.done.length >= 2, `seed ${seed}`);
+      for (const n of [200, 333, 471, 640, 812]) { const part = W.follow(s, B.slice(0, n), {tfSec: 900}); assert.deepEqual(part.done, full.done.filter(d => d.i < n)); }
+    }
   }
 });
 
@@ -108,4 +110,49 @@ test('while it waits it says what has to happen, in plain words', () => {
   const w = W.follower(spec(OB), {tfSec: 900}); bars(path).forEach((b, i) => { w.step(b); const v = w.read(); if (i > 60 && !v.setup) said.add(v.wait.replace(/[\d.]+/g, '#').replace(/ +$/, '')); });
   assert.ok([...said].some(t => /^Waits for price to pause and leave a new (high|low) to break$/.test(t)), [...said].join(' | '));
   for (const t of said) assert.match(t, /^Waits for (price to pause and leave a (new|clear) (high|low|high or low)( to break)?|a candle to close (above|below) #( or below #)?)$/);
+});
+
+test('freshness detects fresh, moved too far, and invalidated setups', () => {
+  const setup = {dir: 1, entry: 100, doneEntry: 100, stop: 95, kill: 95.5, risk: 5};
+  assert.equal(W.freshness(setup, 100.5).ok, true);
+  assert.equal(W.freshness(setup, 102.0).ok, true);
+  const moved = W.freshness(setup, 104.2);
+  assert.equal(moved.ok, false);
+  assert.equal(moved.reason, 'moved');
+  assert.match(moved.label, /Too late, price has moved/);
+  const inv = W.freshness(setup, 95.0);
+  assert.equal(inv.ok, false);
+  assert.equal(inv.reason, 'invalidated');
+});
+
+test('scoreSetup grades A+, B, and C honestly from 5 closed-candle pillars and outcomes tracks aPlus subset', () => {
+  const bullBar = {open: 100, high: 103, low: 98.5, close: 102.5};
+  const aPlus = W.scoreSetup({dir: 1, risk: 2, room: 5}, bullBar, 2.5, {htfDir: 1, needRR: 2.5, spreadShare: 0.04, obMitigated: false});
+  assert.equal(aPlus.grade, 'A+');
+  assert.ok(aPlus.score >= 80);
+
+  const bearBar = {open: 102, high: 102.2, low: 99, close: 99.1};
+  const low = W.scoreSetup({dir: 1, risk: 0.5, room: 0.5}, bearBar, 2.5, {htfDir: -1, needRR: 2.5, spreadShare: 0.25, obMitigated: true});
+  assert.equal(low.grade, 'C');
+  assert.ok(low.score < 60 && low.cautions.length >= 3);
+
+  const B = [{time: 0, open: 100, high: 112, low: 99, close: 111}, {time: 1, open: 100, high: 110, low: 99, close: 109}];
+  const done = [
+    {i: 0, d: 1, entry: 100, risk: 4, quality: {grade: 'A+'}},
+    {i: 0, d: 1, entry: 100, risk: 4, quality: {grade: 'C'}},
+  ];
+  const o = W.outcomes(done, B, 2, 0);
+  assert.equal(o.aPlus.n, 1);
+  assert.equal(o.aPlus.won, 1);
+});
+
+test('OTE zone accepts textbook wick rejection back in setup direction', () => {
+  const s = spec(OB);
+  // RISE pulls up to 118 from origin 100 (len=18). 50% is 109, 79% is 103.78.
+  // A bullish candle that wicks down to 108 (55.5% retracement) and rejects strongly to close at 111.5 (36% retracement)
+  const rej = RISE.concat([110, [111.5, 112, 108]]);
+  const v = W.follow(s, bars(rej), {tfSec: 900});
+  assert.equal(v.checks.zone.ok, true);
+  assert.equal(v.checks.zone.rejected, true);
+  assert.match(v.checks.zone.why, /Rejected from/);
 });

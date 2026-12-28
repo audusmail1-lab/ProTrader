@@ -171,6 +171,36 @@ class PropWorker:
         if open_positions is not None:
             self._open_positions[account_id] = list(open_positions)
 
+        # Guard against cross-account balance-scale mismatch corrupting a Prop profile as breached.
+        init_b = float(acct.get("initial_balance") or 0.0)
+        prev_b = float(acct.get("balance") or 0.0)
+        in_b = float(balance)
+        if (
+            init_b >= 1000.0
+            and prev_b >= 0.70 * init_b
+            and in_b < 0.25 * init_b
+            and not acct.get("is_breached")
+        ):
+            self.store.record_audit_event(
+                account_id,
+                acct["user_id"],
+                "BALANCE_SCALE_MISMATCH",
+                (
+                    f"Ignored possible cross-account balance mismatch on {acct['firm']} ({acct['label']}): "
+                    f"profile ${init_b:,.2f} vs incoming ${in_b:,.2f}."
+                ),
+                severity="warning",
+                payload={"initial_balance": init_b, "previous_balance": prev_b, "incoming_balance": in_b},
+                created_at=ts,
+            )
+            return {
+                "account": acct,
+                "floors": prop_engine.recalculate_floors(acct),
+                "rolled_over": False,
+                "alerts_triggered": [],
+                "skipped_mismatch": True,
+            }
+
         rules = prop_presets.resolve_account_rules(
             acct["preset_id"], acct["phase"], acct.get("rules_config") or {}
         )

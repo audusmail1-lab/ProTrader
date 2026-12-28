@@ -7,7 +7,7 @@
   if (typeof module === 'object' && module.exports) module.exports = api; else root.PLAN_WATCH = api;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
   'use strict';
-  const SWING = 5, MINOR = 3, MAX_AGE = 200, TF = {'1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '2h': 7200, '4h': 14400, '1d': 86400, '1w': 604800};
+  const SWING = 5, MINOR = 3, MAX_AGE = 200, EQUAL_LOOKBACK = 180, SWEEP_RECLAIM_BARS = 3, SWEEP_MAX_ATR = 1.8, RETEST_LOOKBACK = 5, RETEST_MAX_ATR = 1.25, TF = {'1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '2h': 7200, '4h': 14400, '1d': 86400, '1w': 604800};
   const num = v => Number.isFinite(+v) ? +v : null;
 
   /* ── a rule in plain words → what to look for ── */
@@ -26,7 +26,7 @@
       const m = t.match(/(\d+(?:\.\d+)?)\s*%?\s*[–—-]\s*(\d+(?:\.\d+)?)\s*%/), r = m ? [+m[1] / 100, +m[2] / 100] : /\bote\b|optimal trade|golden/.test(t) ? [0.62, 0.79] : [0.5, 1];
       return {kind: 'zone', lo: Math.min(...r), hi: Math.max(...r)};
     }
-    if (ob) return back && !/unmitigated|fresh|untested|untouched|valid|intact/.test(t) ? {kind: 'blockback'} : {kind: 'block'};
+    if (ob) return back && !/unmitigated|fresh|untested|untouched|valid|intact/.test(t) ? {kind: 'blockback'} : {kind: 'block', requireFresh: /unmitigated|fresh|untested|untouched/.test(t)};
     if (/\bhtf\b|higher[- ]?time|(bias|trend|structure).*(align|agree|same)|(align|agree).*(bias|trend|structure)|with the (trend|bias)/.test(t)) {
       const tfs = [...t.matchAll(/\b(1|2|4)\s?h(?:r|our)?s?\b|\b(daily|1\s?d)\b/g)].map(m => m[1] ? m[1] + 'h' : '1d');
       return {kind: 'htf', tfs: tfs.length ? [...new Set(tfs)] : ['4h']};
@@ -53,7 +53,8 @@
         if (p >= len) {
           let H = true, L = true;
           for (let k = p - len; k <= i && (H || L); k++) { if (k === p) continue; if (k < p ? B[k].high > B[p].high : B[k].high >= B[p].high) H = false; if (k < p ? B[k].low < B[p].low : B[k].low <= B[p].low) L = false; }
-          if (H) hi = nh = {i: p, price: B[p].high, open: true}; if (L) lo = nl = {i: p, price: B[p].low, open: true};
+          if (H) { const pvt = {i: p, price: B[p].high, open: true}; if (!hi || !hi.open || pvt.price >= hi.price || trend < 0) hi = pvt; nh = pvt; }
+          if (L) { const pvt = {i: p, price: B[p].low, open: true}; if (!lo || !lo.open || pvt.price <= lo.price || trend > 0) lo = pvt; nl = pvt; }
         }
         let brk = null; const c = B[i].close;
         if (hi && hi.open && c > hi.price) { hi.open = false; brk = {dir: 1, level: hi.price, from: hi.i}; }
@@ -84,11 +85,21 @@
 
     function newSetup(i, d, from) {
       // where the move began: the furthest candle against it, then the last opposite candle there is the order block
+      // prefer a meaningful-body candle (avoid tiny 1-pipette dojis) and inspect the launch candle (k0 + 1) too
       let k0 = from.start; for (let k = from.start; k <= i; k++) if (d > 0 ? B[k].low < B[k0].low : B[k].high > B[k0].high) k0 = k;
-      let ob = null; for (let k = k0; k >= Math.max(0, k0 - 6); k--) if (d > 0 ? B[k].close < B[k].open : B[k].close > B[k].open) { ob = {i: k, top: B[k].high, bottom: B[k].low, touched: false}; break; }
+      let ob = null, fallbackOb = null;
+      const topScan = Math.min(i - 1, k0 + 1), minBody = 0.15 * atr;
+      for (let k = topScan; k >= Math.max(0, k0 - 6); k--) {
+        const opp = d > 0 ? B[k].close < B[k].open : B[k].close > B[k].open;
+        if (!opp) continue;
+        const cand = {i: k, top: B[k].high, bottom: B[k].low, touched: false, touches: 0, leftAfterTouch: false, mitigated: false};
+        if (!fallbackOb) fallbackOb = cand;
+        if (Math.abs(B[k].close - B[k].open) >= minBody) { ob = cand; break; }
+      }
+      if (!ob) ob = fallbackOb;
       let ext = d > 0 ? -Infinity : Infinity; for (let k = k0; k <= i; k++) ext = d > 0 ? Math.max(ext, B[k].high) : Math.min(ext, B[k].low);
       const org = d > 0 ? B[k0].low : B[k0].high;
-      return {d, i, start: k0, org, ext, ob, brk: from.brk || null, sweep: from.sweep || null, gap: from.gap || null, chk: {}, done: false, late: false};
+      return {d, i, start: k0, org, ext, ob, brk: from.brk || null, sweep: from.sweep || null, gap: from.gap || null, chk: {}, done: false, doneEntry: null, late: false};
     }
     const killOf = s => s.sweep ? s.sweep.extreme : (need('block') || need('blockback')) && s.ob ? side(s.d, s.ob.bottom, s.ob.top) : s.gap && spec.anchor === 'gap' ? side(s.d, s.gap.bottom, s.gap.top) : s.org;
     const stopOf = s => killOf(s) - s.d * 0.1 * atr;
@@ -100,17 +111,32 @@
         return {ok: true, why: `Closed ${up ? 'above' : 'below'} ${f(s.brk.level)}`, mark: {type: 'line', price: s.brk.level, t0: B[s.brk.from].time, t1: B[s.brk.i].time, dir: d}};
       }
       if (r.kind === 'sweep') return {ok: true, why: `${s.sweep.name} ${f(s.sweep.level)} was swept, then price closed back ${up ? 'above' : 'below'}`, mark: {type: 'sweep', price: s.sweep.level, t0: B[s.sweep.from].time, t1: B[s.sweep.i].time, extreme: s.sweep.extreme, dir: d}};
-      if (r.kind === 'block') return s.ob ? {ok: true, why: `${f(s.ob.bottom)} to ${f(s.ob.top)}, ${s.ob.touched ? 'touched and still holding' : 'not touched since'}`, mark: {type: 'box', top: s.ob.top, bottom: s.ob.bottom, t0: B[s.ob.i].time, dir: d}} : {ok: false, wait: 'No clear block at the start of this move'};
+      if (r.kind === 'block') {
+        if (!s.ob) return {ok: false, wait: 'No clear block at the start of this move'};
+        const mark = {type: 'box', top: s.ob.top, bottom: s.ob.bottom, t0: B[s.ob.i].time, dir: d};
+        if (r.requireFresh && s.ob.mitigated) return {ok: false, mark, wait: 'Order block was already mitigated earlier'};
+        return {ok: true, why: `${f(s.ob.bottom)} to ${f(s.ob.top)}, ${s.ob.touched ? 'touched and still holding' : 'not touched since'}`, mark};
+      }
       if (r.kind === 'zone') {
-        const len = Math.abs(s.ext - s.org), back = len ? (up ? s.ext - b.close : b.close - s.ext) / len : 0, p1 = s.ext - d * len * r.lo, p2 = s.ext - d * len * r.hi, lo = Math.min(p1, p2), hi = Math.max(p1, p2), mark = {type: 'box', top: hi, bottom: lo, t0: B[s.start].time, dir: d, soft: true};
-        return back >= r.lo - 1e-9 && back <= r.hi + 1e-9 ? {ok: true, why: `Pulled back ${Math.round(back * 100)}% of the move`, mark} : {ok: false, mark, to: mid(hi, lo, d), band: [Math.min(lo, hi), Math.max(lo, hi)], wait: back > r.hi ? `Went past the zone: ${Math.round(back * 100)}% back` : `Waits for a close between ${f(lo)} and ${f(hi)}`};
+        const len = Math.abs(s.ext - s.org), back = len ? (up ? s.ext - b.close : b.close - s.ext) / len : 0;
+        const wickBack = len ? (up ? s.ext - b.low : b.high - s.ext) / len : 0;
+        const p1 = s.ext - d * len * r.lo, p2 = s.ext - d * len * r.hi, lo = Math.min(p1, p2), hi = Math.max(p1, p2), mark = {type: 'box', top: hi, bottom: lo, t0: B[s.start].time, dir: d, soft: true};
+        if (back >= r.lo - 1e-9 && back <= r.hi + 1e-9) return {ok: true, why: `Pulled back ${Math.round(back * 100)}% of the move`, mark};
+        // Textbook wick rejection: tapped into the zone and rejected strongly in setup direction
+        const dirClose = up ? b.close > b.open : b.close < b.open;
+        if (wickBack >= r.lo - 1e-9 && back <= r.hi + 1e-9 && back >= r.lo * 0.55 && dirClose) {
+          return {ok: true, rejected: true, why: `Rejected from ${Math.round(wickBack * 100)}% zone`, mark};
+        }
+        return {ok: false, mark, to: mid(hi, lo, d), band: [Math.min(lo, hi), Math.max(lo, hi)], wait: back > r.hi ? `Went past the zone: ${Math.round(back * 100)}% back` : `Waits for a close between ${f(lo)} and ${f(hi)}`};
       }
       if (r.kind === 'gap') return s.gap ? {ok: true, why: `Strong candle left a gap, ${f(s.gap.bottom)} to ${f(s.gap.top)}`, mark: {type: 'box', top: s.gap.top, bottom: s.gap.bottom, t0: B[s.gap.i - 2].time, dir: d}} : {ok: false, wait: `Waits for a strong candle ${up ? 'up' : 'down'} that leaves a gap`};
       if (r.kind === 'gapback' || r.kind === 'blockback') {
         const z = r.kind === 'gapback' ? s.gap : s.ob, what = r.kind === 'gapback' ? 'gap' : 'block';
         if (!z) return {ok: false, wait: `Waits for the ${what}`};
-        const from = Math.max(r.kind === 'gapback' ? z.i + 1 : s.i + 1, i - 2); let hit = false; for (let k = from; k <= i; k++) if (B[k].low <= z.top && B[k].high >= z.bottom) hit = true;
-        return hit ? {ok: true, why: `Price came back to the ${what}`} : {ok: false, to: up ? z.top - .2 * (z.top - z.bottom) : z.bottom + .2 * (z.top - z.bottom), band: [z.bottom, z.top], wait: `Waits for price to come back to ${f(up ? z.top : z.bottom)}`};
+        const from = Math.max(r.kind === 'gapback' ? z.i + 1 : s.i + 1, i - RETEST_LOOKBACK); let hit = false; for (let k = from; k <= i; k++) if (B[k].low <= z.top && B[k].high >= z.bottom) hit = true;
+        const far = b.close > z.top ? b.close - z.top : b.close < z.bottom ? z.bottom - b.close : 0;
+        const near = !atr || far <= RETEST_MAX_ATR * atr;
+        return hit && near ? {ok: true, why: `Price came back to the ${what}`} : {ok: false, to: up ? z.top - .2 * (z.top - z.bottom) : z.bottom + .2 * (z.top - z.bottom), band: [z.bottom, z.top], wait: `Waits for price to come back to ${f(up ? z.top : z.bottom)}`};
       }
       if (r.kind === 'htf') {
         const T = r.tfs.map(x => [x.toUpperCase(), opt.htf && opt.htf[x] ? dirAt(opt.htf[x], at(i)) : null]);
@@ -133,11 +159,11 @@
       const avgBody = body; body = i < 14 ? (body * i + bod) / (i + 1) : (body * 13 + bod) / 14;
       spec.rules.forEach(r => { if (r.kind === 'ema') ema[r.n] = i ? ema[r.n] + (b.close - ema[r.n]) * 2 / (r.n + 1) : b.close; });
       const L = big.step(B, i), M = small.step(B, i);
-      // a strong candle that left a gap: known when the candle after it closes
+      // a strong candle that left a gap: known when the candle after it closes (ATR fallback avoids news-spike distortion)
       let gap = null;
-      if (i > 15) { const a = B[i - 2], m = B[i - 1], mb = Math.abs(m.close - m.open), strong = mb >= 1.3 * avgBody && mb >= 0.6 * Math.max(1e-12, m.high - m.low);
+      if (i > 15) { const a = B[i - 2], m = B[i - 1], mb = Math.abs(m.close - m.open), strong = (mb >= 1.25 * avgBody || (atr > 0 && mb >= 0.85 * atr)) && mb >= 0.55 * Math.max(1e-12, m.high - m.low);
         if (strong && b.low > a.high && m.close > m.open && b.low - a.high >= 0.1 * atr) gap = {dir: 1, i, top: b.low, bottom: a.high}; else if (strong && b.high < a.low && m.close < m.open && a.low - b.high >= 0.1 * atr) gap = {dir: -1, i, top: a.low, bottom: b.high}; }
-      // liquidity levels, then sweeps of them: a wick past the level and a close back inside within three candles
+      // liquidity levels, then sweeps of them: a wick past the level and a close back inside within 3 candles (with overshoot cap)
       let sweeps = [];
       if (spec.anchor === 'sweep') {
         const dk = Math.floor(b.time / 86400), hr = Math.floor(b.time % 86400 / 3600);
@@ -145,13 +171,19 @@
         if (hr < 7) { asia.high = Math.max(asia.high, b.high); asia.low = Math.min(asia.low, b.low); asia.n++; asia.i = i; }
         else if (!asia.set) { asia.set = true; if (asia.n * tf >= 3 * 3600 && spec.src.includes('asia')) levels.push({src: 'asia', up: true, price: asia.high, name: 'The Asian high', from: asia.i}, {src: 'asia', up: false, price: asia.low, name: 'The Asian low', from: asia.i}); }
         [[L.nh, true], [L.nl, false]].forEach(([p, up]) => { if (!p) return;
-          const twin = levels.find(x => x.src === 'pivot' && x.up === up && Math.abs(x.price - p.price) <= 0.15 * atr);
+          const twin = levels.find(x => x.src === 'pivot' && x.up === up && i - x.from <= EQUAL_LOOKBACK && Math.abs(x.price - p.price) <= 0.15 * atr);
           if (twin && spec.src.includes('equal')) levels.push({src: 'equal', up, price: up ? Math.max(twin.price, p.price) : Math.min(twin.price, p.price), name: up ? 'Equal highs' : 'Equal lows', from: twin.from});
           if (spec.src.includes('swing')) levels.push({src: 'swing', up, price: p.price, name: up ? 'The last swing high' : 'The last swing low', from: p.i});
           levels.push({src: 'pivot', up, price: p.price, from: p.i}); });
         const RANK = ['asia', 'day', 'equal', 'swing'];
         levels = levels.filter(x => { if (x.from >= i || !(x.up ? b.high > x.price : b.low < x.price)) return i - x.from < 600; if (x.src !== 'pivot') pend.push(Object.assign({at: i, extreme: x.up ? b.high : b.low}, x)); return false; });
-        pend = pend.filter(x => { x.extreme = x.up ? Math.max(x.extreme, b.high) : Math.min(x.extreme, b.low); if (x.up ? b.close < x.price : b.close > x.price) { sweeps.push({dir: x.up ? -1 : 1, level: x.price, name: x.name, extreme: x.extreme, from: x.from, i, rank: RANK.indexOf(x.src)}); return false; } return i - x.at < 2; });
+        pend = pend.filter(x => {
+          x.extreme = x.up ? Math.max(x.extreme, b.high) : Math.min(x.extreme, b.low);
+          const overshoot = x.up ? x.extreme - x.price : x.price - x.extreme;
+          if (atr > 0 && overshoot > SWEEP_MAX_ATR * atr) return false;
+          if (x.up ? b.close < x.price : b.close > x.price) { sweeps.push({dir: x.up ? -1 : 1, level: x.price, name: x.name, extreme: x.extreme, from: x.from, i, rank: RANK.indexOf(x.src)}); return false; }
+          return i - x.at < SWEEP_RECLAIM_BARS;
+        });
         sweeps.sort((a, c) => a.rank - c.rank);
         if (day) { day.high = Math.max(day.high, b.high); day.low = Math.min(day.low, b.low); }
       }
@@ -164,18 +196,36 @@
         else if (L.brk && L.brk.dir !== S.d && !S.sweep) why = 'Structure broke the other way';
         if (why) { write(i, false, `${why}. ${Object.values(S.chk).some(c => c.ok) ? 'All ticks are off' : 'Setup dropped'}`); ended = {why, at: at(i), dir: S.d}; S = null; }
       }
-      // 2. does a new one start?
+      // 2. does a new one start? Protect a maturing same-direction setup from being wiped prematurely!
       let start = null;
       if (spec.anchor === 'sweep') { const w = sweeps[0]; if (w && !(S && S.d === w.dir && S.done === false && S.brk)) start = {d: w.dir, start: Math.max(0, i - 3), sweep: w}; }
       else if (spec.anchor === 'gap') { if (gap) start = {d: gap.dir, start: Math.max(0, i - 6), gap}; }
       else if (spec.anchor && L.brk && (spec.anchor === 'break' || L.brk.kind === spec.anchor)) start = {d: L.brk.dir, start: L.brk.from, brk: L.brk};
+      else if (spec.anchor && M.brk && !S && (spec.anchor === 'break' || M.brk.kind === spec.anchor) && atr > 0 && Math.abs(b.close - M.brk.level) >= 0.05 * atr) {
+        start = {d: M.brk.dir, start: M.brk.from, brk: M.brk};
+      }
+      if (start && S && S.d === start.d && !S.done && (S.met || 0) >= 2) {
+        // Keep the maturing setup alive — only refresh its extension and attach a new gap if missing.
+        S.ext = S.d > 0 ? Math.max(S.ext, b.high) : Math.min(S.ext, b.low);
+        if (!S.gap && start.gap) S.gap = start.gap;
+        start = null;
+      }
       let fresh = false;
       if (start) { const again = !!S; S = newSetup(i, start.d, start); fresh = true; ended = null; write(i, true, `${again ? 'A newer' : 'New'} ${S.d > 0 ? 'buy' : 'sell'} setup: ${S.sweep ? `${S.sweep.name} was swept` : S.brk ? `closed ${S.d > 0 ? 'above' : 'below'} ${f(S.brk.level)}` : 'strong candle with a gap'}`); }
       if (!S) return;
-      // 3. carry it forward
+      // 3. carry it forward (track OB first tap vs spent mitigation after bouncing >= 0.75 ATR away)
       if (!fresh) {
         S.ext = S.d > 0 ? Math.max(S.ext, b.high) : Math.min(S.ext, b.low);
-        if (S.ob && !S.ob.touched && (S.d > 0 ? b.low <= S.ob.top : b.high >= S.ob.bottom)) S.ob.touched = true;
+        if (S.ob) {
+          const hitNow = S.d > 0 ? b.low <= S.ob.top : b.high >= S.ob.bottom;
+          if (hitNow) {
+            if (S.ob.leftAfterTouch) S.ob.mitigated = true;
+            S.ob.touched = true;
+            S.ob.touches = (S.ob.touches || 0) + 1;
+          } else if (S.ob.touched && atr > 0 && (S.d > 0 ? b.close > S.ob.top + 0.75 * atr : b.close < S.ob.bottom - 0.75 * atr)) {
+            S.ob.leftAfterTouch = true;
+          }
+        }
         if (S.sweep) {
           if (!S.brk && M.brk && M.brk.dir === S.d) S.brk = M.brk;
           if (!S.gap && gap && gap.dir === S.d) S.gap = gap;
@@ -192,9 +242,13 @@
       }
       const all = spec.market.filter(r => r.required); S.met = all.filter(r => S.chk[r.id].ok).length;
       if (!S.done && all.length && S.met === all.length) {
-        const stop = stopOf(S), risk = Math.abs(b.close - stop); S.done = true; S.doneAt = at(i); S.doneI = i;
-        done.push({i, t: at(i), d: S.d, entry: b.close, stop, risk, room: risk ? (S.d > 0 ? S.ext - b.close : b.close - S.ext) / risk : 0});
-        write(i, true, 'Everything on the chart lines up');
+        const stop = stopOf(S), risk = Math.abs(b.close - stop), room = risk ? Math.max(0, (S.d > 0 ? S.ext - b.close : b.close - S.ext) / risk) : 0;
+        const htfDirs = opt.htf ? Object.keys(opt.htf).map(k => dirAt(opt.htf[k], at(i))).filter(Boolean) : [];
+        const htfDir = htfDirs.length ? (htfDirs.every(x => x === S.d) ? S.d : htfDirs.every(x => x === -S.d) ? -S.d : 0) : null;
+        const quality = scoreSetup({dir: S.d, risk, room}, b, atr, {htfDir, needRR: spec.need, spreadShare: opt.spreadShare ?? null, obMitigated: !!(S.ob && S.ob.mitigated)});
+        S.done = true; S.doneAt = at(i); S.doneI = i; S.doneEntry = b.close; S.doneRisk = risk; S.quality = quality;
+        done.push({i, t: at(i), d: S.d, entry: b.close, stop, risk, room, quality});
+        write(i, true, `Everything on the chart lines up (${quality.grade} · ${quality.score}/100)`);
       }
     }
 
@@ -202,7 +256,11 @@
     const n = B.length, last = n ? B[n - 1] : null, out = {spec, n, at: last ? at(n - 1) : null, price: last ? last.close : null, atr, log, done, ended, setup: null, checks: {}, met: 0, total: spec.market.filter(r => r.required).length};
     if (S) {
       const stop = stopOf(S), risk = Math.abs(last.close - stop);
-      out.setup = {dir: S.d, since: at(S.i), key: `${S.d}@${B[S.i].time}`, complete: S.met === out.total && out.total > 0, completedAt: S.doneAt || null, fresh: S.done && n - 1 - S.doneI <= 1, stop, kill: killOf(S), minor: S.minor, last: S.ext, risk, room: risk ? Math.max(0, (S.d > 0 ? S.ext - last.close : last.close - S.ext) / risk) : 0};
+      const room = risk ? Math.max(0, (S.d > 0 ? S.ext - last.close : last.close - S.ext) / risk) : 0;
+      const htfDirs = opt.htf ? Object.keys(opt.htf).map(k => dirAt(opt.htf[k], at(n - 1))).filter(Boolean) : [];
+      const htfDir = htfDirs.length ? (htfDirs.every(x => x === S.d) ? S.d : htfDirs.every(x => x === -S.d) ? -S.d : 0) : null;
+      const quality = S.quality || scoreSetup({dir: S.d, risk, room}, last, atr, {htfDir, needRR: spec.need, spreadShare: opt.spreadShare ?? null, obMitigated: !!(S.ob && S.ob.mitigated)});
+      out.setup = {dir: S.d, since: at(S.i), key: `${S.d}@${B[S.i].time}`, complete: S.met === out.total && out.total > 0, completedAt: S.doneAt || null, fresh: S.done && n - 1 - S.doneI <= 1, entry: last.close, doneEntry: S.doneEntry, doneRisk: S.doneRisk, stop, kill: killOf(S), minor: S.minor, last: S.ext, risk, room, obMitigated: !!(S.ob && S.ob.mitigated), quality};
       out.checks = S.chk; out.met = S.met;
     } else if (spec.anchor && n) {
       const T = big.trend, h = big.hi && big.hi.open ? big.hi.price : null, l = big.lo && big.lo.open ? big.lo.price : null, any = [h != null && `above ${f(h)}`, l != null && `below ${f(l)}`];
@@ -229,8 +287,9 @@
       const sl = x.entry - x.d * x.risk, tp = x.entry + x.d * need * x.risk, cost = x.risk ? (spread || 0) / x.risk : 0;
       for (let j = x.i + 1; j < B.length; j++) { if (x.d > 0 ? B[j].low <= sl : B[j].high >= sl) return Object.assign({r: -1 - cost, end: j}, x); if (x.d > 0 ? B[j].high >= tp : B[j].low <= tp) return Object.assign({r: need - cost, end: j}, x); }
       return Object.assign({r: null}, x);
-    }), c = L.filter(x => x.r != null);
-    return {list: L, n: c.length, won: c.filter(x => x.r > 0).length, open: L.length - c.length, avg: c.length ? c.reduce((a, x) => a + x.r, 0) / c.length : null};
+    }), c = L.filter(x => x.r != null), ap = L.filter(x => x.r != null && x.quality && x.quality.grade === 'A+');
+    return {list: L, n: c.length, won: c.filter(x => x.r > 0).length, open: L.length - c.length, avg: c.length ? c.reduce((a, x) => a + x.r, 0) / c.length : null,
+      aPlus: {n: ap.length, won: ap.filter(x => x.r > 0).length, avg: ap.length ? ap.reduce((a, x) => a + x.r, 0) / ap.length : null}};
   }
   /* Is the ticket's stop on the safe side of the setup? */
   function stopCheck(setup, dir, sl, f) {
@@ -240,5 +299,84 @@
     if (dir !== setup.dir) return {ok: false, wait: `The ticket is set to ${dir > 0 ? 'buy' : 'sell'}, this setup is a ${setup.dir > 0 ? 'buy' : 'sell'}`};
     return (setup.dir > 0 ? sl <= setup.kill : sl >= setup.kill) ? {ok: true, why: `Your stop is past ${f(setup.kill)}`} : {ok: false, wait: `Your stop is inside the setup. It belongs past ${f(setup.kill)}`};
   }
-  return {TF, readRule, compile, follow, follower, trendLine, dirAt, outcomes, stopCheck};
+  /* Quantitative 5-pillar Setup Quality Grader (closed-candle evidence only — never promises certainty). */
+  function scoreSetup(setup, bar, atr, opts) {
+    const o = opts || {}, d = setup && setup.dir < 0 ? -1 : 1, up = d > 0;
+    const needRR = num(o.needRR) || 2, spreadShare = o.spreadShare != null && Number.isFinite(+o.spreadShare) ? +o.spreadShare : null;
+    const htfDir = o.htfDir === 1 || o.htfDir === -1 ? o.htfDir : o.htfDir === 0 ? 0 : null;
+    const obMitigated = !!o.obMitigated, risk = Math.max(0, num(setup && setup.risk) || 0), room = Math.max(0, num(setup && setup.room) || 0);
+    const a = Math.max(0, num(atr) || 0);
+    const reasons = [], cautions = [];
+
+    // 1. Reaction / Rejection candle (0–25)
+    let pReact = 12;
+    if (bar && Number.isFinite(+bar.high) && Number.isFinite(+bar.low) && Number.isFinite(+bar.open) && Number.isFinite(+bar.close)) {
+      const rng = Math.max(1e-12, bar.high - bar.low);
+      const body = Math.abs(bar.close - bar.open);
+      const dirClose = up ? bar.close > bar.open : bar.close < bar.open;
+      const rejWick = up ? Math.min(bar.open, bar.close) - bar.low : bar.high - Math.max(bar.open, bar.close);
+      if ((dirClose && body / rng >= 0.45) || rejWick / rng >= 0.35) {
+        pReact = dirClose || rejWick / rng >= 0.45 ? 25 : 12;
+        if (pReact === 25) reasons.push(dirClose ? 'Closed in setup direction' : 'Strong rejection wick');
+        else cautions.push('Neutral bar — confirm follow-through');
+      } else {
+        pReact = dirClose ? 12 : 0;
+        cautions.push(dirClose ? 'Modest candle reaction' : 'No rejection candle yet');
+      }
+    }
+
+    // 2. Higher-timeframe alignment (0–25)
+    let pHtf = 12;
+    if (htfDir === d) { pHtf = 25; reasons.push('Higher timeframe agrees'); }
+    else if (htfDir === -d) { pHtf = 0; cautions.push('Counter-HTF trend'); }
+    else { pHtf = 12; cautions.push('HTF neutral or loading'); }
+
+    // 3. Clean structural room (0–20)
+    let pRoom = 0;
+    if (room >= needRR * 0.9) { pRoom = 20; reasons.push(`Clean room (${room.toFixed(1)}R)`); }
+    else if (room >= needRR * 0.55) { pRoom = 10; cautions.push(`Moderate room (${room.toFixed(1)}R)`); }
+    else { pRoom = 0; cautions.push('Tight room before opposing swing'); }
+
+    // 4. Origin freshness & stop geometry (0–15)
+    let pOrigin = 0;
+    const goodStop = a <= 0 || risk >= 0.4 * a;
+    if (!obMitigated && goodStop) { pOrigin = 15; reasons.push('Fresh zone & healthy stop'); }
+    else if (!obMitigated || goodStop) { pOrigin = 8; cautions.push(obMitigated ? 'Spent / mitigated zone' : 'Tight stop vs ATR'); }
+    else { pOrigin = 0; cautions.push('Tight stop or spent zone'); }
+
+    // 5. Execution cost & calmness (0–15)
+    let pCost = 0;
+    const rngNow = bar && Number.isFinite(+bar.high - +bar.low) ? bar.high - bar.low : 0;
+    const calmBar = a <= 0 || rngNow <= 1.6 * a;
+    const goodSpread = spreadShare == null || spreadShare <= 0.10;
+    if (goodSpread && calmBar) { pCost = 15; reasons.push('Low spread & calm candle'); }
+    else if ((spreadShare == null || spreadShare <= 0.16) && (a <= 0 || rngNow <= 2.1 * a)) {
+      pCost = 7;
+      if (!goodSpread) cautions.push(`Spread is ${Math.round(spreadShare * 100)}% of stop`);
+      if (!calmBar) cautions.push('Wide signal candle');
+    } else {
+      pCost = 0;
+      cautions.push('High spread or over-extended bar');
+    }
+
+    const score = pReact + pHtf + pRoom + pOrigin + pCost;
+    const grade = score >= 80 ? 'A+' : score >= 60 ? 'B' : 'C';
+    const label = grade === 'A+' ? 'A+ High Conviction' : grade === 'B' ? 'B Standard Match' : 'C Caution — Wait for reaction';
+    return {score, grade, label, reasons, cautions, pillars: {reaction: pReact, htf: pHtf, room: pRoom, origin: pOrigin, cost: pCost}};
+  }
+  /* Is a completed setup still fresh to enter right now, or has price already moved too far? */
+  function freshness(setup, livePrice) {
+    if (!setup || !(livePrice > 0)) return {ok: false, reason: 'gone', label: 'Setup is over'};
+    if (setup.dir > 0 ? livePrice <= setup.kill : livePrice >= setup.kill) {
+      return {ok: false, reason: 'invalidated', label: 'Too late, price passed stop'};
+    }
+    const base = num(setup.doneEntry) || num(setup.entry) || livePrice;
+    const risk = num(setup.doneRisk) || num(setup.risk) || Math.abs(base - setup.stop);
+    const movedR = risk > 0 ? setup.dir * (livePrice - base) / risk : 0;
+    if (movedR >= 0.75) {
+      return {ok: false, reason: 'moved', label: 'Too late, price has moved', movedR: +movedR.toFixed(2)};
+    }
+    return {ok: true, movedR: +movedR.toFixed(2)};
+  }
+  return {TF, readRule, compile, follow, follower, trendLine, dirAt, outcomes, stopCheck, scoreSetup, freshness};
 });

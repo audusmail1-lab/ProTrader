@@ -533,6 +533,42 @@ class PropStore:
         )
         return updated
 
+    def reset_breach(self, user_id: Any, account_id: str, *, disable: bool = False) -> Optional[dict[str, Any]]:
+        """Reset a false breach flag (e.g. caused by a balance mismatch with a smaller personal account)."""
+        uid = str(user_id)
+        now = time.time()
+        acct = self.get_account(uid, account_id)
+        if not acct:
+            return None
+        init_b = float(acct.get("initial_balance") or 0.0)
+        cur_b = float(acct.get("balance") or 0.0)
+        updates: dict[str, Any] = {
+            "is_breached": False,
+            "is_daily_locked": False,
+            "status": "safe",
+            "updated_at": now,
+        }
+        if init_b > 0 and cur_b < init_b * 0.25:
+            updates["balance"] = init_b
+            updates["equity"] = init_b
+            updates["day_start_balance"] = init_b
+            updates["day_start_equity"] = init_b
+            updates["hwm_balance"] = max(float(acct.get("hwm_balance") or 0.0), init_b)
+            updates["hwm_equity"] = max(float(acct.get("hwm_equity") or 0.0), init_b)
+        updated = self.update_telemetry(account_id, updates)
+        if disable:
+            updated = self.toggle_account(uid, account_id, is_enabled=False, activate=False)
+        self.record_audit_event(
+            account_id,
+            uid,
+            "BREACH_RESET",
+            f"Breach flag reset{' and Prop Mode disabled' if disable else ''}.",
+            severity="warning",
+            payload={"disable": bool(disable), "restored_balance": updates.get("balance")},
+            created_at=now,
+        )
+        return updated
+
     def delete_account(self, user_id: Any, account_id: str) -> bool:
         uid = str(user_id)
         with self._lock, self._conn() as db:

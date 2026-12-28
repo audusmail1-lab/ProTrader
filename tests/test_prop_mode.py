@@ -677,6 +677,33 @@ def test_sync_from_ctrader_state_skips_auto_bind_on_balance_mismatch():
     assert untouched["status"] == "safe"
 
 
+def test_process_account_tick_blocks_false_breach_on_scale_mismatch_and_reset_breach():
+    store = PropStore(os.path.join(_TMPDIR, "scale_guard.db"))
+    worker = PropWorker(store)
+    acct = store.create_account("u_scale", {
+        "preset_id": "FTMO_2STEP_STANDARD",
+        "broker_type": "ctrader_live",
+        "broker_account_id": "777000",
+        "initial_balance": 10_000.0,
+    })
+    res = worker.process_account_tick(acct["id"], 204.71, 204.71, now_ts=1770000000.0)
+    assert res and res.get("skipped_mismatch") is True
+    after = store.get_account("u_scale", acct["id"])
+    assert after["is_breached"] is False
+    assert after["balance"] == 10_000.0
+    events = store.list_audit_events("u_scale", acct["id"])
+    assert any(e["event_type"] == "BALANCE_SCALE_MISMATCH" for e in events)
+
+    # Simulate a pre-existing stuck breach row and verify reset_breach restores cleanly
+    store.update_telemetry(acct["id"], {"balance": 204.71, "equity": 204.71, "is_breached": True, "is_daily_locked": True, "status": "breached"})
+    reset = store.reset_breach("u_scale", acct["id"], disable=True)
+    assert reset["is_breached"] is False
+    assert reset["is_daily_locked"] is False
+    assert reset["is_enabled"] is False
+    assert reset["status"] == "safe"
+    assert reset["balance"] == 10_000.0
+
+
 def test_sync_from_ctrader_state_10k_and_external_order():
     store = PropStore(os.path.join(_TMPDIR, "sync10k.db"))
     worker = PropWorker(store)

@@ -485,14 +485,56 @@
     return raw ? computeLocalMetrics(raw) : null;
   }
 
+  function currentWorkspaceRoute() {
+    if (typeof acctRoute === 'function') {
+      try {
+        const r = acctRoute();
+        if (!r || !r.kind) return { kind: 'paper', real: false, brokerId: '' };
+        let brokerId = '';
+        if (r.kind === 'ctr' && typeof CTR !== 'undefined' && typeof CTR.account === 'function') {
+          const ca = CTR.account();
+          brokerId = ca && ca.id != null ? String(ca.id) : '';
+        }
+        return { kind: String(r.kind), real: !!r.real, brokerId };
+      } catch (_) {
+        return { kind: 'paper', real: false, brokerId: '' };
+      }
+    }
+    // Standalone VM unit tests do not define workspace routing globals
+    if (typeof CTR === 'undefined' && typeof LIVE === 'undefined') return null;
+    return { kind: 'paper', real: false, brokerId: '' };
+  }
+
+  function matchesCurrentWorkspaceAccount(acct) {
+    if (!acct) return false;
+    const route = currentWorkspaceRoute();
+    if (!route) return true;
+    const bt = String(acct.broker_type || 'paper').toLowerCase();
+    if (route.kind === 'paper') return bt === 'paper';
+    if (route.kind === 'mt5') return bt === 'mt5';
+    if (route.kind === 'ctr') {
+      const wantType = route.real ? 'ctrader_live' : 'ctrader_demo';
+      if (bt !== wantType) return false;
+      if (!route.brokerId) return false;
+      return String(acct.broker_account_id || '') === route.brokerId;
+    }
+    return false;
+  }
+
+  function activeAccountForCurrentRoute() {
+    const enabled = STATE.accounts.filter(a => a && a.is_enabled && matchesCurrentWorkspaceAccount(a));
+    if (!enabled.length) return null;
+    const picked = enabled.find(a => a.id === STATE.activeId) || enabled[0];
+    return computeLocalMetrics(picked);
+  }
+
   function isActive() {
-    const a = activeAccount();
-    return !!(a && a.is_enabled);
+    return !!activeAccountForCurrentRoute();
   }
 
   function maxRiskPct() {
-    const a = activeAccount();
-    if (!a || !a.is_enabled) return 1;
+    const a = activeAccountForCurrentRoute();
+    if (!a) return 1;
     const cap = num(a.effective_max_risk_pct != null ? a.effective_max_risk_pct : a.max_risk_per_trade_pct, 1);
     return Math.max(0.1, Math.min(1, cap));
   }
@@ -799,8 +841,8 @@
   }
 
   function validateTicket(params) {
-    const a = activeAccount();
-    if (!a || !a.is_enabled) {
+    const a = activeAccountForCurrentRoute();
+    if (!a) {
       STATE.lastPreTrade = null;
       clearPropOtStatus();
       return { block: false, decision: 'ALLOW', msg: '' };
@@ -814,7 +856,7 @@
 
   function applySuggestedLots() {
     const res = STATE.lastPreTrade;
-    const a = activeAccount();
+    const a = activeAccountForCurrentRoute() || activeAccount();
     if (!res || !a) return false;
     let changed = false;
     if (Number.isFinite(res.suggested_risk_pct) && typeof S !== 'undefined') {
@@ -845,8 +887,8 @@
   function renderTicket(container) {
     const el = container || document.getElementById('otProp');
     if (!el) return;
-    const a = activeAccount();
-    if (!a || !a.is_enabled) {
+    const a = activeAccountForCurrentRoute();
+    if (!a) {
       el.style.display = 'none';
       el.innerHTML = '';
       clearPropOtStatus();
@@ -889,6 +931,7 @@
       <div class="ot-prop-acts">
         ${res.missing_sl ? `<button type="button" class="prop-sl-btn" data-prop-act="enableSl">Add Required Stop Loss</button>` : ''}
         ${dec === 'RESIZE_SUGGESTED' ? `<button type="button" class="prop-resize-btn" data-prop-act="autoResize">1-Tap Auto-Resize${res.suggested_lots ? ` (${esc(res.suggested_lots)} lots)` : ''}</button>` : ''}
+        ${res.block ? `<button type="button" class="prop-ot-link" data-prop-act="toggleOffMatched">Turn Prop Mode Off</button>` : ''}
         <button type="button" class="prop-ot-link" data-prop-act="openModal">Prop Hub</button>
       </div>
     `;
@@ -899,11 +942,11 @@
     const hud = document.getElementById('propHudBar');
     const railBtn = document.getElementById('wsGoProp');
     const railBadge = document.getElementById('propRailBadge');
-    const a = activeAccount();
+    const a = activeAccountForCurrentRoute();
 
-    if (railBtn) railBtn.classList.toggle('prop-on', !!(a && a.is_enabled));
+    if (railBtn) railBtn.classList.toggle('prop-on', !!a);
     if (railBadge) {
-      if (a && a.is_enabled) {
+      if (a) {
         const sm = statusMeta(a.status);
         railBadge.hidden = false;
         railBadge.textContent = a.outside_trade_alert ? '!' : 'ON';
@@ -914,7 +957,7 @@
     }
 
     if (!hud) return;
-    if (!a || !a.is_enabled) {
+    if (!a) {
       hud.hidden = true;
       hud.classList.remove('is-compact');
       hud.innerHTML = '';
@@ -1163,6 +1206,12 @@
             <button type="button" class="prop-btn danger" data-prop-act="closeAllPositions">Close All Positions</button>
             <button type="button" class="prop-btn" data-prop-act="ackOutside">Acknowledge</button>
           </div>
+        </div>` : ''}
+      ${a.status === 'breached' || a.is_breached ? `
+        <div class="prop-warn-strip">
+          <span>✕ Marked as breached. If this came from a balance mismatch with another account, reset or turn Prop Mode off for this profile.</span>
+          <button type="button" class="prop-btn" data-prop-act="resetBreach" data-prop-id="${esc(a.id)}">Reset False Breach</button>
+          <button type="button" class="prop-btn danger" data-prop-act="toggleOffMatched">Turn Off</button>
         </div>` : ''}
       ${(a.is_daily_locked || a.status === 'locked') && !a.is_breached ? `
         <div class="prop-banner warn">
@@ -1924,6 +1973,42 @@
       else if (act === 'close') close();
       else if (act === 'tab') open(btn.dataset.propTab || 'overview');
       else if (act === 'toggleOff') await toggle(false);
+      else if (act === 'toggleOffMatched') {
+        const m = activeAccountForCurrentRoute() || activeAccount();
+        if (m) {
+          STATE.activeId = m.id;
+          await toggle(false);
+        }
+      }
+      else if (act === 'resetBreach') {
+        const id = btn.dataset.propId || (activeAccount() && activeAccount().id);
+        const raw = id && STATE.accounts.find(x => x.id === id);
+        if (!raw) return;
+        if (STATE.serverAvailable && STATE.signedIn && !raw._local) {
+          try {
+            const res = await apiFetch(`/accounts/${encodeURIComponent(id)}/reset-breach`, { method: 'POST', body: { disable: false } });
+            if (res && res.account) updateAccountInState(res.account);
+            toast('False breach flag reset.', 3200);
+          } catch (e) {
+            toast('✕ ' + e.message, 4500);
+            return;
+          }
+        } else {
+          raw.is_breached = false;
+          raw.is_daily_locked = false;
+          raw.status = 'safe';
+          if (raw.initial_balance > 0 && raw.balance < raw.initial_balance * 0.25) {
+            raw.balance = raw.initial_balance;
+            raw.equity = raw.initial_balance;
+            raw.day_start_balance = raw.initial_balance;
+            raw.day_start_equity = raw.initial_balance;
+          }
+          saveLocalPreview();
+          toast('False breach flag reset.', 3200);
+        }
+        renderAll();
+        if (typeof OT !== 'undefined') OT.render();
+      }
       else if (act === 'toggleAccount') await toggle();
       else if (act === 'toggleCompact') {
         STATE.compact = !STATE.compact;
@@ -2210,6 +2295,8 @@
     renderHud,
     renderAccountOption,
     activeAccount,
+    activeAccountForCurrentRoute,
+    onAccountChange: renderAll,
     _state: STATE,
   };
 
