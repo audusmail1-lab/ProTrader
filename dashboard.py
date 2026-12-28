@@ -731,17 +731,17 @@ def chart_data(ticker: str,
         epochs = [int(pd.Timestamp(i).timestamp()) if hasattr(i, "timestamp") else 0 for i in idx]
         def col(c): return [round(float(v), 4) for v in df[c]]
 
-        # Stochastic %K / %D (14-period) — use full history for accuracy
-        low14   = full["Low"].rolling(14).min().tail(candles)
-        high14  = full["High"].rolling(14).max().tail(candles)
-        denom   = (high14 - low14).replace(0, float("nan"))
-        stoch_k = ((df["Close"].values - low14.values) / denom.values * 100).round(2)
-        stoch_d_series = (
-            full["Close"].rolling(14).apply(
-                lambda x: (x[-1] - x.min()) / (x.max() - x.min()) * 100
-                          if x.max() != x.min() else 50, raw=True
-            ).rolling(3).mean().tail(candles)
-        )
+        # Stochastic %K / %D (14-period, full history for accuracy). %D must
+        # be %K's own 3-period SMA — the standard definition, and the one
+        # traders read %K/%D crossovers against — not an independent
+        # oscillator computed from Close's rolling range, which tracks a
+        # different number entirely or anti-correlate with %K.
+        low14_full   = full["Low"].rolling(14).min()
+        high14_full  = full["High"].rolling(14).max()
+        denom_full   = (high14_full - low14_full).replace(0, float("nan"))
+        stoch_k_full = (full["Close"] - low14_full) / denom_full * 100
+        stoch_k = stoch_k_full.tail(candles).round(2)
+        stoch_d_series = stoch_k_full.rolling(3).mean().tail(candles)
 
         # ADX series (compute on full history for accuracy, tail for display)
         _adx_full, _, _ = _calc_adx(full)   # scalar for latest bar
@@ -1231,7 +1231,7 @@ def backtest(ticker: str,
 
 
 @app.get("/api/stream/{ticker}")
-async def stream_ticker(ticker: str, interval_s: int = 15):
+async def stream_ticker(request: Request, ticker: str, interval_s: int = 15):
     interval_s = max(5, min(int(interval_s or 15), 120))   # the app asks for 10; never let a client spin the pool
     """
     Server-Sent Events: pushes latest price + day stats every interval_s seconds.
@@ -1288,6 +1288,8 @@ async def stream_ticker(ticker: str, interval_s: int = 15):
     async def generate():
         tick = 0
         while True:
+            if await request.is_disconnected():
+                break   # client gone (dropped WiFi, backgrounded, closed) — stop polling Yahoo Finance for nobody
             try:
                 loop = asyncio.get_event_loop()
                 price, prev, day_h, day_l, volume = await loop.run_in_executor(
