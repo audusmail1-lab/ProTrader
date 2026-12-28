@@ -4692,6 +4692,12 @@ const FLAG_SVG = {
   NZD: '<rect width="20" height="20" fill="#1F3A7A"/><path d="M0 0L10 10M10 0L0 10" stroke="#fff" stroke-width="2"/><path d="M5 0V10M0 5H10" stroke="#fff" stroke-width="2.6"/><path d="M5 0V10M0 5H10" stroke="#C8102E" stroke-width="1.3"/><circle cx="15" cy="5" r="1.1" fill="#C8102E" stroke="#fff" stroke-width=".5"/><circle cx="13" cy="10" r="1.1" fill="#C8102E" stroke="#fff" stroke-width=".5"/><circle cx="16.6" cy="9.5" r="1" fill="#C8102E" stroke="#fff" stroke-width=".5"/><circle cx="15" cy="15.5" r="1.2" fill="#C8102E" stroke="#fff" stroke-width=".5"/>',
   CAD: '<rect width="20" height="20" fill="#fff"/><rect width="5" height="20" fill="#D52B1E"/><rect x="15" width="5" height="20" fill="#D52B1E"/><path d="M10 5l1 2.2 1.6-.6-.5 2.8 1.6-.8-.4 1.6 1.2.6-2.6 2 .3 1.2H10.4V16h-.8v-2H7.4l.3-1.2-2.6-2 1.2-.6-.4-1.6 1.6.8-.5-2.8 1.6.6z" fill="#D52B1E"/>',
   CHF: '<rect width="20" height="20" fill="#D52B1E"/><path d="M8.4 4.5h3.2v3.9h3.9v3.2h-3.9v3.9H8.4v-3.9H4.5V8.4h3.9z" fill="#fff"/>',
+  MXN: '<rect width="6.7" height="20" fill="#006847"/><rect x="6.7" width="6.6" height="20" fill="#fff"/><rect x="13.3" width="6.7" height="20" fill="#CE1126"/><circle cx="10" cy="10" r="1.9" fill="#8C6239"/>',
+  PLN: '<rect width="20" height="10" fill="#fff"/><rect y="10" width="20" height="10" fill="#DC143C"/>',
+  DE: '<rect width="20" height="6.7" fill="#111827"/><rect y="6.7" width="20" height="6.6" fill="#DD0000"/><rect y="13.3" width="20" height="6.7" fill="#FFCE00"/>',
+  FR: '<rect width="6.7" height="20" fill="#0055A4"/><rect x="6.7" width="6.6" height="20" fill="#fff"/><rect x="13.3" width="6.7" height="20" fill="#EF4135"/>',
+  NL: '<rect width="20" height="6.7" fill="#AE1C28"/><rect y="6.7" width="20" height="6.6" fill="#fff"/><rect y="13.3" width="20" height="6.7" fill="#21468B"/>',
+  HK: '<rect width="20" height="20" fill="#DE2910"/><g fill="#fff">' + Array.from({length:5},(_,i)=>{const a=-90+i*72;return `<ellipse cx="10" cy="6.6" rx="1.6" ry="3" transform="rotate(${a} 10 10)"/>`;}).join('') + '</g><circle cx="10" cy="10" r="1.1" fill="#DE2910"/>',
   XAU: '<defs><radialGradient id="gAu" cx=".35" cy=".3"><stop offset="0" stop-color="#FFE9A3"/><stop offset="1" stop-color="#C9962B"/></radialGradient></defs><rect width="20" height="20" fill="url(#gAu)"/><text x="10" y="13.4" text-anchor="middle" font-size="8" font-weight="700" fill="#6B4A0B" font-family="Geist,sans-serif">Au</text>',
   XAG: '<defs><radialGradient id="gAg" cx=".35" cy=".3"><stop offset="0" stop-color="#F4F6FA"/><stop offset="1" stop-color="#9AA3B2"/></radialGradient></defs><rect width="20" height="20" fill="url(#gAg)"/><text x="10" y="13.4" text-anchor="middle" font-size="8" font-weight="700" fill="#465061" font-family="Geist,sans-serif">Ag</text>',
   XPT: '<defs><radialGradient id="gPt" cx=".35" cy=".3"><stop offset="0" stop-color="#E5E9F0"/><stop offset="1" stop-color="#7E8A9B"/></radialGradient></defs><rect width="20" height="20" fill="url(#gPt)"/><text x="10" y="13.4" text-anchor="middle" font-size="8" font-weight="700" fill="#1E293B" font-family="Geist,sans-serif">Pt</text>',
@@ -4715,8 +4721,29 @@ function volMedallionSVG(tier, is1s, idKey) {
   const badge = is1s ? '<rect x="10.2" y="12.1" width="9.2" height="7.2" rx="3.4" fill="#312E81" stroke="#A5B4FC" stroke-width="0.75"/><text x="14.8" y="17.3" text-anchor="middle" font-size="5.2" font-weight="800" fill="#FFFFFF" font-family="ui-sans-serif,system-ui,sans-serif">1s</text>' : '';
   return `<span class="pico" aria-hidden="true"><svg class="pico-s" viewBox="0 0 20 20"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${pal.bgTop}"/><stop offset="1" stop-color="${pal.bg}"/></linearGradient></defs><circle cx="10" cy="10" r="10" fill="url(#${gid})"/><circle cx="10" cy="10" r="9.1" fill="none" stroke="${pal.accent}" stroke-width="1.45" stroke-opacity="0.9"/><text x="10" y="${is1s ? '11.4' : '12.6'}" text-anchor="middle" font-size="${fz}" font-weight="800" fill="#F8FAFC" font-family="ui-sans-serif,system-ui,sans-serif" letter-spacing="-0.45">V${tier}</text>${badge}</svg></span>`;
 }
+const INDEX_BADGE = {
+  frxNAS100: { flag:'USD', num:'100', accent:'#38BDF8', bg:'#0F2236', bgTop:'#1B3B5C', sub:'US Index · Nasdaq 100' },
+  frxSPX500: { flag:'USD', num:'500', accent:'#60A5FA', bg:'#13203A', bgTop:'#1E3563', sub:'US Index · S&P 500' },
+  frxUS30:   { flag:'USD', num:'30',  accent:'#F59E0B', bg:'#261D10', bgTop:'#423117', sub:'US Index · Dow Jones 30' },
+  OTC_FTSE:  { flag:'GBP', num:'100', accent:'#60A5FA', bg:'#162235', bgTop:'#243B5A', sub:'UK Index · FTSE 100' },
+  OTC_GDAXI: { flag:'DE',  num:'40',  accent:'#F59E0B', bg:'#241E14', bgTop:'#3D321C', sub:'Germany Index · DAX 40' },
+  OTC_FCHI:  { flag:'FR',  num:'40',  accent:'#60A5FA', bg:'#162235', bgTop:'#243B5A', sub:'France Index · CAC 40' },
+  OTC_SX5E:  { flag:'EUR', num:'50',  accent:'#60A5FA', bg:'#162235', bgTop:'#243B5A', sub:'Europe Index · Euro Stoxx 50' },
+  OTC_AEX:   { flag:'NL',  num:'25',  accent:'#FB923C', bg:'#271B14', bgTop:'#432B1D', sub:'Netherlands Index · AEX 25' },
+  OTC_SSMI:  { flag:'CHF', num:'20',  accent:'#F43F5E', bg:'#2A1418', bgTop:'#471F26', sub:'Swiss Index · SMI 20' },
+  OTC_N225:  { flag:'JPY', num:'225', accent:'#FB7185', bg:'#2A1418', bgTop:'#471F26', sub:'Japan Index · Nikkei 225' },
+  OTC_HSI:   { flag:'HK',  num:'50',  accent:'#F43F5E', bg:'#2A1418', bgTop:'#471F26', sub:'Hong Kong Index · Hang Seng 50' },
+  OTC_AS51:  { flag:'AUD', num:'200', accent:'#2DD4BF', bg:'#122628', bgTop:'#1B4042', sub:'Australia Index · ASX 200' },
+};
 function synPairIcon(p) {
   const id = p && p.id || '';
+  const ix = INDEX_BADGE[id];
+  if (ix && FLAG_SVG[ix.flag]) {
+    const fz = ix.num.length >= 3 ? '7.4' : '9.0';
+    const ls = ix.num.length >= 3 ? '-0.45' : '-0.3';
+    const gid = `ix_${id.replace(/[^a-zA-Z0-9_]/g, '')}`;
+    return `<span class="pico" aria-hidden="true">${flagCircle(ix.flag)}<svg class="pico-f" viewBox="0 0 20 20"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${ix.bgTop}"/><stop offset="1" stop-color="${ix.bg}"/></linearGradient></defs><rect width="20" height="20" fill="url(#${gid})"/><circle cx="10" cy="10" r="9.1" fill="none" stroke="${ix.accent}" stroke-width="1.35" stroke-opacity="0.9"/><text x="10" y="13.2" text-anchor="middle" font-size="${fz}" font-weight="800" fill="#F8FAFC" font-family="ui-sans-serif,system-ui,sans-serif" letter-spacing="${ls}">${ix.num}</text></svg></span>`;
+  }
   let m;
   if ((m = /^R_(\d+)$/.exec(id))) return volMedallionSVG(Number(m[1]), false, id);
   if ((m = /^1HZ(\d+)V$/.exec(id))) return volMedallionSVG(Number(m[1]), true, id);
@@ -4743,9 +4770,10 @@ function pairIcon(p) {
   return `<span class="pico pico-emoji" aria-hidden="true">${p && p.flag || ''}</span>`;
 }
 // The header names both currencies of a forex pair under its symbol.
-const CCY_NAME = { EUR:'Euro', USD:'US Dollar', GBP:'Pound', JPY:'Yen', AUD:'Aussie Dollar', CAD:'Canadian Dollar', CHF:'Swiss Franc', NZD:'Kiwi Dollar', XAU:'Gold', XAG:'Silver', XPT:'Platinum', XPD:'Palladium' };
+const CCY_NAME = { EUR:'Euro', USD:'US Dollar', GBP:'Pound', JPY:'Yen', AUD:'Aussie Dollar', CAD:'Canadian Dollar', CHF:'Swiss Franc', NZD:'Kiwi Dollar', MXN:'Mexican Peso', PLN:'Polish Zloty', XAU:'Gold', XAG:'Silver', XPT:'Platinum', XPD:'Palladium' };
 function symSubtitle(p) {
   const id = p && p.id || '';
+  if (INDEX_BADGE[id]) return INDEX_BADGE[id].sub;
   if (/^R_\d+$/.test(id)) return 'Synthetic · Volatility';
   if (/^1HZ\d+V$/.test(id)) return 'Synthetic · Volatility 1s';
   if (/^CRASH/.test(id)) return 'Synthetic · Crash Index';
@@ -21140,7 +21168,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v182-quant-icons';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v183-index-icons';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
