@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v184-ctrader-resilience', () => {
-  assert.match(html, /const SHELL_BUILD = 'v184-ctrader-resilience';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v184-ctrader-resilience';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v185-day-isolation', () => {
+  assert.match(html, /const SHELL_BUILD = 'v185-day-isolation';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v185-day-isolation';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -39,11 +39,11 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v184
     '/static/plan-watch-v1.js?v=v161-playbook-prop',
     '/static/plan-story.js?v=v146-20261224',
     '/static/plan-story-v1.js?v=v146-20261224',
-    '/static/day-v1.js?v=v161-playbook-prop',
+    '/static/day-v1.js?v=v185-day-isolation',
     '/static/replay-core.js?v=v136-20261223',
     '/static/trade-review-v1.js?v=v147-20261224',
     '/static/trade-review-v1.css?v=v182-quant-icons',
-    '/static/day-v1.css?v=v161-playbook-prop',
+    '/static/day-v1.css?v=v185-day-isolation',
     '/static/sessions-v1.js?v=v103-20261215',
     '/static/frvp-poc-v1.js?v=v145-20261224',
     '/static/multichart-v1.js?v=v151-20261225',
@@ -404,4 +404,83 @@ test('Quant Medallion SVG icons cover ALL 89 instruments deterministically with 
   assert.equal(ctx.symSubtitle(map.frxUS30), 'US Index · Dow Jones 30');
   assert.equal(ctx.symSubtitle(map.frxUSDMXN), 'US Dollar · Mexican Peso');
   assert.equal(ctx.symSubtitle(map.frxUSDPLN), 'US Dollar · Polish Zloty');
+});
+
+test('Trading Day isolates counts strictly to active account, excludes APEX bot trades, and renders calendar headers + row icons', async () => {
+  const dayCore = fs.readFileSync(path.join(ROOT, 'static/day-core.js'), 'utf8');
+  const dayJs = fs.readFileSync(path.join(ROOT, 'static/day-v1.js'), 'utf8');
+  let route = { kind: 'ctr', label: 'cTrader demo', real: false };
+  const now = Date.now();
+  const yday = new Date(now - 86400000).toISOString().slice(0, 10);
+  const dxEl = {
+    id: 'dx', hidden: true, innerHTML: '', scrollTop: 0,
+    setAttribute() {}, focus() {}, contains: () => false,
+    querySelectorAll: () => [],
+  };
+  const mockPositions = [
+    { key: 'paper|idapex-1@1', account: 'paper', mode: 'apex', ref: '#apex-1', sym: 'R_75', pair: 'Vol 75', side: 'sell', entry: 100, exit: 90, c: 8999, r: 1.93, closeTime: now - 1000, openTime: now - 60000, fromApp: true, flags: new Set(['revenge']) },
+    { key: 'paper|idapex-2@1', account: 'paper', mode: 'apex', ref: '#apex-2', sym: 'JD25', pair: 'Jump 25', side: 'sell', entry: 50, exit: 51, c: -1505, r: -0.59, closeTime: now - 2000, openTime: now - 60000, fromApp: true, flags: new Set(['overcap']) },
+    { key: 'paper|idman-1@1', account: 'paper', mode: 'guided', ref: '#man-1', sym: 'frxEURUSD', pair: 'EUR/USD', side: 'buy', entry: 1.08, exit: 1.079, c: -1000, r: -1, closeTime: now - 3000, openTime: now - 60000, fromApp: true, flags: new Set(['sizeup']) },
+    { key: 'ctrader:1001|999', account: 'ctrader:1001', mode: 'guided', ref: 'position 999', sym: 'frxXAUUSD', pair: 'XAU/USD', side: 'sell', entry: 3586, exit: 3584, c: 4059, r: 0.42, closeTime: now - 4000, openTime: now - 60000, fromApp: true, flags: new Set() },
+  ];
+  const mockEng = {
+    POS: mockPositions,
+    RULE_IDS: ['revenge', 'sizeup', 'overcap'],
+    CK: { revenge: { name: 'Revenge' }, sizeup: { name: 'Size up' }, overcap: { name: 'Over cap' } },
+    money: c => (c < 0 ? '−$' : '+$') + (Math.abs(c) / 100).toFixed(2),
+    acctShort: a => a === 'paper' ? 'Paper' : 'cTrader demo',
+  };
+  const sandbox = {
+    console, Date, Math, JSON, Map, Set, Number, String, Array, Object, RegExp, Intl,
+    setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
+    document: {
+      readyState: 'loading', hidden: false, activeElement: null,
+      documentElement: { style: {} },
+      body: { appendChild() {} },
+      getElementById: id => id === 'dx' ? dxEl : null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+      createElement: () => dxEl,
+    },
+    localStorage: {
+      _m: new Map(),
+      getItem(k) { return this._m.get(k) || null; },
+      setItem(k, v) { this._m.set(k, String(v)); },
+      removeItem(k) { this._m.delete(k); },
+    },
+    ACCOUNT: { user: () => null, booted: () => true },
+    acctRoute: () => route,
+    CTR: { account: () => ({ id: '1001' }), acctName: () => 'cTrader demo', state: { balance: 10000, equity: 10000, positions: [], openedToday: [] }, routing: () => route.kind === 'ctr' },
+    PAIR_MAP: { frxXAUUSD: { label: 'XAU/USD' }, frxEURUSD: { label: 'EUR/USD' } },
+    pairIcon: p => `<svg data-ico="${p.label}"></svg>`,
+    JV3: { dayEngine: () => mockEng, dayLoad: async () => {}, noteOf: () => null },
+    fetch: async () => ({ ok: false, status: 404, json: async () => ({}) }),
+  };
+  sandbox.window = sandbox;
+  vm.runInNewContext(`${dayCore}\n${dayJs}`, sandbox);
+  const TDAY = sandbox.TDAY;
+  TDAY._state().DAYS.set('me|' + yday, { acct: 'me', date: yday, sum: { trades: 5, breaks: 4, answered: 0 } });
+
+  // Active account = cTrader demo: sees ONLY XAU/USD trade (0 breaks, 1 to review), excludes Paper & APEX
+  const ctrView = TDAY.view();
+  assert.equal(ctrView.trades, 1);
+  assert.equal(ctrView.breaks, 0);
+  assert.equal(ctrView.toReview, 1);
+  const ydayView = TDAY.view(yday);
+  assert.equal(ydayView.breaks, 0, 'legacy shared me|<date>.sum must not pollute active account breaks');
+
+  // Render Today view -> must show weekday headers and XAU/USD SVG icon, never Vol 75 / Jump 25
+  TDAY.open('today', 'review');
+  assert.match(dxEl.innerHTML, /class="dx-cal-hd"/);
+  assert.match(dxEl.innerHTML, /<span>M<\/span><span>T<\/span><span>W<\/span><span>T<\/span><span>F<\/span><span>S<\/span><span>S<\/span>/);
+  assert.match(dxEl.innerHTML, /data-ico="XAU\/USD"/);
+  assert.doesNotMatch(dxEl.innerHTML, /Vol 75|Jump 25|EUR\/USD/);
+
+  // Switch active account to Paper: sees ONLY the 1 manual EUR/USD trade (excludes 2 APEX bot trades)
+  route = { kind: 'paper', label: 'Paper', real: false };
+  const paperView = TDAY.view();
+  assert.equal(paperView.trades, 1);
+  assert.equal(paperView.breaks, 1);
+  assert.equal(paperView.f.list[0].pair, 'EUR/USD');
 });

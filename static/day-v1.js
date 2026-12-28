@@ -141,14 +141,21 @@
   const cash = v => { const s = safe(() => acctRoute().kind === 'ctr' ? CTR.money(Math.abs(v)) : otMoney(Math.abs(v)), '$' + Math.abs(v).toFixed(2)); return (v > 0.004 ? '+' : v < -0.004 ? '−' : '') + String(s).replace(/^[-−+]/, ''); };
   const plain = v => cash(Math.abs(v)).replace(/^\+/, '');
 
-  /* ── each day's trades, from the journal's own engine ── */
-  let byDay = null, byEng = null;
+  /* ── each day's trades, from the journal's own engine (isolated to the active account; APEX bot trades excluded) ── */
+  const isManual = p => !!p && p.mode !== 'apex' && !String(p.ref || '').startsWith('#apex-') && !String(p.reason || '').startsWith('APEX');
+  let byDay = null, byEng = null, byAcct = null;
   function trades() {
     const E = safe(() => window.JV3.dayEngine(), null);
     if (!E) return new Map();
-    if (byEng === E && byDay) return byDay;
-    byDay = new Map(); byEng = E;
-    E.POS.forEach(p => { const k = C.dayKey(p.closeTime, TZ); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(p); });
+    const curAcct = acctKey();
+    if (byEng === E && byAcct === curAcct && byDay) return byDay;
+    byDay = new Map(); byEng = E; byAcct = curAcct;
+    E.POS.forEach(p => {
+      if (!isManual(p) || (curAcct && p.account !== curAcct)) return;
+      const k = C.dayKey(p.closeTime, TZ);
+      if (!byDay.has(k)) byDay.set(k, []);
+      byDay.get(k).push(p);
+    });
     return byDay;
   }
   /* A cTrader trade opened outside the app has no recorded stop, so "no stop" is unknown there, not a break. */
@@ -156,9 +163,10 @@
   const broke = p => rulesOf(p).length > 0;
   const ruleName = id => safe(() => byEng.CK[id].name, id);
   function dayFacts(date) {
+    const curAcct = acctKey();
     const list = trades().get(date) || [], isToday = date === today(), open = isToday ? facts().open : 0;
-    const over = [...DAYS.entries()].filter(([k]) => k.endsWith('|' + date)).reduce((n, [, r]) => n + (r.overrides || []).length, 0);
-    const s = rec('me', date).sum;
+    const over = curAcct ? (rec(curAcct, date).overrides || []).length : 0;
+    const s = curAcct ? rec(curAcct, date).sum : null;
     let trd = list.length, ans = list.filter(p => p.follow).length, br = list.filter(broke).length;
     if (!isToday && s && s.trades > trd) { trd = s.trades; ans = Math.max(ans, s.answered || 0); br = Math.max(br, (s.breaks || 0) - over); }
     return {trades: trd + open, open, answered: ans, breaks: br + over, over, list};
@@ -167,8 +175,8 @@
   /* Days count from the first one the trader used this on; older trades are history, not failures. */
   const firstDay = () => [...DAYS.keys()].filter(k => k.startsWith('me|')).map(k => k.slice(3)).sort()[0] || today();
   function history(n) {
-    const t = today(), out = [], from = firstDay();
-    for (let i = n - 1; i >= 0; i--) { const d = C.addDays(t, -i), has = d >= from && (DAYS.has('me|' + d) || trades().has(d)); out.push(has || d === t ? view(d) : {date: d, result: 'none', why: ''}); }
+    const t = today(), curAcct = acctKey(), out = [], from = firstDay();
+    for (let i = n - 1; i >= 0; i--) { const d = C.addDays(t, -i), has = d >= from && (DAYS.has('me|' + d) || (curAcct && DAYS.has(curAcct + '|' + d)) || trades().has(d)); out.push(has || d === t ? view(d) : {date: d, result: 'none', why: ''}); }
     return out;
   }
   const streak = () => C.streak(history(90).filter(d => d.result !== 'none' && d.result !== 'open' && d.result !== 'neutral'));
@@ -519,7 +527,7 @@
   function stepReview(v) {
     const L = v.f.list.slice().sort((a, b) => (a.follow ? 1 : 0) - (b.follow ? 1 : 0) || a.closeTime - b.closeTime);
     if (!L.length) return '<p class="dx-dim">Closed trades land here with two quick questions each.</p>';
-    return L.map(p => `<details class="dx-trade" ${p.follow ? '' : 'open'}><summary><i class="dx-dot ${p.follow ? 'done' : ''}" aria-hidden="true">${p.follow ? '✓' : ''}</i><span class="grow"><b>${esc(p.pair)}</b> <span class="dx-dim">${esc(p.side)} · ${clock(p.closeTime)}</span></span><span class="${tone(p.c)}">${money(p.c)}${p.r != null ? `<small>${rTxt(p.r)}</small>` : ''}</span></summary><div class="dx-tq">${questions(p)}<div class="dx-foot">${btn(p.done ? 'Open the review' : 'Review and replay', 'full', p.key, p.done ? 'ghost' : 'pri')}</div></div></details>`).join('')
+    return L.map(p => `<details class="dx-trade" ${p.follow ? '' : 'open'}><summary><i class="dx-dot ${p.follow ? 'done' : ''}" aria-hidden="true">${p.follow ? '✓' : ''}</i>${flagIco(p)}<span class="grow"><b>${esc(p.pair)}</b> <span class="dx-dim">${esc(p.side)} · ${clock(p.closeTime)}</span></span><span class="${tone(p.c)}">${money(p.c)}${p.r != null ? `<small>${rTxt(p.r)}</small>` : ''}</span></summary><div class="dx-tq">${questions(p)}<div class="dx-foot">${btn(p.done ? 'Open the review' : 'Review and replay', 'full', p.key, p.done ? 'ghost' : 'pri')}</div></div></details>`).join('')
       + `<div class="dx-foot"><span class="dx-dim">Answers are saved in your journal.</span>${btn('Open the journal', 'journal', null, 'ghost')}</div>`;
   }
   function stepClose(v) {
@@ -538,6 +546,7 @@
       ${y.toReview ? `<div class="dx-note warn">Yesterday still has ${plural(y.toReview, 'trade')} to review. ${btn('Finish it', 'yday', null, 'sm')}</div>` : ''}
       <ol class="dx-steps">${v.steps.map((s, i) => `<li class="${s.state} ${cur === s.id ? 'cur' : ''}"><button type="button" class="dx-step" data-dx="step" data-v="${s.id}" aria-expanded="${cur === s.id}"><i aria-hidden="true">${s.state === 'done' ? '✓' : s.state === 'broken' ? '✕' : i + 1}</i><b>${s.name}</b><span>${s.note}</span></button>${cur === s.id ? `<div class="dx-body">${BODY[s.id](v)}</div>` : ''}</li>`).join('')}</ol></div>
       <aside><section class="dx-card"><h3>${k.cur ? plural(k.cur, 'kept day') + ' in a row' : 'Kept days'}</h3>
+        <div class="dx-cal-hd" aria-hidden="true"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div>
         <div class="dx-cal" role="list">${'<span></span>'.repeat(pad)}${H.map(d => { const sv = k.saved.includes(d.date), t = `${dateTxt(d.date)}: ${sv ? 'not kept, saved by your freeze' : RES[d.result]}`; return `<span role="listitem" class="${sv ? 'saved' : d.result}" title="${t}${d.why ? ' (' + esc(d.why) + ')' : ''}" aria-label="${t}">${d.result === 'kept' ? '✓' : d.result === 'broken' ? '✕' : +d.date.slice(8)}</span>`; }).join('')}</div>
         <p class="dx-dim">${k.best ? `Best run ${k.best}.` : 'Your first kept day starts the count.'}${k.freeze ? ' One freeze saved: the next broken day will not end your run.' : k.saved.length ? ' The amber day was saved by a freeze.' : ''}</p>
         <details><summary>What counts as kept?</summary><p class="dx-dim">You prepared, no rule was broken and every closed trade was reviewed. A prepared day with no setup also counts. Days without trading change nothing. Every seven kept days earns one freeze. Profit is never part of it.</p></details></section>
@@ -601,7 +610,10 @@
 
   function tabReviews() {
     const R = st.rv; if (!R.key) R.key = today();
-    const pr = C.periodOf(R.kind, R.key), all = (trades(), byEng ? byEng.POS : []), accts = [...new Set(all.map(p => p.account))];
+    const curAcct = acctKey();
+    if (!R.picked) R.acct = curAcct || 'all';
+    const pr = C.periodOf(R.kind, R.key), all = (trades(), byEng ? byEng.POS.filter(isManual) : []);
+    const accts = [...new Set((curAcct ? [curAcct] : []).concat(all.map(p => p.account)))];
     const list = all.filter(p => { const k = C.dayKey(p.closeTime, TZ); return k >= pr.a && k <= pr.b && (R.acct === 'all' || p.account === R.acct); }), s = C.stats(list, broke), nk = `review:${R.acct}:${R.kind}:${pr.a}`, n = safe(() => window.JV3.noteOf(nk), null) || {};
     const last = C.stats(all.filter(p => { const q = C.periodOf(R.kind, C.shift(R.kind, pr.a, -1)), k = C.dayKey(p.closeTime, TZ); return k >= q.a && k <= q.b && (R.acct === 'all' || p.account === R.acct); }), broke);
     const title = R.kind === 'd' ? dateTxt(pr.a, {weekday: 'long', month: 'long'}) : R.kind === 'w' ? `${dateTxt(pr.a, {weekday: undefined})} – ${dateTxt(pr.b, {weekday: undefined})}` : dateTxt(pr.a, {weekday: undefined, day: undefined, month: 'long', year: 'numeric'});
@@ -609,7 +621,7 @@
     const cnt = {}; list.forEach(p => rulesOf(p).forEach(i => { cnt[i] = (cnt[i] || 0) + 1; })); const top = Object.entries(cnt).sort((a, b) => b[1] - a[1]);
     const kept = R.kind === 'd' ? null : history(120).filter(d => d.date >= pr.a && d.date <= pr.b);
     const cmp = last.n && s.n && R.kind !== 'd' ? `The ${R.kind === 'w' ? 'week' : 'month'} before: ${money(last.netC)} from ${plural(last.n, 'trade')}, ${pc(last.n - last.breaks, last.n)} clean.` : '';
-    const nm = a => safe(() => a === 'paper' ? 'Paper' : a.startsWith('import:') ? 'Imported ' + a.slice(7) : CTR.acctName(), a);
+    const nm = a => safe(() => a === 'paper' ? 'Paper' : a.startsWith('import:') ? 'Imported ' + a.slice(7) : byEng.acctShort(a) || CTR.acctName(), a);
     return `<div class="dx-rvbar"><div class="dx-seg" role="group" aria-label="Review length">${[['d', 'Day'], ['w', 'Week'], ['m', 'Month']].map(([k, t]) => `<button type="button" data-dx="rvkind" data-v="${k}" aria-pressed="${R.kind === k}">${t}</button>`).join('')}</div>
       <div class="dx-pager"><button type="button" data-dx="rvgo" data-v="-1" aria-label="Earlier">‹</button><b>${title}</b><button type="button" data-dx="rvgo" data-v="1" aria-label="Later" ${pr.b >= today() ? 'disabled' : ''}>›</button></div>
       ${accts.length > 1 ? `<select data-dxc="rvacct" aria-label="Account"><option value="all">All accounts</option>${accts.map(a => `<option value="${esc(a)}" ${R.acct === a ? 'selected' : ''}>${esc(nm(a))}</option>`).join('')}</select>` : ''}</div>
@@ -755,7 +767,7 @@
     if (['prompt', 'bar', 'talk', 'feel'].includes(c)) savePrefs({[c]: t.checked}).catch(x => say(x.message));
     if (c === 'pwtf') { t.blur(); window.PLANW.act.pwtf(t.value); }
     if (c === 'planbook') { t.blur(); savePrefs({active: t.value}).then(paint).catch(x => say(x.message)); }
-    if (c === 'rvacct') { st.rv.acct = t.value; t.blur(); render(true); }
+    if (c === 'rvacct') { st.rv.acct = t.value; st.rv.picked = true; t.blur(); render(true); }
     if (c === 'focus') { t.blur(); afterStep(); render(true); }
     if (l && st.draft) {
       const d = st.draft;
@@ -766,9 +778,10 @@
 
   /* ── keeping time ── */
   function syncSum(now) {
-    const t = today(), f = dayFacts(t), s = {trades: f.trades - f.open, answered: f.answered, breaks: f.breaks, netC: f.list.reduce((a, p) => a + p.c, 0)}, sig = t + JSON.stringify(s);
+    const key = acctKey(); if (!key) return;
+    const t = today(), f = dayFacts(t), s = {trades: f.trades - f.open, answered: f.answered, breaks: f.breaks, netC: f.list.reduce((a, p) => a + p.c, 0)}, sig = key + '|' + t + JSON.stringify(s);
     if (!s.trades || sig === st.sumSig || (!now && Date.now() - (st.sumAt || 0) < 20000)) return;
-    st.sumSig = sig; st.sumAt = Date.now(); patch('me', t, {sum: s});
+    st.sumSig = sig; st.sumAt = Date.now(); patch(key, t, {sum: s});
   }
   function paint() { if (!ready) return; paintBar(); paintPlan(); render(); }
   function beat() {
@@ -776,6 +789,8 @@
     const u = user() ? String(user().id || user().email || 1) : null;
     if (uid !== u && safe(() => ACCOUNT.booted(), false)) { const was = uid; uid = u; if (was !== null || (u && !signed) || (!u && signed)) { DAYS.clear(); booksIn = false; safe(() => window.JV3.forgetDay()); load(); return; } }
     const t = today(), key = acctKey(), f = facts(), h = hits(), tk = safe(() => S.sym + '|' + S.tf, '');
+    if (st.lastAcct && st.lastAcct !== key) { fcAt = 0; byDay = null; byAcct = null; if (!st.rv.picked) st.rv.acct = key || 'all'; }
+    st.lastAcct = key;
     if (tk && tk === st.tfKey) { if (Date.now() - st.tfAt >= 5000 && !st.tfDone) { st.tfDone = true; planSet(o => { const [a, b] = tk.split('|'); (o.seen[a] = o.seen[a] || {})[b] = Date.now(); }); } } else { st.tfKey = tk; st.tfAt = Date.now(); st.tfDone = false; }
     if (st.day && st.day !== t) { st.step = null; if (signed) load(); }                       // a new day begins
     st.day = t;
@@ -807,7 +822,7 @@
 
   /* A setup is news only while a trade could follow it: not past a limit, and not in a market already open. */
   const wantsSetup = sym => !hits().length && !openTrades().some(p => p.sym === sym);
-  const bookScore = pb => { trades(); return byEng && window.JPRO ? safe(() => window.JPRO.scorePlaybooks(books(), byEng.POS, []).find(x => x.pb.id === pb.id), null) : null; };
+  const bookScore = pb => { trades(); return byEng && window.JPRO ? safe(() => window.JPRO.scorePlaybooks(books(), byEng.POS.filter(isManual), []).find(x => x.pb.id === pb.id), null) : null; };
   const markPlanRead = () => { planSet(o => { o.read = Date.now(); }); did('playbook'); paint(); };
   window.TDAY = {hush, tell, wantsSetup, did, isOpen, bookScore, activeBook: active, markPlanRead, review, process, flagNames, acctName: id => safe(() => byEng.acctShort(id), ''), endDay: () => { ACT.endday(); open('today'); }, open, close, gate, mark, onOrder, onPaperClose, onCtrClose, renderTicket, ticketCtx, reason: () => st.why.trim(), activePlaybook: () => (active() ? P.active : null), paint, reload: load, view: d => view(d || today()), broke, rulesOf,
     _state: () => ({P, DAYS, st, TZ, signed, ready}), _facts: () => { fcAt = 0; return facts(); }};
