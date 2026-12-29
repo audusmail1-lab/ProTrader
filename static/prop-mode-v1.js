@@ -342,18 +342,23 @@
     return { source: 'preview', balance: 50000, equity: 50000, connected: true, lastSyncMs: Date.now() };
   }
 
+  /* Runs on the app's own Paper account. The setup form saves 'paper_practice'. */
+  const isPractice = a => ['paper', 'paper_practice', 'practice'].includes(String((a && a.broker_type) || 'paper').toLowerCase());
+
   function computeLocalMetrics(acct) {
     const cfg = acct.rules_config || {};
     const phaseKey = acct.phase || 'phase_1';
     const phases = cfg.phases || {};
     const ph = phases[phaseKey] || phases.phase_1 || {};
     const initial = num(acct.initial_balance, 50000);
-    const live = liveBrokerTelemetry();
+    const live = liveBrokerTelemetry(), practice = isPractice(acct);
     const useLive = acct._local && (acct.broker_type === 'paper_practice' || acct.broker_type === 'ctrader_demo' || acct.broker_type === 'ctrader_live');
     const rawBal = acct.balance != null ? acct.balance : acct.current_balance;
     const rawEq = acct.equity != null ? acct.equity : acct.current_equity;
-    const balance = rawBal != null && !useLive ? num(rawBal, initial) : (useLive ? live.balance : initial);
-    const equity = rawEq != null && !useLive ? num(rawEq, balance) : (useLive ? live.equity : balance);
+    /* Paper often holds another amount than the challenge (10,000 against 100,000). Unless the two were matched, that gap is not a loss. */
+    const apart = practice && useLive && (live.balance < initial * (.95 - num(ph.max_loss_pct, 10) / 100) || live.balance > initial * 1.5);
+    const balance = apart ? initial : rawBal != null && !useLive ? num(rawBal, initial) : (useLive ? live.balance : initial);
+    const equity = apart ? initial + live.equity - live.balance : rawEq != null && !useLive ? num(rawEq, balance) : (useLive ? live.equity : balance);
 
     const dayStartBal = num(acct.day_start_balance, initial);
     const dayStartEq = num(acct.day_start_equity, dayStartBal);
@@ -398,7 +403,8 @@
     const targetProg = targetAmt && targetAmt > 0 ? Math.max(0, Math.min(100, (netProfit / targetAmt) * 100)) : 0;
 
     const connState = acct.connection_state || (live.connected ? 'live' : 'disconnected');
-    const lastSyncTs = num(acct.last_sync_ts, Math.floor(live.lastSyncMs / 1000));
+    /* A practice account has no broker to go quiet, so its age never counts. A disconnect played from the Command Center still does. */
+    const lastSyncTs = practice && connState !== 'disconnected' ? Math.floor(Date.now() / 1000) : num(acct.last_sync_ts, Math.floor(live.lastSyncMs / 1000));
     const ageSec = Math.max(0, Math.floor(Date.now() / 1000) - lastSyncTs);
 
     let status = acct.status || 'safe';
@@ -510,7 +516,7 @@
     const route = currentWorkspaceRoute();
     if (!route) return true;
     const bt = String(acct.broker_type || 'paper').toLowerCase();
-    if (route.kind === 'paper') return bt === 'paper' || bt === 'paper_practice' || bt === 'practice';      // the setup form saves 'paper_practice'
+    if (route.kind === 'paper') return isPractice(acct);
     if (route.kind === 'mt5') return bt === 'mt5';
     if (route.kind === 'ctr') {
       const wantType = route.real ? 'ctrader_live' : 'ctrader_demo';

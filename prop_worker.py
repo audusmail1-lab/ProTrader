@@ -13,7 +13,7 @@ from typing import Any, Callable, Optional
 
 import prop_engine
 import prop_presets
-from prop_store import PropStore
+from prop_store import PRACTICE_BROKERS, PropStore
 
 log = logging.getLogger("prop_worker")
 
@@ -309,7 +309,7 @@ class PropWorker:
 
         conn = connection_state or (
             "disconnected" if acct.get("connection_state") == "disconnected"
-            else ("practice" if acct.get("broker_type") in ("practice", "paper_practice") else "connected")
+            else ("practice" if acct.get("broker_type") in PRACTICE_BROKERS else "connected")
         )
         status = prop_engine.classify_status(
             {
@@ -651,7 +651,7 @@ class PropWorker:
         ts = float(now_ts if now_ts is not None else time.time())
         flagged: list[str] = []
         for acct in self.store.list_enabled_accounts():
-            if acct.get("broker_type") == "practice" or acct.get("connection_state") == "practice":
+            if acct.get("broker_type") in PRACTICE_BROKERS or acct.get("connection_state") == "practice":
                 continue
             last_sync = float(acct.get("last_sync_ts") or 0.0)
             if last_sync > 0 and (ts - last_sync) > self.stale_after_s:

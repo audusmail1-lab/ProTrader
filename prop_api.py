@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 import prop_engine
 import prop_presets
-from prop_store import PropStore, get_store
+from prop_store import PRACTICE_BROKERS, PropStore, get_store
 from prop_worker import PropWorker
 
 log = logging.getLogger("prop_api")
@@ -342,7 +342,7 @@ def mount(
         if not live_synced:
             bal = float(bal_override if bal_override is not None else acct["balance"])
             eq = float(eq_override if eq_override is not None else acct["equity"])
-            conn = "practice" if btype in ("practice", "paper_practice") else "connected"
+            conn = "practice" if btype in PRACTICE_BROKERS else "connected"
             prop_worker.process_account_tick(
                 account_id,
                 bal,
@@ -423,7 +423,7 @@ def mount(
                 now_ts=now_ts,
             )
         elif event == "clear_disconnect":
-            conn = "practice" if acct.get("broker_type") == "practice" else "connected"
+            conn = "practice" if acct.get("broker_type") in PRACTICE_BROKERS else "connected"
             prop_worker.process_account_tick(
                 account_id, acct["balance"], acct["equity"], now_ts=now_ts, connection_state=conn
             )

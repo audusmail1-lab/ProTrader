@@ -402,6 +402,23 @@ def run_prop_mode_browser(tmp_dir: str, shot_dir: str = "") -> None:
             assert not after_resize["errs"], f"Unexpected validation errors after auto-resize: {after_resize['errs']}"
             assert after_resize["otStatusText"] == "", f"Expected stale Prop #otStatus to clear, got {after_resize['otStatusText']!r}"
 
+            # 2b2. No broker sends a practice account a heartbeat: ten minutes later it is still safe and trades are still allowed
+            quiet = page.evaluate("""
+              (async () => {
+                await PROP.refresh();
+                const real = Date.now; Date.now = () => real() + 600e3;
+                try {
+                  PROP.renderHud(); const a = PROP.activeAccountForCurrentRoute();
+                  return {
+                    status: a.status, link: a.connection_state,
+                    pill: document.querySelector('#propHudBar .prop-status-pill')?.getAttribute('data-status'),
+                    block: PROP.validateTicket({sym: S.sym, side: TK.side, type: TK.type, sl: TK.sl, slOn: TK.slOn, volume: TK.volume, riskPct: S.riskPct}).block,
+                  };
+                } finally { Date.now = real; PROP.renderHud(); OT.render(); }
+              })()
+            """)
+            assert quiet == {"status": "safe", "link": "practice", "pill": "safe", "block": False}, f"A quiet practice account was locked: {quiet}"
+
             # 2c. Simulate Disconnect -> DISCONNECTED + Order Ticket lockout -> Clear Disconnect
             disc_res = page.evaluate(f"""
               (async () => {{
@@ -593,6 +610,38 @@ def run_prop_mode_browser(tmp_dir: str, shot_dir: str = "") -> None:
             assert m_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
             m_ctx.close()
+
+            # ── PART C: a guest practises a $100,000 challenge on a $10,000 Paper account ──
+            g_ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+            g_page = g_ctx.new_page()
+            g_page.on("pageerror", lambda e: page_errors.append("guest: " + str(e)))
+            g_page.add_init_script(ISOLATE_FEED)
+            g_page.goto(f"{base}/app", wait_until="networkidle", timeout=25000)
+            g_page.wait_for_function(
+                "typeof CH !== 'undefined' && CH.ready && typeof PROP !== 'undefined' && PROP._state.booted && typeof OT !== 'undefined'",
+                timeout=15000,
+            )
+            g_page.evaluate(SEED_EURUSD)
+            g_page.evaluate("S.balance = 10000; PROP.open('setup')")      # what Paper starts with; the practice chart above gives itself 100,000
+            g_page.select_option("#propBrokerType", "paper_practice")
+            g_page.locator('#propModal [data-prop-act="saveAccount"]').click()
+            g_page.wait_for_function("PROP.active()", timeout=5000)
+            read = """
+              (money => {
+                if (money) S.balance = money;
+                const a = PROP.activeAccountForCurrentRoute();
+                return [S.balance, a.initial_balance, a.status, Math.round(a.daily_loss_used)];
+              })
+            """
+            guest = g_page.evaluate(read, None)
+            assert guest == [10000, 100000, "safe", 0], f"The gap between Paper and the challenge was read as a loss: {guest}"
+            # matched to the challenge, a real loss still counts
+            assert g_page.evaluate(read, 100000) == [100000, 100000, "safe", 0]
+            assert g_page.evaluate(read, 96000)[2:] == ["caution", 4000]
+            assert g_page.evaluate(read, 95600)[2:] == ["danger", 4400]
+            assert g_page.evaluate(read, 94900)[2:] == ["breached", 5100]
+            assert g_page.evaluate(read, 89000)[2:] == ["breached", 11000]
+            g_ctx.close()
             browser.close()
 
         non_preview_console = [

@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import time
 import types
 from datetime import datetime, timezone
 from pathlib import Path
@@ -344,6 +345,45 @@ def test_consistency_and_cross_account_conflicts():
     )
     assert len(conflicts) == 1
     assert conflicts[0]["type"] == "CROSS_ACCOUNT_HEDGING"
+
+
+# ── 5b. Practice accounts run on the app's own Paper account: no broker will ever send them a heartbeat
+def test_practice_accounts_are_never_waited_on():
+    path = os.path.join(_TMPDIR, "practice_test.db")
+    store = PropStore(path)
+    sent_alerts: list[str] = []
+
+    class FakeNotify:
+        def send_user_alert(self, user_id, title, body, **kw):
+            sent_alerts.append(title)
+            return {"sent": True}
+
+    worker = PropWorker(store, notify_mod=FakeNotify(), stale_after_s=45.0)
+    kinds = ("paper_practice", "practice", "paper")          # the setup form saves the first
+    ids = {b: store.create_account("u9", {"preset_id": "FTMO_2STEP_STANDARD", "initial_balance": 100_000.0, "broker_type": b})["id"]
+           for b in (*kinds, "ctrader_demo")}
+    assert [store.get_account("u9", ids[b])["connection_state"] for b in kinds] == ["practice"] * 3
+    assert store.get_account("u9", ids["ctrader_demo"])["connection_state"] == "connected"
+
+    # an hour of silence: only the broker account is locked, and only its owner is told
+    later = time.time() + 3600
+    os.environ["PROP_ALLOW_TEST_ALERTS"] = "1"
+    try:
+        assert worker.check_staleness(now_ts=later) == [ids["ctrader_demo"]]
+    finally:
+        os.environ.pop("PROP_ALLOW_TEST_ALERTS", None)
+    assert len(sent_alerts) == 1
+    for b in kinds:
+        assert store.enrich_account(store.get_account("u9", ids[b]), now_ts=later)["status"] == "safe", b
+
+    # accounts an earlier version marked by mistake are put right when the server starts; a breach, a lock and a broker account stay
+    off = {"connection_state": "disconnected", "status": "disconnected"}
+    store.update_telemetry(ids["paper_practice"], off)
+    store.update_telemetry(ids["practice"], {**off, "is_breached": True})
+    store.update_telemetry(ids["paper"], {**off, "is_daily_locked": True})
+    again = PropStore(path)
+    assert [(again.get_account("u9", ids[b])["connection_state"], again.get_account("u9", ids[b])["status"]) for b in (*kinds, "ctrader_demo")] == [
+        ("practice", "safe"), ("practice", "breached"), ("practice", "locked"), ("disconnected", "disconnected")]
 
 
 # ── 6. Worker: 70/85/95 Alerts, Disconnect Fail-Safe, Outside Trade & Auto-Close

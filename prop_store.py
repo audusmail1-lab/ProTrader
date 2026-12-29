@@ -17,6 +17,10 @@ import prop_presets
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+# These run on the app's own Paper account: there is no broker stream to wait for, so they can never be "disconnected" by silence.
+# The setup form saves "paper_practice".
+PRACTICE_BROKERS = ("practice", "paper_practice", "paper")
+
 
 def default_db_path() -> str:
     env = os.environ.get("PROP_DB", "").strip()
@@ -148,6 +152,15 @@ class PropStore:
                     ON prop_audit_events(prop_account_id, created_at DESC);
                 """
             )
+            # Until 29 Dec 2026 practice accounts were stored as broker accounts, so the worker waited for a broker that does not
+            # exist and marked them disconnected within a minute. Put those right; the money and the locks are left as they are.
+            db.execute(
+                f"""UPDATE prop_accounts SET connection_state='practice',
+                        status=CASE WHEN status<>'disconnected' THEN status WHEN is_breached THEN 'breached'
+                                    WHEN is_daily_locked THEN 'locked' ELSE 'safe' END
+                    WHERE connection_state<>'practice' AND broker_type IN ({",".join("?" * len(PRACTICE_BROKERS))})""",
+                PRACTICE_BROKERS,
+            )
 
     def seed_presets(self) -> None:
         """Idempotently seed all verified 2026 firms and versioned rulesets."""
@@ -268,7 +281,7 @@ class PropStore:
         aid = "prop_" + secrets.token_hex(8)
         rvid = f"{resolved['preset_id']}@{resolved['version_tag']}"
         broker_type = str(data.get("broker_type") or "ctrader_demo")[:40]
-        conn_state = str(data.get("connection_state") or ("practice" if broker_type == "practice" else "connected"))[:32]
+        conn_state = str(data.get("connection_state") or ("practice" if broker_type in PRACTICE_BROKERS else "connected"))[:32]
         label = str(data.get("label") or f"{resolved['firm']} {int(init_bal // 1000)}K")[:80]
         is_enabled = 1 if data.get("is_enabled", True) else 0
         activate = bool(data.get("activate", True))

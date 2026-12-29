@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v186-better-playbook', () => {
-  assert.match(html, /const SHELL_BUILD = 'v186-better-playbook';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v186-better-playbook';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v187-practice-prop', () => {
+  assert.match(html, /const SHELL_BUILD = 'v187-practice-prop';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v187-practice-prop';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -56,7 +56,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v186
     '/static/patterns-v1.css?v=v110-20261215',
     '/static/patterns-v1.js?v=v136-20261223',
     '/static/prop-mode-v1.css?v=v119-20261216',
-    '/static/prop-mode-v1.js?v=v186-20261229',
+    '/static/prop-mode-v1.js?v=v187-20261229',
     '/static/pro-indicators-v1.css?v=v133-20261222',
     '/static/pro-indicators-schema.js?v=v133-20261222',
     '/static/pro-indicators-engine.js?v=v133-20261222',
