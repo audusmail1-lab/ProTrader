@@ -3925,7 +3925,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     const candles = candleMap[currentInterval] || 120;
     try {
       const res = await fetch('/api/chart/' + ticker + '?interval=' + currentInterval + '&candles=' + candles);
-      if (!res.ok) return;
+      if (!res.ok) { const e = await res.json(); throw new Error(e.detail || 'Error'); }
       const d = await res.json();
       _lastChartData = d;
       buildPriceChart(d, _lastSrData);
@@ -3964,6 +3964,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         bbwEl.textContent = (d.bb_width_now * 100).toFixed(1) + '%';
         bbwEl.className   = d.bb_squeeze_now ? 'ind-chip-value warm' : 'ind-chip-value neutral';
       }
+    } catch(e) {
+      showToast('❌', 'Chart error: ' + e.message, 5000);
     } finally {
       document.getElementById('chartLoader').classList.remove('active');
     }
@@ -4058,10 +4060,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     const candles = candleMap[currentInterval] || 120;
     try {
       const res = await fetch('/api/sr/' + ticker + '?interval=' + currentInterval + '&candles=' + candles);
-      if (!res.ok) return;
+      if (!res.ok) { const e = await res.json(); throw new Error(e.detail || 'Error'); }
       const data = await res.json();
       renderSR(data);
-    } catch(e) { /* silently skip */ }
+    } catch(e) {
+      showToast('❌', 'Support/Resistance error: ' + e.message, 5000);
+    }
     finally {
       document.getElementById('srLoader').classList.remove('active');
     }
