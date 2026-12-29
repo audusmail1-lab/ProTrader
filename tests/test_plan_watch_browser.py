@@ -96,6 +96,11 @@ def weigh(pg, who, check):
     check(pg.evaluate("PWSENT") == 0, f"{who}: weighing sends nothing")
 
 
+# The practice candles belong to the hour the page opens in. Every page starts at 20 past, so a real hour cannot turn halfway through.
+CLOCK = """(() => { const R = Date, h = 3600e3, t0 = R.now(), off = (1200e3 - t0 % h + h) % h, now = () => R.now() + off;
+  window.Date = class extends R { constructor(...a) { if (a.length) super(...a); else super(now()); } static now() { return now(); } }; })()"""
+
+
 def run(pg, phone):
     who = "phone" if phone else "desktop"
     pg.evaluate(BOOT)
@@ -249,6 +254,7 @@ def main():
         for phone in (False, True):
             ctx = b.new_context(viewport={"width": 390, "height": 844} if phone else {"width": 1440, "height": 900}, is_mobile=phone, has_touch=phone, locale="en-NG", timezone_id="Africa/Lagos")
             no_live_feed(ctx); ctx.route("**/api/**", lambda r: r.fulfill(status=404, body="{}"))
+            ctx.add_init_script(CLOCK)
             pg = ctx.new_page(); pg.errs = []; pg.on("pageerror", lambda e: pg.errs.append(str(e) + " @ " + (e.stack or "")[:300]))
             pg.goto(f"http://127.0.0.1:{httpd.server_address[1]}/protrader_mobile.html", wait_until="domcontentloaded")
             pg.wait_for_function("window.TDAY && TDAY._state().ready && window.PLANW && typeof CH !== 'undefined' && CH.ready", timeout=30000); pg.wait_for_timeout(1200)
