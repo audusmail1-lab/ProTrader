@@ -154,7 +154,7 @@ export function computeDailyMetrics(symbol, dailyCandles = []) {
  * strictly on closed 1D bars across the 6 real institutional markets.
  */
 export function evaluateQuantCoreEntry(params) {
-    const { symbol, dailyCandles, portfolio, openPositions, riskConfig } = params;
+    const { symbol, dailyCandles, portfolio, openPositions, riskConfig, liveEntryPrice } = params;
     const metrics = computeDailyMetrics(symbol, dailyCandles);
     if (!INSTITUTIONAL_CORE_SYMBOLS.includes(symbol)) {
         return {
@@ -173,7 +173,21 @@ export function evaluateQuantCoreEntry(params) {
             reason: status.detail,
         };
     }
-    const entry = lastClosed.close;
+    if (status.activeSignal === 'QUANT_IBS' &&
+        typeof liveEntryPrice === 'number' &&
+        Number.isFinite(liveEntryPrice) &&
+        metrics.prevBar &&
+        liveEntryPrice > metrics.prevBar.high) {
+        return {
+            signal: 'NONE',
+            plan: null,
+            metrics,
+            reason: 'IBS catch-up skipped — live price already cleared prior day high.',
+        };
+    }
+    const entry = typeof liveEntryPrice === 'number' && Number.isFinite(liveEntryPrice) && liveEntryPrice > 0
+        ? liveEntryPrice
+        : lastClosed.close;
     const isCta = status.activeSignal === 'QUANT_CTA';
     const atr = isCta ? status.atr20 ?? 0 : status.atr14 ?? 0;
     const slDist = isCta
@@ -260,13 +274,15 @@ export function evaluateQuantCoreDailyExitAndTrail(pos, dailyCandles) {
     if (!lastClosed) {
         return { action: 'HOLD', daysHeld: currentDays, dailyEpoch: pos.lastDailyEvalEpoch ?? null, reason: 'No closed 1D bar' };
     }
-    // Idempotency guard: never double-process the same closed daily bar
-    if (pos.lastDailyEvalEpoch !== undefined && lastClosed.time <= pos.lastDailyEvalEpoch) {
-        return { action: 'HOLD', daysHeld: currentDays, dailyEpoch: pos.lastDailyEvalEpoch, reason: 'Daily bar already evaluated' };
+    // Idempotency guard: never double-process the same closed daily bar.
+    // When entryDailyBarEpoch initializes pos.lastDailyEvalEpoch, evaluate the very next daily close with zero off-by-1-day lag.
+    if (pos.lastDailyEvalEpoch !== undefined) {
+        if (lastClosed.time <= pos.lastDailyEvalEpoch) {
+            return { action: 'HOLD', daysHeld: currentDays, dailyEpoch: pos.lastDailyEvalEpoch, reason: 'Daily bar already evaluated' };
+        }
     }
-    // Never evaluate a daily bar that closed before or during the entry bar itself
-    if (lastClosed.time <= pos.openedAt) {
-        return { action: 'HOLD', daysHeld: currentDays, dailyEpoch: pos.lastDailyEvalEpoch ?? null, reason: 'Awaiting first post-entry 1D close' };
+    else if (lastClosed.time <= pos.openedAt) {
+        return { action: 'HOLD', daysHeld: currentDays, dailyEpoch: null, reason: 'Awaiting first post-entry 1D close' };
     }
     const nextDaysHeld = currentDays + 1;
     if (pos.strategyEngine === 'QUANT_IBS') {

@@ -690,7 +690,7 @@ export class ExecutionEngine {
         this.recomputePortfolio();
     }
     executeApprovedPlan(params) {
-        const { plan, decision, ariaScore, session, oracleAgreed, candleTime, openedMidBar15mTime, brokerFill, } = params;
+        const { plan, decision, ariaScore, session, oracleAgreed, candleTime, entryDailyBarEpoch, openedMidBar15mTime, brokerFill, } = params;
         const actualEntry = brokerFill?.entryPrice ?? plan.entryPrice;
         const actualSl = brokerFill?.stopLoss ?? plan.stopLoss;
         const actualTp2 = brokerFill?.takeProfit ?? plan.takeProfit2;
@@ -723,6 +723,8 @@ export class ExecutionEngine {
             decisionId: decision.id,
             convictionTier: plan.convictionTier,
             strategyEngine: plan.strategyEngine,
+            lastDailyEvalEpoch: entryDailyBarEpoch,
+            daysHeld: entryDailyBarEpoch !== undefined ? 0 : undefined,
             pyramidLegs: 0,
             maxPyramidLegs: 1,
             isPyramidLeg: false,
@@ -946,7 +948,7 @@ export class ExecutionEngine {
             id: `jrn-qc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             accountId: this.activeAccountId,
             timestamp: pos.openedAt,
-            closedAt: action.dailyEpoch,
+            closedAt: action.dailyEpoch + 86400,
             symbol: pos.symbol,
             action: 'EXECUTED',
             direction: pos.direction,
@@ -983,7 +985,7 @@ export class ExecutionEngine {
         const closedEntries = [];
         const remaining = [];
         const mult = getContractMultiplier(symbol);
-        const decimals = symbol.includes('JPY') || symbol === 'BOOM1000'
+        const decimals = symbol.includes('JPY') || symbol === 'BOOM1000' || symbol === 'XAG/USD'
             ? 3
             : symbol === 'EUR/USD' || symbol === 'GBP/USD'
                 ? 5
@@ -1181,13 +1183,17 @@ export class ExecutionEngine {
                         mae: pos.mae,
                         mfe: pos.mfe,
                         outcome: 'WIN',
-                        notes: pos.strategyEngine === 'SWEEP_RECLAIM'
-                            ? `Engine B Fixed +2.0R target hit @ ${exitPrice} for +${rMult}R ($${totalPnl}) — 100% banked cleanly.`
-                            : `v180-E Fixed +2.0R target hit @ ${exitPrice} for +${rMult}R ($${totalPnl}) — 100% banked cleanly.`,
+                        notes: pos.strategyEngine === 'QUANT_IBS' || pos.strategyEngine === 'QUANT_CTA'
+                            ? `Quant Core ${pos.strategyEngine} intraday profit ceiling hit @ ${exitPrice} for +${rMult}R ($${totalPnl})`
+                            : pos.strategyEngine === 'SWEEP_RECLAIM'
+                                ? `Engine B Fixed +2.0R target hit @ ${exitPrice} for +${rMult}R ($${totalPnl}) — 100% banked cleanly.`
+                                : `v180-E Fixed +2.0R target hit @ ${exitPrice} for +${rMult}R ($${totalPnl}) — 100% banked cleanly.`,
                         lessons: [
-                            pos.strategyEngine === 'SWEEP_RECLAIM'
-                                ? `Failed-Auction Sweep & Reclaim delivered clean full +${rMult}R payoff.`
-                                : `v180-E Pullback-Into-Value banked clean full +${rMult}R target.`,
+                            pos.strategyEngine === 'QUANT_IBS' || pos.strategyEngine === 'QUANT_CTA'
+                                ? `Quant Core ${pos.strategyEngine} intraday profit ceiling captured +${rMult}R.`
+                                : pos.strategyEngine === 'SWEEP_RECLAIM'
+                                    ? `Failed-Auction Sweep & Reclaim delivered clean full +${rMult}R payoff.`
+                                    : `v180-E Pullback-Into-Value banked clean full +${rMult}R target.`,
                         ],
                     };
                     this.journal.addEntry(entry);

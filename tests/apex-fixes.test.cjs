@@ -71,7 +71,7 @@ const at = f => import(pathToFileURL(path.join(__dirname, '..', 'apex', f)).href
     assert.deepStrictEqual((await Promise.all([go(), go()])).sort(), [false, true]); assert.strictEqual(await go(), false); assert.strictEqual(c.sent.length, 1);
   }
   { // 7 no trade is set up in a market the broker account cannot trade
-    const c = linked(), auto = {}; c.desk.conveneDesk = async () => ({id: 'z', verdict: 'SET_LIMIT', plan: plan({symbol: 'R_75', entryType: 'LIMIT'}), firewallResult: {approved: true}, confidence: 80, poweredBy: 'QUANT'});
+    const c = linked(), auto = {}; c.execution.updateRiskConfig({ quantCoreMode: false }); c.desk.conveneDesk = async () => ({id: 'z', verdict: 'SET_LIMIT', plan: plan({symbol: 'R_75', entryType: 'LIMIT'}), firewallResult: {approved: true}, confidence: 80, poweredBy: 'QUANT'});
     await tick(); for (const s of ['R_75', 'XAU/USD']) c.liveCandlesBySymbol.set(s, c.getActiveCandles(s));      // both markets are open: APEX itself skips a closed one since its 25 Dec build
     c.activeEvaluations.clear(); await c.evaluateSymbolDesk('R_75', true, false, true); assert.strictEqual(c.execution.getPendingOrders().length, 0);
     c.activeEvaluations.clear(); await c.evaluateSymbolDesk('XAU/USD', true, false, true); assert.strictEqual(c.execution.getPendingOrders().length, 1); void auto;

@@ -17,7 +17,7 @@ import { computeConvictionSizing, countRecentConsecutiveLosses, evaluateWinnerPy
 import { ExternalToolsHub } from './externalTools.js';
 import { generateMultiSymbolUniverse, generateScenarioSeries, SCENARIO_PRESETS, } from './replayEngine.js';
 import { ALL_SYMBOLS, DerivLiveFeed, INSTITUTIONAL_CORE_SYMBOLS, isSyntheticSymbol, REGULAR_SYMBOLS, SYNTHETIC_SYMBOLS, } from './derivFeed.js';
-import { buildQuantCoreSnapshot, evaluateQuantCoreDailyExitAndTrail, evaluateQuantCoreEntry, getClosedDailyBars, } from './quantCoreEngine.js';
+import { buildQuantCoreSnapshot, evaluateQuantCoreDailyExitAndTrail, evaluateQuantCoreEntry, getClosedDailyBars, getSymbolDecimals, } from './quantCoreEngine.js';
 import { evaluateMarketRegime } from './marketRouter.js';
 import { buildLookAheadSignal } from './lookaheadEngine.js';
 import { CTraderBridgeClient } from './ctraderBridge.js';
@@ -345,7 +345,8 @@ export class ApexCoordinator extends EventEmitter {
                     const shouldHunt = (this.autopilotAllSymbols && this.enabledSymbols.has(sym)) || sym === this.activeSymbol;
                     const alreadyOpen = this.execution.getPositions().some((p) => p.symbol === sym);
                     const live15 = this.liveCandlesBySymbol.get(sym);
-                    if (shouldHunt &&
+                    if (!this.execution.getRiskConfig().quantCoreMode &&
+                        shouldHunt &&
                         alreadyOpen &&
                         this.execution.getPortfolio().executionMode === 'AUTOPILOT' &&
                         this.execution.getPortfolio().activeAccountKind === 'paper' &&
@@ -354,7 +355,11 @@ export class ApexCoordinator extends EventEmitter {
                         // Winner-Only House-Money Pyramid check on already BE-locked +1.15R+ winners (NEVER averages down!)
                         const openBase = this.execution
                             .getPositions()
-                            .find((p) => p.symbol === sym && p.status === 'OPEN' && !p.isPyramidLeg);
+                            .find((p) => p.symbol === sym &&
+                            p.status === 'OPEN' &&
+                            !p.isPyramidLeg &&
+                            p.strategyEngine !== 'QUANT_IBS' &&
+                            p.strategyEngine !== 'QUANT_CTA');
                         if (openBase) {
                             const la = this.computeLookAheadForSymbol(sym, closed5mSeries);
                             const { technical } = this.analyzeSymbol(sym);
@@ -393,12 +398,14 @@ export class ApexCoordinator extends EventEmitter {
                     const closed = getClosedDailyBars(candles1d);
                     const lastClosed = closed[closed.length - 1];
                     const nowSec = Math.floor(Date.now() / 1000);
-                    // Catch-up evaluation if latest closed daily bar is within the last 18h and has not been processed yet
+                    // Catch-up evaluation if latest closed daily bar is within the last 6h and has not been processed yet
                     if (lastClosed &&
-                        nowSec - (lastClosed.time + 86400) <= 18 * 3600 &&
+                        nowSec - (lastClosed.time + 86400) <= 6 * 3600 &&
                         this.execution.getRiskConfig().quantCoreMode &&
                         this.feedSource === 'DERIV_LIVE') {
-                        void this.evaluateQuantCoreDailyClose(sym, closed);
+                        const forming = candles1d[candles1d.length - 1];
+                        const livePx = forming && !forming.isClosed ? forming.close : undefined;
+                        void this.evaluateQuantCoreDailyClose(sym, closed, livePx);
                     }
                     this.scheduleBroadcast();
                 }
@@ -418,7 +425,7 @@ export class ApexCoordinator extends EventEmitter {
                     if (list1d.length > 320)
                         list1d.shift();
                     if (this.execution.getRiskConfig().quantCoreMode && this.feedSource === 'DERIV_LIVE') {
-                        void this.evaluateQuantCoreDailyClose(sym, closedSnapshot);
+                        void this.evaluateQuantCoreDailyClose(sym, closedSnapshot, candle1d.close);
                     }
                     this.scheduleBroadcast();
                 }
@@ -453,6 +460,8 @@ export class ApexCoordinator extends EventEmitter {
             this.macroIntel.start();
             this.newsShield.startLiveSync();
             this.evolutionTimer = setInterval(() => {
+                if (this.execution.getRiskConfig().quantCoreMode)
+                    return;
                 const now = new Date();
                 const utcDay = now.toISOString().slice(0, 10);
                 if (now.getUTCHours() === 0 && now.getUTCMinutes() >= 5 && this.lastEvolutionUtcDay !== utcDay) {
@@ -466,7 +475,7 @@ export class ApexCoordinator extends EventEmitter {
     async runNightlyEvolution(trigger = 'MANUAL') {
         const report = await runNightlyWalkForwardEvolution({
             currentConfig: this.execution.getRiskConfig(),
-            symbols: ['1HZ50V', '1HZ100V', 'BTC/USD', 'XAU/USD'],
+            symbols: [...INSTITUTIONAL_CORE_SYMBOLS],
             useLiveDerivHistory: !this.disableNetworkServices,
             trigger,
         });
@@ -537,7 +546,7 @@ export class ApexCoordinator extends EventEmitter {
             maxOpenPortfolioRiskPct: this.execution.getRiskConfig().maxOpenPortfolioRiskPct ?? 5.0,
         });
     }
-    async evaluateQuantCoreDailyClose(symbol, dailyCandles) {
+    async evaluateQuantCoreDailyClose(symbol, dailyCandles, liveEntryPrice) {
         if (!INSTITUTIONAL_CORE_SYMBOLS.includes(symbol))
             return;
         if (!this.execution.getRiskConfig().quantCoreMode)
@@ -582,6 +591,7 @@ export class ApexCoordinator extends EventEmitter {
             portfolio: this.execution.getPortfolio(),
             openPositions: this.execution.getPositions(),
             riskConfig: this.execution.getRiskConfig(),
+            liveEntryPrice,
         });
         if (entryEval.signal === 'NONE' || !entryEval.plan) {
             this.pushActivity(symbol, 'SCAN', `1D Close ${symbol} @ ${lastClosed.close} — Standby`, entryEval.reason);
@@ -589,6 +599,10 @@ export class ApexCoordinator extends EventEmitter {
         }
         const plan = entryEval.plan;
         const { technical, aria, sentinel, oracle } = this.analyzeSymbol(symbol);
+        const hasLive15m = this.liveCandlesBySymbol.has(symbol);
+        const safeSpread = hasLive15m
+            ? technical.spread
+            : Number((plan.entryPrice * 0.0004).toFixed(getSymbolDecimals(symbol)));
         const newsStatus = this.newsShield.evaluateForSymbol(symbol);
         const newsSummary = {
             blackoutActive: newsStatus.blackoutActive,
@@ -600,7 +614,7 @@ export class ApexCoordinator extends EventEmitter {
             upcomingEvents: newsStatus.upcomingEvents,
         };
         // Hard safety-rail check (Account Authorized, Kill Switch, Real-Market Mandate, Daily Breaker, <=5% Open Risk, News)
-        const fw = evaluateRiskFirewall(plan, { ...technical, price: plan.entryPrice, spread: technical.spread }, { ...aria, candidateDirection: 'BUY', status: 'CONFIRMED', scorePct: 90, passedCount: 9 }, { ...sentinel, regime: 'PULLBACK_IN_TREND', threatLevel: 'LOW', spreadHealthy: true }, { ...oracle, agreesWithAria: true, convictionScore: 90 }, this.execution.getPortfolio(), this.execution.getPositions(), { ...this.execution.getRiskConfig(), minAriaScore: 80, requireClosedCandle: false, requireOracleAlignment: false }, newsSummary);
+        const fw = evaluateRiskFirewall(plan, { ...technical, price: plan.entryPrice, spread: safeSpread }, { ...aria, candidateDirection: 'BUY', status: 'CONFIRMED', scorePct: 90, passedCount: 9 }, { ...sentinel, regime: 'PULLBACK_IN_TREND', threatLevel: 'LOW', spreadHealthy: true }, { ...oracle, agreesWithAria: true, convictionScore: 90 }, this.execution.getPortfolio(), this.execution.getPositions(), this.execution.getRiskConfig(), newsSummary);
         const decision = {
             id: `dec-qc-${Date.now()}-${symbol}`,
             timestamp: Date.now(),
@@ -628,7 +642,8 @@ export class ApexCoordinator extends EventEmitter {
                 ariaScore: 90,
                 session: 'NY',
                 oracleAgreed: true,
-                candleTime: lastClosed.time,
+                candleTime: Math.max(lastClosed.time + 86400, Math.floor(Date.now() / 1000)),
+                entryDailyBarEpoch: lastClosed.time,
                 sourceLabel: 'AUTOPILOT',
                 playbookLabel: plan.setupName,
             });
@@ -1127,6 +1142,8 @@ export class ApexCoordinator extends EventEmitter {
         const runHunt = () => {
             if (this.feedSource !== 'DERIV_LIVE' || this.liveCandlesBySymbol.size === 0)
                 return;
+            if (this.execution.getRiskConfig().quantCoreMode)
+                return;
             if (this.execution.getRiskConfig().requireClosedCandle)
                 return;
             void this.sweepAllSymbols(true, false);
@@ -1307,8 +1324,11 @@ export class ApexCoordinator extends EventEmitter {
         this.activeEvaluations.add(symbol);
         try {
             // CRITICAL: Never auto-execute on closed markets in DERIV_LIVE (where candles would fall back to replay data!)
+            // Also isolate 15m intraday evaluations from executing while Institutional Quant Core v200 is live.
             const isClosedInLive = this.feedSource === 'DERIV_LIVE' && !candlesOverride && !this.liveCandlesBySymbol.has(symbol);
-            const effectiveAutoExecute = allowAutoExecute && !isClosedInLive;
+            const effectiveAutoExecute = allowAutoExecute &&
+                !isClosedInLive &&
+                !(this.execution.getRiskConfig().quantCoreMode && this.feedSource === 'DERIV_LIVE');
             const { technical, aria, sentinel, oracle } = this.analyzeSymbol(symbol, candlesOverride);
             const candles = candlesOverride ?? this.getActiveCandles(symbol);
             // Gate 5m Look-Ahead boost strictly on pre-boost aria >= 70% & non-NEUTRAL BEFORE selectBestPlaybook (#37 #3)
@@ -1525,6 +1545,7 @@ export class ApexCoordinator extends EventEmitter {
                 session: params.session,
                 oracleAgreed: params.oracleAgreed,
                 candleTime: params.candleTime,
+                entryDailyBarEpoch: params.entryDailyBarEpoch,
                 openedMidBar15mTime: params.openedMidBar15mTime,
                 brokerFill: {
                     brokerPositionId: fill.brokerPositionId,
@@ -1563,6 +1584,7 @@ export class ApexCoordinator extends EventEmitter {
             session: params.session,
             oracleAgreed: params.oracleAgreed,
             candleTime: params.candleTime,
+            entryDailyBarEpoch: params.entryDailyBarEpoch,
             openedMidBar15mTime: params.openedMidBar15mTime,
         });
         this.pendingApprovals = this.pendingApprovals.filter((p) => p.symbol !== params.plan.symbol);

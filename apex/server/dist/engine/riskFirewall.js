@@ -423,13 +423,17 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
     });
     // 5. Spread & ATR Stop Sanity
     const spreadInAtr = tech.spread / Math.max(tech.atr14, 1e-6);
-    const stopSanity = plan.atrMultipleSl >= 0.6 && plan.atrMultipleSl <= 3.0 && spreadInAtr < 0.38;
+    const stopSanity = isQuantCoreTrade
+        ? plan.atrMultipleSl >= 0.6 && plan.atrMultipleSl <= 8.0
+        : plan.atrMultipleSl >= 0.6 && plan.atrMultipleSl <= 3.0 && spreadInAtr < 0.38;
     checks.push({
         rule: 'Spread & ATR Stop-Loss Hygiene',
         passed: stopSanity,
         severity: 'HARD_RAIL',
         actual: `SL ${plan.atrMultipleSl}× ATR · Spread ${tech.spread}`,
-        limit: '0.6–3.0× ATR · Spread < 38% ATR',
+        limit: isQuantCoreTrade
+            ? '0.6–8.0× 1D ATR (H2 spread cap ≤ 14%)'
+            : '0.6–3.0× ATR · Spread < 38% ATR',
     });
     // 5B. Portfolio Correlation Cluster Risk Guard (prevents stacked hidden USD double-risk!)
     const clusters = computeClusterExposure(openPositions, portfolio.equity, config.maxClusterRiskPct || 1.35);
@@ -467,19 +471,26 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
         plan.strategyEngine === 'SQUEEZE_IGNITION');
     const blockedByRegimeNone = Boolean(reg && (!reg.active || reg.engineId === 'NONE'));
     const blockedByAtPoc = Boolean(!isEngineB && !isEngineC && pbMatch?.vwapProfile?.pricePosition === 'AT_POC');
-    const regimeGatePassed = !blockedByRegimeNone && !blockedByAtPoc;
+    const regimeGatePassed = isQuantCoreTrade
+        ? true
+        : !blockedByRegimeNone && !blockedByAtPoc;
     checks.push({
         rule: 'Regime Engine & Value-Area Gate',
         passed: regimeGatePassed,
-        severity: 'HARD_RAIL',
-        actual: regimeGatePassed
-            ? `${isEngineB ? 'Engine B SWEEP_RECLAIM' : isEngineC ? 'Engine C SQUEEZE_IGNITION' : 'Engine A VALUE_A'} (${pbMatch?.vwapProfile?.pricePosition ?? 'VALUE'})`
-            : blockedByAtPoc
-                ? `AT_POC Rotational Chop Blocked (${reg?.rationale ?? 'Price at Session POC'})`
-                : `Regime Idle (${reg?.rationale ?? 'engineId=NONE'})`,
-        limit: 'Active Engine A/B/C · No AT_POC chop',
+        severity: isQuantCoreTrade ? 'ADVISORY' : 'HARD_RAIL',
+        actual: isQuantCoreTrade
+            ? `${plan.strategyEngine} 1D Daily Institutional Core`
+            : regimeGatePassed
+                ? `${isEngineB ? 'Engine B SWEEP_RECLAIM' : isEngineC ? 'Engine C SQUEEZE_IGNITION' : 'Engine A VALUE_A'} (${pbMatch?.vwapProfile?.pricePosition ?? 'VALUE'})`
+                : blockedByAtPoc
+                    ? `AT_POC Rotational Chop Blocked (${reg?.rationale ?? 'Price at Session POC'})`
+                    : `Regime Idle (${reg?.rationale ?? 'engineId=NONE'})`,
+        limit: isQuantCoreTrade
+            ? 'Quant Core 1D Daily Exempt'
+            : 'Active Engine A/B/C · No AT_POC chop',
     });
-    // 5D. Anti-Knife-Catch & Live Trend Slope Rail (Bypassed cleanly for verified Engine B counter-trend Sweep & Reclaim!)
+    // 5D. Anti-Knife-Catch & Live Trend Slope Rail (Bypassed cleanly for verified Engine B counter-trend Sweep & Reclaim and Quant Core 1D Daily!)
+    const exemptIntradaySlope = isEngineB || isQuantCoreTrade;
     const isBuy = plan.direction === 'BUY';
     const knifeCatchBuy = isBuy &&
         ((tech.ema20Slope < -0.14 && tech.price < tech.ema20 && tech.recentVelocityAtr < -0.5) ||
@@ -487,34 +498,50 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
     const knifeCatchSell = !isBuy &&
         ((tech.ema20Slope > 0.14 && tech.price > tech.ema20 && tech.recentVelocityAtr > 0.5) ||
             (tech.swingTrend === 'BULLISH' && tech.price > tech.ema20 && tech.ema20Slope > 0.08));
-    const antiKnifeOk = isEngineB ? true : !knifeCatchBuy && !knifeCatchSell;
+    const antiKnifeOk = exemptIntradaySlope ? true : !knifeCatchBuy && !knifeCatchSell;
     checks.push({
         rule: 'Anti-Knife-Catch & Live Slope Guard',
         passed: antiKnifeOk,
-        severity: isEngineB ? 'ADVISORY' : 'HARD_RAIL',
-        actual: isEngineB
-            ? 'Engine B Sweep & Reclaim (counter-trend failed-auction bypass)'
-            : antiKnifeOk
-                ? `Aligned (Slope ${tech.ema20Slope >= 0 ? '+' : ''}${tech.ema20Slope}, Vel ${tech.recentVelocityAtr} ATR, Swing ${tech.swingTrend})`
-                : `COUNTER-TREND BLOCKED (${plan.direction} vs Slope ${tech.ema20Slope}, Vel ${tech.recentVelocityAtr} ATR, Swing ${tech.swingTrend})`,
-        limit: isEngineB ? 'Engine B Failed-Auction Exempt' : 'Never fight falling/rising EMA20 + swing trend',
+        severity: exemptIntradaySlope ? 'ADVISORY' : 'HARD_RAIL',
+        actual: isQuantCoreTrade
+            ? 'Quant Core 1D Daily (IBS pullback / CTA breakout exempt from 15m slope)'
+            : isEngineB
+                ? 'Engine B Sweep & Reclaim (counter-trend failed-auction bypass)'
+                : antiKnifeOk
+                    ? `Aligned (Slope ${tech.ema20Slope >= 0 ? '+' : ''}${tech.ema20Slope}, Vel ${tech.recentVelocityAtr} ATR, Swing ${tech.swingTrend})`
+                    : `COUNTER-TREND BLOCKED (${plan.direction} vs Slope ${tech.ema20Slope}, Vel ${tech.recentVelocityAtr} ATR, Swing ${tech.swingTrend})`,
+        limit: isQuantCoreTrade
+            ? 'Quant Core 1D Daily Exempt'
+            : isEngineB
+                ? 'Engine B Failed-Auction Exempt'
+                : 'Never fight falling/rising EMA20 + swing trend',
     });
-    // 5E. CORTEX Forensic Directional Lockout (v181-B: HARD_RAIL on Engine A trend trades; exempts verified Engine B Sweep & Reclaim!)
+    // 5E. CORTEX Forensic Directional Lockout (v181-B: HARD_RAIL on Engine A trend trades; exempts verified Engine B Sweep & Reclaim and Quant Core 1D Daily!)
+    const exemptLock = isEngineB || isQuantCoreTrade;
     const lockedByForensics = Boolean(activeDirectionalLock?.active);
     checks.push({
         rule: 'CORTEX Forensic Directional Lockout',
-        passed: isEngineB ? true : !lockedByForensics,
-        severity: isEngineB ? 'ADVISORY' : 'HARD_RAIL',
-        actual: isEngineB
+        passed: exemptLock ? true : !lockedByForensics,
+        severity: exemptLock ? 'ADVISORY' : 'HARD_RAIL',
+        actual: isQuantCoreTrade
             ? lockedByForensics
-                ? 'Engine B Sweep & Reclaim (exempt from Engine A trend lockout)'
-                : 'Clear (Engine B Sweep & Reclaim)'
-            : lockedByForensics
-                ? `QUARANTINED (${activeDirectionalLock?.lossCount}× ${plan.direction} losses, avg MFE +${activeDirectionalLock?.avgMfe}R)`
-                : `Clear (${plan.symbol} ${plan.direction})`,
-        limit: isEngineB ? 'Engine B Failed-Auction Exempt' : 'No quarantined losing direction',
+                ? 'Quant Core 1D Daily (exempt from intraday 15m directional lockout)'
+                : 'Clear (Quant Core 1D Daily)'
+            : isEngineB
+                ? lockedByForensics
+                    ? 'Engine B Sweep & Reclaim (exempt from Engine A trend lockout)'
+                    : 'Clear (Engine B Sweep & Reclaim)'
+                : lockedByForensics
+                    ? `QUARANTINED (${activeDirectionalLock?.lossCount}× ${plan.direction} losses, avg MFE +${activeDirectionalLock?.avgMfe}R)`
+                    : `Clear (${plan.symbol} ${plan.direction})`,
+        limit: isQuantCoreTrade
+            ? 'Quant Core 1D Daily Exempt'
+            : isEngineB
+                ? 'Engine B Failed-Auction Exempt'
+                : 'No quarantined losing direction',
     });
     // 5F. Anti-Exhaustion & Pullback-Into-Value Guard (Phase 2: Engine A capped at 0.90x ATR from E20 — ends -17.7R late-chase bleed!)
+    const exemptExhaustion = isEngineB || isQuantCoreTrade;
     const atrSafe = Math.max(tech.atr14, 1e-6);
     const isPullbackLimit = plan.entryType === 'LIMIT';
     const evalPrice = isPullbackLimit ? plan.entryPrice : tech.price;
@@ -542,49 +569,59 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
         ((!isPullbackLimit && tech.rsi14 > 78) ||
             ema20ExtAtr > maxExtAtr ||
             Boolean(freshOpposingOb));
-    const pullbackValueOk = isEngineB ? true : !exhaustedSell && !exhaustedBuy;
-    const exhaustionDetail = isEngineB
-        ? 'Engine B Sweep & Reclaim (extreme failed-auction entry)'
-        : exhaustedSell
-            ? !isPullbackLimit && tech.rsi14 < 22
-                ? `Parabolic Oversold Blow-Off (RSI ${tech.rsi14} < 22)`
-                : ema20ExtAtr < -maxExtAtr
-                    ? `Late Chase Extension ${ema20ExtAtr}× ATR below E20 (limit -${maxExtAtr}×)`
-                    : `Selling directly into fresh institutional +OB demand`
-            : exhaustedBuy
-                ? !isPullbackLimit && tech.rsi14 > 78
-                    ? `Parabolic Overbought Blow-Off (RSI ${tech.rsi14} > 78)`
-                    : ema20ExtAtr > maxExtAtr
-                        ? `Late Chase Extension +${ema20ExtAtr}× ATR above E20 (limit +${maxExtAtr}×)`
-                        : `Buying directly into fresh institutional -OB supply`
-                : isPullbackLimit
-                    ? `Sniper Pullback LIMIT @ ${plan.entryPrice} (E20 ${ema20ExtAtr >= 0 ? '+' : ''}${ema20ExtAtr}× ATR)`
-                    : `Pullback-Into-Value OK (E20 ${ema20ExtAtr >= 0 ? '+' : ''}${ema20ExtAtr}× ATR · RSI ${tech.rsi14})`;
+    const pullbackValueOk = exemptExhaustion ? true : !exhaustedSell && !exhaustedBuy;
+    const exhaustionDetail = isQuantCoreTrade
+        ? 'Quant Core 1D Daily (exempt from 15m EMA20/RSI exhaustion)'
+        : isEngineB
+            ? 'Engine B Sweep & Reclaim (extreme failed-auction entry)'
+            : exhaustedSell
+                ? !isPullbackLimit && tech.rsi14 < 22
+                    ? `Parabolic Oversold Blow-Off (RSI ${tech.rsi14} < 22)`
+                    : ema20ExtAtr < -maxExtAtr
+                        ? `Late Chase Extension ${ema20ExtAtr}× ATR below E20 (limit -${maxExtAtr}×)`
+                        : `Selling directly into fresh institutional +OB demand`
+                : exhaustedBuy
+                    ? !isPullbackLimit && tech.rsi14 > 78
+                        ? `Parabolic Overbought Blow-Off (RSI ${tech.rsi14} > 78)`
+                        : ema20ExtAtr > maxExtAtr
+                            ? `Late Chase Extension +${ema20ExtAtr}× ATR above E20 (limit +${maxExtAtr}×)`
+                            : `Buying directly into fresh institutional -OB supply`
+                    : isPullbackLimit
+                        ? `Sniper Pullback LIMIT @ ${plan.entryPrice} (E20 ${ema20ExtAtr >= 0 ? '+' : ''}${ema20ExtAtr}× ATR)`
+                        : `Pullback-Into-Value OK (E20 ${ema20ExtAtr >= 0 ? '+' : ''}${ema20ExtAtr}× ATR · RSI ${tech.rsi14})`;
     checks.push({
         rule: 'Anti-Exhaustion & Pullback Value Guard',
         passed: pullbackValueOk,
-        severity: isEngineB ? 'ADVISORY' : 'HARD_RAIL',
+        severity: exemptExhaustion ? 'ADVISORY' : 'HARD_RAIL',
         actual: exhaustionDetail,
-        limit: isEngineB ? 'Engine B Extreme Sweep' : `Within ±${maxExtAtr}× ATR of E20 · RSI 22–78`,
+        limit: isQuantCoreTrade
+            ? 'Quant Core 1D Daily Exempt'
+            : isEngineB
+                ? 'Engine B Extreme Sweep'
+                : `Within ±${maxExtAtr}× ATR of E20 · RSI 22–78`,
     });
     // 5G. Dead-Liquidity Stagnation Guard + Regular-Market Active Session Gate (v180 #44:
-    // Restrict ALL 5 Regular symbols — XAU/USD, EUR/USD, GBP/USD, USD/JPY, US100 — to active LDN/NY sessions,
-    // flipping the 5-Regular sleeve from PF 0.78 / -4.6R to PF 1.91 / +9.1R OOS! BTC/USD & 8 Synthetics stay 24/7.)
+    // Restrict Regular symbols to active LDN/NY sessions; BTC/USD, ETH/USD & 8 Synthetics stay 24/7; Quant Core evaluates 00:00 UTC daily closes!)
     const isSynSymbol = isSyntheticSymbol(plan.symbol);
-    const isRegularMarket = !isSynSymbol && plan.symbol !== 'BTC/USD';
+    const isCrypto247 = plan.symbol === 'BTC/USD' || plan.symbol === 'ETH/USD';
+    const isRegularMarket = !isSynSymbol && !isCrypto247;
     const isStagnantRegular = isRegularMarket && Math.abs(tech.changePct) < 0.25;
     const isRegularOffSession = isRegularMarket &&
         !(tech.session === 'LDN' || tech.session === 'NY' || tech.session === 'LDN_NY_OVERLAP');
     checks.push({
         rule: 'Liquidity Impulse Quality Guard',
-        passed: !isStagnantRegular && !isRegularOffSession,
-        severity: 'HARD_RAIL',
-        actual: isRegularOffSession
-            ? `Regular Asian/Off-Hours (${plan.symbol} in ${tech.session}) — restricted to LDN/NY active sessions`
-            : isStagnantRegular
-                ? `Flat/Low-Impulse FX (${plan.symbol} ${tech.changePct >= 0 ? '+' : ''}${tech.changePct}% < 0.25%) — route to active markets`
-                : `${isSynSymbol ? '24/7 Synthetic Flow' : plan.symbol === 'BTC/USD' ? '24/7 Crypto Flow' : `Active ${tech.session} Impulse`} (${tech.changePct >= 0 ? '+' : ''}${tech.changePct}% · ATR ${tech.atrPct}%)`,
-        limit: 'Regular FX/Gold/US100 LDN/NY & ≥ 0.25% move (BTC & Synthetics 24/7)',
+        passed: isQuantCoreTrade ? true : !isStagnantRegular && !isRegularOffSession,
+        severity: isQuantCoreTrade ? 'ADVISORY' : 'HARD_RAIL',
+        actual: isQuantCoreTrade
+            ? 'Quant Core 1D Close (00:00 UTC daily evaluation)'
+            : isRegularOffSession
+                ? `Regular Asian/Off-Hours (${plan.symbol} in ${tech.session}) — restricted to LDN/NY active sessions`
+                : isStagnantRegular
+                    ? `Flat/Low-Impulse FX (${plan.symbol} ${tech.changePct >= 0 ? '+' : ''}${tech.changePct}% < 0.25%) — route to active markets`
+                    : `${isSynSymbol ? '24/7 Synthetic Flow' : isCrypto247 ? '24/7 Crypto Flow' : `Active ${tech.session} Impulse`} (${tech.changePct >= 0 ? '+' : ''}${tech.changePct}% · ATR ${tech.atrPct}%)`,
+        limit: isQuantCoreTrade
+            ? '00:00 UTC Daily Close Exempt'
+            : 'Regular FX/Gold/US100 LDN/NY & ≥ 0.25% move (Crypto & Synthetics 24/7)',
     });
     // 5H. Proven Institutional Confirmation Guard (Phase 2 #31: 4H aligned · E20 0.12-0.90 ATR · Close >= 52% · RSI >= 45)
     const barRange = Math.max(tech.latestCandle.high - tech.latestCandle.low, 1e-6);
@@ -597,7 +634,7 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
     const closeStrOk = closeStrength >= 0.52;
     const rsiAlignOk = rsiAligned >= 45;
     const breakawayOk = dirDistE20Atr >= 0.12;
-    const enforceAlphaGuard = Boolean(!isEngineB && playbook && tech.latestCandle.isClosed && config.riskProfile !== 'AGGRESSIVE');
+    const enforceAlphaGuard = Boolean(!isEngineB && !isQuantCoreTrade && playbook && tech.latestCandle.isClosed && config.riskProfile !== 'AGGRESSIVE');
     const alphaReasons = [];
     if (!htf4hOk)
         alphaReasons.push(`Counter-4H (${playbook?.fractal.tf4H})`);
@@ -607,17 +644,23 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
         alphaReasons.push(`Weak close (${Math.round(closeStrength * 100)}% < 52%)`);
     if (!rsiAlignOk)
         alphaReasons.push(`Weak RSI (${rsiAligned} < 45)`);
-    const alphaGuardOk = isEngineB ? true : !enforceAlphaGuard || alphaReasons.length === 0;
+    const alphaGuardOk = isEngineB || isQuantCoreTrade ? true : !enforceAlphaGuard || alphaReasons.length === 0;
     checks.push({
         rule: 'Institutional Displacement & 4H Guard',
         passed: alphaGuardOk,
         severity: enforceAlphaGuard ? 'HARD_RAIL' : 'ADVISORY',
-        actual: isEngineB
-            ? 'Engine B Sweep & Reclaim (pin-rejection sweep validated)'
-            : alphaGuardOk
-                ? `4H ${playbook?.fractal.tf4H ?? tech.htfBias} · E20 +${dirDistE20Atr} ATR · Close ${Math.round(closeStrength * 100)}% · RSI ${rsiAligned}`
-                : `Filtered: ${alphaReasons.join(', ')}`,
-        limit: isEngineB ? 'Engine B Pin Reclaim' : '4H aligned · E20 ≥ 0.12 ATR · Close ≥ 52% · RSI ≥ 45',
+        actual: isQuantCoreTrade
+            ? 'Quant Core 1D Daily (exempt from 15m displacement guard)'
+            : isEngineB
+                ? 'Engine B Sweep & Reclaim (pin-rejection sweep validated)'
+                : alphaGuardOk
+                    ? `4H ${playbook?.fractal.tf4H ?? tech.htfBias} · E20 +${dirDistE20Atr} ATR · Close ${Math.round(closeStrength * 100)}% · RSI ${rsiAligned}`
+                    : `Filtered: ${alphaReasons.join(', ')}`,
+        limit: isQuantCoreTrade
+            ? 'Quant Core 1D Daily Exempt'
+            : isEngineB
+                ? 'Engine B Pin Reclaim'
+                : '4H aligned · E20 ≥ 0.12 ATR · Close ≥ 52% · RSI ≥ 45',
     });
     // --- QUALITY FLOOR (HARD RAIL) ---
     // 6. ARIA minimum score (80%+ baseline for Engine A; Engine B validated via reclaimConfidence >= 76!)
@@ -634,15 +677,21 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
     const effectiveMinAria = qualifiesSyntheticRotationTier
         ? Math.max(75, baseAdaptiveAria - 5)
         : baseAdaptiveAria;
-    const ariaGateOk = isEngineB ? true : aria.scorePct >= effectiveMinAria;
+    const ariaGateOk = isEngineB || isQuantCoreTrade ? true : aria.scorePct >= effectiveMinAria;
     checks.push({
         rule: 'ARIA Confluence Floor',
         passed: ariaGateOk,
-        severity: isEngineB ? 'ADVISORY' : 'HARD_RAIL',
-        actual: isEngineB
-            ? `Engine B Sweep & Reclaim (${reg?.confidence ?? 80}% reclaim confidence)`
-            : `${aria.scorePct}% (${aria.passedCount}/${aria.totalCount})${qualifiesSyntheticRotationTier ? ` · 4/4 TF Synthetic Sniper` : effectiveMinAria > config.minAriaScore ? ` · ${plan.symbol} tightened` : ''}`,
-        limit: isEngineB ? 'Engine B ≥ 76% reclaim' : `≥ ${effectiveMinAria}%`,
+        severity: isEngineB || isQuantCoreTrade ? 'ADVISORY' : 'HARD_RAIL',
+        actual: isQuantCoreTrade
+            ? `${plan.strategyEngine} 1D Institutional Signal`
+            : isEngineB
+                ? `Engine B Sweep & Reclaim (${reg?.confidence ?? 80}% reclaim confidence)`
+                : `${aria.scorePct}% (${aria.passedCount}/${aria.totalCount})${qualifiesSyntheticRotationTier ? ` · 4/4 TF Synthetic Sniper` : effectiveMinAria > config.minAriaScore ? ` · ${plan.symbol} tightened` : ''}`,
+        limit: isQuantCoreTrade
+            ? 'Quant Core 1D Daily Exempt'
+            : isEngineB
+                ? 'Engine B ≥ 76% reclaim'
+                : `≥ ${effectiveMinAria}%`,
     });
     // 7. Minimum Risk:Reward (using TP2 primary target)
     checks.push({
@@ -673,22 +722,29 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
         : tech.latestCandle.isClosed && candleAligned;
     checks.push({
         rule: 'Closed Confirmation Candle Lock',
-        passed: !config.requireClosedCandle || candleRuleOk,
-        severity: config.requireClosedCandle ? 'HARD_RAIL' : 'ADVISORY',
-        actual: tech.latestCandle.isClosed
-            ? candleAligned || isEngineB
-                ? isEngineB
-                    ? 'Closed Sweep Rejection'
-                    : 'Closed & Aligned'
-                : 'Closed Opposing'
+        passed: isQuantCoreTrade ? true : !config.requireClosedCandle || candleRuleOk,
+        severity: !isQuantCoreTrade && config.requireClosedCandle ? 'HARD_RAIL' : 'ADVISORY',
+        actual: isQuantCoreTrade
+            ? 'Closed 1D Institutional Bar'
+            : tech.latestCandle.isClosed
+                ? candleAligned || isEngineB
+                    ? isEngineB
+                        ? 'Closed Sweep Rejection'
+                        : 'Closed & Aligned'
+                    : 'Closed Opposing'
+                : config.requireClosedCandle
+                    ? 'Forming Candle (Blocked)'
+                    : 'Forming (Desk Decides)',
+        limit: isQuantCoreTrade
+            ? '1D Closed Bar Verified'
             : config.requireClosedCandle
-                ? 'Forming Candle (Blocked)'
-                : 'Forming (Desk Decides)',
-        limit: config.requireClosedCandle ? 'Must close aligned' : 'Desk Advisory',
+                ? 'Must close aligned'
+                : 'Desk Advisory',
     });
-    // 9. Sentinel execution safety (Hard block on CHOP_RANGE for Engine A; Engine B sweeps range extremes cleanly!)
-    const hardChopBlock = !isEngineB && sentinel.regime === 'CHOP_RANGE' && config.riskProfile !== 'AGGRESSIVE';
-    const sessionBlocked = !config.allowTokyoAutopilot &&
+    // 9. Sentinel execution safety (Hard block on CHOP_RANGE for Engine A; Engine B sweeps range extremes & Quant Core evaluates 1D!)
+    const hardChopBlock = !isEngineB && !isQuantCoreTrade && sentinel.regime === 'CHOP_RANGE' && config.riskProfile !== 'AGGRESSIVE';
+    const sessionBlocked = !isQuantCoreTrade &&
+        !config.allowTokyoAutopilot &&
         (tech.session === 'TYO' || tech.session === 'SYD') &&
         portfolio.executionMode === 'AUTOPILOT';
     checks.push({
@@ -696,20 +752,32 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
         passed: !hardChopBlock && !sessionBlocked && sentinel.spreadHealthy,
         severity: hardChopBlock || sessionBlocked || !sentinel.spreadHealthy ? 'HARD_RAIL' : 'ADVISORY',
         actual: `${sentinel.threatLevel} · ${tech.session} (${sentinel.regime.replace(/_/g, ' ')})`,
-        limit: isEngineB || config.riskProfile === 'AGGRESSIVE' ? 'Spread & Session Only' : 'No Chop Whipsaw',
+        limit: isQuantCoreTrade
+            ? 'Spread Health Only'
+            : isEngineB || config.riskProfile === 'AGGRESSIVE'
+                ? 'Spread & Session Only'
+                : 'No Chop Whipsaw',
     });
-    // 10. Oracle Alignment (Engine B Sweep & Reclaim is an intentional contrarian trap fade!)
-    const oracleGateOk = isEngineB ? true : !config.requireOracleAlignment || oracle.agreesWithAria;
+    // 10. Oracle Alignment (Engine B Sweep & Reclaim is an intentional contrarian trap fade; Quant Core is 1D daily!)
+    const oracleGateOk = isEngineB || isQuantCoreTrade ? true : !config.requireOracleAlignment || oracle.agreesWithAria;
     checks.push({
         rule: 'Oracle Thesis Alignment',
         passed: oracleGateOk,
-        severity: !isEngineB && config.requireOracleAlignment ? 'HARD_RAIL' : 'ADVISORY',
-        actual: isEngineB
-            ? 'Engine B Sweep & Reclaim (contrarian trap-fade thesis)'
-            : oracle.agreesWithAria
-                ? `Aligned (${oracle.convictionScore}%)`
-                : `Divergent (${oracle.convictionScore}%)`,
-        limit: isEngineB ? 'Engine B Advisory' : config.requireOracleAlignment ? 'Must Agree' : 'Desk Advisory',
+        severity: !isEngineB && !isQuantCoreTrade && config.requireOracleAlignment ? 'HARD_RAIL' : 'ADVISORY',
+        actual: isQuantCoreTrade
+            ? 'Quant Core 1D Daily (exempt from 15m Oracle thesis)'
+            : isEngineB
+                ? 'Engine B Sweep & Reclaim (contrarian trap-fade thesis)'
+                : oracle.agreesWithAria
+                    ? `Aligned (${oracle.convictionScore}%)`
+                    : `Divergent (${oracle.convictionScore}%)`,
+        limit: isQuantCoreTrade
+            ? 'Quant Core 1D Daily Exempt'
+            : isEngineB
+                ? 'Engine B Advisory'
+                : config.requireOracleAlignment
+                    ? 'Must Agree'
+                    : 'Desk Advisory',
     });
     const blockedBy = checks
         .filter((c) => c.severity === 'HARD_RAIL' && !c.passed)
