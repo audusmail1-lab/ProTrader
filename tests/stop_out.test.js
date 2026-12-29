@@ -53,7 +53,7 @@ function loadOT() {
     function renderPortfolio(){} function updateGarden(){} function requestChartRedraw(){}
     function renderAcctChip(){} function renderLimits(){}
     const document = { getElementById: () => null, querySelectorAll: () => [],
-      documentElement: { getAttribute: () => null } };
+      documentElement: { getAttribute: () => null }, addEventListener: () => {} };
     const performance = { now: () => Date.now() };
     const requestAnimationFrame = () => {};
   `;

@@ -823,8 +823,9 @@
   /* A setup is news only while a trade could follow it: not past a limit, and not in a market already open. */
   const wantsSetup = sym => !hits().length && !openTrades().some(p => p.sym === sym);
   const bookScore = pb => { trades(); return byEng && window.JPRO ? safe(() => window.JPRO.scorePlaybooks(books(), byEng.POS.filter(isManual), []).find(x => x.pb.id === pb.id), null) : null; };
+  const planTrades = pb => { trades(); return byEng ? byEng.POS.filter(p => isManual(p) && p.playbookId === pb.id && p.plan) : []; };
   const markPlanRead = () => { planSet(o => { o.read = Date.now(); }); did('playbook'); paint(); };
-  window.TDAY = {hush, tell, wantsSetup, did, isOpen, bookScore, activeBook: active, markPlanRead, review, process, flagNames, acctName: id => safe(() => byEng.acctShort(id), ''), endDay: () => { ACT.endday(); open('today'); }, open, close, gate, mark, onOrder, onPaperClose, onCtrClose, renderTicket, ticketCtx, reason: () => st.why.trim(), activePlaybook: () => (active() ? P.active : null), paint, reload: load, view: d => view(d || today()), broke, rulesOf,
+  window.TDAY = {hush, tell, saying: () => st.say || null, planTrades, planRead: markPlanRead, wantsSetup, did, isOpen, bookScore, activeBook: active, markPlanRead, review, process, flagNames, acctName: id => safe(() => byEng.acctShort(id), ''), endDay: () => { ACT.endday(); open('today'); }, open, close, gate, mark, onOrder, onPaperClose, onCtrClose, renderTicket, ticketCtx, reason: () => st.why.trim(), activePlaybook: () => (active() ? P.active : null), paint, reload: load, view: d => view(d || today()), broke, rulesOf,
     _state: () => ({P, DAYS, st, TZ, signed, ready}), _facts: () => { fcAt = 0; return facts(); }};
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(boot, 0)); else setTimeout(boot, 0);
 })();

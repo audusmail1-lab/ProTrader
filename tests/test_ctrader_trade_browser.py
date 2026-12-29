@@ -162,6 +162,7 @@ def main():
         sheet = pg.inner_text("#ctrSheet")
         check("0.47 lots" in sheet and "1% of equity" in sheet.replace("0.94% of equity", "1% of equity") and "Send to cTrader" in sheet,
               "review shows cTrader's size and risk", sheet)
+        check("Spread" in sheet and "% of your stop" in sheet, "review says what cTrader's own spread takes out of the stop", sheet)
         check(len(broker.new_orders) == 0, "nothing is sent before Send", len(broker.new_orders))
         pg.wait_for_timeout(5200 if SHOTS else 0)
         shot(pg, "3_review")

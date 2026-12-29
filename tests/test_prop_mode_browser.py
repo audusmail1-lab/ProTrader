@@ -246,6 +246,8 @@ def run_prop_mode_browser(tmp_dir: str, shot_dir: str = "") -> None:
             assert "Manual UI execution only" in fn_txt
             assert page.locator('#propModal .prop-size-chip[data-prop-size="10000"]').count() == 1
             page.locator('#propModal [data-prop-preset="FTMO_2STEP_STANDARD"]').click()
+            # the workspace is on Paper, and a prop account only guards the account in use: a practice one
+            page.select_option("#propBrokerType", "paper_practice")
             with page.expect_response(lambda r: r.url.endswith("/api/prop/accounts") and r.request.method == "POST") as resp_info:
                 page.locator('#propModal [data-prop-act="saveAccount"]').click()
             create_resp = resp_info.value

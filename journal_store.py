@@ -52,6 +52,7 @@ FOLLOW = {"Yes", "Partly", "No"}
 WHY = {"Target too far", "News", "Structure changed", "Fear", "Other"}
 EXECUTION = {"Excellent", "Good", "Average", "Poor"}
 FEELINGS = {"Calm", "Focused", "Cautious", "Anxious", "FOMO", "Frustrated", "Happy"}
+PLAN_TF = ("1m", "5m", "15m", "30m", "1h", "2h", "4h", "1d", "1w")
 GRADES = {"A+", "A", "B", "C", "F"}
 RATINGS = {"Excellent", "Good", "Needs work", "Rule breach", "Note"}
 MISSED_REASONS = {"Hesitated", "Away from screen", "Missed limit", "Spread / news", "Distracted", "Early cancel", "Other"}
@@ -204,6 +205,17 @@ def clean_note(k: str, raw: Any) -> Optional[dict]:
                 clean_cr.append(x.strip())
         if clean_cr:
             out["checkedRules"] = clean_cr
+    pl = raw.get("plan")                       # a setup put on the ticket by "Apply to trade": its timeframe, the spread as a share of the stop, seconds from complete to sent
+    if isinstance(pl, dict) and pl.get("tf") in PLAN_TF:
+        keep: dict[str, Any] = {"tf": pl["tf"]}
+        cost, lag = _num(pl.get("cost")), _num(pl.get("lag"))
+        if cost is not None and 0 <= cost <= 100:
+            keep["cost"] = round(cost, 3)
+        if lag is not None and 0 <= lag <= 86400:
+            keep["lag"] = int(lag)
+        if pl.get("grade") in ("strong", "weak", "unknown"):      # what the playbook score said when it was applied
+            keep["grade"] = pl["grade"]
+        out["plan"] = keep
     if raw.get("grade") in GRADES:
         out["grade"] = raw["grade"]
     if raw.get("exec") in EXECUTION:

@@ -234,7 +234,7 @@
    */
   /* What never leaves the trader's screen in a shared picture. Order labels and trade panels are taken out, and
      whatever money amount is left anywhere (a card added next year) is masked by its shape, not by its name. */
-  const PRIVATE_NODES = '.ws-trade-label,.ws-trade-editor,.ot-level-pill,.lvl-pill,.qx-bar,.prop-hud,#propHudBar,#dxBar,.dx-pop,.m-dock-sum';
+  const PRIVATE_NODES = '#pwGo,.ws-trade-label,.ws-trade-editor,.ot-level-pill,.lvl-pill,.qx-bar,.prop-hud,#propHudBar,#dxBar,.dx-pop,.m-dock-sum';
   const PRIVATE_PANES = '#positionsPane,#ordersPane,#journalPane,#learningJournalPane,#tradePane,#portfolioPane';
   const MONEY = /(?:[-+−–]\s?)?\$\s?\d[\d,]*(?:\.\d+)?|(?:[-+−–]\s?)?\d[\d,]*(?:\.\d+)?\s?(?:USD|EUR|GBP|NGN)\b/g;
   function maskMoney(root) {

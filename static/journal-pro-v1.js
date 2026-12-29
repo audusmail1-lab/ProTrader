@@ -868,7 +868,8 @@
   function getTicketSelection(opts) {
     if (opts && opts.explicit && !(lsGet(TK_KEY, null) || {}).playbookId) return null;
     const s = ticketState();
-    return s.pb ? { playbookId: s.pb.id, checkedRules: s.list.rows.filter(r => r.on).map(r => r.id) } : null;
+    let plan = null; try { plan = s.pb && window.PLANW ? window.PLANW.applied(s.pb.id) : null; } catch (_) {}      // a setup the plan put on this ticket
+    return s.pb ? Object.assign({ playbookId: s.pb.id, checkedRules: s.list.rows.filter(r => r.on).map(r => r.id) }, plan ? { plan } : {}) : null;
   }
   function clearTicketSelection() { lsSet(TK_KEY, null); }
   function setTicketSelection(sel) { lsSet(TK_KEY, sel || null); }

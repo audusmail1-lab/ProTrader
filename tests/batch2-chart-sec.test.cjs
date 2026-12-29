@@ -19,8 +19,8 @@ function section(a, b) {
 test('P1a & sw.js: preconnect to Deriv, non-blocking Google Fonts, and matching SHELL_BUILD/CACHE_VERSION', () => {
   assert.match(html, /<link rel="preconnect" href="https:\/\/api\.derivws\.com" crossorigin\/?>/);
   assert.match(html, /fonts\.googleapis\.com[^>\n]+media="print" onload="this\.media='all'"/);
-  assert.match(html, /const SHELL_BUILD = 'v185-day-isolation';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v185-day-isolation';/);
+  assert.match(html, /const SHELL_BUILD = 'v186-better-playbook';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v186-better-playbook';/);
   assert.match(html, /\/static\/frvp-poc-v1\.js\?v=v145-20261224/);
   assert.match(sw, /\/static\/frvp-poc-v1\.js\?v=v145-20261224/);
   assert.match(html, /\/static\/alert-engine\.js\?v=v124-20261216/);
@@ -29,12 +29,12 @@ test('P1a & sw.js: preconnect to Deriv, non-blocking Google Fonts, and matching 
   assert.match(sw, /\/static\/events-v1\.js\?v=v155-20261225/);
   assert.match(html, /\/static\/oracle-workspace\.js\?v=v118-20261216/);
   assert.match(sw, /\/static\/oracle-workspace\.js\?v=v118-20261216/);
-  assert.match(html, /\/static\/ctrader-trade\.js\?v=v184-ctrader-resilience/);
-  assert.match(sw, /\/static\/ctrader-trade\.js\?v=v184-ctrader-resilience/);
+  assert.match(html, /\/static\/ctrader-trade\.js\?v=v186-20261229/);
+  assert.match(sw, /\/static\/ctrader-trade\.js\?v=v186-20261229/);
   assert.match(html, /\/static\/prop-mode-v1\.css\?v=v119-20261216/);
   assert.match(sw, /\/static\/prop-mode-v1\.css\?v=v119-20261216/);
-  assert.match(html, /\/static\/prop-mode-v1\.js\?v=v161-playbook-prop/);
-  assert.match(sw, /\/static\/prop-mode-v1\.js\?v=v161-playbook-prop/);
+  assert.match(html, /\/static\/prop-mode-v1\.js\?v=v186-20261229/);
+  assert.match(sw, /\/static\/prop-mode-v1\.js\?v=v186-20261229/);
   assert.match(html, /\/static\/pro-indicators-v1\.css\?v=v133-20261222/);
   assert.match(sw, /\/static\/pro-indicators-v1\.css\?v=v133-20261222/);
   assert.match(html, /\/static\/pro-indicators-schema\.js\?v=v133-20261222/);

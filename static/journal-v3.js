@@ -314,7 +314,7 @@
         if (d0 && p.mx != null && p.mn != null) { const up = p.side === 'buy'; p.mfeR = (up ? p.mx - p.entry : p.entry - p.mn) / d0; p.maeR = (up ? p.mn - p.entry : p.entry - p.mx) / d0; p.mfeSrc = 'tracked while open'; }
         const ann = (D.notes || {})['trade:' + p.key] || {};
         if (ann.tags) p.tags = ann.tags.slice(); if (ann.note) p.noteTxt = ann.note; p.follow = ann.follow || null; p.why = ann.why || null;
-        p.playbookId = ann.playbookId || null;
+        p.playbookId = ann.playbookId || null; p.plan = ann.plan && ann.plan.tf ? ann.plan : null;
         p.checkedRules = Array.isArray(ann.checkedRules) ? ann.checkedRules.slice() : [];
         p.grade = ann.grade || null; p.exec = ann.exec || null; p.noBook = ann.noBook || null; p.feelIn = ann.feelIn || null; p.feelOut = ann.feelOut || null; p.done = ann.done || null;
         if (p.aria == null && ann.aria != null) p.aria = ann.aria;

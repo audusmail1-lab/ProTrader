@@ -7,7 +7,7 @@
   if (typeof module === 'object' && module.exports) module.exports = api; else root.PLAN_WATCH = api;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
   'use strict';
-  const SWING = 5, MINOR = 3, MAX_AGE = 200, EQUAL_LOOKBACK = 180, SWEEP_RECLAIM_BARS = 3, SWEEP_MAX_ATR = 1.8, RETEST_LOOKBACK = 5, RETEST_MAX_ATR = 1.25, TF = {'1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '2h': 7200, '4h': 14400, '1d': 86400, '1w': 604800};
+  const SWING = 5, MINOR = 3, MAX_AGE = 200, EQUAL_LOOKBACK = 180, SWEEP_RECLAIM_BARS = 3, SWEEP_MAX_ATR = 1.8, RETEST_LOOKBACK = 5, RETEST_MAX_ATR = 1.25, LATE = 1 / 3, COST = .1, TF = {'1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '2h': 7200, '4h': 14400, '1d': 86400, '1w': 604800};
   const num = v => Number.isFinite(+v) ? +v : null;
 
   /* ── a rule in plain words → what to look for ── */
@@ -114,7 +114,7 @@
       if (r.kind === 'block') {
         if (!s.ob) return {ok: false, wait: 'No clear block at the start of this move'};
         const mark = {type: 'box', top: s.ob.top, bottom: s.ob.bottom, t0: B[s.ob.i].time, dir: d};
-        if (r.requireFresh && s.ob.mitigated) return {ok: false, mark, wait: 'Order block was already mitigated earlier'};
+        if (r.requireFresh && s.ob.mitigated) return {ok: false, never: true, mark, wait: 'This order block has already been used. Waiting for a new break'};
         return {ok: true, why: `${f(s.ob.bottom)} to ${f(s.ob.top)}, ${s.ob.touched ? 'touched and still holding' : 'not touched since'}`, mark};
       }
       if (r.kind === 'zone') {
@@ -233,6 +233,7 @@
         } else if (spec.anchor !== 'gap' && !S.gap && gap && gap.dir === S.d) S.gap = gap;
         else if (spec.anchor !== 'gap' && S.gap && (S.d > 0 ? b.close < S.gap.bottom : b.close > S.gap.top)) S.gap = null;
       } else if (S.brk && !S.gap && gap && gap.dir === S.d) S.gap = gap;
+      if (S.ok && !S.ok.hit && (S.d > 0 ? b.low <= S.ok.stop : b.high >= S.ok.stop)) S.ok.hit = true;
       const mp = S.d > 0 ? small.hi : small.lo; S.minor = mp && mp.open ? mp.price : null;
       // 4. the checks at this close
       for (const r of spec.market) {
@@ -241,14 +242,12 @@
         S.chk[r.id] = now;
       }
       const all = spec.market.filter(r => r.required); S.met = all.filter(r => S.chk[r.id].ok).length;
+      if (all.length && S.met === all.length) { const stop = stopOf(S); S.ok = {i, at: at(i), price: b.close, stop, risk: Math.abs(b.close - stop), hit: false}; }
       if (!S.done && all.length && S.met === all.length) {
         const stop = stopOf(S), risk = Math.abs(b.close - stop), room = risk ? Math.max(0, (S.d > 0 ? S.ext - b.close : b.close - S.ext) / risk) : 0;
-        const htfDirs = opt.htf ? Object.keys(opt.htf).map(k => dirAt(opt.htf[k], at(i))).filter(Boolean) : [];
-        const htfDir = htfDirs.length ? (htfDirs.every(x => x === S.d) ? S.d : htfDirs.every(x => x === -S.d) ? -S.d : 0) : null;
-        const quality = scoreSetup({dir: S.d, risk, room}, b, atr, {htfDir, needRR: spec.need, spreadShare: opt.spreadShare ?? null, obMitigated: !!(S.ob && S.ob.mitigated)});
-        S.done = true; S.doneAt = at(i); S.doneI = i; S.doneEntry = b.close; S.doneRisk = risk; S.quality = quality;
-        done.push({i, t: at(i), d: S.d, entry: b.close, stop, risk, room, quality});
-        write(i, true, `Everything on the chart lines up (${quality.grade} · ${quality.score}/100)`);
+        S.done = true; S.doneAt = at(i); S.doneI = i; S.doneEntry = b.close; S.doneRisk = risk;
+        done.push({i, t: at(i), d: S.d, entry: b.close, stop, risk, room});
+        write(i, true, 'Everything on the chart lines up');
       }
     }
 
@@ -257,10 +256,7 @@
     if (S) {
       const stop = stopOf(S), risk = Math.abs(last.close - stop);
       const room = risk ? Math.max(0, (S.d > 0 ? S.ext - last.close : last.close - S.ext) / risk) : 0;
-      const htfDirs = opt.htf ? Object.keys(opt.htf).map(k => dirAt(opt.htf[k], at(n - 1))).filter(Boolean) : [];
-      const htfDir = htfDirs.length ? (htfDirs.every(x => x === S.d) ? S.d : htfDirs.every(x => x === -S.d) ? -S.d : 0) : null;
-      const quality = S.quality || scoreSetup({dir: S.d, risk, room}, last, atr, {htfDir, needRR: spec.need, spreadShare: opt.spreadShare ?? null, obMitigated: !!(S.ob && S.ob.mitigated)});
-      out.setup = {dir: S.d, since: at(S.i), key: `${S.d}@${B[S.i].time}`, complete: S.met === out.total && out.total > 0, completedAt: S.doneAt || null, fresh: S.done && n - 1 - S.doneI <= 1, entry: last.close, doneEntry: S.doneEntry, doneRisk: S.doneRisk, stop, kill: killOf(S), minor: S.minor, last: S.ext, risk, room, obMitigated: !!(S.ob && S.ob.mitigated), quality};
+      out.setup = {dir: S.d, since: at(S.i), key: `${S.d}@${B[S.i].time}`, complete: S.met === out.total && out.total > 0, completedAt: S.doneAt || null, ok: S.ok ? Object.assign({ago: n - 1 - S.ok.i}, S.ok) : null, fresh: S.done && n - 1 - S.doneI <= 1, entry: last.close, doneEntry: S.doneEntry, doneRisk: S.doneRisk, stop, kill: killOf(S), minor: S.minor, last: S.ext, risk, room, obMitigated: !!(S.ob && S.ob.mitigated)};
       out.checks = S.chk; out.met = S.met;
     } else if (spec.anchor && n) {
       const T = big.trend, h = big.hi && big.hi.open ? big.hi.price : null, l = big.lo && big.lo.open ? big.lo.price : null, any = [h != null && `above ${f(h)}`, l != null && `below ${f(l)}`];
@@ -287,9 +283,8 @@
       const sl = x.entry - x.d * x.risk, tp = x.entry + x.d * need * x.risk, cost = x.risk ? (spread || 0) / x.risk : 0;
       for (let j = x.i + 1; j < B.length; j++) { if (x.d > 0 ? B[j].low <= sl : B[j].high >= sl) return Object.assign({r: -1 - cost, end: j}, x); if (x.d > 0 ? B[j].high >= tp : B[j].low <= tp) return Object.assign({r: need - cost, end: j}, x); }
       return Object.assign({r: null}, x);
-    }), c = L.filter(x => x.r != null), ap = L.filter(x => x.r != null && x.quality && x.quality.grade === 'A+');
-    return {list: L, n: c.length, won: c.filter(x => x.r > 0).length, open: L.length - c.length, avg: c.length ? c.reduce((a, x) => a + x.r, 0) / c.length : null,
-      aPlus: {n: ap.length, won: ap.filter(x => x.r > 0).length, avg: ap.length ? ap.reduce((a, x) => a + x.r, 0) / ap.length : null}};
+    }), c = L.filter(x => x.r != null);
+    return {list: L, n: c.length, won: c.filter(x => x.r > 0).length, open: L.length - c.length, avg: c.length ? c.reduce((a, x) => a + x.r, 0) / c.length : null};
   }
   /* Is the ticket's stop on the safe side of the setup? */
   function stopCheck(setup, dir, sl, f) {
@@ -299,84 +294,17 @@
     if (dir !== setup.dir) return {ok: false, wait: `The ticket is set to ${dir > 0 ? 'buy' : 'sell'}, this setup is a ${setup.dir > 0 ? 'buy' : 'sell'}`};
     return (setup.dir > 0 ? sl <= setup.kill : sl >= setup.kill) ? {ok: true, why: `Your stop is past ${f(setup.kill)}`} : {ok: false, wait: `Your stop is inside the setup. It belongs past ${f(setup.kill)}`};
   }
-  /* Quantitative 5-pillar Setup Quality Grader (closed-candle evidence only — never promises certainty). */
-  function scoreSetup(setup, bar, atr, opts) {
-    const o = opts || {}, d = setup && setup.dir < 0 ? -1 : 1, up = d > 0;
-    const needRR = num(o.needRR) || 2, spreadShare = o.spreadShare != null && Number.isFinite(+o.spreadShare) ? +o.spreadShare : null;
-    const htfDir = o.htfDir === 1 || o.htfDir === -1 ? o.htfDir : o.htfDir === 0 ? 0 : null;
-    const obMitigated = !!o.obMitigated, risk = Math.max(0, num(setup && setup.risk) || 0), room = Math.max(0, num(setup && setup.room) || 0);
-    const a = Math.max(0, num(atr) || 0);
-    const reasons = [], cautions = [];
-
-    // 1. Reaction / Rejection candle (0–25)
-    let pReact = 12;
-    if (bar && Number.isFinite(+bar.high) && Number.isFinite(+bar.low) && Number.isFinite(+bar.open) && Number.isFinite(+bar.close)) {
-      const rng = Math.max(1e-12, bar.high - bar.low);
-      const body = Math.abs(bar.close - bar.open);
-      const dirClose = up ? bar.close > bar.open : bar.close < bar.open;
-      const rejWick = up ? Math.min(bar.open, bar.close) - bar.low : bar.high - Math.max(bar.open, bar.close);
-      if ((dirClose && body / rng >= 0.45) || rejWick / rng >= 0.35) {
-        pReact = dirClose || rejWick / rng >= 0.45 ? 25 : 12;
-        if (pReact === 25) reasons.push(dirClose ? 'Closed in setup direction' : 'Strong rejection wick');
-        else cautions.push('Neutral bar — confirm follow-through');
-      } else {
-        pReact = dirClose ? 12 : 0;
-        cautions.push(dirClose ? 'Modest candle reaction' : 'No rejection candle yet');
-      }
-    }
-
-    // 2. Higher-timeframe alignment (0–25)
-    let pHtf = 12;
-    if (htfDir === d) { pHtf = 25; reasons.push('Higher timeframe agrees'); }
-    else if (htfDir === -d) { pHtf = 0; cautions.push('Counter-HTF trend'); }
-    else { pHtf = 12; cautions.push('HTF neutral or loading'); }
-
-    // 3. Clean structural room (0–20)
-    let pRoom = 0;
-    if (room >= needRR * 0.9) { pRoom = 20; reasons.push(`Clean room (${room.toFixed(1)}R)`); }
-    else if (room >= needRR * 0.55) { pRoom = 10; cautions.push(`Moderate room (${room.toFixed(1)}R)`); }
-    else { pRoom = 0; cautions.push('Tight room before opposing swing'); }
-
-    // 4. Origin freshness & stop geometry (0–15)
-    let pOrigin = 0;
-    const goodStop = a <= 0 || risk >= 0.4 * a;
-    if (!obMitigated && goodStop) { pOrigin = 15; reasons.push('Fresh zone & healthy stop'); }
-    else if (!obMitigated || goodStop) { pOrigin = 8; cautions.push(obMitigated ? 'Spent / mitigated zone' : 'Tight stop vs ATR'); }
-    else { pOrigin = 0; cautions.push('Tight stop or spent zone'); }
-
-    // 5. Execution cost & calmness (0–15)
-    let pCost = 0;
-    const rngNow = bar && Number.isFinite(+bar.high - +bar.low) ? bar.high - bar.low : 0;
-    const calmBar = a <= 0 || rngNow <= 1.6 * a;
-    const goodSpread = spreadShare == null || spreadShare <= 0.10;
-    if (goodSpread && calmBar) { pCost = 15; reasons.push('Low spread & calm candle'); }
-    else if ((spreadShare == null || spreadShare <= 0.16) && (a <= 0 || rngNow <= 2.1 * a)) {
-      pCost = 7;
-      if (!goodSpread) cautions.push(`Spread is ${Math.round(spreadShare * 100)}% of stop`);
-      if (!calmBar) cautions.push('Wide signal candle');
-    } else {
-      pCost = 0;
-      cautions.push('High spread or over-extended bar');
-    }
-
-    const score = pReact + pHtf + pRoom + pOrigin + pCost;
-    const grade = score >= 80 ? 'A+' : score >= 60 ? 'B' : 'C';
-    const label = grade === 'A+' ? 'A+ High Conviction' : grade === 'B' ? 'B Standard Match' : 'C Caution — Wait for reaction';
-    return {score, grade, label, reasons, cautions, pillars: {reaction: pReact, htf: pHtf, room: pRoom, origin: pOrigin, cost: pCost}};
+  /* Can a setup that was complete still be taken at this price? go, late (price has left without us) or over (the stop
+     was touched). Six months of 1-minute candles: a minute later price has moved a quarter of the stop, so this is
+     asked again at every price, not once. */
+  function still(setup, price) {
+    const k = setup && setup.ok; if (!k || !(k.risk > 0) || !(price > 0)) return null;
+    const moved = setup.dir * (price - k.price) / k.risk, out = {moved, at: k.at, ago: k.ago};
+    if (k.hit) return Object.assign(out, {state: 'over', why: 'Price has already touched the stop'});
+    if (setup.dir * (price - setup.stop) <= 0) return Object.assign(out, {state: 'over', why: 'Price is already past the stop'});
+    return Object.assign(out, {state: moved > LATE ? 'late' : 'go'});
   }
-  /* Is a completed setup still fresh to enter right now, or has price already moved too far? */
-  function freshness(setup, livePrice) {
-    if (!setup || !(livePrice > 0)) return {ok: false, reason: 'gone', label: 'Setup is over'};
-    if (setup.dir > 0 ? livePrice <= setup.kill : livePrice >= setup.kill) {
-      return {ok: false, reason: 'invalidated', label: 'Too late, price passed stop'};
-    }
-    const base = num(setup.doneEntry) || num(setup.entry) || livePrice;
-    const risk = num(setup.doneRisk) || num(setup.risk) || Math.abs(base - setup.stop);
-    const movedR = risk > 0 ? setup.dir * (livePrice - base) / risk : 0;
-    if (movedR >= 0.75) {
-      return {ok: false, reason: 'moved', label: 'Too late, price has moved', movedR: +movedR.toFixed(2)};
-    }
-    return {ok: true, movedR: +movedR.toFixed(2)};
-  }
-  return {TF, readRule, compile, follow, follower, trendLine, dirAt, outcomes, stopCheck, scoreSetup, freshness};
+  /* What the spread takes out of the stop: .04 is 4%. Over a tenth, costs decide more than the setup does. */
+  const costOf = (spread, risk) => spread >= 0 && risk > 0 ? spread / risk : null;
+  return {TF, LATE, COST, readRule, compile, follow, follower, trendLine, dirAt, outcomes, stopCheck, still, costOf};
 });

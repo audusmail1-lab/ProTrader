@@ -1,0 +1,32 @@
+# Better playbook trades: protocol. Written 29 Dec 2026, before any long-history result.
+Question: what makes the setups the playbook suggests better, after costs?
+Data: 1-minute candles 2013-2026 (HistData UTC, Binance). Engine: the live plan-watch.js (v185), the app's own templates.
+Windows: BUILD 2013-2020 (choose here) / CHECK 2021-2023 (keep or drop) / FINAL 2024 to Nov 2026 (opened ONCE, at the end, for the one thing that survived).
+  Deriv's own candles 4 Jul - 24 Dec 2026 have been seen for 1m; they count as seen, not as a test.
+Costs in every number: Deriv spread as measured live, as a share of the stop; swap per night held.
+Fills: enter at the close + spread; a gap through the stop fills at the open; if stop and target are in one minute, the stop counts.
+Bias control: the same stop size and target at random times and directions on the same market. A rule only counts for what it earns ABOVE that.
+Levers, all named now: (1) timeframe and market; (2) spread share limit; (3) agreement with 1h/4h/day trend, time of day, calm/busy market, strength of the break, depth of the pullback, age; (4) a learned filter on all of those together; (5) target 1.5-4R, time limit, trail.
+Pass: BUILD and CHECK both better than the unfiltered playbook AND the 95% range (week blocks) of the improvement above 0 after counting the number tried; most markets and most years agree; neighbours of the setting agree.
+Two separate claims, reported separately: "better than today" (improvement) and "earns money" (average after costs above 0).
+FINAL is run once. No second try. If it fails, that is what gets reported.
+
+## Log, 29 Dec 2026
+- Unfiltered playbooks, 19 markets, 2013-2023: about 0 above random before costs on every timeframe; what is lost is the spread. BOS+OB 1m on BTC earned only in 2017-2019.
+- Learned filter on all markets, judged on later BUILD years: works after costs on BTC 1m only (spread 0.3 bp). Hour of rollover excluded: same. One minute late: still +0.06R.
+- FROZEN before CHECK (2021-2023), family = BTC 1m, BOS+OB and Sweep: train on 1m setups of BTC, ETH, LTC, XRP (Binance), clues that need at most 1,000 one-minute candles ("short"), target = average result before costs at 1, 1.5, 2.1 and 2.6R, LightGBM 120 rounds, 32 leaves, min 300 per leaf, rate .05, 2 seeds, relearned every half year on everything before it. Taken when score minus spread share > 0.05 (also shown: 0 and 0.10). Variants tried on BUILD: about 13.
+  PASS mark for CHECK: at 2.6R (the plan's own target) and at 1R, after costs, > 0 with range above 0 on 2021-2023 together, better than unfiltered, at least 2 of 3 years positive.
+- CHECK 1 (opened once for this recipe): BTC 1m, 2021-2023, score > 0.05: 2.6R +0.040R ±0.036 (unfiltered -0.031), 1R +0.007 ±0.023 (unfiltered -0.038). Better than unfiltered: yes. Earns: only at the wider targets, just. The written mark needed both, so: NOT passed as an earner.
+- Next, on BUILD only: a forecaster trained on every fifth minute of the four coins (not just setups), its forecast given to the filter as one more clue. CHECK may be opened once more for it; counted as the second look (range must clear 0 at 97.5%).
+- BUILD, forecaster: BTC skill 2018-2020 corr .09-.12 (60/240 min). No clue peeks (recomputed with later prices deleted). Straight blend of the setup filter and the three forecasts, best third of 2019-2020: 2.6R +0.137R ±0.047, 1R +0.094R.
+- FROZEN for CHECK look 2: score = average of (filter: LightGBM on short clues, 4 coins, expanding) and (straight line on 15/60/240 min forecasts, ridge 50, 4 coins, from 2018). Taken when score minus cost is above the value that kept the best third in 2019-2020. Relearned every half year. Pass: 2021-2023 at 2.6R above 0 at 97.5%, and better than unfiltered in at least 2 of 3 years.
+- CHECK 2 result: best-third rule 2.6R +0.056R ±0.055 (n 3,582), every year positive, unfiltered -0.031R. Misses the 97.5% mark by a hair: "better" yes, "earns" not proven. CHECK is now spent; 2019-2023 is used for design from here. FINAL (2024 on) is untouched and will be opened once.
+- Same forecaster for indices (NAS SPX DAX UKX), metals (XAU XAG), currencies (10 pairs): declared before running. Setups between 16:00 and 19:00 New York are left out (bid-only prices at the daily rollover).
+- Indices, metals, currencies on BUILD 2017-2020: forecast skill .01-.03, never pays the spread on any timeframe (24 cells looked at; the two positive ones are within luck). Dropped. Their only lever is the spread rule.
+- Design set for crypto is now 2019-2023 by walk-forward. Looking at BTC 1m/5m/15m/1h and ETH 5m/15m/1h with the same forecasts.
+- Slower charts and Ether: nothing usable. Edge = BTC 1m only. About 11 sizes/variants of the plain filter on 2019-2023: all between +0.037 and +0.057R (best third, 2021-23); without the clock clues the same; clock alone nothing.
+- FROZEN FOR FINAL, written before opening: PRIMARY = plain filter: LightGBM on the "short" setup clues of BTC ETH LTC XRP 1m setups (BOS+OB, Sweep), target mean R before costs at 1/1.5/2.1/2.6R, 120 rounds, 32 leaves, 2 seeds, everything before the half year, relearned every half year. Rule: score minus spread share above the value that kept the best third of 2019-2023. Window 2024-01-01 to 2026-11-30, Binance prices, Deriv spread 0.31 bp, swap 5.5 bp a night, target 2.6R.
+  Claim 1 (better than today): kept setups beat all setups, 95% range of the difference above 0. Claim 2 (earns): kept setups' average after costs above 0 with the 95% range above 0. Also shown, not judged: each year, best half, 1 minute late, double spread, and the same model on Deriv's own candles 4 Jul - 24 Dec 2026.
+- FINAL RESULT (opened once, 29 Dec 2026; do not rerun with changes): kept 5,595 of 25,295; 2.6R +0.047R ±0.044 after costs (won 29.3%), all setups -0.009R; difference +0.056R [0.019, 0.094]. Claim 1 PASS, claim 2 PASS (narrowly). Years: 2024 +0.100, 2025 -0.023, 2026 +0.055. At 1R: +0.003 (nothing). Size: small; a losing year is normal at this size.
+- Not judged, looked at after FINAL: 1-2 minutes late +0.057/+0.059R; spread 0.62 bp +0.019, 1 bp -0.016, 2 bp -0.102, 4 bp -0.285; one at a time +0.044R, worst fall 102R. Deriv's own candles, 30 Dec 2025 to 29 Dec 2026, models that had not seen 2026: all -0.047R, kept +0.042R +-0.075 (n 1,714), better by +0.090R [0.022, 0.156].
+- App model: same recipe on everything to 30 Nov 2026. JavaScript and Python agree on 400 of 400 verdicts.

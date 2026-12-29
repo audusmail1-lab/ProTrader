@@ -510,7 +510,7 @@
     const route = currentWorkspaceRoute();
     if (!route) return true;
     const bt = String(acct.broker_type || 'paper').toLowerCase();
-    if (route.kind === 'paper') return bt === 'paper';
+    if (route.kind === 'paper') return bt === 'paper' || bt === 'paper_practice' || bt === 'practice';      // the setup form saves 'paper_practice'
     if (route.kind === 'mt5') return bt === 'mt5';
     if (route.kind === 'ctr') {
       const wantType = route.real ? 'ctrader_live' : 'ctrader_demo';

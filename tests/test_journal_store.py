@@ -92,6 +92,17 @@ def test_notes_save_replace_and_delete(env):
     assert env.c.post("/api/journal/note", json={"k": "../etc", "body": {}}, headers=H()).status_code == 400
 
 
+def test_an_applied_setup_is_kept_with_the_trade(env):
+    k = "trade:paper|id6@3780.5"
+    save = lambda plan: env.c.post("/api/journal/note", json={"k": k, "body": {"playbookId": "pb1", "plan": plan}}, headers=H()).json()["saved"]
+    assert save({"tf": "1m", "cost": 0.04219, "lag": 12.7, "x": "y"}) == {"playbookId": "pb1", "plan": {"tf": "1m", "cost": 0.042, "lag": 12}}
+    assert save({"tf": "1m", "cost": -1, "lag": "soon"}) == {"playbookId": "pb1", "plan": {"tf": "1m"}}
+    assert save({"tf": "1m", "grade": "strong"}) == {"playbookId": "pb1", "plan": {"tf": "1m", "grade": "strong"}}
+    assert save({"tf": "1m", "grade": "A+"}) == {"playbookId": "pb1", "plan": {"tf": "1m"}}
+    for bad in ({"tf": "7m"}, {"cost": 0.1}, "1m", ["1m"], {"tf": ["1m"]}, None):
+        assert save(bad) == {"playbookId": "pb1"}, bad
+
+
 def test_writes_are_rate_limited(env):
     codes = [env.c.post("/api/journal/note", json={"k": "day:2026-12-01", "body": {"text": str(i)}}, headers=H()).status_code for i in range(45)]
     assert codes.count(429) == 5

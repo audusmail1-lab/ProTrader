@@ -517,12 +517,16 @@
       const buy = body.side === 'buy', kind = body.type;
       const verb = (buy ? 'Buy' : 'Sell') + (kind === 'market' ? '' : ' ' + kind[0].toUpperCase() + kind.slice(1));
       const real = this.isLive() || !!rv.live;
+      // what cTrader's own spread takes out of this stop. A Bitcoin setup the playbook called strong was tested on a spread of 0.003% of price; over 0.008% nothing was left.
+      const gap = rv.ask - rv.bid, cost = gap > 0 && rv.distance > 0 ? { pts: gap.toFixed(rv.digits), pct: Math.max(1, Math.round(gap / rv.distance * 100)), wide: gap / rv.bid > 0.00008 } : null;
+      const plan = this.setup && this.setup.plan, costNote = !cost ? '' : plan && plan.grade === 'strong' && cost.wide ? 'This setup tested well on Deriv’s small spread. The spread here is big enough to use up that edge.' : cost.pct > 10 ? `The spread is ${cost.pct}% of your stop. Over 10%, costs take more than most setups give back.` : '';
       const rows = [
         ['Account', this.acctName()],
         ['Market', rv.broker_symbol],
         ['Order', kind === 'market' ? `${verb} at market` : `${verb} at ${rv.entry}`],
         ['Size', rv.lots != null ? `${rv.lots} lots` : `${rv.units} units`],
         ['cTrader price', `${rv.bid} / ${rv.ask}`],
+        ...(cost ? [['Spread', `${cost.pts} · ${cost.pct}% of your stop`]] : []),
         ['Stop loss', kind === 'market' ? `${rv.distance} from the fill (≈ ${rv.stop})` : rv.stop],
         ['Take profit', rv.target == null ? 'none' : (kind === 'market' ? `${rv.reward} from the fill (≈ ${rv.target})` : rv.target)],
         ['Loss at the stop', `${this.money(rv.risk)} · ${rv.risk_pct}% of equity`],
@@ -548,6 +552,7 @@
           ? 'cTrader will fill this on your real-money account. Nothing is sent until you tick the box and tap Send.'
           : 'cTrader will fill this on your own demo account. Nothing is sent until you tap Send.'}</div>
         <div class="ctr-rows">${rows.map(([k, v]) => `<div class="ctr-r"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
+        ${costNote ? `<div class="ctr-note">${esc(costNote)}</div>` : ''}
         ${rv.prop && rv.prop.message ? `<div class="ctr-note">Prop Mode: ${esc(rv.prop.message)}</div>` : ''}
         ${kind === 'market' ? '<div class="ctr-note">The stop and target keep the distances you drew; cTrader places them from its fill price.</div>' : ''}
         ${real ? `<label class="ctr-confirm"><input type="checkbox" id="ctrReal"> I've checked the size and the stop. This trade uses real money and can lose ${esc(this.money(rv.risk))}.</label>` : ''}
@@ -597,7 +602,7 @@
         if (typeof OT !== 'undefined') { OT.status('Filled on cTrader.', 'ok'); OT.consumeLevels(); }
         try {      // the playbook on the ticket goes with the trade into the journal
           const acct = this.account && this.account();
-          if (this.setup && r.position && acct && window.JV3 && JV3.mergeNote) { JV3.mergeNote(`trade:ctrader:${acct.id}|${r.position}`, { playbookId: this.setup.playbookId, checkedRules: this.setup.checkedRules }); JPRO.clearTicketSelection(); }
+          if (this.setup && r.position && acct && window.JV3 && JV3.mergeNote) { JV3.mergeNote(`trade:ctrader:${acct.id}|${r.position}`, { playbookId: this.setup.playbookId, checkedRules: this.setup.checkedRules, ...(this.setup.plan ? { plan: this.setup.plan } : {}) }); JPRO.clearTicketSelection(); }
         } catch (_) {}
       } else if (st === 'working') {
         toast(`✓ Your order is working on cTrader (${r.symbol}).`, 5000);

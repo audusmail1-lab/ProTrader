@@ -2959,7 +2959,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v156-20261225"/>
 <link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223" media="print" onload="this.media='all'"/>
-<link rel="stylesheet" href="/static/day-v1.css?v=v185-day-isolation"/>
+<link rel="stylesheet" href="/static/day-v1.css?v=v186-20261229"/>
 <link rel="stylesheet" href="/static/trade-review-v1.css?v=v182-quant-icons"/>
 <noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=v140-apex-dock"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v157-20261225"/><link rel="stylesheet" href="/static/video-studio-v1.css?v=v158-20261225"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v119-20261216"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v156-20261225"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223"/></noscript>
 <script defer src="/static/lesson-practice.js?v=v140-apex-dock"></script>
@@ -3717,31 +3717,32 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/oracle-evidence.js?v=v84-20261209"></script>
 <script defer src="/static/oracle-conversation.js?v=candle-cache-20261207"></script>
 <script defer src="/static/oracle-analyst.js?v=v84-20261209"></script>
-<script defer src="/static/ctrader-trade.js?v=v184-ctrader-resilience"></script>
+<script defer src="/static/ctrader-trade.js?v=v186-20261229"></script>
 <script defer src="/static/decision-dna.js?v=v118-20261216"></script>
 <script src="/static/paper-sync.js?v=v136-20261223"></script>
 <script defer src="/static/day-core.js?v=v137-20261223"></script>
-<script defer src="/static/journal-pro-v1.js?v=v137-20261223"></script>
-<script defer src="/static/journal-v3.js?v=v180-apex-setup"></script>
+<script defer src="/static/journal-pro-v1.js?v=v186-20261229"></script>
+<script defer src="/static/journal-v3.js?v=v186-20261229"></script>
 <script defer src="/static/events-v1.js?v=v155-20261225"></script>
 <script defer src="/static/sessions-v1.js?v=v103-20261215"></script>
 <script defer src="/static/replay-core.js?v=v136-20261223"></script>
 <script defer src="/static/trade-review-v1.js?v=v147-20261224"></script>
-<script defer src="/static/plan-watch.js?v=v161-playbook-prop"></script>
-<script defer src="/static/plan-watch-v1.js?v=v161-playbook-prop"></script>
+<script defer src="/static/plan-watch.js?v=v186-20261229"></script>
+<script defer src="/static/plan-score.js?v=v186-20261229"></script>
+<script defer src="/static/plan-watch-v1.js?v=v186-20261229"></script>
 <script defer src="/static/plan-story.js?v=v146-20261224"></script>
 <script defer src="/static/plan-story-v1.js?v=v146-20261224"></script>
-<script defer src="/static/day-v1.js?v=v185-day-isolation"></script>
+<script defer src="/static/day-v1.js?v=v186-20261229"></script>
 <script defer src="/static/support-privacy.js?v=v136-20261223"></script>
 
 <script defer src="/vendor/lightweight-charts-drawing.umd.js?v=0.2.5"></script>
 <script defer src="/vendor/modern-screenshot.umd.js?v=4.6.6"></script>
 <script defer src="/static/frvp-poc-v1.js?v=v145-20261224"></script>
 <script defer src="/static/multichart-v1.js?v=v151-20261225"></script>
-<script defer src="/static/community-v1.js?v=v158-20261225"></script>
+<script defer src="/static/community-v1.js?v=v186-20261229"></script>
 <script defer src="/static/video-studio-v1.js?v=v158-20261225"></script>
 <script defer src="/static/patterns-v1.js?v=v136-20261223"></script>
-<script defer src="/static/prop-mode-v1.js?v=v161-playbook-prop"></script>
+<script defer src="/static/prop-mode-v1.js?v=v186-20261229"></script>
 <script defer src="/static/pro-indicators-schema.js?v=v133-20261222"></script>
 <script defer src="/static/pro-indicators-engine.js?v=v133-20261222"></script>
 <script defer src="/static/pro-indicators-ui.js?v=v136-20261223"></script>
@@ -8751,7 +8752,8 @@ function renderARIA() {
 
 /* Side, stop and target onto the order ticket. It fills the boxes; the trader still decides and sends. */
 function fillLevels(sl, tp, dir) {
-  OT.setSide(dir);
+  // side, stop and target go in together: checked one by one, the old size is judged against the new market and says something untrue
+  if (Number.isFinite(sl)) { TK.side = dir === 'sell' ? 'sell' : 'buy'; S.ttType = TK.side; } else OT.setSide(dir);
   const s = otSpec(S.sym);
   if (Number.isFinite(sl)) {
     TK.sl = +sl.toFixed(s.dp); TK.slOn = true;
@@ -8952,6 +8954,15 @@ function riskLots(id, entry, sl, balance, budget) {
   const step = sp.lotStep || 0.01;
   const lots = Math.floor(raw / step + 1e-9) * step;
   return { lots: +Math.min(sp.maxLot, lots).toFixed(6), min: sp.minLot, riskPerLot };
+}
+/* The same for the paper account, which also has to hold the margin. Bitcoin at 5:1 with a close stop asks for more than the
+   account has long before it risks 1%, so the lot stops at what fits (2% kept free, so a tick does not undo it). */
+function paperLots(id, entry, sl, budget) {
+  const r = riskLots(id, entry, sl, S.balance, budget); if (!r) return r;
+  const one = otMarginFor(id, 1, entry), a = otAccount(); if (!(one > 0) || a.unpriced > 0) return r;
+  const step = otSpec(id).lotStep || 0.01, fit = +(Math.floor(Math.max(0, a.free) * 0.98 / one / step + 1e-9) * step).toFixed(6);
+  if (fit < r.lots && fit >= r.min) { r.lots = fit; r.byMargin = true; }
+  return r;
 }
 
 const CHECK_UI = { expanded: false };
@@ -16209,7 +16220,7 @@ const OT = {
       if (pbSel && pbSel.playbookId) {
         const nk = 'trade:paper|id' + pos.id + '@' + pos.entry;
         const raw = JSON.parse(localStorage.getItem('protrader.journal.notes.v1') || '{}') || {};
-        raw[nk] = Object.assign({}, raw[nk], { playbookId: pbSel.playbookId, checkedRules: pbSel.checkedRules || [] });
+        raw[nk] = Object.assign({}, raw[nk], { playbookId: pbSel.playbookId, checkedRules: pbSel.checkedRules || [] }, pbSel.plan ? { plan: pbSel.plan } : {});
         localStorage.setItem('protrader.journal.notes.v1', JSON.stringify(raw));
         if (typeof ACCOUNT !== 'undefined' && typeof ACCOUNT.user === 'function' && ACCOUNT.user()) {
           fetch('/api/journal/note', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ k: nk, body: raw[nk] }) }).catch(() => {});
@@ -17051,7 +17062,8 @@ const OT = {
       btn.disabled = TR.busy || Object.keys(errs).length > 0;
       btn.title = errs.general || '';
     }
-    if (errs.general && !errs.coach && !TR.busy) this.status(errs.general, 'bad');
+    if (errs.general && !errs.coach && !TR.busy) { this.status(errs.general, 'bad'); this._why = errs.general; }
+    else if (this._why) { const n = el('otStatus'); if (n && n.textContent === this._why) this.status(''); this._why = ''; }      // solved: the reason goes at once, not six seconds later
 
     // account strip
     const a = otAccount();
@@ -17184,12 +17196,12 @@ const OT = {
       return;
     }
     const entry = this.entryRef(), B = sizeBudget();
-    const r = riskLots(S.sym, entry, TK.sl, S.balance, B.budget);
+    const r = paperLots(S.sym, entry, TK.sl, B.budget);
     if (!r) { if (!quiet) showToast('Cannot price the stop distance yet.', 3500); return; }
     if (r.lots < r.min) { if (!quiet) showToast(`Even the minimum lot (${r.min}) risks more than ${otMoney(B.budget)} here. ${B.why === 'trade' || B.why === 'equity' ? 'Tighten the stop.' : this.budgetWhy(B)}`, 6000); this.render(); return; }
     this.setLots(r.lots);
     this.render();
-    if (!quiet) showToast(`Lot set to ${r.lots} → risks ${otMoney(r.riskPerLot * r.lots)} at the stop.`, 4200);
+    if (!quiet) showToast(`Lot set to ${r.lots} → risks ${otMoney(r.riskPerLot * r.lots)} at the stop.${r.byMargin ? ' Your margin allows no more here.' : ''}`, 4200);
   },
   setLots(lots) {
     TK.volume = lots;
@@ -17229,12 +17241,12 @@ const OT = {
     else {
       const entry = this.entryRef(); if (!Number.isFinite(entry)) return null;
       const B = sizeBudget(); budget = B.budget;
-      r = riskLots(S.sym, entry, TK.sl, S.balance, budget);
+      r = paperLots(S.sym, entry, TK.sl, budget);
       if (r) r.B = B;
     }
     if (!r || r.lots < r.min) return r;
     const sig = [live ? 'mt5' : 'paper', S.sym, TK.side, TK.type, TK.type === 'market' ? '' : TK.price, TK.sl, S.riskPct, Math.round(budget * 100)].join('|');
-    const over = r.riskPerLot * TK.volume > budget + 0.01;
+    const over = r.riskPerLot * TK.volume > budget + 0.01 || (!!r.byMargin && TK.volume > r.lots + 1e-9 && otMarginFor(S.sym, TK.volume, this.entryRef()) > otAccount().free);
     if (sig !== this._autoSig || over) { this._autoSig = sig; if (r.lots !== TK.volume) this.setLots(r.lots); }
     return r;
   },
@@ -17278,7 +17290,7 @@ const OT = {
     if (el('otRiskPct')) el('otRiskPct').textContent = S.riskPct;
     const entry = this.entryRef();
     const B = live ? null : sizeBudget();
-    const r = live ? LIVE.autoLots() : (TK.slOn && Number.isFinite(TK.sl) && Number.isFinite(entry)) ? riskLots(S.sym, entry, TK.sl, S.balance, B.budget) : null;
+    const r = live ? LIVE.autoLots() : (TK.slOn && Number.isFinite(TK.sl) && Number.isFinite(entry)) ? paperLots(S.sym, entry, TK.sl, B.budget) : null;
     if (!live && el('otRiskUsd') && B.budget < B.perTrade - 0.005) el('otRiskUsd').textContent = otMoney(B.budget);
     const tile = el('otRiskTile');
     if (tile) tile.classList.toggle('on', !!TK.auto);
@@ -17288,6 +17300,7 @@ const OT = {
     if (el('otRiskNote')) el('otRiskNote').textContent = !r ? 'needs a stop loss'
       : r.lots < r.min ? (B && B.why !== 'trade' && B.why !== 'equity' ? this.budgetWhy(B) : 'stop too wide for the minimum lot')
       : !TK.auto ? (matches ? 'manual · matches' : 'manual · tap for auto')
+      : r.byMargin ? `most your margin allows · ${otMoney(r.riskPerLot * r.lots)} at the stop`
       : B && B.why !== 'trade' ? this.budgetWhy(B).replace(/\.$/, '')
       : r.lots >= otSpec(S.sym).maxLot - 1e-9 ? `max ${r.lots} lots · ${otMoney(r.riskPerLot * r.lots)} at the stop`   // the market's lot cap, not the budget, sets the size
       : `${otMoney(live ? r.budget : B.budget)} ÷ ${otMoney(r.riskPerLot)} per lot`;
@@ -21168,7 +21181,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v185-day-isolation';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v186-better-playbook';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -21941,6 +21954,7 @@ function tickPriority(id) {
   if (TICKER_IDS.includes(id) || (typeof FAV !== 'undefined' && FAV.has(id))) return 2;
   if (typeof TR !== 'undefined' && (TR.positions.some(p => p.symbol === id) || TR.orders.some(o => o.symbol === id))) return 2;
   if (typeof PALERT !== 'undefined' && PALERT.items.some(a => !a.triggeredAt && a.sym === id)) return 2;
+  if (window.PLANW && window.PLANW.watching && window.PLANW.watching.has(id)) return 2;      // the plan is read there too (six markets at most): its price and spread decide what is offered
   return 3;
 }
 function _recordTickSub(dSym, subId) {

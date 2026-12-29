@@ -13,6 +13,7 @@ from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_voice_browser import PROXY, SETUP, serve, typed  # noqa: E402
+from no_live_feed import no_live_feed  # noqa: E402
 
 # A zigzag with a known structure: up, up (two BOS), a lower high, then a drop through the last higher low (CHOCH).
 ZIGZAG = """
@@ -340,11 +341,14 @@ def main():
         page = b.new_context(viewport={"width": 1280, "height": 860}).new_page()
         errs = []
         page.on("pageerror", lambda e: errs.append(str(e)))
+        no_live_feed(page)          # its own chart: live prices would replace it, and the answers would depend on the market
         page.goto(f"http://127.0.0.1:{port}/protrader_mobile.html", wait_until="domcontentloaded")
         page.wait_for_function("typeof COPILOT !== 'undefined' && typeof DT !== 'undefined' && typeof OT !== 'undefined'")
         page.wait_for_timeout(1500)
         page.evaluate(SETUP)
         page.evaluate("S.candleProvenance = { symbol: S.sym, timeframe: S.tf, source: 'Deriv', observedAt: Date.now() / 1000, baseTime: S.candles[S.candles.length - 1].time, needsRefresh: false, fixture: 'synthetic-copilot-test' }")
+        # the silent feed makes the app doubt its chart after a few seconds: this one stays the verified practice chart
+        page.evaluate("(() => { const P = S.candleProvenance; Object.defineProperty(S, 'candleProvenance', { get: () => Object.assign(P, { observedAt: Date.now() / 1000, needsRefresh: false }), set() {}, configurable: true }); })()")
         page.evaluate("CH.setData ? CH.setData(S.candles) : CH.candle.setData(S.candles.map(c => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close })))")
         check_ta(page)
         check_oracle(page)

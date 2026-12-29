@@ -112,40 +112,6 @@ test('while it waits it says what has to happen, in plain words', () => {
   for (const t of said) assert.match(t, /^Waits for (price to pause and leave a (new|clear) (high|low|high or low)( to break)?|a candle to close (above|below) #( or below #)?)$/);
 });
 
-test('freshness detects fresh, moved too far, and invalidated setups', () => {
-  const setup = {dir: 1, entry: 100, doneEntry: 100, stop: 95, kill: 95.5, risk: 5};
-  assert.equal(W.freshness(setup, 100.5).ok, true);
-  assert.equal(W.freshness(setup, 102.0).ok, true);
-  const moved = W.freshness(setup, 104.2);
-  assert.equal(moved.ok, false);
-  assert.equal(moved.reason, 'moved');
-  assert.match(moved.label, /Too late, price has moved/);
-  const inv = W.freshness(setup, 95.0);
-  assert.equal(inv.ok, false);
-  assert.equal(inv.reason, 'invalidated');
-});
-
-test('scoreSetup grades A+, B, and C honestly from 5 closed-candle pillars and outcomes tracks aPlus subset', () => {
-  const bullBar = {open: 100, high: 103, low: 98.5, close: 102.5};
-  const aPlus = W.scoreSetup({dir: 1, risk: 2, room: 5}, bullBar, 2.5, {htfDir: 1, needRR: 2.5, spreadShare: 0.04, obMitigated: false});
-  assert.equal(aPlus.grade, 'A+');
-  assert.ok(aPlus.score >= 80);
-
-  const bearBar = {open: 102, high: 102.2, low: 99, close: 99.1};
-  const low = W.scoreSetup({dir: 1, risk: 0.5, room: 0.5}, bearBar, 2.5, {htfDir: -1, needRR: 2.5, spreadShare: 0.25, obMitigated: true});
-  assert.equal(low.grade, 'C');
-  assert.ok(low.score < 60 && low.cautions.length >= 3);
-
-  const B = [{time: 0, open: 100, high: 112, low: 99, close: 111}, {time: 1, open: 100, high: 110, low: 99, close: 109}];
-  const done = [
-    {i: 0, d: 1, entry: 100, risk: 4, quality: {grade: 'A+'}},
-    {i: 0, d: 1, entry: 100, risk: 4, quality: {grade: 'C'}},
-  ];
-  const o = W.outcomes(done, B, 2, 0);
-  assert.equal(o.aPlus.n, 1);
-  assert.equal(o.aPlus.won, 1);
-});
-
 test('OTE zone accepts textbook wick rejection back in setup direction', () => {
   const s = spec(OB);
   // RISE pulls up to 118 from origin 100 (len=18). 50% is 109, 79% is 103.78.
@@ -155,4 +121,23 @@ test('OTE zone accepts textbook wick rejection back in setup direction', () => {
   assert.equal(v.checks.zone.ok, true);
   assert.equal(v.checks.zone.rejected, true);
   assert.match(v.checks.zone.why, /Rejected from/);
+});
+
+test('a finished setup can be taken while price is close, is late once it has left, and is over once the stop was touched', () => {
+  const base = {dir: 1, stop: 95, ok: {at: 0, ago: 0, price: 100, stop: 95, risk: 5, hit: false}}, at = p => W.still(base, p).state;
+  assert.equal(at(100), 'go'); assert.equal(at(101.6), 'go'); assert.equal(at(101.7), 'late'); assert.equal(at(97), 'go'); assert.equal(at(95), 'over'); assert.equal(at(90), 'over');
+  assert.equal(W.still({dir: -1, stop: 105, ok: {price: 100, stop: 105, risk: 5, hit: false}}, 98).state, 'late'); assert.equal(W.still({dir: -1, stop: 105, ok: {price: 100, stop: 105, risk: 5, hit: false}}, 103).state, 'go');
+  assert.equal(W.still(Object.assign({}, base, {ok: Object.assign({}, base.ok, {hit: true})}), 100).state, 'over');
+  assert.equal(W.still({dir: 1, stop: 95, ok: null}, 100), null); assert.equal(W.still(null, 100), null); assert.equal(W.still(base, NaN), null);
+  assert.equal(W.costOf(1, 5), .2); assert.equal(W.costOf(1, 0), null); assert.equal(W.costOf(NaN, 5), null);
+});
+
+test('the setup remembers the close that finished it, moves on when it finishes again, and notices a touched stop', () => {
+  let seed = 5, x = 1000; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, path = []; for (let i = 0; i < 4000; i++) path.push(x += (rnd() - .5) * 8);
+  const B = bars(path).map(b => Object.assign({}, b, {high: b.high + rnd() * 9, low: b.low - rnd() * 9})), w = W.follower(spec(OB), {tfSec: 60}); let done = 0, hit = 0, kept = 0, prev = null;
+  B.forEach((b, i) => { w.step(b); const s = w.read().setup;
+    if (s && s.complete) { done++; assert.deepEqual([s.ok.price, s.ok.at, s.ok.ago, s.ok.hit], [b.close, b.time + 60, 0, false]); }
+    else if (s && s.ok && prev && prev.key === s.key) { kept++; assert.equal(s.ok.price, prev.ok.price); const now = s.dir > 0 ? b.low <= s.ok.stop : b.high >= s.ok.stop; assert.equal(s.ok.hit, prev.ok.hit || now); if (s.ok.hit) hit++; }
+    prev = s && s.ok ? s : null; });
+  assert.ok(done > 30 && kept > 30 && hit > 0, [done, kept, hit].join());
 });
