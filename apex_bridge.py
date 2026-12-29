@@ -608,11 +608,14 @@ def apex_status(request: Request):
 
 _APEX_TO_PT_SYM: dict[str, tuple[str, str, float]] = {
     "XAU/USD": ("frxXAUUSD", "XAU/USD", 100.0),
+    "XAG/USD": ("frxXAGUSD", "XAG/USD", 100.0),
     "EUR/USD": ("frxEURUSD", "EUR/USD", 100000.0),
     "GBP/USD": ("frxGBPUSD", "GBP/USD", 100000.0),
     "USD/JPY": ("frxUSDJPY", "USD/JPY", 650.0),
     "BTC/USD": ("cryBTCUSD", "BTC/USD", 1.0),
+    "ETH/USD": ("cryETHUSD", "ETH/USD", 1.0),
     "US100": ("OTC_NDX", "US Tech 100", 1.0),
+    "US500": ("OTC_SPC", "US 500", 1.0),
     "1HZ50V": ("1HZ50V", "Vol 50 (1s)", 1.0),
     "R_100": ("R_100", "Vol 100", 1.0),
     "R_75": ("R_75", "Vol 75", 1.0),
@@ -726,7 +729,7 @@ def apex_paper_sync(request: Request):
             "risk0": float(risk0) if isinstance(risk0, (int, float)) else None,
             "r": round(float(r_mult), 4) if isinstance(r_mult, (int, float)) else None,
             "aria0": aria10,
-            "tf": "15m",
+            "tf": "1D" if ("quant core" in setup_name.lower() or "daily" in setup_name.lower()) else "15m",
             "final": True,
             "mode": "apex",
             "source": "apex",
@@ -787,6 +790,7 @@ def apex_paper_sync(request: Request):
                 "tp1Hit": bool(pos.get("tp1Hit")),
                 "openTime": _to_ms(pos.get("openedAt")),
                 "setupName": str(pos.get("setupName") or "APEX Autonomous"),
+                "tf": "1D" if ("quant core" in str(pos.get("setupName") or "").lower() or "daily" in str(pos.get("setupName") or "").lower()) else "15m",
                 "ariaScore": int(round(float(pos.get("ariaScoreAtEntry") or 80))),
             }
         )
@@ -851,6 +855,68 @@ def apex_paper_sync(request: Request):
         },
         headers={"Cache-Control": "no-store"},
     )
+
+
+@router.post("/api/apex/paper-sync/balance")
+async def apex_paper_sync_balance(request: Request):
+    """Pushes normal ProTrader's unified Paper balance back to APEX paper-primary (passiveOnly)."""
+    if (no := await _guard(request)) is not None:
+        return no
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400, content={"error": "Invalid JSON body."})
+
+    raw_bal = body.get("balance") if isinstance(body, dict) else None
+    try:
+        bal = float(raw_bal) if raw_bal is not None and not isinstance(raw_bal, bool) else float("nan")
+    except (TypeError, ValueError):
+        bal = float("nan")
+    if not math.isfinite(bal) or bal <= 0:
+        return JSONResponse(status_code=400, content={"error": "Valid positive finite balance is required."})
+
+    payload: dict[str, Any] = {
+        "kind": "paper",
+        "label": "Paper Primary",
+        "balance": round(bal, 2),
+        "passiveOnly": True,
+    }
+    raw_ids = body.get("syncedApexIds") if isinstance(body, dict) else None
+    if isinstance(raw_ids, list):
+        payload["syncedApexIds"] = [str(x)[:64] for x in raw_ids[:500] if x is not None]
+    raw_last = body.get("lastApexClosedMs") if isinstance(body, dict) else None
+    if isinstance(raw_last, (int, float)) and not isinstance(raw_last, bool) and math.isfinite(float(raw_last)) and float(raw_last) > 0:
+        payload["lastApexClosedMs"] = float(raw_last)
+
+    try:
+        code, raw, _ = await asyncio.to_thread(
+            _proxy_http_sync,
+            f"{APEX_ENGINE_URL}/api/accounts/sync-from-protrader",
+            "POST",
+            json.dumps(payload).encode("utf-8"),
+            "application/json",
+            None,
+            6.0,
+        )
+    except Exception as exc:
+        return JSONResponse(status_code=503, content={"error": f"APEX engine unreachable: {exc}"})
+
+    if code != 200:
+        return JSONResponse(status_code=code, content={"error": "Failed to sync Paper balance to APEX."})
+
+    synced_bal = round(bal, 2)
+    try:
+        snap = json.loads(raw.decode("utf-8"))
+        paper_acc = next(
+            (a for a in (snap.get("accounts") or []) if str(a.get("id")) == "paper-primary"),
+            None,
+        )
+        if paper_acc and isinstance(paper_acc.get("balance"), (int, float)):
+            synced_bal = round(float(paper_acc["balance"]), 2)
+    except Exception:
+        pass
+
+    return JSONResponse({"ok": True, "balance": synced_bal}, headers={"Cache-Control": "no-store"})
 
 
 # ── Browser-Authenticated cTrader Broker Bridge (Same-Origin with pt_session Cookie) ──

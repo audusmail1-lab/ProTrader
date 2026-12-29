@@ -278,3 +278,103 @@ def test_ctrader_internal_order_rejects_missing_or_non_positive_sl(
     assert ok_resp.status_code == 200
     assert len(forwarded) == 1
     assert forwarded[0]["sl"] == 3490.5
+
+
+def test_apex_paper_sync_balance_push_and_v200_symbols(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """POST /api/apex/paper-sync/balance enforces owner auth, validates balance, forwards passiveOnly,
+    and /api/apex/paper-sync maps XAG/USD, ETH/USD, US500 with 1D tf for Quant Core trades."""
+    # Non-owner blocked with 401
+    non_owner = _make_client(tmp_path, monkeypatch, is_teacher=False)
+    res_unauth = non_owner.post("/api/apex/paper-sync/balance", json={"balance": 9500.0})
+    assert res_unauth.status_code == 401
+
+    # Owner validation & forwarding
+    owner = _make_client(tmp_path, monkeypatch, is_teacher=True)
+    for bad in [{}, {"balance": 0}, {"balance": -100}, {"balance": "abc"}, {"balance": True}]:
+        bad_res = owner.post("/api/apex/paper-sync/balance", json=bad)
+        assert bad_res.status_code == 400, f"Expected 400 for {bad}, got {bad_res.status_code}"
+
+    captured: list[tuple[str, str, dict]] = []
+
+    def _fake_proxy(url, method="GET", body=None, content_type=None, cookie=None, timeout=10.0):
+        parsed = json.loads(body.decode("utf-8")) if body else {}
+        captured.append((url, method, parsed))
+        return 200, json.dumps({"accounts": [{"id": "paper-primary", "balance": 9500.0}]}).encode("utf-8"), "application/json"
+
+    monkeypatch.setattr(apex_bridge, "_proxy_http_sync", _fake_proxy)
+    ok_res = owner.post(
+        "/api/apex/paper-sync/balance",
+        json={"balance": 9500.0, "syncedApexIds": ["apex-abc1", "apex-def2"]},
+    )
+    assert ok_res.status_code == 200
+    assert ok_res.json() == {"ok": True, "balance": 9500.0}
+    assert len(captured) == 1
+    assert captured[0][0].endswith("/api/accounts/sync-from-protrader")
+    assert captured[0][1] == "POST"
+    assert captured[0][2]["kind"] == "paper"
+    assert captured[0][2]["balance"] == 9500.0
+    assert captured[0][2]["passiveOnly"] is True
+    assert captured[0][2]["syncedApexIds"] == ["apex-abc1", "apex-def2"]
+
+    # Verify v200 symbols map cleanly in /api/apex/paper-sync with tf=1D for Quant Core setups
+    v200_payload = {
+        "activeAccountKind": "paper",
+        "executionMode": "AUTOPILOT",
+        "balance": 9500.0,
+        "equity": 9500.0,
+        "openPositions": [
+            {
+                "id": "pos-us500-1",
+                "symbol": "US500",
+                "direction": "BUY",
+                "entryPrice": 6000.0,
+                "stopLoss": 5900.0,
+                "takeProfit2": 6300.0,
+                "lotSize": 0.5,
+                "setupName": "APEX Quant Core · Daily IBS<0.25 Pullback",
+            }
+        ],
+        "closedTrades": [
+            {
+                "id": "jrn-xag-1",
+                "timestamp": 1798400000,
+                "closedAt": 1798486400,
+                "symbol": "XAG/USD",
+                "direction": "BUY",
+                "setupName": "APEX Quant Core · Daily IBS<0.25 Pullback",
+                "entryPrice": 30.0,
+                "exitPrice": 31.0,
+                "pnlDollars": 100.0,
+                "rMultiple": 1.0,
+                "outcome": "WIN",
+            },
+            {
+                "id": "jrn-eth-1",
+                "timestamp": 1798400000,
+                "closedAt": 1798486400,
+                "symbol": "ETH/USD",
+                "direction": "BUY",
+                "setupName": "APEX Quant Core · Daily CTA 20/10 Trend",
+                "entryPrice": 3500.0,
+                "exitPrice": 3650.0,
+                "pnlDollars": 150.0,
+                "rMultiple": 1.5,
+                "outcome": "WIN",
+            },
+        ],
+    }
+    monkeypatch.setattr(
+        apex_bridge,
+        "_fetch_apex_json",
+        lambda path, timeout=2.5: v200_payload if path == "/api/sync/paper" else None,
+    )
+    v_res = owner.get("/api/apex/paper-sync")
+    assert v_res.status_code == 200
+    v_body = v_res.json()
+    assert v_body["openPositions"][0]["symbol"] == "OTC_SPC"
+    assert v_body["openPositions"][0]["tf"] == "1D"
+    by_sym = {f["sym"]: f for f in v_body["closedFills"]}
+    assert "frxXAGUSD" in by_sym and by_sym["frxXAGUSD"]["tf"] == "1D"
+    assert "cryETHUSD" in by_sym and by_sym["cryETHUSD"]["tf"] == "1D"

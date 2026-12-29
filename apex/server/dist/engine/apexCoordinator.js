@@ -1825,8 +1825,56 @@ export class ApexCoordinator extends EventEmitter {
         }
     }
     syncAccountFromProTrader(params) {
-        const acc = this.execution.syncFromProTraderAccount(params);
-        this.pushActivity(this.activeSymbol, 'FEED', `Synced active ProTrader account → ${acc.label}`, `${acc.brokerLabel} · ${acc.rights.managementAuthorized ? 'Authorized' : 'Grant Management Rights to auto-trade'}`);
+        const prevBal = this.execution.getAccounts().find((a) => a.id === (params.kind === 'ctrader_live' ? 'ctrader-live' : params.kind === 'ctrader_demo' ? 'ctrader-demo' : 'paper-primary'))?.balance ?? 0;
+        let effectiveBalance = params.balance;
+        if (params.kind === 'paper' &&
+            typeof params.balance === 'number' &&
+            Number.isFinite(params.balance) &&
+            params.balance > 0) {
+            const closedPaperTrades = this.journal
+                .getEntries()
+                .filter((e) => !e.id.startsWith('jrn-seed-') &&
+                !e.id.startsWith('jrn-ct-') &&
+                (e.accountId === undefined || e.accountId === 'paper-primary') &&
+                e.action === 'EXECUTED' &&
+                (e.outcome === 'WIN' || e.outcome === 'LOSS' || e.outcome === 'BREAKEVEN'));
+            const toApexFillId = (rawId) => {
+                const sfx = rawId.replace(/[^a-zA-Z0-9_-]/g, '').slice(-26);
+                return sfx ? `apex-${sfx}` : '';
+            };
+            let unabsorbedPnl = 0;
+            if (Array.isArray(params.syncedApexIds)) {
+                const seen = new Set(params.syncedApexIds.map((s) => String(s)));
+                for (const e of closedPaperTrades) {
+                    const fid = toApexFillId(e.id);
+                    if (!fid || !seen.has(fid)) {
+                        unabsorbedPnl += Number(e.pnlDollars || 0);
+                    }
+                }
+            }
+            else if (typeof params.lastApexClosedMs === 'number' &&
+                Number.isFinite(params.lastApexClosedMs) &&
+                params.lastApexClosedMs > 0) {
+                for (const e of closedPaperTrades) {
+                    const ts = e.closedAt ?? e.timestamp;
+                    const ms = ts > 1e12 ? ts : ts * 1000;
+                    if (ms > params.lastApexClosedMs) {
+                        unabsorbedPnl += Number(e.pnlDollars || 0);
+                    }
+                }
+            }
+            const computed = Number((params.balance + unabsorbedPnl).toFixed(2));
+            effectiveBalance = computed > 0 ? computed : Number(params.balance.toFixed(2));
+        }
+        const acc = this.execution.syncFromProTraderAccount({
+            ...params,
+            balance: effectiveBalance,
+        });
+        this.persistRuntimeState();
+        const balChanged = Math.abs(acc.balance - prevBal) >= 0.01;
+        if (!params.passiveOnly || balChanged) {
+            this.pushActivity(this.activeSymbol, 'FEED', `Synced active ProTrader account → ${acc.label}`, `${acc.brokerLabel} · $${acc.balance.toFixed(2)} · ${acc.rights.managementAuthorized ? 'Authorized' : 'Grant Management Rights to auto-trade'}`);
+        }
         this.broadcastUpdate();
     }
     getPaperSyncPayload() {

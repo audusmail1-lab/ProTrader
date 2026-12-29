@@ -94,11 +94,14 @@ async function bootstrap() {
         res.json(coordinator.getSnapshot());
     });
     app.post('/api/accounts/sync-from-protrader', (req, res) => {
-        const { kind, label, balance } = req.body;
+        const { kind, label, balance, passiveOnly, syncedApexIds, lastApexClosedMs } = req.body;
         coordinator.syncAccountFromProTrader({
             kind: kind || 'paper',
             label: label || 'Paper Primary',
             balance,
+            passiveOnly,
+            syncedApexIds,
+            lastApexClosedMs,
         });
         res.json(coordinator.getSnapshot());
     });

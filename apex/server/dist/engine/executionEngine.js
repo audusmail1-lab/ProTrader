@@ -276,6 +276,7 @@ export class ExecutionEngine {
      * Syncs the currently selected account from ProTrader Classic (Paper or cTrader) into APEX.
      */
     syncFromProTraderAccount(params) {
+        this.saveCurrentToLedger();
         const id = params.kind === 'ctrader_live'
             ? 'ctrader-live'
             : params.kind === 'ctrader_demo'
@@ -288,11 +289,18 @@ export class ExecutionEngine {
         if (typeof params.balance === 'number' &&
             Number.isFinite(params.balance) &&
             params.balance > 0 &&
-            target.positions.length === 0) {
+            (target.kind === 'paper' || target.positions.length === 0)) {
             target.balance = Number(params.balance.toFixed(2));
         }
         target.syncedFromProTrader = true;
-        this.selectAccount(id);
+        if (id === this.activeAccountId) {
+            this.portfolio.activeAccountLabel = target.label;
+            this.portfolio.balance = target.balance;
+            this.recomputePortfolio();
+        }
+        else if (!params.passiveOnly) {
+            this.selectAccount(id);
+        }
         return this.getAccounts().find((a) => a.id === id);
     }
     /**

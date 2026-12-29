@@ -3057,10 +3057,19 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
       try {
         const theme = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
         const lbl = (document.getElementById('acctLbl')?.textContent || 'Paper').trim();
-        const balTxt = (document.getElementById('balDisplay')?.textContent || '').replace(/[^0-9.]/g, '');
+        let balTxt = (document.getElementById('balDisplay')?.textContent || '').replace(/[^0-9.]/g, '');
         const low = lbl.toLowerCase();
         const kind = low.includes('live') ? 'ctrader_live' : (low.includes('ctrader') || low.includes('demo')) ? 'ctrader_demo' : 'paper';
         const q = new URLSearchParams({ theme, acctKind: kind, acctLabel: lbl });
+        if (kind === 'paper' && typeof S !== 'undefined' && Number.isFinite(Number(S.balance)) && Number(S.balance) > 0) {
+          balTxt = Number(S.balance).toFixed(2);
+          const lastApexMs = (S.trades || []).reduce((mx, t) => {
+            if (!t) return mx;
+            const isApex = t.mode === 'apex' || t.source === 'apex' || String(t.id || '').startsWith('apex-');
+            return isApex ? Math.max(mx, Number(t.closeTime || 0)) : mx;
+          }, 0);
+          if (lastApexMs > 0) q.set('lastApexMs', String(lastApexMs));
+        }
         if (balTxt) q.set('balance', balTxt);
         window.location.href = '/apex/?' + q.toString();
         if (ev) ev.preventDefault();
@@ -17417,6 +17426,7 @@ window.APEX_SYNC = (function () {
   const NOTE_LS = 'protrader.journal.notes.v1';
   let busy = false;
   let lastPosSig = '';
+  let lastPushedBalSig = '';
 
   function loadSyncedSet() {
     try { return new Set(JSON.parse(localStorage.getItem(SYNC_KEY) || '[]')); } catch (_) { return new Set(); }
@@ -17527,7 +17537,7 @@ window.APEX_SYNC = (function () {
         TR.positions = [...manualOnly, ...mirrored];
       }
 
-      // 4. Reconcile Paper balance cleanly against APEX ledger when no manual paper trades/positions exist (prevents cleared-cache / multi-device drift)
+      // 4. Two-way Paper balance reconciliation against APEX ledger
       let balanceReconciled = false;
       const remoteBal = Number(d.balance);
       const hasManualTrades = (S.trades || []).some(t => t && t.mode !== 'apex' && t.source !== 'apex');
@@ -17541,6 +17551,38 @@ window.APEX_SYNC = (function () {
       ) {
         S.balance = Number(remoteBal.toFixed(2));
         balanceReconciled = true;
+      } else if (
+        (hasManualTrades || manualOnly.length > 0) &&
+        Number.isFinite(Number(S.balance)) &&
+        Number(S.balance) > 0 &&
+        Number.isFinite(remoteBal) &&
+        Math.abs(Number(S.balance) - remoteBal) >= 0.01
+      ) {
+        const apexIdSet = new Set();
+        for (const t of (S.trades || [])) {
+          if (t && (t.mode === 'apex' || t.source === 'apex' || String(t.id || '').startsWith('apex-'))) {
+            const idStr = String(t.id || '');
+            if (idStr) apexIdSet.add(idStr);
+          }
+        }
+        for (const f of fills) {
+          const fid = String(f.id || '');
+          if (fid) apexIdSet.add(fid);
+        }
+        const syncedApexIds = [...apexIdSet].slice(0, 500);
+        const sig = `${Number(S.balance).toFixed(2)}|${remoteBal.toFixed(2)}|${syncedApexIds.length}`;
+        if (sig !== lastPushedBalSig) {
+          lastPushedBalSig = sig;
+          fetch('/api/apex/paper-sync/balance', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              balance: Number(Number(S.balance).toFixed(2)),
+              syncedApexIds,
+            }),
+          }).catch(() => { lastPushedBalSig = ''; });
+        }
       }
 
       if (addedCount > 0 || balanceReconciled) {
