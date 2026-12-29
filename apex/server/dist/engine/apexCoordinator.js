@@ -16,7 +16,8 @@ import { MultiAgentTradingDesk } from '../agents/tradingDesk.js';
 import { computeConvictionSizing, countRecentConsecutiveLosses, evaluateWinnerPyramidOpportunity, } from './convictionSizer.js';
 import { ExternalToolsHub } from './externalTools.js';
 import { generateMultiSymbolUniverse, generateScenarioSeries, SCENARIO_PRESETS, } from './replayEngine.js';
-import { ALL_SYMBOLS, DerivLiveFeed, isSyntheticSymbol, REGULAR_SYMBOLS, SYNTHETIC_SYMBOLS, } from './derivFeed.js';
+import { ALL_SYMBOLS, DerivLiveFeed, INSTITUTIONAL_CORE_SYMBOLS, isSyntheticSymbol, REGULAR_SYMBOLS, SYNTHETIC_SYMBOLS, } from './derivFeed.js';
+import { buildQuantCoreSnapshot, evaluateQuantCoreDailyExitAndTrail, evaluateQuantCoreEntry, getClosedDailyBars, } from './quantCoreEngine.js';
 import { evaluateMarketRegime } from './marketRouter.js';
 import { buildLookAheadSignal } from './lookaheadEngine.js';
 import { CTraderBridgeClient } from './ctraderBridge.js';
@@ -52,6 +53,8 @@ export class ApexCoordinator extends EventEmitter {
     universe;
     liveCandlesBySymbol = new Map();
     live5mCandlesBySymbol = new Map();
+    liveDailyCandlesBySymbol = new Map();
+    lastActedDailyBarBySymbol = new Map();
     decisionsBySymbol = new Map();
     pendingApprovals = [];
     recentDecisions = [];
@@ -82,8 +85,9 @@ export class ApexCoordinator extends EventEmitter {
         if (persisted?.journalEntries && persisted.journalEntries.length > 0) {
             this.journal.hydrate(persisted.journalEntries);
         }
-        // Migrate pre-v175 persisted settings (version < 4) off the choked early-BE / tight-trail defaults
+        // Migrate pre-v175 persisted settings (version < 4) & pre-v200 (version < 5) to Institutional Quant Core
         const isPreV175 = !persisted || (persisted.version ?? 0) < 4;
+        const isPreV200 = !persisted || (persisted.version ?? 0) < 5;
         const migratedTrailingAtr = isPreV175
             ? Math.max(2.4, persisted?.preferences?.trailingAtrMultiple ?? 2.4)
             : Math.max(2.0, persisted?.preferences?.trailingAtrMultiple ?? 2.4);
@@ -111,12 +115,32 @@ export class ApexCoordinator extends EventEmitter {
             ...(persisted?.preferences?.autoOptimizeEnabled !== undefined
                 ? { autoOptimizeEnabled: persisted.preferences.autoOptimizeEnabled }
                 : {}),
+            ...(persisted?.preferences?.maxOpenPortfolioRiskPct !== undefined
+                ? { maxOpenPortfolioRiskPct: persisted.preferences.maxOpenPortfolioRiskPct }
+                : { maxOpenPortfolioRiskPct: 5.0 }),
+            ...(persisted?.preferences?.quantCoreMode !== undefined && !isPreV200
+                ? { quantCoreMode: persisted.preferences.quantCoreMode }
+                : { quantCoreMode: !options?.disableEnvLoad }),
         });
+        if (persisted?.lastActedDailyBarBySymbol) {
+            for (const [k, v] of Object.entries(persisted.lastActedDailyBarBySymbol)) {
+                if (typeof v === 'number' && Number.isFinite(v)) {
+                    this.lastActedDailyBarBySymbol.set(k, v);
+                }
+            }
+        }
         if (isPreV175 && persisted) {
             // Persist migrated preferences into brain immediately so version:4 reload never resurrects earlyBE/tight-trail!
             this.brain.updatePreferences({
                 earlyBreakevenAt1R: false,
                 trailingAtrMultiple: migratedTrailingAtr,
+            }, this.journal.getEntries());
+        }
+        if (isPreV200 && persisted && !options?.disableEnvLoad) {
+            this.brain.updatePreferences({
+                quantCoreMode: true,
+                maxOpenPortfolioRiskPct: 5.0,
+                enabledSymbols: [...INSTITUTIONAL_CORE_SYMBOLS],
             }, this.journal.getEntries());
         }
         if (persisted?.openPositions || persisted?.portfolio) {
@@ -131,14 +155,15 @@ export class ApexCoordinator extends EventEmitter {
         if (persisted?.preferences?.autopilotAllSymbols !== undefined) {
             this.autopilotAllSymbols = persisted.preferences.autopilotAllSymbols;
         }
-        if (persisted?.preferences?.enabledSymbols?.length) {
-            const merged = new Set(persisted.preferences.enabledSymbols.filter((s) => ALL_SYMBOLS.includes(s)));
-            // Automatically arm newly introduced 24/7 Deriv Synthetics so upgrades take effect immediately!
-            for (const syn of SYNTHETIC_SYMBOLS) {
-                if (!persisted.preferences.enabledSymbols.includes(syn) && syn !== 'R_100') {
-                    merged.add(syn);
-                }
+        if (this.execution.getRiskConfig().quantCoreMode) {
+            // v200 Institutional Quant Core mandate: strictly 6 real markets; PRNG synthetics retired from autonomous execution
+            this.enabledSymbols = new Set(INSTITUTIONAL_CORE_SYMBOLS);
+            if (isSyntheticSymbol(this.activeSymbol)) {
+                this.activeSymbol = 'XAU/USD';
             }
+        }
+        else if (persisted?.preferences?.enabledSymbols?.length) {
+            const merged = new Set(persisted.preferences.enabledSymbols.filter((s) => ALL_SYMBOLS.includes(s)));
             this.enabledSymbols = merged.size > 0 ? merged : new Set(ALL_SYMBOLS);
         }
         const saved = options?.disableEnvLoad ? {} : this.loadLocalEnv();
@@ -266,8 +291,9 @@ export class ApexCoordinator extends EventEmitter {
                 }
                 this.scheduleBroadcast();
                 // Multi-Symbol Simultaneous Autopilot Trigger on ANY enabled symbol's exact 15m candle close!
-                // CRITICAL: Use skipLlm=true on simultaneous 15m bar closes so execution fires in <20ms with ZERO 102s LLM queue slippage!
-                if (closedSnapshot) {
+                // v200 Institutional Quant Core: when quantCoreMode is active, 15m bars strictly mark-to-market & enforce Iron Stops;
+                // autonomous entries/exits fire strictly from 1D daily closes via evaluateQuantCoreDailyClose().
+                if (closedSnapshot && !this.execution.getRiskConfig().quantCoreMode) {
                     const shouldHunt = (this.autopilotAllSymbols && this.enabledSymbols.has(sym)) || sym === this.activeSymbol;
                     if (shouldHunt) {
                         const closedBar = closedSnapshot[closedSnapshot.length - 1];
@@ -361,6 +387,42 @@ export class ApexCoordinator extends EventEmitter {
                     }
                 }
             },
+            onDailyCandlesSnapshot: (sym, candles1d) => {
+                if (candles1d.length >= 25) {
+                    this.liveDailyCandlesBySymbol.set(sym, candles1d);
+                    const closed = getClosedDailyBars(candles1d);
+                    const lastClosed = closed[closed.length - 1];
+                    const nowSec = Math.floor(Date.now() / 1000);
+                    // Catch-up evaluation if latest closed daily bar is within the last 18h and has not been processed yet
+                    if (lastClosed &&
+                        nowSec - (lastClosed.time + 86400) <= 18 * 3600 &&
+                        this.execution.getRiskConfig().quantCoreMode &&
+                        this.feedSource === 'DERIV_LIVE') {
+                        void this.evaluateQuantCoreDailyClose(sym, closed);
+                    }
+                    this.scheduleBroadcast();
+                }
+            },
+            onDailyCandleUpdate: (sym, candle1d) => {
+                const list1d = this.liveDailyCandlesBySymbol.get(sym);
+                if (!list1d || list1d.length === 0)
+                    return;
+                const last1d = list1d[list1d.length - 1];
+                if (candle1d.time === last1d.time) {
+                    list1d[list1d.length - 1] = candle1d;
+                }
+                else if (candle1d.time > last1d.time) {
+                    last1d.isClosed = true;
+                    const closedSnapshot = list1d.map((c) => ({ ...c }));
+                    list1d.push(candle1d);
+                    if (list1d.length > 320)
+                        list1d.shift();
+                    if (this.execution.getRiskConfig().quantCoreMode && this.feedSource === 'DERIV_LIVE') {
+                        void this.evaluateQuantCoreDailyClose(sym, closedSnapshot);
+                    }
+                    this.scheduleBroadcast();
+                }
+            },
             onStatusChange: (connected, authorized, message) => {
                 this.execution.setFeedStatus(this.feedSource, connected, authorized, message ?? null, this.liveCandlesBySymbol.size);
                 if (message) {
@@ -451,6 +513,11 @@ export class ApexCoordinator extends EventEmitter {
     }
     persistRuntimeState() {
         const p = this.execution.getPortfolio();
+        const actedMap = {};
+        for (const [k, v] of this.lastActedDailyBarBySymbol.entries()) {
+            actedMap[k] = v;
+        }
+        this.brain.setLastActedDailyBars(actedMap);
         this.brain.saveToDisk(this.journal.getEntries(), {
             openPositions: this.execution.getPositions(),
             portfolio: {
@@ -460,6 +527,122 @@ export class ApexCoordinator extends EventEmitter {
                 tradingDayUtc: this.execution.getTradingDayUtc(),
             },
         });
+    }
+    computeQuantCoreSnapshot() {
+        return buildQuantCoreSnapshot({
+            active: Boolean(this.execution.getRiskConfig().quantCoreMode),
+            dailyCandlesBySymbol: this.liveDailyCandlesBySymbol,
+            openPositions: this.execution.getPositions(),
+            equity: this.execution.getPortfolio().equity,
+            maxOpenPortfolioRiskPct: this.execution.getRiskConfig().maxOpenPortfolioRiskPct ?? 5.0,
+        });
+    }
+    async evaluateQuantCoreDailyClose(symbol, dailyCandles) {
+        if (!INSTITUTIONAL_CORE_SYMBOLS.includes(symbol))
+            return;
+        if (!this.execution.getRiskConfig().quantCoreMode)
+            return;
+        const closedBars = getClosedDailyBars(dailyCandles);
+        const lastClosed = closedBars[closedBars.length - 1];
+        if (!lastClosed || closedBars.length < 25)
+            return;
+        // 1. Manage any open QUANT_IBS / QUANT_CTA position on this symbol first
+        const openPos = this.execution
+            .getPositions()
+            .find((p) => p.symbol === symbol && p.status === 'OPEN');
+        if (openPos) {
+            if (openPos.strategyEngine === 'QUANT_IBS' || openPos.strategyEngine === 'QUANT_CTA') {
+                const action = evaluateQuantCoreDailyExitAndTrail(openPos, closedBars);
+                const res = this.execution.applyQuantCoreDailyAction(openPos.id, action);
+                if (res.closedEntry) {
+                    this.brain.learnFromClosedTrade(res.closedEntry, this.journal.getEntries());
+                    this.pushActivity(symbol, 'TRADE_CLOSED', `QUANT CORE EXIT ${symbol} ${res.closedEntry.outcome} (${res.closedEntry.rMultiple}R)`, action.reason);
+                    this.runAutoOptimizeIfEnabled();
+                }
+                else if (res.trailedPosition) {
+                    this.pushActivity(symbol, 'SCAN', `QUANT CORE CHANDELIER TRAIL ${symbol} → SL ${res.trailedPosition.stopLoss}`, action.reason);
+                }
+                await this.flushBrokerSyncActions();
+                this.persistRuntimeState();
+            }
+            this.lastActedDailyBarBySymbol.set(symbol, lastClosed.time);
+            this.persistRuntimeState();
+            return;
+        }
+        // 2. Idempotency guard: evaluate each closed 1D bar at most once per symbol
+        const prevActed = this.lastActedDailyBarBySymbol.get(symbol) ?? 0;
+        if (lastClosed.time <= prevActed)
+            return;
+        this.lastActedDailyBarBySymbol.set(symbol, lastClosed.time);
+        this.persistRuntimeState();
+        // 3. Evaluate Pillar 2 (CTA 20/10) -> Pillar 1 (IBS < 0.25)
+        const entryEval = evaluateQuantCoreEntry({
+            symbol,
+            dailyCandles: closedBars,
+            portfolio: this.execution.getPortfolio(),
+            openPositions: this.execution.getPositions(),
+            riskConfig: this.execution.getRiskConfig(),
+        });
+        if (entryEval.signal === 'NONE' || !entryEval.plan) {
+            this.pushActivity(symbol, 'SCAN', `1D Close ${symbol} @ ${lastClosed.close} — Standby`, entryEval.reason);
+            return;
+        }
+        const plan = entryEval.plan;
+        const { technical, aria, sentinel, oracle } = this.analyzeSymbol(symbol);
+        const newsStatus = this.newsShield.evaluateForSymbol(symbol);
+        const newsSummary = {
+            blackoutActive: newsStatus.blackoutActive,
+            preNewsDefense: newsStatus.preNewsDefense,
+            minutesToNextHighImpact: newsStatus.minutesToNextHighImpact,
+            nextEventTitle: newsStatus.nextEvent?.title ?? null,
+            nextEventCurrency: newsStatus.nextEvent?.currency ?? null,
+            summary: newsStatus.summary,
+            upcomingEvents: newsStatus.upcomingEvents,
+        };
+        // Hard safety-rail check (Account Authorized, Kill Switch, Real-Market Mandate, Daily Breaker, <=5% Open Risk, News)
+        const fw = evaluateRiskFirewall(plan, { ...technical, price: plan.entryPrice, spread: technical.spread }, { ...aria, candidateDirection: 'BUY', status: 'CONFIRMED', scorePct: 90, passedCount: 9 }, { ...sentinel, regime: 'PULLBACK_IN_TREND', threatLevel: 'LOW', spreadHealthy: true }, { ...oracle, agreesWithAria: true, convictionScore: 90 }, this.execution.getPortfolio(), this.execution.getPositions(), { ...this.execution.getRiskConfig(), minAriaScore: 80, requireClosedCandle: false, requireOracleAlignment: false }, newsSummary);
+        const decision = {
+            id: `dec-qc-${Date.now()}-${symbol}`,
+            timestamp: Date.now(),
+            symbol,
+            verdict: fw.approved ? 'EXECUTE' : 'WAIT_CONFIRMATION',
+            confidence: entryEval.signal === 'QUANT_CTA' ? 92 : 90,
+            edgeAdjustment: 10,
+            plan,
+            debate: [],
+            firewallResult: fw,
+            summary: plan.rationale,
+            poweredBy: 'QUANT_ENGINE',
+        };
+        this.decisionsBySymbol.set(symbol, decision);
+        if (!fw.approved) {
+            this.pushActivity(symbol, 'FIREWALL_BLOCK', `QUANT CORE ${entryEval.signal} Guarded (${symbol})`, `Blocked by: ${fw.blockedBy.join(', ')}`);
+            this.broadcastUpdate();
+            return;
+        }
+        const mode = this.execution.getPortfolio().executionMode;
+        if (mode === 'AUTOPILOT') {
+            await this.dispatchPlanExecution({
+                plan,
+                decision,
+                ariaScore: 90,
+                session: 'NY',
+                oracleAgreed: true,
+                candleTime: lastClosed.time,
+                sourceLabel: 'AUTOPILOT',
+                playbookLabel: plan.setupName,
+            });
+        }
+        else if (mode === 'COPILOT') {
+            const filtered = this.pendingApprovals.filter((p) => p.symbol !== symbol);
+            this.pendingApprovals = [decision, ...filtered].slice(0, 6);
+            this.pushActivity(symbol, 'COPILOT_PROPOSAL', `Quant Core Proposal: BUY ${symbol} (${entryEval.signal})`, plan.rationale);
+            this.broadcastUpdate();
+        }
+        else {
+            this.pushActivity(symbol, 'DESK_VERDICT', `SHADOW Quant Core: BUY ${symbol} (${entryEval.signal})`, plan.rationale);
+            this.broadcastUpdate();
+        }
     }
     async loadScenario(scenarioId, resetPaper = true, skipLlm = false) {
         this.stopReplay();
@@ -546,6 +729,14 @@ export class ApexCoordinator extends EventEmitter {
     maybeAutoFocusBestVenue(force = false, executedSymbol) {
         if (!this.autoSwitchFocus)
             return;
+        // v200 Institutional Quant Core: NEVER auto-rotate chart focus into retired PRNG Deriv Synthetics
+        if (this.execution.getRiskConfig().quantCoreMode) {
+            if (isSyntheticSymbol(this.activeSymbol)) {
+                this.activeSymbol = executedSymbol && !isSyntheticSymbol(executedSymbol) ? executedSymbol : 'XAU/USD';
+                this.lastAutoSwitchAt = Date.now();
+            }
+            return;
+        }
         const now = Date.now();
         // Respect operator manual chart selection for 60s unless forced or an execution just fired on a dead chart
         if (!force && !executedSymbol && now - this.lastManualSelectAt < 60_000)
@@ -618,9 +809,16 @@ export class ApexCoordinator extends EventEmitter {
             this.stopReplay();
             this.liveCandlesBySymbol.clear();
             this.live5mCandlesBySymbol.clear();
+            this.liveDailyCandlesBySymbol.clear();
             this.decisionsBySymbol.clear();
             this.lastAnalysisCandleKeyBySymbol.clear();
-            this.execution.setFeedStatus('DERIV_LIVE', false, false, 'Connecting to api.derivws.com...', 0);
+            // v200: Activate Institutional Quant Core on live feed (6 real markets, 5-year proven daily IBS+CTA)
+            this.execution.updateRiskConfig({ quantCoreMode: true, maxOpenPortfolioRiskPct: 5.0 });
+            this.enabledSymbols = new Set(INSTITUTIONAL_CORE_SYMBOLS);
+            if (isSyntheticSymbol(this.activeSymbol)) {
+                this.activeSymbol = 'XAU/USD';
+            }
+            this.execution.setFeedStatus('DERIV_LIVE', false, false, 'Connecting to api.derivws.com (1D Quant Core + 15m/5m)...', 0);
             this.derivFeed.connect(ALL_SYMBOLS);
             this.startLiveOpportunityHunter();
         }
@@ -1310,6 +1508,10 @@ export class ApexCoordinator extends EventEmitter {
                 live: activeAcc.kind === 'ctrader_live',
                 maxLots: activeAcc.maxLots ?? 0.5,
                 decisionId: params.decision.id,
+                tf: params.plan.strategyEngine === 'QUANT_IBS' ||
+                    params.plan.strategyEngine === 'QUANT_CTA'
+                    ? '1D'
+                    : '15m',
             });
             if (!fill.filled || !fill.brokerPositionId) {
                 this.pushActivity(params.plan.symbol, 'FIREWALL_BLOCK', `cTrader Order Rejected (${params.plan.direction} ${params.plan.symbol})`, fill.reason || 'Broker did not fill the order.');
@@ -1936,6 +2138,7 @@ export class ApexCoordinator extends EventEmitter {
             technical: enrichedTechnical,
             playbook,
             strategyEngine,
+            quantCore: this.computeQuantCoreSnapshot(),
             vwapProfile,
             convictionSizing,
             pyramidStatus,

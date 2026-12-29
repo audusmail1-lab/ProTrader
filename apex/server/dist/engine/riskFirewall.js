@@ -5,8 +5,11 @@ const SYMBOL_CLUSTER = {
     'GBP/USD': { id: 'USD_CLUSTER', label: 'USD Forex Cluster' },
     'USD/JPY': { id: 'USD_CLUSTER', label: 'USD Forex Cluster' },
     US100: { id: 'USD_CLUSTER', label: 'USD Macro / Tech Index' },
+    US500: { id: 'USD_CLUSTER', label: 'USD Macro / Equity Index' },
     'XAU/USD': { id: 'METALS', label: 'Precious Metals (Gold)' },
+    'XAG/USD': { id: 'METALS', label: 'Precious Metals (Silver)' },
     'BTC/USD': { id: 'CRYPTO', label: 'Crypto Liquidity' },
+    'ETH/USD': { id: 'CRYPTO', label: 'Crypto Liquidity' },
     '1HZ50V': { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
     R_100: { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
     R_75: { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
@@ -112,6 +115,8 @@ export const DEFAULT_RISK_CONFIG = {
     structureEarlyExitEnabled: true,
     deadTradeTimeStopBars: 0,
     autoOptimizeEnabled: true,
+    quantCoreMode: false,
+    maxOpenPortfolioRiskPct: 5.0,
 };
 /**
  * Compute dollar value per 1.0 price move per 1.0 standard lot for paper sizing.
@@ -119,6 +124,7 @@ export const DEFAULT_RISK_CONFIG = {
 export function getContractMultiplier(symbol) {
     switch (symbol) {
         case 'XAU/USD':
+        case 'XAG/USD':
             return 100; // 1.00 lot = 100 oz -> $1 move = $100
         case 'EUR/USD':
         case 'GBP/USD':
@@ -126,6 +132,7 @@ export function getContractMultiplier(symbol) {
         case 'USD/JPY':
             return 650;
         case 'BTC/USD':
+        case 'ETH/USD':
             return 1;
         case 'R_100':
             return 1;
@@ -141,6 +148,7 @@ export function getContractMultiplier(symbol) {
         case 'BOOM1000':
         case 'JD25':
         case 'US100':
+        case 'US500':
             return 1;
         default:
             return 10;
@@ -288,7 +296,7 @@ export function buildDeterministicTradePlan(tech, aria, portfolio, riskConfig, p
     const rawLots = targetRiskDollars > 0 ? targetRiskDollars / Math.max(riskDist * multiplier, 1e-6) : 0;
     const lotSize = isZeroBudget ? 0.01 : Number(Math.max(0.01, Math.min(maxLotCap, rawLots)).toFixed(2));
     const actualRiskDollars = isZeroBudget ? 0 : Number((lotSize * riskDist * multiplier).toFixed(2));
-    const decimals = tech.symbol.includes('JPY') || tech.symbol === 'BOOM1000'
+    const decimals = tech.symbol.includes('JPY') || tech.symbol === 'BOOM1000' || tech.symbol === 'XAG/USD'
         ? 3
         : tech.symbol === 'EUR/USD' || tech.symbol === 'GBP/USD'
             ? 5
@@ -351,18 +359,51 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
         actual: portfolio.killSwitchEngaged ? `ENGAGED (${portfolio.killSwitchReason})` : 'ARMED / CLEAR',
         limit: 'Not Engaged',
     });
-    // 2. Daily loss cap (Invariant #2: includes realized loss + open un-breakevened risk + floating drawdown + new risk, zero slack!)
+    const isQuantCoreTrade = plan.strategyEngine === 'QUANT_IBS' || plan.strategyEngine === 'QUANT_CTA';
+    // 0B. Institutional Real-Market Mandate (v200: blocks PRNG Deriv Synthetics when quantCoreMode is active!)
+    if (config.quantCoreMode) {
+        const isSyntheticBlocked = isSyntheticSymbol(plan.symbol);
+        checks.push({
+            rule: 'Institutional Real-Market Mandate',
+            passed: !isSyntheticBlocked,
+            severity: 'HARD_RAIL',
+            actual: isSyntheticBlocked
+                ? `BLOCKED (${plan.symbol} is a PRNG synthetic index — chart-only)`
+                : `Approved Real Market (${plan.symbol})`,
+            limit: 'Real markets only (US100/US500/XAU/XAG/BTC/ETH)',
+        });
+    }
+    // 2. Daily loss cap (v200 Fix: NEVER double-count floatingLoss on top of openUnbreakevenedRisk!)
     const openUnbreakevenedRisk = computeOpenUnbreakevenedRiskDollars(openPositions);
     const floatingLoss = Math.abs(Math.min(0, portfolio.floatingPnl));
     const realizedLoss = Math.abs(Math.min(0, portfolio.todayPnl));
-    const projectedDailyLoss = Number((realizedLoss + openUnbreakevenedRisk + floatingLoss + plan.riskDollars).toFixed(2));
+    const openRiskExposure = Math.max(openUnbreakevenedRisk, floatingLoss);
+    const projectedDailyLoss = Number((realizedLoss + openRiskExposure + plan.riskDollars).toFixed(2));
+    const dailyLossBreakerPassed = isQuantCoreTrade
+        ? portfolio.dailyLossRemaining > 0 && realizedLoss + floatingLoss < config.maxDailyLossDollars
+        : portfolio.dailyLossRemaining > 0 && projectedDailyLoss <= config.maxDailyLossDollars;
     checks.push({
         rule: 'Daily Loss Circuit Breaker',
-        passed: portfolio.dailyLossRemaining > 0 && projectedDailyLoss <= config.maxDailyLossDollars,
+        passed: dailyLossBreakerPassed,
         severity: 'HARD_RAIL',
-        actual: `Today $${portfolio.todayPnl.toFixed(2)} + OpenRisk $${openUnbreakevenedRisk.toFixed(2)}${floatingLoss > 0 ? ` + Float -$${floatingLoss.toFixed(2)}` : ''} + New $${plan.riskDollars.toFixed(2)} = $${projectedDailyLoss.toFixed(2)}`,
+        actual: isQuantCoreTrade
+            ? `Today $${portfolio.todayPnl.toFixed(2)}${floatingLoss > 0 ? ` + Float -$${floatingLoss.toFixed(2)}` : ''} (Open risk capped separately)`
+            : `Today $${portfolio.todayPnl.toFixed(2)} + OpenExp $${openRiskExposure.toFixed(2)} + New $${plan.riskDollars.toFixed(2)} = $${projectedDailyLoss.toFixed(2)}`,
         limit: `Max -$${config.maxDailyLossDollars.toFixed(2)}`,
     });
+    // 2B. Portfolio Open-Risk Budget (<= 5.0% for Quant Core multi-day swing positions)
+    if (isQuantCoreTrade) {
+        const maxOpenPct = config.maxOpenPortfolioRiskPct ?? 5.0;
+        const maxOpenDollars = Number((Math.max(100, portfolio.equity) * (maxOpenPct / 100)).toFixed(2));
+        const projectedOpenDollars = Number((openUnbreakevenedRisk + plan.riskDollars).toFixed(2));
+        checks.push({
+            rule: 'Portfolio Open-Risk Budget',
+            passed: projectedOpenDollars <= maxOpenDollars + 0.01,
+            severity: 'HARD_RAIL',
+            actual: `$${projectedOpenDollars.toFixed(2)} (${((projectedOpenDollars / Math.max(100, portfolio.equity)) * 100).toFixed(2)}%)`,
+            limit: `≤ $${maxOpenDollars.toFixed(2)} (${maxOpenPct.toFixed(1)}%)`,
+        });
+    }
     // 3. Max daily trades
     checks.push({
         rule: 'Daily Trade Frequency Cap',

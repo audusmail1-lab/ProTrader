@@ -1,11 +1,22 @@
 import WebSocket from 'ws';
 export const REGULAR_SYMBOLS = [
     'XAU/USD',
+    'XAG/USD',
     'EUR/USD',
     'GBP/USD',
     'USD/JPY',
     'BTC/USD',
+    'ETH/USD',
     'US100',
+    'US500',
+];
+export const INSTITUTIONAL_CORE_SYMBOLS = [
+    'US100',
+    'US500',
+    'XAU/USD',
+    'XAG/USD',
+    'BTC/USD',
+    'ETH/USD',
 ];
 export const SYNTHETIC_SYMBOLS = [
     '1HZ50V',
@@ -23,11 +34,14 @@ export function isSyntheticSymbol(symbol) {
 }
 export const SYMBOL_DISPLAY_LABELS = {
     'XAU/USD': 'XAU/USD (Gold)',
+    'XAG/USD': 'XAG/USD (Silver)',
     'EUR/USD': 'EUR/USD',
     'GBP/USD': 'GBP/USD',
     'USD/JPY': 'USD/JPY',
     'BTC/USD': 'BTC/USD',
+    'ETH/USD': 'ETH/USD',
     US100: 'US Tech 100 (NAS100)',
+    US500: 'US 500 (SPX500)',
     '1HZ50V': 'Vol 50 1s',
     R_100: 'Vol 100 (R_100)',
     R_75: 'Vol 75 (R_75)',
@@ -39,11 +53,14 @@ export const SYMBOL_DISPLAY_LABELS = {
 };
 export const SYMBOL_TO_DERIV = {
     'XAU/USD': 'frxXAUUSD',
+    'XAG/USD': 'frxXAGUSD',
     'EUR/USD': 'frxEURUSD',
     'GBP/USD': 'frxGBPUSD',
     'USD/JPY': 'frxUSDJPY',
     'BTC/USD': 'cryBTCUSD',
+    'ETH/USD': 'cryETHUSD',
     US100: 'OTC_NDX',
+    US500: 'OTC_SPC',
     '1HZ50V': '1HZ50V',
     R_100: 'R_100',
     R_75: 'R_75',
@@ -55,11 +72,14 @@ export const SYMBOL_TO_DERIV = {
 };
 export const DERIV_TO_SYMBOL = {
     frxXAUUSD: 'XAU/USD',
+    frxXAGUSD: 'XAG/USD',
     frxEURUSD: 'EUR/USD',
     frxGBPUSD: 'GBP/USD',
     frxUSDJPY: 'USD/JPY',
     cryBTCUSD: 'BTC/USD',
+    cryETHUSD: 'ETH/USD',
     OTC_NDX: 'US100',
+    OTC_SPC: 'US500',
     '1HZ50V': '1HZ50V',
     R_100: 'R_100',
     R_75: 'R_75',
@@ -209,7 +229,10 @@ export class DerivLiveFeed {
                             volume: 1000,
                             isClosed: idx < arr.length - 1,
                         }));
-                        if (gran === 300) {
+                        if (gran === 86400) {
+                            this.callbacks.onDailyCandlesSnapshot?.(mapped, parsed);
+                        }
+                        else if (gran === 300) {
                             this.callbacks.on5mCandlesSnapshot?.(mapped, parsed);
                         }
                         else {
@@ -232,7 +255,10 @@ export class DerivLiveFeed {
                             volume: 1000,
                             isClosed: false,
                         };
-                        if (gran === 300) {
+                        if (gran === 86400) {
+                            this.callbacks.onDailyCandleUpdate?.(mapped, candle);
+                        }
+                        else if (gran === 300) {
                             this.callbacks.on5mCandleUpdate?.(mapped, candle);
                         }
                         else {
@@ -308,6 +334,19 @@ export class DerivLiveFeed {
             subscribe: 1,
             req_id: this.reqSeq++,
         }));
+        // Institutional Daily (1D) stream for APEX Quant Core v200 (IBS + CTA on 6 Real Markets)
+        if (INSTITUTIONAL_CORE_SYMBOLS.includes(symbol)) {
+            ws.send(JSON.stringify({
+                ticks_history: derivSym,
+                adjust_start_time: 1,
+                count: 260,
+                end: 'latest',
+                granularity: 86400, // 1D
+                style: 'candles',
+                subscribe: 1,
+                req_id: this.reqSeq++,
+            }));
+        }
     }
     subscribeAll(symbols = ALL_SYMBOLS) {
         this.subscribedSymbols = [...symbols];

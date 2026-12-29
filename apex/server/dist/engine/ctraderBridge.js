@@ -1,10 +1,13 @@
 const SYMBOL_TO_CTRADER = {
     'XAU/USD': { symbol: 'XAUUSD', label: 'XAU/USD', supported: true },
+    'XAG/USD': { symbol: 'XAGUSD', label: 'XAG/USD', supported: true },
     'EUR/USD': { symbol: 'EURUSD', label: 'EUR/USD', supported: true },
     'GBP/USD': { symbol: 'GBPUSD', label: 'GBP/USD', supported: true },
     'USD/JPY': { symbol: 'USDJPY', label: 'USD/JPY', supported: true },
     'BTC/USD': { symbol: 'BTCUSD', label: 'BTC/USD', supported: true },
+    'ETH/USD': { symbol: 'ETHUSD', label: 'ETH/USD', supported: true },
     US100: { symbol: 'USTEC', label: 'US100', supported: true },
+    US500: { symbol: 'US500', label: 'US500', supported: true },
     '1HZ50V': { symbol: '1HZ50V', label: 'Volatility 50 (1s)', supported: false },
     R_100: { symbol: 'R_100', label: 'Volatility 100', supported: false },
     R_75: { symbol: 'R_75', label: 'Volatility 75', supported: false },
@@ -18,6 +21,8 @@ export function mapCtraderSymbolToApex(raw) {
     const clean = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (clean.includes('XAUUSD') || clean === 'GOLD')
         return 'XAU/USD';
+    if (clean.includes('XAGUSD') || clean === 'SILVER')
+        return 'XAG/USD';
     if (clean.includes('EURUSD'))
         return 'EUR/USD';
     if (clean.includes('GBPUSD'))
@@ -26,8 +31,13 @@ export function mapCtraderSymbolToApex(raw) {
         return 'USD/JPY';
     if (clean.includes('BTCUSD'))
         return 'BTC/USD';
+    if (clean.includes('ETHUSD'))
+        return 'ETH/USD';
     if (clean.includes('USTEC') || clean.includes('US100') || clean.includes('NAS100') || clean.includes('NDX')) {
         return 'US100';
+    }
+    if (clean.includes('US500') || clean.includes('SPX500') || clean.includes('USA500')) {
+        return 'US500';
     }
     return null;
 }
@@ -93,7 +103,7 @@ export class CTraderBridgeClient {
                 sl: params.sl,
                 tp: params.tp,
                 live: params.live,
-                tf: '15m',
+                tf: params.tf || '15m',
                 decisionId: params.decisionId || '',
             });
             if (status === 200 && data.state === 'filled' && data.position) {

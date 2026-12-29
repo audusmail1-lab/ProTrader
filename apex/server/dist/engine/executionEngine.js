@@ -818,7 +818,7 @@ export class ExecutionEngine {
     processClosed5mRiskCut(symbol, closed5mBar) {
         if (!closed5mBar.isClosed)
             return [];
-        const decimals = symbol.includes('JPY') || symbol === 'BOOM1000'
+        const decimals = symbol.includes('JPY') || symbol === 'BOOM1000' || symbol === 'XAG/USD'
             ? 3
             : symbol === 'EUR/USD' || symbol === 'GBP/USD'
                 ? 5
@@ -829,6 +829,12 @@ export class ExecutionEngine {
         const updated = [];
         for (const pos of this.positions) {
             if (pos.symbol !== symbol || pos.status !== 'OPEN' || pos.tp1Hit)
+                continue;
+            // v200: Never choke multi-day Quant Core positions with 5m intraday risk cuts
+            if (pos.strategyEngine === 'QUANT_IBS' || pos.strategyEngine === 'QUANT_CTA')
+                continue;
+            // v200 Bug Fix: Never evaluate pre-entry 5m bars closing at or before the entry 15m candle
+            if (closed5mBar.time < pos.openedAt + 900)
                 continue;
             const isSell = pos.direction === 'SELL';
             const initialRiskDist = Math.max(Math.abs(pos.entryPrice - pos.originalStopLoss), 1e-6);
@@ -870,6 +876,103 @@ export class ExecutionEngine {
             this.saveCurrentToLedger();
         }
         return updated;
+    }
+    applyQuantCoreDailyAction(positionId, action) {
+        const idx = this.positions.findIndex((p) => p.id === positionId);
+        if (idx === -1)
+            return { closedEntry: null, trailedPosition: null };
+        const pos = this.positions[idx];
+        pos.daysHeld = action.daysHeld;
+        if (action.dailyEpoch !== null) {
+            pos.lastDailyEvalEpoch = action.dailyEpoch;
+        }
+        if (action.action === 'HOLD') {
+            this.saveCurrentToLedger();
+            return { closedEntry: null, trailedPosition: null };
+        }
+        if (action.action === 'TRAIL_SL') {
+            const initialRiskDist = Math.max(Math.abs(pos.entryPrice - pos.originalStopLoss), 1e-6);
+            if (action.newStopLoss > pos.stopLoss) {
+                pos.stopLoss = action.newStopLoss;
+                pos.trailingActive = action.newStopLoss >= pos.entryPrice;
+                pos.houseMoneyLocked = pos.trailingActive;
+                pos.lockedProfitR = Number(Math.max(0, (pos.stopLoss - pos.entryPrice) / initialRiskDist).toFixed(2));
+                if (pos.brokerPositionId) {
+                    this.pendingSlSyncByPosId.set(pos.id, pos.stopLoss);
+                    this.pendingBrokerActions.push({
+                        kind: 'AMEND_SL',
+                        symbol: pos.symbol,
+                        positionId: pos.id,
+                        brokerPositionId: pos.brokerPositionId,
+                        sl: pos.stopLoss,
+                        tp: pos.takeProfit2,
+                        reason: action.reason,
+                        actionId: `qcsl-${pos.brokerPositionId}-${Math.round(pos.stopLoss * 1000)}`,
+                    });
+                }
+            }
+            this.saveCurrentToLedger();
+            this.recomputePortfolio();
+            return { closedEntry: null, trailedPosition: { ...pos } };
+        }
+        // EXIT action
+        const activeLedger = this.accounts.get(this.activeAccountId);
+        const isBrokerPos = Boolean(pos.brokerPositionId && activeLedger?.brokerAuthorized);
+        if (isBrokerPos && pos.brokerPositionId) {
+            if (!this.closingPositionIds.has(pos.id)) {
+                this.closingPositionIds.add(pos.id);
+                this.pendingBrokerActions.push({
+                    kind: 'FULL_CLOSE',
+                    symbol: pos.symbol,
+                    positionId: pos.id,
+                    brokerPositionId: pos.brokerPositionId,
+                    reason: action.reason,
+                    actionId: `qcexit-${pos.brokerPositionId}-${action.dailyEpoch}`,
+                });
+            }
+            this.saveCurrentToLedger();
+            return { closedEntry: null, trailedPosition: null };
+        }
+        const mult = getContractMultiplier(pos.symbol);
+        const move = pos.direction === 'SELL' ? pos.entryPrice - action.exitPrice : action.exitPrice - pos.entryPrice;
+        const legPnl = move * pos.remainingSize * mult;
+        const totalPnl = Number((pos.realizedPnl + legPnl).toFixed(2));
+        const rMult = Number((totalPnl / Math.max(pos.riskDollars, 1)).toFixed(2));
+        this.portfolio.balance = Number((this.portfolio.balance + legPnl).toFixed(2));
+        this.portfolio.todayPnl = Number((this.portfolio.todayPnl + legPnl).toFixed(2));
+        this.positions.splice(idx, 1);
+        const outcome = Math.abs(rMult) <= 0.08 ? 'BREAKEVEN' : totalPnl > 0 ? 'WIN' : 'LOSS';
+        const entry = {
+            id: `jrn-qc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            accountId: this.activeAccountId,
+            timestamp: pos.openedAt,
+            closedAt: action.dailyEpoch,
+            symbol: pos.symbol,
+            action: 'EXECUTED',
+            direction: pos.direction,
+            setupName: pos.setupName,
+            session: pos.sessionAtEntry,
+            ariaScore: pos.ariaScoreAtEntry,
+            oracleAgreed: pos.oracleAgreedAtEntry,
+            sentinelRegime: 'PULLBACK_IN_TREND',
+            entryPrice: pos.entryPrice,
+            exitPrice: action.exitPrice,
+            stopLoss: pos.originalStopLoss,
+            takeProfit: pos.takeProfit2,
+            lotSize: pos.lotSize,
+            riskDollars: pos.riskDollars,
+            pnlDollars: totalPnl,
+            rMultiple: rMult,
+            mae: pos.mae,
+            mfe: pos.mfe,
+            outcome,
+            notes: `${action.reason} (${rMult >= 0 ? '+' : ''}${rMult}R / $${totalPnl}).`,
+            lessons: [`Quant Core ${pos.strategyEngine} completed in ${action.daysHeld} daily bar(s).`],
+        };
+        this.journal.addEntry(entry);
+        this.saveCurrentToLedger();
+        this.recomputePortfolio();
+        return { closedEntry: entry, trailedPosition: null };
     }
     /**
      * Mark-to-market all open positions on a candle update, triggering TP1 (50% partial + BE or Fixed 2.0R full exit),
@@ -1176,11 +1279,12 @@ export class ExecutionEngine {
                 closedEntries.push(entry);
                 continue;
             }
-            // Step 1A: Non-Choking Friday Stage-1 Risk-Cut Shield (v180-friday-super-fusion)
+            const isQuantCorePos = pos.strategyEngine === 'QUANT_IBS' || pos.strategyEngine === 'QUANT_CTA';
+            // Step 1A: Non-Choking Friday Stage-1 Risk-Cut Shield (v180-friday-super-fusion; skipped for Daily Quant Core)
             // Safety net on closed 15m bars (primary fires on closed 5m bars via processClosed5mRiskCut):
             // At >= +0.85R MFE before TP1, slides SL monotonically to -0.35R WITHOUT locking BE or trailing!
             const prevSlBeforeShield = pos.stopLoss;
-            if (isBarClose && !pos.tp1Hit && pos.mfe >= 0.85) {
+            if (!isQuantCorePos && isBarClose && !pos.tp1Hit && pos.mfe >= 0.85) {
                 const reducedSl = roundP(isSell
                     ? pos.entryPrice + initialRiskDist * 0.35
                     : pos.entryPrice - initialRiskDist * 0.35);
@@ -1192,7 +1296,7 @@ export class ExecutionEngine {
             // Optional legacy early BE (off by default in v175/v180!)
             const riskCutTrigger = symbolPolicy?.riskCutMfeR ?? 0.6;
             const earlyBeTrigger = symbolPolicy?.earlyBeMfeR ?? 1.0;
-            if (this.riskConfig.earlyBreakevenAt1R && pos.mfe >= riskCutTrigger && pos.mfe < earlyBeTrigger) {
+            if (this.riskConfig.earlyBreakevenAt1R && !isQuantCorePos && pos.mfe >= riskCutTrigger && pos.mfe < earlyBeTrigger) {
                 const reducedSl = roundP(isSell
                     ? pos.entryPrice + initialRiskDist * 0.35
                     : pos.entryPrice - initialRiskDist * 0.35);
@@ -1202,7 +1306,7 @@ export class ExecutionEngine {
                 }
             }
             // Step 1B: Stage-2 Adaptive Early Breakeven Profit-Shield (0.80R on give-back pairs, 1.0R default!)
-            if (this.riskConfig.earlyBreakevenAt1R && pos.mfe >= earlyBeTrigger) {
+            if (this.riskConfig.earlyBreakevenAt1R && !isQuantCorePos && pos.mfe >= earlyBeTrigger) {
                 const alreadyProtected = isSell
                     ? pos.stopLoss <= pos.entryPrice
                     : pos.stopLoss >= pos.entryPrice;
@@ -1219,7 +1323,7 @@ export class ExecutionEngine {
             if (isAtOrPastBe) {
                 pos.houseMoneyLocked = true;
             }
-            if (this.riskConfig.trailingStopEnabled && pos.tp1Hit && isBarClose && isAtOrPastBe) {
+            if (this.riskConfig.trailingStopEnabled && !isQuantCorePos && pos.tp1Hit && isBarClose && isAtOrPastBe) {
                 const trailMult = Math.max(0.8, Math.min(3.5, this.riskConfig.trailingAtrMultiple || 2.4));
                 const trailDist = atr14 && atr14 > 0 ? atr14 * trailMult : initialRiskDist * 1.1;
                 if (isSell) {
@@ -1278,8 +1382,11 @@ export class ExecutionEngine {
             pos.unrealizedPnl = Number((openMove * pos.remainingSize * mult).toFixed(2));
             pos.rMultiple = Number(((pos.realizedPnl + pos.unrealizedPnl) / Math.max(pos.riskDollars, 1)).toFixed(2));
             // Active In-Trade AI Management #1: Structure Invalidation Early Exit (cuts doomed losers at ~-0.4R instead of -1.0R!)
+            // v200 Bug Fix: Exempt counter-trend SWEEP_RECLAIM and Daily Quant Core (QUANT_IBS / QUANT_CTA) positions!
+            const exemptFromStructCut = isQuantCorePos || pos.strategyEngine === 'SWEEP_RECLAIM';
             const notAtBeYet = isSell ? pos.stopLoss > pos.entryPrice : pos.stopLoss < pos.entryPrice;
-            if (isBarClose &&
+            if (!exemptFromStructCut &&
+                isBarClose &&
                 this.riskConfig.structureEarlyExitEnabled &&
                 notAtBeYet &&
                 techContext &&

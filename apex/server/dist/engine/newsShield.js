@@ -3,11 +3,14 @@ import path from 'node:path';
 import { isSyntheticSymbol } from './derivFeed.js';
 const SYMBOL_CURRENCIES = {
     'XAU/USD': ['USD', 'ALL'],
+    'XAG/USD': ['USD', 'ALL'],
     'EUR/USD': ['EUR', 'USD', 'ALL'],
     'GBP/USD': ['GBP', 'USD', 'ALL'],
     'USD/JPY': ['USD', 'JPY', 'ALL'],
     'BTC/USD': ['USD', 'ALL'],
+    'ETH/USD': ['USD', 'CRYPTO'],
     US100: ['USD', 'ALL'],
+    US500: ['USD', 'ALL'],
     '1HZ50V': [],
     R_100: [], // Deriv synthetic index — unaffected by macro fiat releases!
     R_75: [],
@@ -48,7 +51,12 @@ function mapCurrencySurpriseToSymbol(symbol, currency, currencyBias) {
     if (currencyBias === 'NEUTRAL' || isSyntheticSymbol(symbol))
         return 'NEUTRAL';
     const bull = currencyBias === 'BULLISH';
-    if (symbol === 'XAU/USD' || symbol === 'BTC/USD' || symbol === 'US100') {
+    if (symbol === 'XAU/USD' ||
+        symbol === 'XAG/USD' ||
+        symbol === 'BTC/USD' ||
+        symbol === 'ETH/USD' ||
+        symbol === 'US100' ||
+        symbol === 'US500') {
         if (currency === 'USD')
             return bull ? 'SELL' : 'BUY';
         return 'NEUTRAL';

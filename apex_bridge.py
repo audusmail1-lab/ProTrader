@@ -201,10 +201,19 @@ def _normalize_app_symbol(raw_sym: str, app_sym: str = "") -> str:
     mapping = {
         "XAUUSD": "XAU/USD",
         "GOLD": "XAU/USD",
+        "XAGUSD": "XAG/USD",
+        "SILVER": "XAG/USD",
         "EURUSD": "EUR/USD",
         "GBPUSD": "GBP/USD",
         "USDJPY": "USD/JPY",
         "BTCUSD": "BTC/USD",
+        "ETHUSD": "ETH/USD",
+        "USTEC": "US100",
+        "NAS100": "US100",
+        "US100": "US100",
+        "US500": "US500",
+        "SPX500": "US500",
+        "USA500": "US500",
     }
     for k, v in mapping.items():
         if k in clean:

@@ -5,11 +5,14 @@ import { ApexCoordinator } from '../engine/apexCoordinator.js';
 import { runScenarioBacktest } from '../engine/executionEngine.js';
 const SYMBOL_ENUM = z.enum([
     'XAU/USD',
+    'XAG/USD',
     'EUR/USD',
     'GBP/USD',
     'USD/JPY',
     'BTC/USD',
+    'ETH/USD',
     'US100',
+    'US500',
     '1HZ50V',
     'R_100',
     'R_75',

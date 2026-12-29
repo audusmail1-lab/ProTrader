@@ -139,6 +139,8 @@ export function getTypicalSpread(symbol) {
     switch (symbol) {
         case 'XAU/USD':
             return 0.22;
+        case 'XAG/USD':
+            return 0.03;
         case 'EUR/USD':
             return 0.00008;
         case 'GBP/USD':
@@ -147,8 +149,12 @@ export function getTypicalSpread(symbol) {
             return 0.008;
         case 'BTC/USD':
             return 14.0;
+        case 'ETH/USD':
+            return 1.5;
         case 'US100':
             return 1.5;
+        case 'US500':
+            return 0.6;
         case 'R_100':
             return 0.3;
         case 'R_75':

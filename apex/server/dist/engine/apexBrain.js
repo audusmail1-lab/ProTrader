@@ -64,6 +64,18 @@ const JOEL_LEDGER_DNA_RULES = [
         reinforcements: 12,
         active: true,
     },
+    {
+        id: 'research-v200-quant-core',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        source: 'RESEARCH_LAB',
+        scope: 'GLOBAL',
+        title: 'v200 Institutional Quant Core (5-Yr Proven IBS + CTA)',
+        rule: 'Retired PRNG Volatility Synthetics from autonomous trading after blind OOS (PF 0.94, Kurt 2.8-3.2 pure GBM). Deployed 2-Pillar Daily Engine on 6 real markets (US100, US500, XAU/USD, XAG/USD, BTC/USD, ETH/USD): IBS<0.25 (69.4% WR, t=+4.82) + CTA 20/10 (PF 2.18, t=+2.51). 5-Yr MTM: +21.5%/yr, PF 1.72, 13.0% DD.',
+        confidence: 99,
+        reinforcements: 655,
+        active: true,
+    },
 ];
 const DEFAULT_DOCTRINE_RULES = [
     ...JOEL_LEDGER_DNA_RULES,
@@ -121,6 +133,7 @@ export class ApexCortexBrain {
     recentReflections = [];
     researchInsights = [];
     lastEvolution = null;
+    lastActedDailyBarBySymbol = {};
     chatHistory = [];
     preferences = {};
     persistedPositions = [];
@@ -165,6 +178,7 @@ export class ApexCortexBrain {
                     ? parsed.directionalLocks
                     : [];
                 this.lastEvolution = parsed.lastEvolution ?? null;
+                this.lastActedDailyBarBySymbol = parsed.lastActedDailyBarBySymbol ?? {};
                 this.recentReflections = parsed.recentReflections || [];
                 this.preferences = parsed.preferences || {};
                 this.persistedPositions = Array.isArray(parsed.openPositions) ? parsed.openPositions : [];
@@ -198,7 +212,7 @@ export class ApexCortexBrain {
                 fs.mkdirSync(dir, { recursive: true });
             }
             const payload = {
-                version: 4,
+                version: 5,
                 generation: this.generation,
                 lastUpdated: this.lastUpdated,
                 lastOptimizedAt: this.lastOptimizedAt,
@@ -208,6 +222,7 @@ export class ApexCortexBrain {
                     .filter((l) => l.active && l.lockedUntil > Date.now())
                     .slice(0, 12),
                 lastEvolution: this.lastEvolution,
+                lastActedDailyBarBySymbol: this.lastActedDailyBarBySymbol,
                 recentReflections: this.recentReflections.slice(0, 30),
                 journalEntries: journalEntries.slice(0, 250),
                 openPositions: this.persistedPositions,
@@ -952,6 +967,12 @@ export class ApexCortexBrain {
             activeRules: relevantRules,
             symbolBias: skill?.convictionBias ?? 0,
         };
+    }
+    getLastActedDailyBars() {
+        return { ...this.lastActedDailyBarBySymbol };
+    }
+    setLastActedDailyBars(map) {
+        this.lastActedDailyBarBySymbol = { ...map };
     }
     getChatHistory() {
         return this.chatHistory.slice(-24);

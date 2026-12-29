@@ -20,22 +20,30 @@ const SYNTHETIC_SYMBOL_SET = new Set([
 ]);
 const TWELVEDATA_SYMBOL_MAP = {
     'XAU/USD': 'XAU/USD',
+    'XAG/USD': 'XAG/USD',
     'EUR/USD': 'EUR/USD',
     'GBP/USD': 'GBP/USD',
     'USD/JPY': 'USD/JPY',
     'BTC/USD': 'BTC/USD',
+    'ETH/USD': 'ETH/USD',
     US100: 'QQQ',
+    US500: 'SPY',
     OTC_NDX: 'QQQ',
+    OTC_SPC: 'SPY',
     USTEC: 'QQQ',
 };
 const POLYGON_SYMBOL_MAP = {
     'XAU/USD': 'C:XAUUSD',
+    'XAG/USD': 'C:XAGUSD',
     'EUR/USD': 'C:EURUSD',
     'GBP/USD': 'C:GBPUSD',
     'USD/JPY': 'C:USDJPY',
     'BTC/USD': 'X:BTCUSD',
+    'ETH/USD': 'X:ETHUSD',
     US100: 'I:NDX',
+    US500: 'I:SPX',
     OTC_NDX: 'I:NDX',
+    OTC_SPC: 'I:SPX',
     USTEC: 'I:NDX',
 };
 function maskSecret(raw) {
