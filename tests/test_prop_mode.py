@@ -1,6 +1,7 @@
 """Comprehensive tests for ProTrader Prop Mode backend, rule engine, worker, and API."""
 from __future__ import annotations
 
+import math
 import os
 import sys
 import tempfile
@@ -384,6 +385,133 @@ def test_practice_accounts_are_never_waited_on():
     again = PropStore(path)
     assert [(again.get_account("u9", ids[b])["connection_state"], again.get_account("u9", ids[b])["status"]) for b in (*kinds, "ctrader_demo")] == [
         ("practice", "safe"), ("practice", "breached"), ("practice", "locked"), ("disconnected", "disconnected")]
+
+
+# ── 5c. Protect-the-Pass risk throttle & Challenge Planner (previously untested) ──
+def test_protect_the_pass_tiers_and_boundaries():
+    def ptp(balance, **cfg):
+        account = {"initial_balance": 100_000.0, "current_balance": balance, "max_risk_per_trade_pct": 1.0}
+        return prop_engine.compute_protect_the_pass(account, {"protect_the_pass": True, "profit_target_pct": 10.0, **cfg})
+
+    # No progress yet: inactive, full base cap kept
+    r0 = ptp(100_000.0)
+    assert r0 == {
+        "active": False, "tier": "none", "effective_max_risk_pct": 1.0,
+        "base_max_risk_pct": 1.0, "progress_pct": 0.0, "reason": None,
+    }
+
+    # Just under the first threshold: still untouched
+    r74 = ptp(107_400.0)
+    assert r74["active"] is False and r74["progress_pct"] == 74.0
+
+    # >=75% of target: throttled to <=0.50%
+    r75 = ptp(107_500.0)
+    assert r75["active"] is True and r75["tier"] == "protect_pass"
+    assert r75["effective_max_risk_pct"] == 0.50
+    assert r75["progress_pct"] == 75.0
+    assert "0.50" in r75["reason"]
+
+    # >=90% of target: throttled further to <=0.25%
+    r90 = ptp(109_000.0)
+    assert r90["tier"] == "final_stretch"
+    assert r90["effective_max_risk_pct"] == 0.25
+
+    # Past the target (progress > 100%): stays in the strictest tier, never relaxes
+    r110 = ptp(111_000.0)
+    assert r110["tier"] == "final_stretch" and r110["effective_max_risk_pct"] == 0.25
+
+    # The throttle only ever tightens the trader's own cap, never loosens it
+    tight = prop_engine.compute_protect_the_pass(
+        {"initial_balance": 100_000.0, "current_balance": 109_000.0, "max_risk_per_trade_pct": 0.1},
+        {"protect_the_pass": True, "profit_target_pct": 10.0},
+    )
+    assert tight["effective_max_risk_pct"] == 0.1   # 0.1% base is already stricter than the 0.25% floor
+
+    # Disabled explicitly, or no profit target set: no throttle at all
+    off = ptp(109_000.0, protect_the_pass=False)
+    assert off == {
+        "active": False, "tier": "none", "effective_max_risk_pct": 1.0,
+        "base_max_risk_pct": 1.0, "progress_pct": None, "reason": None,
+    }
+    no_target = prop_engine.compute_protect_the_pass(
+        {"initial_balance": 100_000.0, "current_balance": 109_000.0, "max_risk_per_trade_pct": 1.0}, {}
+    )
+    assert no_target["active"] is False and no_target["progress_pct"] is None
+
+
+def test_protect_the_pass_throttles_real_order_sizing_near_target():
+    """The same order, with the same safety-buffer room, is sized down hard once the
+    account is in the Protect-the-Pass zone — this is the throttle actually taking
+    effect inside evaluate_pre_trade_order, not just the standalone helper."""
+    rules = prop_presets.resolve_account_rules("FTMO_2STEP_STANDARD", "phase_1")
+    assert rules["phase_cfg"]["profit_target_pct"] == 10.0
+
+    def account(balance):
+        return {
+            "initial_balance": 100_000.0,
+            "balance": balance, "current_balance": balance,
+            "equity": balance, "current_equity": balance,
+            "day_start_balance": balance, "day_start_equity": balance,
+            "drawdown_model": "STATIC",
+            "daily_loss_basis": rules["daily_loss_basis"],
+            "daily_loss_amount_basis": rules["daily_loss_amount_basis"],
+            "daily_loss_pct": rules["phase_cfg"]["daily_loss_pct"],
+            "max_loss_pct": rules["phase_cfg"]["max_loss_pct"],
+            "connection_state": "connected",
+            "status": "safe",
+        }
+
+    order = {"symbol": "EURUSD", "side": "buy", "lots": 1.0, "entry_price": 1.1000, "stop_loss": 1.0950, "digits": 5}
+    ctx = {"phase_cfg": rules["phase_cfg"], "max_risk_per_trade_pct": 2.0}
+
+    # Far from the target: the $4,000 internal safety buffer is the only cap -> fits as-is
+    far = prop_engine.evaluate_pre_trade_order(order, account(100_000.0), rules_context=ctx)
+    assert far["decision"] == "ALLOW"
+    assert far["worst_case_loss"] == 525.0   # 50 pips * $10/pip * 1.05 slippage
+
+    # At 90% of the profit target: Protect-the-Pass caps risk at 0.25% of equity
+    # ($272.50) even though the plain safety buffer still has room — same order
+    # now gets resized down hard.
+    near = prop_engine.evaluate_pre_trade_order(order, account(109_000.0), rules_context=ctx)
+    assert near["decision"] == "RESIZE_SUGGESTED"
+    assert near["worst_case_loss"] == 525.0          # unchanged: still the cost of 1.0 lot
+    assert near["suggested_lots"] < far["suggested_lots"]
+    assert near["suggested_risk_pct"] <= 0.26        # throttled to ~0.25% of equity, not 2%
+
+
+def test_challenge_planner_pacing_and_warnings():
+    plan = prop_engine.compute_challenge_plan({
+        "account_size": 100_000.0, "profit_target_pct": 10.0, "daily_loss_pct": 5.0,
+        "max_loss_pct": 10.0, "risk_per_trade_pct": 0.5, "reward_to_risk": 2.0,
+        "winrate_pct": 45.0, "target_days": 20,
+    })
+    assert plan["target_amount"] == 10_000.0
+    assert plan["risk_per_trade_usd"] == 500.0
+    assert plan["max_consecutive_losses_daily"] == 10     # floor(5.0 / 0.5)
+    assert plan["max_consecutive_losses_overall"] == 20   # floor(10.0 / 0.5)
+    # expected_r = 0.45*2.0 - 0.55*1.0 = 0.35 per trade; breakeven winrate = 1/(1+2)=33.3%
+    assert plan["expected_r_per_trade"] == 0.35
+    assert plan["required_winrate_pct"] == 33.3
+    assert plan["estimated_trades_needed"] == math.ceil((10.0 / 0.5) / 0.35)
+    assert plan["daily_target_usd"] == 500.0
+    assert plan["warnings"] == []
+
+    # A losing-expectancy setup (low R:R, low winrate) is flagged, not silently planned around
+    bad = prop_engine.compute_challenge_plan({
+        "risk_per_trade_pct": 1.5, "reward_to_risk": 1.0, "winrate_pct": 30.0, "daily_loss_pct": 5.0,
+    })
+    assert bad["expected_r_per_trade"] < 0
+    assert bad["estimated_trades_needed"] is None    # never promise a finish date with negative expectancy
+    assert any("Negative expectancy" in w for w in bad["warnings"])
+    assert any("daily limit" in w for w in bad["warnings"])   # floor(5/1.5)=3 < 5 consecutive losses
+    assert any("elevates challenge fail rate" in w for w in bad["warnings"])
+
+    # Inputs are clamped to sane ranges rather than producing nonsense (divide-by-zero, 0 trades, etc.)
+    clamped = prop_engine.compute_challenge_plan({
+        "risk_per_trade_pct": 0.0, "winrate_pct": 999.0, "reward_to_risk": 0.0, "target_days": 0,
+    })
+    assert clamped["max_consecutive_losses_daily"] == int(math.floor(5.0 / 0.05))  # risk floored to 0.05%
+    assert clamped["daily_target_usd"] == round(100_000.0 * 0.10 / 1, 2)           # target_days floored to 1
 
 
 # ── 6. Worker: 70/85/95 Alerts, Disconnect Fail-Safe, Outside Trade & Auto-Close
