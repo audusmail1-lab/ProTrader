@@ -1178,7 +1178,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   z-index: 1;
   background: #030407;
   display: grid;
-  grid-template-columns: minmax(0, 1.48fr) minmax(310px, 0.52fr);
+  grid-template-columns: minmax(0, 1.38fr) minmax(350px, 0.62fr);
   align-items: stretch;
   overflow: hidden;
 }
@@ -1230,11 +1230,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 
 .intel-inspector {
-  padding: 16px 18px;
+  padding: 13px 16px;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   background: #05070C;
 }
@@ -1242,10 +1242,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1.48fr) minmax(310px, 0.52fr);
-  gap: 14px;
+  grid-template-columns: minmax(0, 1.15fr) minmax(430px, 0.85fr);
+  gap: 12px;
   align-items: stretch;
-  padding: 12px 18px;
+  padding: 10px 16px;
   background: rgba(5, 8, 15, 0.96);
   border-top: 1px solid rgba(255, 255, 255, 0.07);
 }
@@ -1255,14 +1255,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  padding: 10px 14px;
-  font-size: 11.5px;
-  line-height: 1.45;
+  padding: 9px 13px;
+  font-size: 11px;
+  line-height: 1.4;
 }
 .intel-stage-dock .intel-next-cta {
   margin-top: 0;
   height: 100%;
-  padding: 10px 14px;
+  padding: 9px 13px;
 }
 .intel-stage-dock .intel-next-row {
   margin-top: 0;
@@ -1318,15 +1318,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .gate-sub { font-family: var(--font-mono); font-size: 9.5px; color: var(--tx-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .isolation-banner {
-  padding: 7px 10px;
+  padding: 6px 9px;
   border-radius: 8px;
   background: rgba(56, 189, 248, 0.08);
   border: 1px solid rgba(56, 189, 248, 0.28);
-  font-size: 11px;
+  font-size: 10.5px;
+  line-height: 1.3;
   color: var(--tx-2);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 .isolation-head {
   display: flex;
@@ -1369,17 +1370,17 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   font-size: 10px;
 }
 
-.oracle-layers { display: flex; flex-direction: column; gap: 5px; }
+.oracle-layers { display: flex; flex-direction: column; gap: 4px; }
 .oracle-layer {
   text-align: left;
   width: 100%;
-  padding: 6px 10px;
+  padding: 5px 9px;
   border-radius: 8px;
   background: var(--bg-0);
   border: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   transition: border-color 140ms var(--ease), background 140ms var(--ease);
 }
 .oracle-layer:hover, .oracle-layer.is-hovered {
@@ -1390,13 +1391,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .ol-tf { font-family: var(--font-mono); font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 5px; background: var(--ice-soft); color: var(--ice); }
 .ol-desc { font-size: 11px; color: var(--tx-2); line-height: 1.3; }
 
-.inval-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.inval-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
 .inval-box {
-  padding: 6px 9px;
+  padding: 5px 8px;
   border-radius: 7px;
   background: rgba(244, 63, 94, 0.07);
   border: 1px solid rgba(244, 63, 94, 0.25);
-  font-size: 10.5px;
+  font-size: 10px;
+  line-height: 1.28;
 }
 .inval-box.is-ctx { background: rgba(245, 183, 66, 0.07); border-color: rgba(245, 183, 66, 0.28); }
 .inval-box strong { display: block; font-family: var(--font-mono); font-size: 9.5px; letter-spacing: 0.05em; margin-bottom: 1px; }
@@ -1537,13 +1539,13 @@ body.motion-paused .intel-tabs .intel-tab.is-next-cue .it-next {
 #plannerCanvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: ns-resize; }
 
 /* ── Real Full Trade Journal Showcase (Compact Single-Viewport Titanium Deck) ── */
-#journal { padding: 56px 0; }
-.jnl-head { margin-bottom: 18px; }
+#journal { padding: 48px 0; }
+.jnl-head { margin-bottom: 14px; }
 .jnl-head h2 { margin-bottom: 4px; }
 .jnl-head .section-sub { font-size: 14px; max-width: 640px; }
 .jnl-deck {
   display: grid;
-  grid-template-columns: minmax(0, 1.56fr) minmax(270px, 0.44fr);
+  grid-template-columns: minmax(0, 1.42fr) minmax(340px, 0.58fr);
   gap: 16px;
   align-items: stretch;
 }
@@ -1602,7 +1604,7 @@ body.motion-paused .intel-tabs .intel-tab.is-next-cue .it-next {
   position: relative;
   flex: 1;
   aspect-ratio: 16 / 10;
-  max-height: min(510px, 58vh);
+  max-height: min(485px, 58vh);
   background: #080E1A;
   overflow: hidden;
 }
