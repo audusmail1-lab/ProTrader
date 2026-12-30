@@ -357,6 +357,18 @@ body.academy-workspace textarea {
   font-family: var(--v3-ui);
 }
 
+body select,
+body.academy-workspace select,
+.lesson-quality select {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2338BDF8' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 12px center !important;
+  background-size: 14px 14px !important;
+  padding-right: 38px !important;
+}
+
 body input:focus,
 body select:focus,
 body textarea:focus,
@@ -652,11 +664,13 @@ body:not(.academy-public) .video-card > small {
 }
 
 .lesson-quality select {
-  background: #0F172A !important;
+  background-color: #0F172A !important;
   border-color: rgba(56, 189, 248, 0.28) !important;
   color: #F1F5F9 !important;
-  max-width: 240px !important;
-  padding: 8px 14px !important;
+  width: auto !important;
+  min-width: 196px !important;
+  max-width: 260px !important;
+  padding: 8px 38px 8px 14px !important;
   white-space: nowrap;
 }
 
