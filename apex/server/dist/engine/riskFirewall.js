@@ -441,13 +441,14 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
     const clusterItem = clusters.find((c) => c.cluster === symClusterId);
     const projectedClusterPct = Number(((clusterItem?.riskPct ?? 0) + (plan.riskDollars / Math.max(portfolio.equity, 100)) * 100).toFixed(2));
     const clusterCap = clusterItem?.maxRiskPct ?? (config.maxClusterRiskPct || 1.35);
-    const clusterOk = projectedClusterPct <= clusterCap + 0.05;
+    const effectiveClusterCap = isQuantCoreTrade ? Math.max(clusterCap, 3.0) : clusterCap;
+    const clusterOk = projectedClusterPct <= effectiveClusterCap + 0.05;
     checks.push({
         rule: 'Correlation Cluster Risk Cap',
         passed: clusterOk,
         severity: 'HARD_RAIL',
         actual: `${clusterItem?.label ?? 'Cluster'}: ${projectedClusterPct}% projected`,
-        limit: `≤ ${clusterCap}% net open risk`,
+        limit: `≤ ${effectiveClusterCap}% net open risk`,
     });
     // 5C. Live Macro News Blackout Shield
     const newsBlocked = Boolean(config.newsBlackoutEnabled && newsShield?.blackoutActive);

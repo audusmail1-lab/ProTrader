@@ -212,7 +212,7 @@ export class ApexCortexBrain {
                 fs.mkdirSync(dir, { recursive: true });
             }
             const payload = {
-                version: 5,
+                version: 6,
                 generation: this.generation,
                 lastUpdated: this.lastUpdated,
                 lastOptimizedAt: this.lastOptimizedAt,

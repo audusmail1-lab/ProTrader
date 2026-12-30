@@ -185,6 +185,18 @@ export function evaluateQuantCoreEntry(params) {
             reason: 'IBS catch-up skipped — live price already cleared prior day high.',
         };
     }
+    if (status.activeSignal === 'QUANT_CTA' &&
+        typeof liveEntryPrice === 'number' &&
+        Number.isFinite(liveEntryPrice) &&
+        status.low10 !== null &&
+        liveEntryPrice < status.low10) {
+        return {
+            signal: 'NONE',
+            plan: null,
+            metrics,
+            reason: 'CTA catch-up skipped — live price already fell below 10-day low.',
+        };
+    }
     const entry = typeof liveEntryPrice === 'number' && Number.isFinite(liveEntryPrice) && liveEntryPrice > 0
         ? liveEntryPrice
         : lastClosed.close;

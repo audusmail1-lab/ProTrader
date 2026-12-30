@@ -55,6 +55,8 @@ export class ApexCoordinator extends EventEmitter {
     live5mCandlesBySymbol = new Map();
     liveDailyCandlesBySymbol = new Map();
     lastActedDailyBarBySymbol = new Map();
+    lastQuantCoreRetryAtBySymbol = new Map();
+    quantCoreWatchTimer = null;
     decisionsBySymbol = new Map();
     pendingApprovals = [];
     recentDecisions = [];
@@ -85,9 +87,10 @@ export class ApexCoordinator extends EventEmitter {
         if (persisted?.journalEntries && persisted.journalEntries.length > 0) {
             this.journal.hydrate(persisted.journalEntries);
         }
-        // Migrate pre-v175 persisted settings (version < 4) & pre-v200 (version < 5) to Institutional Quant Core
+        // Migrate pre-v175 persisted settings (version < 4), pre-v200 (version < 5), & pre-v200.4 (version < 6)
         const isPreV175 = !persisted || (persisted.version ?? 0) < 4;
         const isPreV200 = !persisted || (persisted.version ?? 0) < 5;
+        const isPreV2004 = !persisted || (persisted.version ?? 0) < 6;
         const migratedTrailingAtr = isPreV175
             ? Math.max(2.4, persisted?.preferences?.trailingAtrMultiple ?? 2.4)
             : Math.max(2.0, persisted?.preferences?.trailingAtrMultiple ?? 2.4);
@@ -123,8 +126,12 @@ export class ApexCoordinator extends EventEmitter {
                 : { quantCoreMode: !options?.disableEnvLoad }),
         });
         if (persisted?.lastActedDailyBarBySymbol) {
+            const openSyms = new Set((persisted.openPositions ?? []).map((p) => p.symbol));
             for (const [k, v] of Object.entries(persisted.lastActedDailyBarBySymbol)) {
                 if (typeof v === 'number' && Number.isFinite(v)) {
+                    // v200.4 recovery: clear any daily bar lockout falsely burned by the 00:00 UTC race on symbols with no open position
+                    if (isPreV2004 && !openSyms.has(k))
+                        continue;
                     this.lastActedDailyBarBySymbol.set(k, v);
                 }
             }
@@ -398,9 +405,10 @@ export class ApexCoordinator extends EventEmitter {
                     const closed = getClosedDailyBars(candles1d);
                     const lastClosed = closed[closed.length - 1];
                     const nowSec = Math.floor(Date.now() / 1000);
-                    // Catch-up evaluation if latest closed daily bar is within the last 6h and has not been processed yet
+                    // Catch-up evaluation if latest closed daily bar is within the last 18h and has not been executed yet
+                    // (protected by IBS livePx <= prevBar.high and CTA livePx >= low10 stale catch-up guards)
                     if (lastClosed &&
-                        nowSec - (lastClosed.time + 86400) <= 6 * 3600 &&
+                        nowSec - (lastClosed.time + 86400) <= 18 * 3600 &&
                         this.execution.getRiskConfig().quantCoreMode &&
                         this.feedSource === 'DERIV_LIVE') {
                         const forming = candles1d[candles1d.length - 1];
@@ -450,15 +458,42 @@ export class ApexCoordinator extends EventEmitter {
                 await this.evaluateSymbolDesk(sym, false, false, true);
             }
         }
-        // Auto-restore live Deriv feed if remembered in Second Brain preferences
-        if (this.brain.getPreferences().feedSource === 'DERIV_LIVE') {
+        // Auto-restore live Deriv feed in cloud production (never strand in REPLAY when feedSource is unset)
+        if (!this.disableNetworkServices && this.brain.getPreferences().feedSource !== 'REPLAY') {
             this.setFeedSource('DERIV_LIVE');
         }
         // Start Live Macro/Order-Flow Pollers (DXY, US10Y, Binance/Bybit BTC), Live 4-Source Economic News API,
-        // and Automated Nightly Walk-Forward Self-Evolution Scheduler (00:05 UTC)!
+        // Quant Core 5-min retry watchdog, and Automated Nightly Walk-Forward Self-Evolution Scheduler (00:05 UTC)!
         if (!this.disableNetworkServices) {
             this.macroIntel.start();
             this.newsShield.startLiveSync();
+            this.quantCoreWatchTimer = setInterval(() => {
+                if (this.feedSource !== 'DERIV_LIVE' || !this.execution.getRiskConfig().quantCoreMode) {
+                    return;
+                }
+                const nowSec = Math.floor(Date.now() / 1000);
+                for (const sym of INSTITUTIONAL_CORE_SYMBOLS) {
+                    const raw1d = this.liveDailyCandlesBySymbol.get(sym);
+                    if (!raw1d || raw1d.length < 25)
+                        continue;
+                    const closed = getClosedDailyBars(raw1d);
+                    const lastClosed = closed[closed.length - 1];
+                    if (!lastClosed)
+                        continue;
+                    if (nowSec - (lastClosed.time + 86400) > 18 * 3600)
+                        continue;
+                    const prevActed = this.lastActedDailyBarBySymbol.get(sym) ?? 0;
+                    if (lastClosed.time <= prevActed)
+                        continue;
+                    const lastRetry = this.lastQuantCoreRetryAtBySymbol.get(sym) ?? 0;
+                    if (Date.now() - lastRetry < 4 * 60_000)
+                        continue;
+                    const forming = raw1d[raw1d.length - 1];
+                    const livePx = forming && !forming.isClosed ? forming.close : undefined;
+                    void this.evaluateQuantCoreDailyClose(sym, closed, livePx);
+                }
+            }, 5 * 60_000);
+            this.quantCoreWatchTimer.unref?.();
             this.evolutionTimer = setInterval(() => {
                 if (this.execution.getRiskConfig().quantCoreMode)
                     return;
@@ -555,6 +590,11 @@ export class ApexCoordinator extends EventEmitter {
         const lastClosed = closedBars[closedBars.length - 1];
         if (!lastClosed || closedBars.length < 25)
             return;
+        // 0. Always roll UTC day & disarm any expired yesterday Auto Circuit Breaker BEFORE evaluating 00:00 UTC signals!
+        if (this.execution.ensureUtcDayFresh()) {
+            this.pushActivity(symbol, 'SCAN', `New UTC Trading Day (${this.execution.getTradingDayUtc()})`, 'Daily trade cap & expired Auto Circuit Breaker refreshed before Quant Core 1D evaluation.');
+            this.persistRuntimeState();
+        }
         // 1. Manage any open QUANT_IBS / QUANT_CTA position on this symbol first
         const openPos = this.execution
             .getPositions()
@@ -578,12 +618,13 @@ export class ApexCoordinator extends EventEmitter {
             this.persistRuntimeState();
             return;
         }
-        // 2. Idempotency guard: evaluate each closed 1D bar at most once per symbol
+        // 2. Idempotency guard: skip bars already finalized or within retry cooldown (DO NOT burn before approval/execution!)
         const prevActed = this.lastActedDailyBarBySymbol.get(symbol) ?? 0;
         if (lastClosed.time <= prevActed)
             return;
-        this.lastActedDailyBarBySymbol.set(symbol, lastClosed.time);
-        this.persistRuntimeState();
+        const lastRetry = this.lastQuantCoreRetryAtBySymbol.get(symbol) ?? 0;
+        if (Date.now() - lastRetry < 4 * 60_000)
+            return;
         // 3. Evaluate Pillar 2 (CTA 20/10) -> Pillar 1 (IBS < 0.25)
         const entryEval = evaluateQuantCoreEntry({
             symbol,
@@ -594,6 +635,9 @@ export class ApexCoordinator extends EventEmitter {
             liveEntryPrice,
         });
         if (entryEval.signal === 'NONE' || !entryEval.plan) {
+            this.lastActedDailyBarBySymbol.set(symbol, lastClosed.time);
+            this.lastQuantCoreRetryAtBySymbol.delete(symbol);
+            this.persistRuntimeState();
             this.pushActivity(symbol, 'SCAN', `1D Close ${symbol} @ ${lastClosed.close} — Standby`, entryEval.reason);
             return;
         }
@@ -630,13 +674,15 @@ export class ApexCoordinator extends EventEmitter {
         };
         this.decisionsBySymbol.set(symbol, decision);
         if (!fw.approved) {
-            this.pushActivity(symbol, 'FIREWALL_BLOCK', `QUANT CORE ${entryEval.signal} Guarded (${symbol})`, `Blocked by: ${fw.blockedBy.join(', ')}`);
+            // Transient firewall block (news blackout, temporary cluster/breaker state, etc.) must NOT burn the daily bar for 24h!
+            this.lastQuantCoreRetryAtBySymbol.set(symbol, Date.now());
+            this.pushActivity(symbol, 'FIREWALL_BLOCK', `QUANT CORE ${entryEval.signal} Guarded (${symbol}) — will retry`, `Blocked by: ${fw.blockedBy.join(', ')}`);
             this.broadcastUpdate();
             return;
         }
         const mode = this.execution.getPortfolio().executionMode;
         if (mode === 'AUTOPILOT') {
-            await this.dispatchPlanExecution({
+            const executed = await this.dispatchPlanExecution({
                 plan,
                 decision,
                 ariaScore: 90,
@@ -647,14 +693,28 @@ export class ApexCoordinator extends EventEmitter {
                 sourceLabel: 'AUTOPILOT',
                 playbookLabel: plan.setupName,
             });
+            if (executed) {
+                this.lastActedDailyBarBySymbol.set(symbol, lastClosed.time);
+                this.lastQuantCoreRetryAtBySymbol.delete(symbol);
+                this.persistRuntimeState();
+            }
+            else {
+                this.lastQuantCoreRetryAtBySymbol.set(symbol, Date.now());
+            }
         }
         else if (mode === 'COPILOT') {
+            this.lastActedDailyBarBySymbol.set(symbol, lastClosed.time);
+            this.lastQuantCoreRetryAtBySymbol.delete(symbol);
+            this.persistRuntimeState();
             const filtered = this.pendingApprovals.filter((p) => p.symbol !== symbol);
             this.pendingApprovals = [decision, ...filtered].slice(0, 6);
             this.pushActivity(symbol, 'COPILOT_PROPOSAL', `Quant Core Proposal: BUY ${symbol} (${entryEval.signal})`, plan.rationale);
             this.broadcastUpdate();
         }
         else {
+            this.lastActedDailyBarBySymbol.set(symbol, lastClosed.time);
+            this.lastQuantCoreRetryAtBySymbol.delete(symbol);
+            this.persistRuntimeState();
             this.pushActivity(symbol, 'DESK_VERDICT', `SHADOW Quant Core: BUY ${symbol} (${entryEval.signal})`, plan.rationale);
             this.broadcastUpdate();
         }
