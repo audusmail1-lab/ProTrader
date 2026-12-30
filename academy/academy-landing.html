@@ -40,7 +40,7 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Syne:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/cinematic/alex-support.css?v=20261013-alex1">
   <link rel="stylesheet" href="/ui-controls.css?v=20261013-alex1">
-  <link rel="stylesheet" href="/v3/styles.css?v=20261230-v8">
+  <link rel="stylesheet" href="/v3/styles.css?v=20261230-v9">
 </head>
 <body>
   <!-- Live Futuristic Obsidian / Emerald / Electric-Cyan WebGL2 Backdrop -->
@@ -378,6 +378,7 @@
             </div>
             <div class="intel-inspector" id="intelInspector" aria-live="polite"></div>
           </div>
+          <div class="intel-stage-dock" id="intelStageDock" aria-live="polite"></div>
           <div class="intel-stream-bar mono">
             <div class="scan-progress-track" aria-hidden="true"><i id="scanProgressFill"></i></div>
             <div class="stream-left">
@@ -474,7 +475,7 @@
     <!-- ═══ 5B. REAL TRADE JOURNAL & REVIEW SHOWCASE (5 Live App Captures) ═══ -->
     <section class="section" id="journal">
       <div class="container">
-        <div class="section-head">
+        <div class="section-head jnl-head">
           <div>
             <span class="eyebrow">05 · Real Trade Journal &amp; Review</span>
             <h2>Review the process, not lucky wins.</h2>
@@ -483,53 +484,55 @@
           <a href="https://app.protraderacademy.company/app" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Open Real Journal ↗</a>
         </div>
 
-        <div class="jnl-shell" id="jnlShell">
-          <div class="jnl-frame">
-            <div class="jnl-bar">
-              <div class="jnl-tabs" role="tablist" aria-label="Real ProTrader Journal views">
-                <button type="button" class="jnl-tab is-active" role="tab" aria-selected="true" data-jnltab="calendar">Calendar</button>
-                <button type="button" class="jnl-tab" role="tab" aria-selected="false" data-jnltab="stats">Stats</button>
-                <button type="button" class="jnl-tab" role="tab" aria-selected="false" data-jnltab="playbooks">Playbooks</button>
-                <button type="button" class="jnl-tab" role="tab" aria-selected="false" data-jnltab="habits">Habits · DNA</button>
-                <button type="button" class="jnl-tab" role="tab" aria-selected="false" data-jnltab="coach">Coach</button>
+        <div class="jnl-deck">
+          <div class="jnl-shell" id="jnlShell">
+            <div class="jnl-frame">
+              <div class="jnl-bar">
+                <div class="jnl-tabs" role="tablist" aria-label="Real ProTrader Journal views">
+                  <button type="button" class="jnl-tab is-active" role="tab" aria-selected="true" data-jnltab="calendar">Calendar</button>
+                  <button type="button" class="jnl-tab" role="tab" aria-selected="false" data-jnltab="stats">Stats</button>
+                  <button type="button" class="jnl-tab" role="tab" aria-selected="false" data-jnltab="playbooks">Playbooks</button>
+                  <button type="button" class="jnl-tab" role="tab" aria-selected="false" data-jnltab="habits">Habits · DNA</button>
+                  <button type="button" class="jnl-tab" role="tab" aria-selected="false" data-jnltab="coach">Coach</button>
+                </div>
+                <span class="badge-pill badge-ice mono" id="jnlBadge">REAL APP · CALENDAR</span>
               </div>
-              <span class="badge-pill badge-ice mono" id="jnlBadge">REAL APP · CALENDAR</span>
-            </div>
 
-            <div class="jnl-stage">
-              <img src="/v3/assets/workspace/journal_calendar.jpg?v=20261230-v3" alt="Real Pro Trader Journal — December 2026 P&amp;L Calendar and daily review" class="jnl-img is-front" id="jnlImgA" width="1024" height="640" draggable="false">
-              <img src="/v3/assets/workspace/journal_calendar.jpg?v=20261230-v3" alt="" class="jnl-img is-back" id="jnlImgB" width="1024" height="640" draggable="false" aria-hidden="true">
-              <div class="jnl-sheen" aria-hidden="true"></div>
-            </div>
+              <div class="jnl-stage">
+                <img src="/v3/assets/workspace/journal_calendar.jpg?v=20261230-v3" alt="Real Pro Trader Journal — December 2026 P&amp;L Calendar and daily review" class="jnl-img is-front" id="jnlImgA" width="1024" height="640" draggable="false">
+                <img src="/v3/assets/workspace/journal_calendar.jpg?v=20261230-v3" alt="" class="jnl-img is-back" id="jnlImgB" width="1024" height="640" draggable="false" aria-hidden="true">
+                <div class="jnl-sheen" aria-hidden="true"></div>
+              </div>
 
-            <div class="jnl-foot mono">
-              <span id="jnlCaption">Monthly P&amp;L calendar with $ / R toggle, equity curve, daily notes, and automatic rule-break tracking.</span>
-              <span>LIVE PROTRADER CAPTURE · PAPER MODE</span>
+              <div class="jnl-foot mono">
+                <span id="jnlCaption">Monthly P&amp;L calendar with $ / R toggle, equity curve, daily notes, and automatic rule-break tracking.</span>
+                <span>LIVE PROTRADER CAPTURE · PAPER MODE</span>
+              </div>
             </div>
           </div>
-        </div>
 
-        <div class="eco-grid">
-          <article class="eco-card spot-card">
-            <span class="eco-tag mono text-emerald">CALENDAR &amp; KEPT DAYS</span>
-            <h3>Discipline streak without profit bias</h3>
-            <p class="muted">A day is kept when you prepare, break zero rules, and review every closed trade. Profit never counts toward the streak.</p>
-          </article>
-          <article class="eco-card spot-card">
-            <span class="eco-tag mono text-ice">TICK / 1M TRADE REPLAY</span>
-            <h3>Exact fills, MFE/MAE &amp; what came after</h3>
-            <p class="muted">Re-live closed trades on real Deriv ticks or broker 1m candles with entry and exit placed inside the exact forming bar.</p>
-          </article>
-          <article class="eco-card spot-card">
-            <span class="eco-tag mono text-amber">PROCESS VS. RESULTS</span>
-            <h3>One lucky win can’t hide bad habits</h3>
-            <p class="muted">Separate discipline and outcome scores keep honest stats — requiring 30 trades minimum and staying provisional until 100.</p>
-          </article>
-          <article class="eco-card spot-card">
-            <span class="eco-tag mono text-coral">DECISION DNA &amp; COACH</span>
-            <h3>Behavioral mirror after 20+ trades</h3>
-            <p class="muted">Flags revenge re-entries, widened stops, and sizing spikes in R and dollars — private by default, emotion tags stripped if shared.</p>
-          </article>
+          <div class="jnl-rail" aria-label="Key Journal capabilities">
+            <button type="button" class="jnl-pill-card spot-card is-active" data-jnltab="calendar" aria-pressed="true">
+              <span class="eco-tag mono text-emerald">CALENDAR &amp; KEPT DAYS</span>
+              <h3>Discipline streak without profit bias</h3>
+              <p class="muted">A day is kept when you prepare, break zero rules, and review every closed trade. Profit never counts.</p>
+            </button>
+            <button type="button" class="jnl-pill-card spot-card" data-jnltab="stats" aria-pressed="false">
+              <span class="eco-tag mono text-ice">STATS &amp; PROCESS SCORE</span>
+              <h3>One lucky win can’t hide bad habits</h3>
+              <p class="muted">Separate discipline and outcome scores keep honest stats — 30 trades minimum, provisional until 100.</p>
+            </button>
+            <button type="button" class="jnl-pill-card spot-card" data-jnltab="playbooks" aria-pressed="false">
+              <span class="eco-tag mono text-amber">PLAYBOOKS &amp; MISSED TRADES</span>
+              <h3>Structured rules &amp; hesitation log</h3>
+              <p class="muted">Adopt setup templates (FVG, BOS + OB, Liquidity Sweep) and log valid setups you didn’t execute.</p>
+            </button>
+            <button type="button" class="jnl-pill-card spot-card" data-jnltab="habits" aria-pressed="false">
+              <span class="eco-tag mono text-coral">DECISION DNA &amp; COACH</span>
+              <h3>Behavioral mirror after 20+ trades</h3>
+              <p class="muted">Flags revenge re-entries, widened stops, and sizing spikes in R and dollars before your next trade.</p>
+            </button>
+          </div>
         </div>
       </div>
     </section>
@@ -862,8 +865,8 @@
 
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 
-  <script src="/v3/shader.js?v=20261230-v8"></script>
-  <script src="/v3/intel-webgl.js?v=20261230-v8"></script>
-  <script src="/v3/app.js?v=20261230-v8"></script>
+  <script src="/v3/shader.js?v=20261230-v9"></script>
+  <script src="/v3/intel-webgl.js?v=20261230-v9"></script>
+  <script src="/v3/app.js?v=20261230-v9"></script>
 </body>
 </html>

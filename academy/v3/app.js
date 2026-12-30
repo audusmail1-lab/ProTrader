@@ -808,6 +808,7 @@
     const aligned = snapMode === 'aligned';
     updateIntelHud();
     const box = $('#intelInspector');
+    const dock = $('#intelStageDock');
     if (!box) return;
 
     if (intelMode === 'aria') {
@@ -836,16 +837,19 @@
               <span class="gate-top"><span>${String(i + 1).padStart(2, '0')} · ${g.name}</span><span class="mono ${g.ok ? 'text-emerald' : 'text-coral'}">${g.ok ? '✓' : '—'}</span></span>
               <span class="gate-sub">${g.val}</span>
             </button>`).join('')}
-        </div>
-        <div class="honest-bar"><strong>14 Iron Laws + AI Copilot:</strong> Mirror, Dead Cat, Wyckoff, FVG, MCC Supremacy &amp; NAS100 news-week short block. Gemini streams plain-English explanations with strict privacy scrubbing (no name, email, balance, or positions sent).</div>
-        <button type="button" class="intel-next-cta" data-jump-intel="oracle">
-          <span class="inc-copy">
-            <span class="inc-eyebrow mono">Up next · 02 / 03</span>
-            <strong>Oracle · Independent 4-TF Analyst</strong>
-            <span class="inc-sub">See how Oracle reads 4H → 5M hierarchy without ever touching ARIA’s score.</span>
-          </span>
-          <span class="inc-go mono">Inspect Oracle →</span>
-        </button>`;
+        </div>`;
+      if (dock) {
+        dock.innerHTML = `
+          <div class="honest-bar"><span><strong>14 Iron Laws + AI Copilot:</strong> Mirror, Dead Cat, Wyckoff, FVG, MCC Supremacy &amp; NAS100 news-week short block. Gemini streams plain-English explanations with strict privacy scrubbing (no name, email, balance, or positions sent).</span></div>
+          <button type="button" class="intel-next-cta" data-jump-intel="oracle">
+            <span class="inc-copy">
+              <span class="inc-eyebrow mono">Up next · 02 / 03</span>
+              <strong>Oracle · Independent 4-TF Analyst</strong>
+              <span class="inc-sub">See how Oracle reads 4H → 5M hierarchy without ever touching ARIA’s score.</span>
+            </span>
+            <span class="inc-go mono">Inspect Oracle →</span>
+          </button>`;
+      }
       if (!scanState.active) setIntelStream(`[ARIA v7.2] ${score}/10 gates passed → Verdict ${verdict} · Hover any gate row or filament to inspect law telemetry`);
     } else if (intelMode === 'oracle') {
       const o = ORACLE_DATA[snapMode];
@@ -874,16 +878,19 @@
         <div class="inval-grid">
           <div class="inval-box"><strong class="text-coral">SETUP INVALIDATION</strong><span>${o.setupInval}</span></div>
           <div class="inval-box is-ctx"><strong class="text-amber">CONTEXT INVALIDATION</strong><span>${o.contextInval}</span></div>
-        </div>
-        <div class="honest-bar"><strong>Also shipped:</strong> Chart image upload, forming-candle spot vs. closed updates, saved Journal reviews, ElevenLabs voice, and Weekend Study Mode.</div>
-        <button type="button" class="intel-next-cta" data-jump-intel="sentinel">
-          <span class="inc-copy">
-            <span class="inc-eyebrow mono">Up next · 03 / 03</span>
-            <strong>Sentinel · 7.2c / 7.3 Cohort Radar</strong>
-            <span class="inc-sub">Watch 24/7 closed-candle monitoring across NAS100, Gold &amp; Bitcoin.</span>
-          </span>
-          <span class="inc-go mono">Inspect Sentinel →</span>
-        </button>`;
+        </div>`;
+      if (dock) {
+        dock.innerHTML = `
+          <div class="honest-bar"><span><strong>Also shipped:</strong> Chart image upload, forming-candle spot vs. closed updates, saved Journal reviews, ElevenLabs voice, and Weekend Study Mode.</span></div>
+          <button type="button" class="intel-next-cta" data-jump-intel="sentinel">
+            <span class="inc-copy">
+              <span class="inc-eyebrow mono">Up next · 03 / 03</span>
+              <strong>Sentinel · 7.2c / 7.3 Cohort Radar</strong>
+              <span class="inc-sub">Watch 24/7 closed-candle monitoring across NAS100, Gold &amp; Bitcoin.</span>
+            </span>
+            <span class="inc-go mono">Inspect Sentinel →</span>
+          </button>`;
+      }
       const fdb = $('#fireDiodeBtn');
       if (fdb) {
         fdb.addEventListener('click', () => {
@@ -932,19 +939,22 @@
               </tr>`).join('')}
           </tbody>
         </table>
-        <div class="excl-badge">✕ 15m FX EXCLUDED · 1-yr replay showed spread costing ~17% of stop</div>
-        <div class="honest-bar"><strong>${f.sym} ${f.tf}:</strong> ${f.note}</div>
-        <div class="intel-next-row">
-          <button type="button" class="intel-next-cta" data-jump-scan="1">
-            <span class="inc-copy">
-              <span class="inc-eyebrow mono">Full sequence · 3 engines</span>
-              <strong>Run Live 3-Engine Diagnostic Scan</strong>
-              <span class="inc-sub">Watch Sentinel, ARIA’s 10 gates, and Oracle’s 4-TF diode cascade together.</span>
-            </span>
-            <span class="inc-go mono">▶ Run Scan</span>
-          </button>
-          <button type="button" class="intel-replay-btn mono" data-jump-intel="aria">↺ ARIA</button>
-        </div>`;
+        <div class="excl-badge">✕ 15m FX EXCLUDED · 1-yr replay showed spread costing ~17% of stop</div>`;
+      if (dock) {
+        dock.innerHTML = `
+          <div class="honest-bar"><span><strong>${f.sym} ${f.tf}:</strong> ${f.note}</span></div>
+          <div class="intel-next-row">
+            <button type="button" class="intel-next-cta" data-jump-scan="1">
+              <span class="inc-copy">
+                <span class="inc-eyebrow mono">Full sequence · 3 engines</span>
+                <strong>Run Live 3-Engine Diagnostic Scan</strong>
+                <span class="inc-sub">Watch Sentinel, ARIA’s 10 gates, and Oracle’s 4-TF diode cascade together.</span>
+              </span>
+              <span class="inc-go mono">▶ Run Scan</span>
+            </button>
+            <button type="button" class="intel-replay-btn mono" data-jump-intel="aria">↺ ARIA</button>
+          </div>`;
+      }
       if (!scanState.active) setIntelStream(`[SENTINEL 7.2c] Locked ${f.sym} ${f.tf} · Spread/Stop ${f.spreadPct} (<5% cap) · Shadowing ${f.shadow}`);
     }
   }
@@ -1917,12 +1927,19 @@
     document.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-jnltab]');
       if (!btn) return;
-      const v = JNL_VIEWS[btn.dataset.jnltab];
+      const key = btn.dataset.jnltab;
+      const v = JNL_VIEWS[key];
       if (!v) return;
-      $$('[data-jnltab]').forEach((b) => {
-        const on = b === btn;
+      const cardKey = key === 'coach' ? 'habits' : key;
+      $$('.jnl-tab[data-jnltab]').forEach((b) => {
+        const on = b.dataset.jnltab === key;
         b.classList.toggle('is-active', on);
         b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      $$('.jnl-pill-card[data-jnltab]').forEach((b) => {
+        const on = b.dataset.jnltab === cardKey;
+        b.classList.toggle('is-active', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
       if (front.getAttribute('src') !== v.src) {
         back.src = v.src;
