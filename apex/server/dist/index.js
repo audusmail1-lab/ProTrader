@@ -407,7 +407,32 @@ async function bootstrap() {
             void coordinator.evaluateDeskOnCurrentState(false, true);
         }
     });
+    const gracefulShutdown = (signal) => {
+        console.log(`[APEX] Received ${signal} — flushing state to disk...`);
+        try {
+            coordinator.flushPersistenceNow();
+        }
+        catch (err) {
+            console.error('[APEX] Shutdown flush failed:', err);
+        }
+        try {
+            wss.close();
+            server.close(() => process.exit(0));
+        }
+        catch {
+            process.exit(0);
+        }
+        setTimeout(() => process.exit(0), 2000).unref?.();
+    };
+    process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+    process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 }
+process.on('uncaughtException', (err) => {
+    console.error('[APEX] Uncaught exception:', err);
+});
+process.on('unhandledRejection', (reason) => {
+    console.error('[APEX] Unhandled rejection:', reason);
+});
 bootstrap().catch((err) => {
     console.error('Failed to start PROTrader APEX:', err);
     process.exit(1);

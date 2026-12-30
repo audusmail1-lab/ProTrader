@@ -555,7 +555,15 @@ export class ApexCoordinator extends EventEmitter {
         this.persistRuntimeState();
         this.broadcastUpdate();
     }
+    flushPersistenceNow() {
+        this.persistRuntimeState();
+    }
     persistRuntimeState() {
+        const accounts = this.execution.getAccounts();
+        const paperAcc = accounts.find((a) => a.id === 'paper-primary');
+        const paperPositions = this.execution
+            .getAccountLedgerPositions('paper-primary')
+            .filter((p) => !p.brokerPositionId);
         const p = this.execution.getPortfolio();
         const actedMap = {};
         for (const [k, v] of this.lastActedDailyBarBySymbol.entries()) {
@@ -563,11 +571,11 @@ export class ApexCoordinator extends EventEmitter {
         }
         this.brain.setLastActedDailyBars(actedMap);
         this.brain.saveToDisk(this.journal.getEntries(), {
-            openPositions: this.execution.getPositions(),
+            openPositions: paperPositions,
             portfolio: {
-                balance: p.balance,
-                todayPnl: p.todayPnl,
-                todayTrades: p.todayTrades,
+                balance: paperAcc ? paperAcc.balance : p.balance,
+                todayPnl: paperAcc ? paperAcc.todayPnl : p.todayPnl,
+                todayTrades: paperAcc ? paperAcc.todayTrades : p.todayTrades,
                 tradingDayUtc: this.execution.getTradingDayUtc(),
             },
         });

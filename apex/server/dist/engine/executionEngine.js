@@ -224,11 +224,13 @@ export class ExecutionEngine {
         this.pendingBrokerActions = [];
         return copy;
     }
-    selectAccount(accountId) {
+    selectAccount(accountId, options) {
         const next = this.accounts.get(accountId);
         if (!next)
             return false;
-        this.saveCurrentToLedger();
+        if (!options?.skipSaveCurrent && this.activeAccountId !== accountId) {
+            this.saveCurrentToLedger();
+        }
         this.activeAccountId = next.id;
         this.positions = next.positions;
         this.pendingOrders = next.pendingOrders;

@@ -234,7 +234,96 @@ const at = (f) => import(pathToFileURL(path.join(__dirname, '..', 'apex', f)).hr
     assert.strictEqual(snap.progressReport.netPnlDollars, 185.4);
   }
 
-  // 3. Static UI hygiene: zero inline onclick in apex-report-v1.js
+  // 3. Regression: paper-primary open positions & balance MUST survive Render restart (no selectAccount self-clobber!)
+  {
+    const dir = path.join(tmpDir, 'paper-primary-restart');
+    fs.mkdirSync(dir, { recursive: true });
+    process.env.APEX_DATA_DIR = dir;
+
+    const c1 = new ApexCoordinator();
+    c1.stopReplay();
+    c1.brain.storagePath = path.join(dir, 'apex-brain.json');
+    c1.brain.persistToDisk = true;
+    c1.execution.__brain = c1.brain;
+    c1.broadcastUpdate = c1.scheduleBroadcast = () => {};
+
+    assert.strictEqual(c1.execution.getActiveAccount().id, 'paper-primary');
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const [sym, entry, sl, tp1, tp2] of [
+      ['XAU/USD', 3600, 3550, 3680, 3720],
+      ['XAG/USD', 42, 40.5, 45, 46.5],
+      ['US100', 21000, 20600, 21600, 22000],
+    ]) {
+      c1.execution.executeApprovedPlan({
+        plan: {
+          symbol: sym,
+          direction: 'BUY',
+          setupName: 'Quant Core IBS Mean Reversion',
+          strategyEngine: 'QUANT_IBS',
+          entryPrice: entry,
+          stopLoss: sl,
+          takeProfit1: tp1,
+          takeProfit2: tp2,
+          lotSize: 0.01,
+          riskDollars: 50,
+          entryType: 'MARKET',
+        },
+        decision: { id: `dec-${sym}` },
+        ariaScore: 90,
+        session: 'NY',
+        oracleAgreed: true,
+        candleTime: nowSec,
+      });
+    }
+    c1.execution.portfolio.balance = 9500;
+    c1.persistRuntimeState();
+
+    // Simulate full Render restart: brand-new ApexCoordinator with default empty paper-primary!
+    const c2 = new ApexCoordinator();
+    c2.stopReplay();
+    c2.brain.storagePath = path.join(dir, 'apex-brain.json');
+    c2.brain.persistToDisk = true;
+    c2.execution.__brain = c2.brain;
+    c2.execution.__accountsStateLoaded = false;
+    c2.broadcastUpdate = c2.scheduleBroadcast = () => {};
+    c2.execution.hydrateState({});
+
+    assert.strictEqual(c2.execution.getActiveAccount().id, 'paper-primary');
+    assert.deepStrictEqual(
+      c2.execution.getPositions().map((p) => p.symbol),
+      ['XAU/USD', 'XAG/USD', 'US100'],
+      'all 3 open paper-primary positions must survive restart without selectAccount self-clobber'
+    );
+    assert.strictEqual(c2.execution.getPortfolio().balance, 9500, 'paper-primary balance must survive restart');
+    assert.strictEqual(c2.getPaperSyncPayload().openPositions.length, 3, 'paper-sync must still expose all 3 open positions');
+
+    // Regression 4: switching to paper-prop-50k and restarting must NOT wipe paper-primary positions or apex-brain.json!
+    assert.strictEqual(c2.selectManagedAccount('paper-prop-50k'), true);
+    c2.persistRuntimeState();
+
+    const brainJson = JSON.parse(fs.readFileSync(path.join(dir, 'apex-brain.json'), 'utf8'));
+    assert.strictEqual(brainJson.openPositions.length, 3, 'apex-brain.json must keep paper-primary openPositions even when another account is selected');
+
+    const c3 = new ApexCoordinator();
+    c3.stopReplay();
+    c3.brain.storagePath = path.join(dir, 'apex-brain.json');
+    c3.brain.persistToDisk = true;
+    c3.execution.__brain = c3.brain;
+    c3.execution.__accountsStateLoaded = false;
+    c3.broadcastUpdate = c3.scheduleBroadcast = () => {};
+    c3.execution.hydrateState({});
+
+    assert.strictEqual(c3.execution.getActiveAccount().id, 'paper-prop-50k');
+    assert.strictEqual(c3.getPaperSyncPayload().openPositions.length, 3, 'paper-primary must keep all 3 positions while locked on paper-prop-50k');
+    assert.strictEqual(c3.selectManagedAccount('paper-primary'), true);
+    assert.deepStrictEqual(
+      c3.execution.getPositions().map((p) => p.symbol),
+      ['XAU/USD', 'XAG/USD', 'US100']
+    );
+    assert.strictEqual(c3.execution.getPortfolio().balance, 9500);
+  }
+
+  // 5. Static UI hygiene: zero inline onclick in apex-report-v1.js
   {
     const js = fs.readFileSync(path.join(__dirname, '..', 'static', 'apex-report-v1.js'), 'utf8');
     assert.strictEqual(/onclick\s*=/i.test(js), false, 'apex-report-v1.js must have zero inline onclick attributes');

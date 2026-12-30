@@ -16862,7 +16862,8 @@ const OT = {
           tp: o.tp != null && Number.isFinite(+o.tp) ? +o.tp : null,
         });
       };
-      if (Array.isArray(d.positions)) TR.positions = d.positions.map(cleanPos).filter(Boolean);
+      const keepApex = Array.isArray(TR.positions) ? TR.positions.filter(p => p && p._apexManaged) : [];
+      if (Array.isArray(d.positions)) TR.positions = [...d.positions.map(cleanPos).filter(Boolean).filter(p => !p._apexManaged), ...keepApex];
       if (Array.isArray(d.orders)) TR.orders = d.orders.map(cleanOrd).filter(Boolean);
       if (Number.isFinite(d.seq)) TR.seq = d.seq;
       if (d.ticket) {
@@ -17549,8 +17550,10 @@ window.APEX_SYNC = (function () {
       const remoteOpen = Array.isArray(d.openPositions) ? d.openPositions : [];
       const nextSig = JSON.stringify(remoteOpen.map(p => [p.apexId, p.sl, p.tp, p.volume, p.unrealizedPnl, p.trailingActive]));
       const posChanged = nextSig !== lastPosSig;
+      const curApexCount = TR.positions.filter(p => p && p._apexManaged).length;
+      const missingApex = curApexCount !== remoteOpen.length;
       const manualOnly = TR.positions.filter(p => !p._apexManaged);
-      if (posChanged || forceUi) {
+      if (posChanged || missingApex || forceUi) {
         lastPosSig = nextSig;
         const usedIds = new Set(manualOnly.map(p => Number(p.id)));
         const mirrored = remoteOpen.map((p) => ({
@@ -17572,7 +17575,7 @@ window.APEX_SYNC = (function () {
           margin: 0,
           trail: p.trailingActive ? 1 : 0,
           openTime: p.openTime || Date.now(),
-          tf: '15m',
+          tf: p.tf || '15m',
           mode: 'apex',
           setupName: p.setupName || 'APEX Autonomous',
         }));
@@ -17635,7 +17638,7 @@ window.APEX_SYNC = (function () {
         if (addedCount > 0) { try { window.JV3?.onClose?.(); } catch (_) {} }
       }
 
-      if (addedCount > 0 || balanceReconciled || posChanged || forceUi) {
+      if (addedCount > 0 || balanceReconciled || posChanged || missingApex || forceUi) {
         if (typeof updateBalDisplay === 'function') updateBalDisplay();
         if (typeof renderPortfolio === 'function') renderPortfolio();
         OT.renderBook();

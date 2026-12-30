@@ -196,13 +196,21 @@ function restoreAccountsState(engine, journal, brain) {
       journal.entries = merged.slice(0, 500);
     }
 
-    const desiredId = saved.lockedAccountId || saved.activeAccountId;
+    const desiredId =
+      saved.lockedAccountId && engine.accounts.has(saved.lockedAccountId)
+        ? saved.lockedAccountId
+        : saved.activeAccountId && engine.accounts.has(saved.activeAccountId)
+          ? saved.activeAccountId
+          : engine.activeAccountId;
     if (desiredId && engine.accounts.has(desiredId)) {
       engine.__lockedAccountId = desiredId;
       engine.__restoringAccountState = true;
+      const origSave = engine.saveCurrentToLedger;
+      engine.saveCurrentToLedger = () => {};
       try {
-        engine.selectAccount(desiredId);
+        engine.selectAccount(desiredId, { skipSaveCurrent: true });
       } finally {
+        engine.saveCurrentToLedger = origSave;
         engine.__restoringAccountState = false;
       }
       engine.syncDailyStatsFromJournal?.();
@@ -509,9 +517,9 @@ export function applyFixes({ ExecutionEngine, ApexCoordinator, JournalLearner, M
   wrap('account_lock', ExecutionEngine.prototype, ['selectAccount', 'linkCtraderAccount', 'syncFromProTraderAccount'], (p) => {
     const sel = p.selectAccount, link = p.linkCtraderAccount, sync = p.syncFromProTraderAccount;
     return {
-      selectAccount(accountId) {
+      selectAccount(accountId, options) {
         if (this.journal) this.journal.__engine = this;
-        const ok = sel.call(this, accountId);
+        const ok = sel.call(this, accountId, options);
         if (ok && !this.__syncingFromProTrader && !this.__restoringAccountState) {
           this.__lockedAccountId = accountId;
         }
@@ -573,6 +581,20 @@ export function applyFixes({ ExecutionEngine, ApexCoordinator, JournalLearner, M
         const restored = restoreAccountsState(this, this.journal, this.__brain);
         if (!restored) {
           return hydrate.call(this, params);
+        }
+        const paperLedger = this.accounts.get('paper-primary');
+        if (
+          paperLedger &&
+          !Array.isArray(paperLedger.positions) &&
+          Array.isArray(params?.positions) &&
+          params.positions.length > 0
+        ) {
+          paperLedger.positions = params.positions
+            .filter((x) => !x.brokerPositionId)
+            .map((x) => ({ ...x }));
+          if (this.activeAccountId === 'paper-primary') {
+            this.positions = paperLedger.positions;
+          }
         }
         this.syncDailyStatsFromJournal?.();
         this.saveCurrentToLedger?.();

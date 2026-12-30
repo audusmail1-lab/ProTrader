@@ -26,6 +26,13 @@ export PROTRADER_INTERNAL_URL="http://127.0.0.1:${PORT:-8000}"
 if [ -f /app/apex/server/dist/index.js ] && command -v node >/dev/null 2>&1; then
   # run.mjs starts the same engine with our repairs (apex/fixes)
   APEX_START=/app/apex/run.mjs; [ -f "$APEX_START" ] || APEX_START=/app/apex/server/dist/index.js
-  PORT=4177 APEX_DATA_DIR=/var/data PROTRADER_INTERNAL_URL="$PROTRADER_INTERNAL_URL" APEX_INTERNAL_TOKEN="$APEX_INTERNAL_TOKEN" node "$APEX_START" &
+  (
+    while true; do
+      PORT=4177 APEX_DATA_DIR=/var/data PROTRADER_INTERNAL_URL="$PROTRADER_INTERNAL_URL" APEX_INTERNAL_TOKEN="$APEX_INTERNAL_TOKEN" node "$APEX_START"
+      EXIT_CODE=$?
+      echo "[APEX] Engine exited with code $EXIT_CODE — restarting in 2s..." >&2
+      sleep 2
+    done
+  ) &
 fi
 exec "$@"
