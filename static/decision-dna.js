@@ -833,6 +833,7 @@
     EMOTIONS,
     MIN_SAMPLE_SIZE: MIN_SAMPLE,
     compactBars,
+    injectStyle,
     createDecision,
     listDecisions,
     getDecision,
