@@ -468,6 +468,52 @@ def list_presets() -> list[dict[str, Any]]:
     return [deepcopy(v) for v in PRESETS.values()]
 
 
+# What a trader may set for a phase, with the range that makes sense. None is a real answer only where a rule can be absent.
+_PHASE_NUMBERS: dict[str, tuple[float, float]] = {
+    "profit_target_pct": (0.0, 100.0),
+    "daily_loss_pct": (0.1, 100.0),
+    "max_loss_pct": (0.1, 100.0),
+    "min_trading_days": (0, 365),
+    "min_profitable_day_pct": (0.0, 100.0),
+    "consistency_cap_pct": (1.0, 100.0),
+    "news_window_minutes_before": (0, 240),
+    "news_window_minutes_after": (0, 240),
+}
+_PHASE_MAY_BE_NONE = ("profit_target_pct", "min_profitable_day_pct", "consistency_cap_pct")
+_PHASE_SWITCHES = ("news_restriction_enabled", "weekend_holding_allowed")
+_NEWS_WINDOW = ("news_window_minutes_before", "news_window_minutes_after")
+
+
+def _apply_phase_choices(phase_cfg: dict[str, Any], chosen: Any, from_form: bool = False) -> None:
+    """Write the trader's own phase settings over the preset's. Anything unreadable leaves the preset's value.
+
+    The form has no box for the news window: it saves whatever the phase opened first had, often 0 minutes. So a window from the form
+    can make the firm's blackout longer, never shorter."""
+    if not isinstance(chosen, dict):
+        return
+    for key, (low, high) in _PHASE_NUMBERS.items():
+        if key not in chosen:
+            continue
+        val = chosen[key]
+        if val is None or val == "":
+            if key in _PHASE_MAY_BE_NONE:
+                phase_cfg[key] = None
+            continue
+        try:
+            number = float(val)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(val, bool) or number != number:
+            continue
+        number = max(low, min(high, number))
+        if from_form and key in _NEWS_WINDOW:
+            number = max(number, float(phase_cfg.get(key) or 0))
+        phase_cfg[key] = int(number) if isinstance(low, int) else number
+    for key in _PHASE_SWITCHES:
+        if key in chosen and chosen[key] is not None:
+            phase_cfg[key] = bool(chosen[key])
+
+
 def resolve_account_rules(
     preset_id: str,
     phase: str = "phase_1",
@@ -495,20 +541,11 @@ def resolve_account_rules(
     reset_timezone = str(ov.get("reset_timezone") or base["reset_timezone"])
     reset_time = str(ov.get("reset_time") or base["reset_time"])
 
-    for key in (
-        "profit_target_pct",
-        "daily_loss_pct",
-        "max_loss_pct",
-        "min_trading_days",
-        "min_profitable_day_pct",
-        "consistency_cap_pct",
-        "news_restriction_enabled",
-        "news_window_minutes_before",
-        "news_window_minutes_after",
-        "weekend_holding_allowed",
-    ):
-        if key in ov:
-            phase_cfg[key] = ov[key]
+    # The setup form sends the whole rulebook with the limits typed into the chosen phase. Until Dec 2026 only top-level values were
+    # read here, so a typed 3% daily limit was kept on file while the guard went on using the preset's 5%.
+    typed = ov.get("phases")
+    _apply_phase_choices(phase_cfg, typed.get(ph) if isinstance(typed, dict) else None, from_form=True)
+    _apply_phase_choices(phase_cfg, ov)
 
     max_risk_per_trade_pct = ov.get("max_risk_per_trade_pct")
     if max_risk_per_trade_pct is not None:

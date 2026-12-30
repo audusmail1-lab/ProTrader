@@ -66,9 +66,11 @@ def recalculate_floors(state: dict[str, Any]) -> dict[str, Any]:
     daily_basis = str(state.get("daily_loss_basis") or "day_start_balance")
     amount_basis = str(state.get("daily_loss_amount_basis") or "")
 
-    # 1) Daily loss baseline & limit
+    # 1) Daily loss baseline & limit. "initial_balance" fixes the AMOUNT (5% of a $100,000 account is $5,000 every day); the day's
+    #    loss is still counted from where the day began. FundedNext's own example: start a day at $110,000, lose $5,000, and the
+    #    account is out at $105,000 (help.fundednext.com article 8019811, read 29 Dec 2026).
     if daily_basis == "initial_balance":
-        daily_baseline = initial_balance
+        daily_baseline = day_start_balance
         daily_loss_limit = initial_balance * (daily_loss_pct / 100.0)
     elif daily_basis == "max_of_balance_equity":
         daily_baseline = max(day_start_balance, day_start_equity)

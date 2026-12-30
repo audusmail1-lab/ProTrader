@@ -137,7 +137,7 @@ def test_daily_loss_bases_with_floating_pnl():
     assert f_max["daily_baseline"] == 105_000.0
     assert f_max["daily_loss_floor"] == 99_750.0  # 105k - 5% (5250)
 
-    # FundedNext initial_balance: fixed $95,000 even when balance grew to 108k
+    # FundedNext: the amount is fixed at 5% of the initial balance, counted from where the day began (their help article 8019811)
     f_init = prop_engine.recalculate_floors({
         "initial_balance": 100_000.0,
         "day_start_balance": 108_000.0,
@@ -148,7 +148,71 @@ def test_daily_loss_bases_with_floating_pnl():
         "max_loss_pct": 10.0,
         "daily_loss_basis": "initial_balance",
     })
-    assert f_init["daily_loss_floor"] == 95_000.0
+    assert f_init["daily_loss_limit"] == 5_000.0
+    assert f_init["daily_loss_floor"] == 103_000.0
+
+
+def test_fundednext_published_daily_loss_examples():
+    """Every worked example on FundedNext's own page (help article 8019811), on a $100,000 Stellar 2-Step account."""
+    rules = prop_presets.resolve_account_rules("FUNDEDNEXT_STELLAR_2STEP", "phase_1")
+
+    def day(start: float, closed: float, floating: float = 0.0) -> dict:
+        return prop_engine.recalculate_floors({
+            "initial_balance": 100_000.0,
+            "day_start_balance": start,
+            "day_start_equity": start,
+            "current_balance": start + closed,
+            "current_equity": start + closed + floating,
+            "daily_loss_pct": rules["daily_loss_pct"],
+            "max_loss_pct": rules["max_loss_pct"],
+            "daily_loss_basis": rules["daily_loss_basis"],
+            "daily_loss_amount_basis": rules["daily_loss_amount_basis"],
+        })
+
+    assert day(110_000.0, -5_000.0)["breached"] is True                     # out at $105,000, long before $95,000
+    assert day(110_000.0, -4_999.0)["breached"] is False
+    assert day(100_000.0, 2_000.0)["daily_loss_room"] == 7_000.0            # $2,000 up by noon: $7,000 may be lost from there
+    assert day(100_000.0, 5_000.0)["daily_loss_room"] == 10_000.0
+    assert day(100_000.0, -3_000.0)["daily_loss_room"] == 2_000.0
+    assert day(100_000.0, 2_000.0, -6_000.0)["daily_loss_room"] == 1_000.0  # $4,000 down on the day, still in
+    assert day(102_000.0, 0.0, -6_000.0)["breached"] is True                # the same open trade after midnight
+    # and after a bad week the day still has its full $5,000, down to the overall floor
+    low = day(96_000.0, 0.0)
+    assert (low["daily_loss_floor"], low["max_loss_floor"]) == (91_000.0, 90_000.0)
+
+
+def test_limits_typed_in_the_setup_form_are_the_ones_used():
+    """The form sends the whole rulebook, with the typed values inside the chosen phase."""
+    store = PropStore(os.path.join(_TMPDIR, "typed_limits.db"))
+    book = prop_presets.get_preset("FTMO_2STEP_STANDARD")
+    book["phases"]["phase_1"].update(
+        daily_loss_pct=3.0, max_loss_pct=6.0, profit_target_pct=12.0, min_trading_days=7, consistency_cap_pct=40,
+        weekend_holding_allowed=False, news_restriction_enabled=True, news_window_minutes_before=10,
+    )
+    acct = store.create_account("u1", {
+        "preset_id": "FTMO_2STEP_STANDARD", "phase": "phase_1", "initial_balance": 100_000.0,
+        "broker_type": "ctrader_demo", "broker_account_id": "77", "rules_config": book,
+    })
+    view = store.enrich_account(acct)
+    assert (view["daily_loss_limit"], view["max_loss_limit"], view["profit_target_amount"]) == (3_000.0, 6_000.0, 12_000.0)
+    assert (view["min_trading_days"], view["consistency_cap_pct"], view["weekend_holding_allowed"]) == (7, 40.0, False)
+
+    # and they are what stops an account: $3,100 down on the day is out at 3%, though the preset's 5% would allow it
+    worker = PropWorker(store, notify_mod=None)
+    res = worker.process_account_tick(acct["id"], 96_900.0, 96_900.0, now_ts=time.time())
+    assert res["account"]["is_breached"] is True
+
+    # another phase keeps the firm's own numbers; an untouched rulebook changes nothing; nonsense leaves the preset alone
+    same = lambda rules: {k: v for k, v in rules.items()}
+    assert prop_presets.resolve_account_rules("FTMO_2STEP_STANDARD", "phase_2", book)["daily_loss_pct"] == 5.0
+    for pid in prop_presets.PRESETS:
+        for ph in prop_presets.VALID_PHASES:
+            assert same(prop_presets.resolve_account_rules(pid, ph, prop_presets.get_preset(pid))) == same(prop_presets.resolve_account_rules(pid, ph)), (pid, ph)
+    odd = {"phases": {"phase_1": {"daily_loss_pct": "abc", "max_loss_pct": None, "profit_target_pct": None, "min_trading_days": True}}}
+    rules = prop_presets.resolve_account_rules("FTMO_2STEP_STANDARD", "phase_1", odd)
+    assert (rules["daily_loss_pct"], rules["max_loss_pct"], rules["profit_target_pct"], rules["min_trading_days"]) == (5.0, 10.0, None, 4)
+    # a value set directly on the account still wins over the form's
+    assert prop_presets.resolve_account_rules("FTMO_2STEP_STANDARD", "phase_1", {**book, "daily_loss_pct": 2.0})["daily_loss_pct"] == 2.0
 
 
 # ── 3. Europe/Prague CET<->CEST Midnight Rollover & Floating Loss Carry ─────
@@ -213,6 +277,37 @@ def test_relative_sl_spotware_precision_alignment():
     # 2-digit symbol must snap to multiples of 10**(5-2) = 1000
     pts = prop_engine.calc_relative_sl_points(2650.1234, 2645.001, 2)
     assert pts % 1000 == 0
+
+
+def test_a_saved_form_never_shortens_the_firms_news_blackout():
+    """The form has no box for the window: a funded account can be saved with the 0 minutes of the phase the form was opened on."""
+    for pid, preset in prop_presets.PRESETS.items():
+        for ph in prop_presets.VALID_PHASES:
+            for minutes in (0, 1, 45, None, "x"):
+                book = prop_presets.get_preset(pid)
+                book["phases"][ph].update(news_window_minutes_before=minutes, news_window_minutes_after=minutes)
+                rules = prop_presets.resolve_account_rules(pid, ph, book)
+                for key in ("news_window_minutes_before", "news_window_minutes_after"):
+                    own = preset["phases"][ph][key]
+                    want = max(own, minutes) if isinstance(minutes, int) else own
+                    assert (rules[key], rules["phase_cfg"][key]) == (want, want), (pid, ph, minutes)
+
+    # one minute before US inflation, such an account is still held back
+    now_ts = datetime(2026, 5, 13, 12, 29, 0, tzinfo=timezone.utc).timestamp()
+    econ_mod = types.SimpleNamespace(
+        SOURCES={"faireconomy": {"drives": True}}, needs=lambda s: ["USD"],
+        events_between=lambda t0, t1: [e for e in [{"id": "cpi", "t": int(now_ts + 60), "cur": "USD", "imp": "hi", "src": "faireconomy", "title": "US CPI"}] if t0 <= e["t"] <= t1],
+    )
+    book = prop_presets.get_preset("FTMO_2STEP_STANDARD")
+    book["phases"]["funded"].update(news_window_minutes_before=0, news_window_minutes_after=0)
+    res = prop_engine.evaluate_pre_trade_order(
+        {"symbol": "EURUSD", "side": "buy", "lots": 1.0, "entry_price": 1.1000, "stop_loss": 1.0980, "digits": 5},
+        {"initial_balance": 100_000.0, "balance": 100_000.0, "equity": 100_000.0, "day_start_balance": 100_000.0, "day_start_equity": 100_000.0,
+         "daily_loss_pct": 5.0, "max_loss_pct": 10.0, "drawdown_model": "STATIC", "daily_loss_basis": "day_start_balance",
+         "daily_loss_amount_basis": "initial_balance", "connection_state": "connected", "status": "safe"},
+        rules_context={"now_ts": now_ts, "phase_cfg": prop_presets.resolve_account_rules("FTMO_2STEP_STANDARD", "funded", book)["phase_cfg"], "econ_mod": econ_mod},
+    )
+    assert (res["decision"], res["reason_code"]) == ("BLOCK", "NEWS_BLACKOUT")
 
 
 def test_news_blackout_weekend_and_pretrade_resize_block():
