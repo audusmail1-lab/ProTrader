@@ -40,7 +40,7 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Syne:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/cinematic/alex-support.css?v=20261013-alex1">
   <link rel="stylesheet" href="/ui-controls.css?v=20261013-alex1">
-  <link rel="stylesheet" href="/v3/styles.css?v=20261230-v3">
+  <link rel="stylesheet" href="/v3/styles.css?v=20261230-v8">
 </head>
 <body>
   <!-- Live Futuristic Obsidian / Emerald / Electric-Cyan WebGL2 Backdrop -->
@@ -342,31 +342,37 @@
         </div>
 
         <div class="intel-bar">
-          <div class="seg-control intel-tabs" role="tablist" aria-label="Intelligence Engines">
-            <button type="button" class="seg-btn is-active is-explored" role="tab" aria-selected="true" data-intel="aria"><span class="it-num mono">01</span><span>ARIA · 10 Gates</span></button>
-            <button type="button" class="seg-btn is-next-cue" role="tab" aria-selected="false" data-intel="oracle"><span class="it-num mono">02</span><span>Oracle · 4-TF</span><span class="it-next mono">NEXT →</span></button>
-            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-intel="sentinel"><span class="it-num mono">03</span><span>Sentinel · Radar</span><span class="it-next mono">NEXT →</span></button>
+          <div class="intel-tabs" role="tablist" aria-label="Intelligence Engines">
+            <button type="button" class="intel-tab is-active is-explored" role="tab" aria-selected="true" data-intel="aria"><span class="it-num mono">01</span><span>ARIA · 10 Gates</span></button>
+            <button type="button" class="intel-tab is-next-cue" role="tab" aria-selected="false" data-intel="oracle"><span class="it-num mono">02</span><span>Oracle · 4-TF</span><span class="it-next mono">NEXT →</span></button>
+            <button type="button" class="intel-tab" role="tab" aria-selected="false" data-intel="sentinel"><span class="it-num mono">03</span><span>Sentinel · Radar</span><span class="it-next mono">NEXT →</span></button>
           </div>
           <div class="snap-group">
-            <button type="button" class="snap-pill is-active" data-snap="aligned">8/10 MATCHED</button>
-            <button type="button" class="snap-pill" data-snap="mixed">5/10 WAITING</button>
+            <button type="button" class="snap-pill is-active" data-snap="aligned">8/10 Aligned</button>
+            <button type="button" class="snap-pill" data-snap="mixed">5/10 Waiting</button>
             <button type="button" class="btn-scan mono" id="runDiagScanBtn"><span class="pulse-dot"></span><span>▶ Run Live Scan</span></button>
           </div>
         </div>
 
         <div class="intel-core-shell">
+          <div class="intel-question-bar">
+            <div class="iq-left">
+              <span class="iq-meta mono" id="ivHudLeft">ARIA v7.2 · 14 IRON LAWS</span>
+              <h3 class="iq-title" id="intelQuestion">Does EUR/USD 15m satisfy all ten structural gates?</h3>
+            </div>
+            <div class="iq-right">
+              <span class="iq-sub mono" id="ivHudRight">14 IRON LAWS ARMED</span>
+              <span class="badge-pill badge-emerald mono" id="ivHudBadge">MATCHED · 8/10</span>
+            </div>
+          </div>
           <div class="intel-deck">
             <div class="intel-viz-stage">
-              <div class="intel-viz-hud mono">
-                <span id="ivHudLeft">ARIA v7.2 · NEURAL GATE CORE</span>
-                <span class="badge-pill badge-emerald mono" id="ivHudBadge">MATCHED · 8/10</span>
-                <span id="ivHudRight">14 IRON LAWS ARMED</span>
-              </div>
               <div class="intel-canvas-wrap" id="intelCanvasWrap">
-                <canvas id="intelCoreCanvas" width="660" height="440" aria-label="Interactive holographic visualization of ARIA, Oracle, and Sentinel"></canvas>
+                <canvas id="intelGLCanvas" aria-hidden="true"></canvas>
+                <canvas id="intelCoreCanvas" width="840" height="540" aria-label="Interactive 3D spatial visualization of ARIA, Oracle, and Sentinel"></canvas>
               </div>
               <div class="intel-viz-foot mono">
-                <span id="ivFootHint">Hover or click any filament to lock gate telemetry</span>
+                <span id="ivFootHint">Drag to orbit 3D chamber · Hover or click any orb to lock telemetry</span>
                 <span id="ivFootMeta">Deterministic Math · Privacy-Scrubbed AI</span>
               </div>
             </div>
@@ -856,7 +862,8 @@
 
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 
-  <script src="/v3/shader.js?v=20261230-v3"></script>
-  <script src="/v3/app.js?v=20261230-v3"></script>
+  <script src="/v3/shader.js?v=20261230-v8"></script>
+  <script src="/v3/intel-webgl.js?v=20261230-v8"></script>
+  <script src="/v3/app.js?v=20261230-v8"></script>
 </body>
 </html>

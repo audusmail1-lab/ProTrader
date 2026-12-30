@@ -769,30 +769,38 @@
   function updateIntelHud() {
     const aligned = snapMode === 'aligned';
     const left = $('#ivHudLeft'), badge = $('#ivHudBadge'), right = $('#ivHudRight');
+    const qEl = $('#intelQuestion');
     const hint = $('#ivFootHint'), meta = $('#ivFootMeta');
     if (!left) return;
     if (intelMode === 'aria') {
-      left.textContent = 'ARIA v7.2 · NEURAL GATE REACTOR';
+      left.textContent = 'ARIA v7.2 · 10 DETERMINISTIC GATES';
+      if (qEl) qEl.textContent = aligned
+        ? 'Does EUR/USD 15m satisfy all ten structural gates?'
+        : 'Why is ARIA holding back on EUR/USD 15m?';
       badge.textContent = aligned ? 'MATCHED · 8/10' : 'WAITING · 5/10';
       badge.className = `badge-pill mono ${aligned ? 'badge-emerald' : 'badge-amber'}`;
       right.textContent = '14 IRON LAWS ARMED';
-      hint.textContent = 'Hover or click any filament to lock gate telemetry';
-      meta.textContent = 'Harmonic Coherence · Synaptic Gate Arcs';
+      hint.textContent = 'Drag to orbit 3D chamber · Hover or click any orb';
+      meta.textContent = 'Volumetric Flux Manifold · Synaptic Gate Arcs';
     } else if (intelMode === 'oracle') {
-      left.textContent = 'ORACLE 4-TF · SCIENTIFIC OSCILLOSCOPE';
+      left.textContent = 'ORACLE 4-TF · INDEPENDENT ANALYST';
+      if (qEl) qEl.textContent = aligned
+        ? 'Does 4H structure independently confirm the 15m trigger?'
+        : 'Why does Oracle flag an uncertain range?';
       badge.textContent = aligned ? 'PHASE LOCK 0.94' : 'PHASE LOCK 0.41';
       badge.className = `badge-pill mono ${aligned ? 'badge-ice' : 'badge-amber'}`;
-      right.textContent = 'PHOTONIC DIODE · TX ONLY';
-      hint.textContent = 'Hover or click any oscilloscope band (4H → 5M)';
-      meta.textContent = '2×2 Swings · 0.35× ATR Density · Vote: OFF';
+      right.textContent = 'ONE-WAY · ZERO ARIA INPUT';
+      hint.textContent = 'Drag to orbit 3D chamber · Click any timeframe orb';
+      meta.textContent = '2×2 Swings · 0.35× ATR Clusters · Vote: OFF';
     } else {
       const f = SENTINEL_FOCUS[selS] || SENTINEL_FOCUS[0];
-      left.textContent = 'SENTINEL · COHORT TELEMETRY SCOPE';
+      left.textContent = 'SENTINEL · 24/7 CLOSED-CANDLE MONITOR';
+      if (qEl) qEl.textContent = 'Which closed candles across 24/7 markets deserve review right now?';
       badge.textContent = `${f.sym} ${f.tf} · LOCKED`;
       badge.className = 'badge-pill badge-emerald mono';
       right.textContent = '7.2c INCUMBENT + 7.3 SHADOW';
-      hint.textContent = 'Click any radar blip to lock vector telemetry';
-      meta.textContent = '4 Real Focus Feeds · FX-15m Sector Excluded';
+      hint.textContent = 'Drag to orbit 3D chamber · Click any market orb';
+      meta.textContent = '4 Live Focus Feeds · FX-15m Sector Excluded';
     }
   }
 
@@ -1042,794 +1050,471 @@
   }
 
   function initIntelCoreCanvas() {
+    const glCanvas = $('#intelGLCanvas');
     const canvas = $('#intelCoreCanvas');
     const wrap = $('#intelCanvasWrap');
     if (!canvas || !wrap) return;
 
+    const glEngine = (typeof window.createIntelWebGLEngine === 'function' && glCanvas)
+      ? window.createIntelWebGLEngine(glCanvas)
+      : null;
+
+    const PAL = {
+      violet:  { core: '#F5F3FF', mid: '#A78BFA', glow: [139, 92, 246],  ring: 'rgba(196, 181, 253, 0.78)', line: '#A78BFA' },
+      emerald: { core: '#ECFDF5', mid: '#10D998', glow: [16, 217, 152],  ring: 'rgba(110, 231, 183, 0.80)', line: '#10D998' },
+      cyan:    { core: '#F0F9FF', mid: '#38BDF8', glow: [56, 189, 248],  ring: 'rgba(125, 211, 252, 0.78)', line: '#38BDF8' },
+      amber:   { core: '#FFFBEB', mid: '#F5B742', glow: [245, 183, 66],  ring: 'rgba(252, 211, 77, 0.80)',  line: '#F5B742' },
+      coral:   { core: '#FFF1F2', mid: '#F43F5E', glow: [244, 63, 94],   ring: 'rgba(253, 164, 175, 0.75)', line: '#F43F5E' },
+    };
+
+    const project = (x, y, z, w, h, yaw, pitch, modeIdx) => {
+      if (glEngine) return glEngine.project(x, y, z, w, h, yaw, pitch, modeIdx);
+      const cy = Math.cos(yaw), sy = Math.sin(yaw);
+      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const x1 = x * cy - z * sy;
+      const z1 = x * sy + z * cy;
+      const y2 = y * cp - z1 * sp;
+      const z2 = y * sp + z1 * cp;
+      const sc = (Math.min(w, h) * 1.18) / Math.max(1.2, 4.45 + z2);
+      return { x: w * 0.5 + x1 * sc, y: h * 0.51 + y2 * sc, z: z2, s: sc / ((Math.min(w, h) * 1.18) / 4.45) };
+    };
+
+    const modeIndex = () => (intelMode === 'aria' ? 0 : intelMode === 'oracle' ? 1 : 2);
+
+    // Camera state with smooth spring damping & globe slew
     let t = 0;
-    let radarAngle = 0;
-    const echoes = SENTINEL_FOCUS.map(() => 0);
+    let yaw = -0.10, pitch = 0.24;
+    let hoverYaw = 0, hoverPitch = 0;
+    let dragYaw = 0, dragPitch = 0;
+    let sentinelGoalYaw = 0.0;
+    let dragging = false, movedDist = 0, startX = 0, startY = 0, baseDragYaw = 0, baseDragPitch = 0;
+    let hoveredOrb = -1;
 
-    function drawAria(ctx, w, h, now) {
-      const cx = w * 0.5, cy = h * 0.51;
-      const R = Math.min(w, h) * 0.32;
-      const gates = snapMode === 'aligned' ? ARIA_GATES_ALIGNED : ARIA_GATES_MIXED;
-      const score = snapMode === 'aligned' ? 8 : 5;
-      const verdict = snapMode === 'aligned' ? 'MATCHED' : 'WAITING';
+    // 4 elevated Sentinel orbital satellite beacons (lon/lat on outer shell R=1.46)
+    const SENTINEL_BEACONS = [
+      { lon: -0.78, lat: -0.44, pal: PAL.violet,  label: 'NAS100 15m', sub: '7.2c Watch · Block Armed', anchor: 'tl' },
+      { lon:  0.86, lat: -0.34, pal: PAL.emerald, label: 'XAU/USD 15m', sub: '1R Trail · Armed', anchor: 'tr' },
+      { lon: -1.68, lat:  0.42, pal: PAL.amber,   label: 'XAU/USD 1h',  sub: 'Wave-5 Clear · Cohort', anchor: 'bl' },
+      { lon:  1.42, lat:  0.46, pal: PAL.cyan,    label: 'BTC/USD 1h',  sub: '24/7 Closed Candle', anchor: 'br' },
+    ];
+
+    function beaconXYZ(b, radius) {
+      const rLat = Math.cos(b.lat) * radius;
+      return [Math.cos(b.lon) * rLat, Math.sin(b.lat) * radius, Math.sin(b.lon) * rLat];
+    }
+
+    function drawPlanetaryOrb(ctx, p, radiusBase, pal, focused, time, idx, dualRings = true) {
+      const r = radiusBase * p.s * (focused ? 1.18 : 1.0);
+      const breathe = 1 + Math.sin(time * 2.0 + idx * 1.4) * 0.05;
+
+      ctx.save();
+      ctx.translate(p.x, p.y);
+
+      // Multi-stop additive optical halo bloom
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const bloom = ctx.createRadialGradient(0, 0, r * 0.15, 0, 0, r * 3.3 * breathe);
+      bloom.addColorStop(0, `rgba(${pal.glow[0]},${pal.glow[1]},${pal.glow[2]},${focused ? 0.56 : 0.36})`);
+      bloom.addColorStop(0.36, `rgba(${pal.glow[0]},${pal.glow[1]},${pal.glow[2]},${focused ? 0.22 : 0.12})`);
+      bloom.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = bloom;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 3.3 * breathe, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Tilted concentric Saturn rings with orbiting pearl moons
+      const ringSpecs = dualRings
+        ? [
+            { ang: -0.42 + idx * 0.18, rx: r * 2.05, ry: r * 0.62, lw: focused ? 1.45 : 1.05, spd: 0.92 },
+            { ang:  0.64 - idx * 0.14, rx: r * 1.56, ry: r * 0.44, lw: 0.85, spd: -1.25 },
+          ]
+        : [
+            { ang: -0.32 + idx * 0.2, rx: r * 1.85, ry: r * 0.54, lw: 1.1, spd: 1.1 },
+          ];
+      ringSpecs.forEach((rg, ri) => {
+        ctx.save();
+        ctx.rotate(rg.ang);
+        ctx.strokeStyle = pal.ring;
+        ctx.globalAlpha = focused ? 0.94 : (ri === 0 ? 0.68 : 0.44);
+        ctx.lineWidth = rg.lw;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rg.rx, rg.ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        const theta = time * rg.spd + idx * 1.9 + ri * 2.2;
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(Math.cos(theta) * rg.rx, Math.sin(theta) * rg.ry, focused ? 2.2 : 1.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      });
+
+      // Glossy Fresnel planetary glass core
+      const sphere = ctx.createRadialGradient(-r * 0.30, -r * 0.30, r * 0.08, 0, 0, r * 0.84);
+      sphere.addColorStop(0, '#FFFFFF');
+      sphere.addColorStop(0.28, pal.core);
+      sphere.addColorStop(0.62, pal.mid);
+      sphere.addColorStop(1, `rgba(${pal.glow[0]},${pal.glow[1]},${pal.glow[2]},0.22)`);
+      ctx.fillStyle = sphere;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawCornerCallout(ctx, slot, targetP, pal, tag, title, focused, compact) {
+      const anchorY = slot.isTop ? slot.y + 10 : slot.y - 30;
+      const grad = ctx.createLinearGradient(slot.x, anchorY, targetP.x, targetP.y);
+      grad.addColorStop(0, `rgba(${pal.glow[0]},${pal.glow[1]},${pal.glow[2]},${focused ? 0.90 : 0.45})`);
+      grad.addColorStop(1, `rgba(${pal.glow[0]},${pal.glow[1]},${pal.glow[2]},${focused ? 0.95 : 0.56})`);
+
+      ctx.save();
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = focused ? 1.25 : 0.9;
+      ctx.beginPath();
+      ctx.moveTo(slot.x, anchorY);
+      ctx.lineTo(targetP.x, targetP.y);
+      ctx.stroke();
+
+      ctx.fillStyle = focused ? '#FFFFFF' : pal.line;
+      ctx.beginPath();
+      ctx.arc(slot.x, anchorY, focused ? 2.8 : 2.0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.textAlign = 'center';
+      ctx.font = `500 ${compact ? 8.2 : 9.5}px "IBM Plex Mono", ui-monospace, monospace`;
+      ctx.fillStyle = focused ? pal.core : 'rgba(166, 180, 200, 0.80)';
+      ctx.fillText(tag, slot.x, slot.isTop ? slot.y - 14 : slot.y - 12);
+
+      ctx.font = `600 ${compact ? 11.2 : 13.5}px "IBM Plex Sans", system-ui, sans-serif`;
+      ctx.fillStyle = focused ? '#FFFFFF' : 'rgba(241, 245, 249, 0.94)';
+      ctx.fillText(title, slot.x, slot.isTop ? slot.y + 2 : slot.y + 4);
+      ctx.restore();
+    }
+
+    function cornerSlots(w, h, compact) {
+      const topY = compact ? 34 : 40;
+      const botY = h - (compact ? 22 : 26);
+      const lx = compact ? w * 0.25 : w * 0.26;
+      const rx = compact ? w * 0.75 : w * 0.74;
+      return {
+        tl: { x: lx, y: topY, isTop: true },
+        tr: { x: rx, y: topY, isTop: true },
+        bl: { x: lx, y: botY, isTop: false },
+        br: { x: rx, y: botY, isTop: false },
+      };
+    }
+
+    /* ── Bespoke Overlay 0: ARIA 10-Gate Tokamak Singularity ── */
+    function drawAriaOverlay(ctx, w, h, curYaw, curPitch, now) {
       const aligned = snapMode === 'aligned';
-
-      const scanIdx = (scanState.active && scanState.phase === 'aria')
+      const gates = aligned ? ARIA_GATES_ALIGNED : ARIA_GATES_MIXED;
+      const compact = w < 540;
+      const scanGate = (scanState.active && scanState.phase === 'aria')
         ? Math.min(9, Math.max(0, Math.floor((now - scanState.start - 3400) / 340)))
         : -1;
-      const activeIdx = scanIdx >= 0 ? scanIdx : (hoveredGate >= 0 ? hoveredGate : autoFocusGate);
-      const isUserLock = hoveredGate >= 0 || scanIdx >= 0;
+      const activeGate = scanGate >= 0 ? scanGate : (hoveredGate >= 0 ? hoveredGate : autoFocusGate);
 
-      // Fine scientific corner alignment crosshairs
-      ctx.save();
-      ctx.strokeStyle = 'rgba(56,189,248,0.16)';
-      ctx.lineWidth = 1;
-      [[14, 14], [w - 14, 14], [14, h - 14], [w - 14, h - 14]].forEach(([x, y]) => {
-        ctx.beginPath(); ctx.moveTo(x - 6, y); ctx.lineTo(x + 6, y); ctx.moveTo(x, y - 6); ctx.lineTo(x, y + 6); ctx.stroke();
+      const coreP = project(0, 0, 0, w, h, curYaw, curPitch, 0);
+      const corePal = aligned ? PAL.emerald : PAL.amber;
+
+      // 10 helical gate satellites around the magnetic torus
+      const satPts = gates.map((g, i) => {
+        const ang = (i / 10) * Math.PI * 2 + t * 0.24;
+        const rad = 1.24 + (i % 2) * 0.16;
+        const y = Math.sin(ang * 3.0) * 0.38;
+        const p = project(Math.cos(ang) * rad, y, Math.sin(ang) * rad, w, h, curYaw, curPitch, 0);
+        return { g, i, p };
       });
 
-      // Top-left & top-right live quantitative HUD
-      const rsiLive = (aligned ? 58.40 : 48.10) + Math.sin(t * 2.1) * 0.14;
-      const atrLive = (aligned ? 1.12 : 0.94) + Math.cos(t * 1.4) * 0.02;
-      ctx.font = '600 9.5px "IBM Plex Mono", monospace';
-      ctx.textAlign = 'left';
-      ctx.fillStyle = 'rgba(148,163,184,0.84)';
-      ctx.fillText(`CYCLE #${evalCycle} · 11ms`, 22, 22);
-      ctx.fillStyle = aligned ? 'rgba(16,217,152,0.88)' : 'rgba(245,183,66,0.88)';
-      ctx.fillText('LAW #14 MCC: OK', 22, 35);
-
-      ctx.textAlign = 'right';
-      ctx.fillStyle = 'rgba(56,189,248,0.88)';
-      ctx.fillText(`RSI ${rsiLive.toFixed(2)} · ATR ${atrLive.toFixed(2)}σ`, w - 22, 22);
-      ctx.fillStyle = 'rgba(148,163,184,0.75)';
-      ctx.fillText(`UTC ${utcStamp()}`, w - 22, 35);
-      ctx.restore();
-
-      // Ambient reactor glow
-      const glowCol = aligned ? '16,217,152' : '245,183,66';
-      const g = ctx.createRadialGradient(cx, cy, 8, cx, cy, R * 1.48);
-      g.addColorStop(0, `rgba(${glowCol},0.22)`);
-      g.addColorStop(0.55, 'rgba(56,189,248,0.08)');
-      g.addColorStop(1, 'rgba(4,7,12,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
-
-      // Calibrated 000°–360° vernier scale ring
-      const vernR = R * 1.29;
+      // Firing energy filaments from passed gates into the central singularity
       ctx.save();
-      ctx.translate(cx, cy);
-      ctx.strokeStyle = 'rgba(148,163,184,0.14)';
-      ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(0, 0, vernR, 0, Math.PI * 2); ctx.stroke();
-      for (let d = 0; d < 72; d++) {
-        const a = -Math.PI / 2 + (d / 72) * Math.PI * 2;
-        const maj = d % 18 === 0;
-        const mid = d % 9 === 0;
-        const len = maj ? 8 : (mid ? 5 : 3);
-        ctx.strokeStyle = maj ? 'rgba(56,189,248,0.62)' : 'rgba(148,163,184,0.22)';
+      ctx.globalCompositeOperation = 'lighter';
+      satPts.forEach(({ g, i, p }) => {
+        const isAct = i === activeGate;
+        const col = g.ok ? (isAct ? '110,255,210' : '16,217,152') : '245,183,66';
+        ctx.strokeStyle = `rgba(${col},${isAct ? 0.85 : (g.ok ? 0.30 : 0.14)})`;
+        ctx.lineWidth = isAct ? 1.65 : (g.ok ? 0.85 : 0.65);
         ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * (vernR - len * 0.5), Math.sin(a) * (vernR - len * 0.5));
-        ctx.lineTo(Math.cos(a) * (vernR + len * 0.5), Math.sin(a) * (vernR + len * 0.5));
+        ctx.moveTo(p.x, p.y);
+        const mx = (p.x + coreP.x) * 0.5 + (p.y - coreP.y) * 0.12;
+        const my = (p.y + coreP.y) * 0.5 - (p.x - coreP.x) * 0.12;
+        ctx.quadraticCurveTo(mx, my, coreP.x, coreP.y);
         ctx.stroke();
-      }
-      ctx.fillStyle = 'rgba(148,163,184,0.62)';
-      ctx.font = '600 8px "IBM Plex Mono", monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      [['000°', 0, -vernR - 11], ['090°', vernR + 17, 0], ['180°', 0, vernR + 11], ['270°', -vernR - 17, 0]].forEach(([lbl, lx, ly]) => {
-        ctx.fillText(lbl, lx, ly);
+
+        if (g.ok || isAct) {
+          const u = (t * (0.45 + i * 0.04) + i * 0.19) % 1;
+          const iu = 1 - u;
+          const bx = iu * iu * p.x + 2 * iu * u * mx + u * u * coreP.x;
+          const by = iu * iu * p.y + 2 * iu * u * my + u * u * coreP.y;
+          ctx.fillStyle = `rgba(255,255,255,${isAct ? 0.95 : 0.65})`;
+          ctx.beginPath();
+          ctx.arc(bx, by, isAct ? 2.4 : 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
       });
       ctx.restore();
 
-      // Outer 14-Iron-Law rotating orbital perimeter
-      const outerR = R * 1.15;
+      // Central radiant plasma singularity orb + crisp score etched cleanly
+      drawPlanetaryOrb(ctx, coreP, compact ? 22 : 28, corePal, true, t, 0, true);
       ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(t * 0.14);
-      ctx.strokeStyle = 'rgba(56,189,248,0.24)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 6]);
-      ctx.beginPath(); ctx.arc(0, 0, outerR, 0, Math.PI * 2); ctx.stroke();
-      ctx.setLineDash([]);
-      for (let i = 0; i < 14; i++) {
-        const a = (i / 14) * Math.PI * 2;
-        ctx.strokeStyle = i === 13 ? '#F43F5E' : (i % 2 === 0 ? 'rgba(16,217,152,0.75)' : 'rgba(56,189,248,0.58)');
-        ctx.lineWidth = i === 13 ? 2.4 : 1.5;
+      ctx.textAlign = 'center';
+      ctx.font = `700 ${compact ? 11 : 12}px "IBM Plex Mono", ui-monospace, monospace`;
+      ctx.fillStyle = '#03100B';
+      ctx.fillText(aligned ? '8/10' : '5/10', coreP.x, coreP.y + 4);
+      ctx.font = `500 ${compact ? 8.5 : 9.5}px "IBM Plex Mono", ui-monospace, monospace`;
+      ctx.fillStyle = aligned ? 'rgba(110, 231, 183, 0.9)' : 'rgba(252, 211, 77, 0.9)';
+      ctx.fillText(aligned ? 'MATCHED · 14 IRON LAWS' : 'WAITING · HOLD REGIME', coreP.x, h - 22);
+      ctx.restore();
+
+      // Gate satellite nodes + dynamic hairline callout for active gate
+      satPts.forEach(({ g, i, p }) => {
+        const isAct = i === activeGate;
+        const pal = g.ok ? PAL.emerald : PAL.amber;
+        const sr = (isAct ? 6.4 : 4.2) * p.s;
+        ctx.save();
+        ctx.fillStyle = isAct ? '#FFFFFF' : pal.mid;
         ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * (outerR - 5), Math.sin(a) * (outerR - 5));
-        ctx.lineTo(Math.cos(a) * (outerR + 5), Math.sin(a) * (outerR + 5));
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      // Live harmonic coherence waveform ring orbiting the verdict core
-      const coreR = Math.min(w, h) * 0.12;
-      const waveR = coreR * 1.48;
-      ctx.save();
-      ctx.beginPath();
-      const samples = 72;
-      for (let s = 0; s <= samples; s++) {
-        const a = (s / samples) * Math.PI * 2;
-        const amp = aligned
-          ? Math.sin(a * 6 + t * 3.1) * 3.5 + Math.cos(a * 12 - t * 2.2) * 1.6
-          : Math.sin(a * 11 + t * 4.5) * 6.2 + Math.cos(a * 19 - t * 3.6) * 3.2;
-        const wx = cx + Math.cos(a) * (waveR + amp);
-        const wy = cy + Math.sin(a) * (waveR + amp);
-        if (s === 0) ctx.moveTo(wx, wy); else ctx.lineTo(wx, wy);
-      }
-      ctx.closePath();
-      ctx.strokeStyle = aligned ? 'rgba(16,217,152,0.42)' : 'rgba(245,183,66,0.48)';
-      ctx.lineWidth = 1.25;
-      ctx.stroke();
-      ctx.restore();
-
-      // Precompute 10 node positions
-      const nodes = gates.map((gate, i) => {
-        const a = -Math.PI / 2 + (i / 10) * Math.PI * 2;
-        return { gate, i, nx: cx + Math.cos(a) * R, ny: cy + Math.sin(a) * R };
-      });
-
-      // Synaptic cross-gate correlation arcs between related passed gates
-      const pairs = [[0, 6], [1, 2], [2, 7], [3, 4], [5, 3]];
-      pairs.forEach(([aIdx, bIdx], pi) => {
-        const A = nodes[aIdx], B = nodes[bIdx];
-        if (!A || !B || (!A.gate.ok && !B.gate.ok)) return;
-        const mx = (A.nx + B.nx) * 0.5 + (cx - (A.nx + B.nx) * 0.5) * 0.36;
-        const my = (A.ny + B.ny) * 0.5 + (cy - (A.ny + B.ny) * 0.5) * 0.36;
-        const bothOk = A.gate.ok && B.gate.ok;
-        ctx.save();
-        ctx.strokeStyle = bothOk ? 'rgba(56,189,248,0.22)' : 'rgba(245,183,66,0.14)';
-        ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.moveTo(A.nx, A.ny); ctx.quadraticCurveTo(mx, my, B.nx, B.ny); ctx.stroke();
-        if (bothOk) {
-          const u = (t * 0.5 + pi * 0.23) % 1;
-          const qx = (1 - u) * (1 - u) * A.nx + 2 * (1 - u) * u * mx + u * u * B.nx;
-          const qy = (1 - u) * (1 - u) * A.ny + 2 * (1 - u) * u * my + u * u * B.ny;
-          ctx.fillStyle = 'rgba(56,189,248,0.75)';
-          ctx.beginPath(); ctx.arc(qx, qy, 1.8, 0, Math.PI * 2); ctx.fill();
+        ctx.arc(p.x, p.y, sr, 0, Math.PI * 2);
+        ctx.fill();
+        if (isAct) {
+          ctx.strokeStyle = pal.ring;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, sr + 5.5, 0, Math.PI * 2);
+          ctx.stroke();
         }
         ctx.restore();
+        intelHits.push({ type: 'gate', idx: i, x: p.x, y: p.y, r: 18 });
       });
 
-      // 10 radial sensor filaments
-      intelHits = [];
-      nodes.forEach(({ gate, i, nx, ny }) => {
-        const isHi = activeIdx === i;
-        const col = isHi ? (isUserLock ? '#38BDF8' : (gate.ok ? '#10D998' : '#F43F5E')) : (gate.ok ? '#10D998' : '#F43F5E');
-
-        ctx.save();
-        ctx.strokeStyle = col;
-        ctx.globalAlpha = isHi ? (isUserLock ? 0.98 : 0.85) : (gate.ok ? 0.62 : 0.38);
-        ctx.lineWidth = isHi ? (isUserLock ? 2.6 : 2.1) : (gate.ok ? 1.6 : 1.2);
-        if (!gate.ok && !isHi) ctx.setLineDash([4, 5]);
-        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(nx, ny); ctx.stroke();
-        ctx.setLineDash([]);
-
-        if (gate.ok || isHi) {
-          const p = (t * 0.9 + i * 0.13) % 1;
-          const px = nx + (cx - nx) * p;
-          const py = ny + (cy - ny) * p;
-          ctx.fillStyle = isHi && isUserLock ? '#FFFFFF' : col;
-          ctx.shadowColor = col;
-          ctx.shadowBlur = 10;
-          ctx.beginPath(); ctx.arc(px, py, isHi ? 3.2 : 2.2, 0, Math.PI * 2); ctx.fill();
-        }
-        ctx.restore();
-
-        // Outer node
-        ctx.save();
-        ctx.fillStyle = '#050A12';
-        ctx.strokeStyle = col;
-        ctx.lineWidth = isHi ? 2.3 : 1.6;
-        if (isHi) { ctx.shadowColor = col; ctx.shadowBlur = isUserLock ? 18 : 12; }
-        ctx.beginPath(); ctx.arc(nx, ny, isHi ? (isUserLock ? 16.5 : 15) : 13, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        ctx.shadowBlur = 0;
-        ctx.fillStyle = isHi ? '#FFFFFF' : col;
-        ctx.font = 'bold 8.5px "IBM Plex Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(gate.short, nx, ny + 0.5);
-        ctx.restore();
-
-        if (isHi) {
-          ctx.save();
-          ctx.strokeStyle = isUserLock ? '#38BDF8' : col;
-          ctx.globalAlpha = isUserLock ? 0.95 : 0.48;
-          ctx.lineWidth = isUserLock ? 1.5 : 1.1;
-          ctx.beginPath(); ctx.arc(nx, ny, isUserLock ? 21.5 : 19.5, 0, Math.PI * 2); ctx.stroke();
-          ctx.restore();
-        }
-
-        intelHits.push({ type: 'gate', idx: i, x: nx, y: ny, r: 22 });
-      });
-
-      // Center hexagonal verdict reactor
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.beginPath();
-      for (let i = 0; i < 6; i++) {
-        const a = -Math.PI / 6 + (i / 6) * Math.PI * 2;
-        const x = Math.cos(a) * coreR, y = Math.sin(a) * coreR;
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      const active = satPts[activeGate] || satPts[0];
+      if (active) {
+        const slots = cornerSlots(w, h, compact);
+        const slot = active.p.x < w * 0.5 ? slots.tl : slots.tr;
+        drawCornerCallout(
+          ctx, slot, active.p, active.g.ok ? PAL.emerald : PAL.amber,
+          `GATE ${String(active.i + 1).padStart(2, '0')} · ${active.g.ok ? 'PASS' : 'UNMET'}`,
+          `${active.g.name} — ${active.g.val}`,
+          true, compact
+        );
       }
-      ctx.closePath();
-      ctx.fillStyle = '#050A14';
-      ctx.shadowColor = `rgba(${glowCol},0.8)`;
-      ctx.shadowBlur = 24;
-      ctx.fill();
-      ctx.lineWidth = 2.2;
-      ctx.strokeStyle = aligned ? '#10D998' : '#F5B742';
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = '#F8FAFC';
-      ctx.font = '700 19px "Syne", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`${score}/10`, 0, -6);
-      ctx.fillStyle = aligned ? '#10D998' : '#F5B742';
-      ctx.font = '700 8px "IBM Plex Mono", monospace';
-      ctx.fillText(verdict, 0, 12);
-      ctx.restore();
-
-      // Bottom-left live audit line
-      const ag = gates[activeIdx] || gates[0];
+      // Subtle lower-left engine stamp
       ctx.save();
-      ctx.font = '600 9px "IBM Plex Mono", monospace';
+      ctx.font = `500 ${compact ? 8 : 9}px "IBM Plex Mono", ui-monospace, monospace`;
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
       ctx.textAlign = 'left';
-      ctx.fillStyle = ag.ok ? 'rgba(16,217,152,0.88)' : 'rgba(244,63,94,0.88)';
-      ctx.fillText(`${isUserLock ? 'LOCK' : 'AUDIT'} ${String(activeIdx + 1).padStart(2, '0')}/10: ${ag.name.toUpperCase()} · ${ag.ok ? 'PASS' : 'UNMET'}`, 22, h - 14);
-      ctx.textAlign = 'right';
-      ctx.fillStyle = 'rgba(148,163,184,0.68)';
-      ctx.fillText('14 IRON LAWS PERIMETER', w - 22, h - 14);
+      ctx.fillText('3D TOROIDAL FLUX CONTAINMENT', compact ? 14 : 20, h - 22);
       ctx.restore();
     }
 
-    function drawOracle(ctx, w, h, now) {
+    /* ── Bespoke Overlay 1: ORACLE — Basira-Caliber 4-TF Manifold ── */
+    function drawOracleOverlay(ctx, w, h, curYaw, curPitch, now) {
       const aligned = snapMode === 'aligned';
-      const o = ORACLE_DATA[snapMode];
-      const isNarrow = w < 460;
-      const activeTf = hoveredLayer >= 0 ? hoveredLayer : selectedOracleLayer;
-      const padL = 14;
-      const busW = Math.min(82, w * 0.19);
-      const busX = w - busW - 12;
-      const mainW = Math.max(190, busX - padL - 12);
-
-      // ── 1. Top 4-TF Interactive Cascade Selector Strip (4H -> 1H -> 15M -> 5M) ──
-      const stripY = 12, stripH = 38;
-      const arrowGap = isNarrow ? 7 : 12;
-      const cardW = (mainW - arrowGap * 3) / 4;
-      const tfShortStatus = aligned
-        ? ['TREND ↑', 'HH/HL', 'READY', 'LIVE']
-        : ['RANGE', 'CHOP', 'HOLD', 'WAIT'];
-
-      intelHits = [];
-      for (let i = 0; i < 4; i++) {
-        const x0 = padL + i * (cardW + arrowGap);
-        const on = i === activeTf;
-        const lyr = o.layers[i];
-        const col = on ? '#38BDF8' : (i === 0 ? (aligned ? '#10D998' : '#F5B742') : 'rgba(148,163,184,0.45)');
-        ctx.save();
-        ctx.fillStyle = on ? 'rgba(12,30,52,0.95)' : 'rgba(6,12,22,0.85)';
-        ctx.fillRect(x0, stripY, cardW, stripH);
-        ctx.strokeStyle = on ? '#38BDF8' : 'rgba(56,189,248,0.2)';
-        ctx.lineWidth = on ? 1.6 : 1;
-        if (on) { ctx.shadowColor = 'rgba(56,189,248,0.45)'; ctx.shadowBlur = 12; }
-        ctx.strokeRect(x0 + 0.5, stripY + 0.5, cardW - 1, stripH - 1);
-        ctx.shadowBlur = 0;
-        if (on) {
-          ctx.fillStyle = '#38BDF8';
-          ctx.fillRect(x0, stripY, cardW, 2);
-        }
-        ctx.textAlign = 'center';
-        ctx.font = `700 ${isNarrow ? '9.5' : '10.5'}px "IBM Plex Mono", monospace`;
-        ctx.fillStyle = on ? '#FFFFFF' : '#CBD5E1';
-        ctx.fillText(lyr.tf, x0 + cardW * 0.5, stripY + 15);
-        ctx.font = `600 ${isNarrow ? '6.8' : '8'}px "IBM Plex Mono", monospace`;
-        ctx.fillStyle = on ? '#10D998' : col;
-        ctx.fillText(isNarrow ? tfShortStatus[i] : lyr.status, x0 + cardW * 0.5, stripY + 29);
-
-        if (i < 3) {
-          const ax = x0 + cardW + arrowGap * 0.5;
-          const ay = stripY + stripH * 0.5;
-          ctx.fillStyle = i < activeTf ? '#10D998' : 'rgba(56,189,248,0.55)';
-          ctx.beginPath();
-          ctx.moveTo(ax - 2.5, ay - 3.5); ctx.lineTo(ax + 3, ay); ctx.lineTo(ax - 2.5, ay + 3.5);
-          ctx.closePath(); ctx.fill();
-        }
-        ctx.restore();
-        intelHits.push({ type: 'olayer', idx: i, x0, y0: stripY, x1: x0 + cardW, y1: stripY + stripH });
-      }
-
-      // ── 2. Central Optical Candlestick Microscope ──
-      const mx0 = padL, my0 = stripY + stripH + 10;
-      const synthH = 34;
-      const my1 = h - synthH - 16;
-      const mw = mainW, mh = Math.max(160, my1 - my0);
-      const lyr = o.layers[activeTf];
-
-      ctx.save();
-      ctx.fillStyle = 'rgba(4,9,18,0.92)';
-      ctx.fillRect(mx0, my0, mw, mh);
-      // Calibrated microscope grid
-      ctx.strokeStyle = 'rgba(56,189,248,0.05)';
-      ctx.lineWidth = 1;
-      for (let gx = mx0 + 24; gx < mx0 + mw; gx += 26) {
-        ctx.beginPath(); ctx.moveTo(gx, my0); ctx.lineTo(gx, my1); ctx.stroke();
-      }
-      for (let gy = my0 + 26; gy < my1; gy += 26) {
-        ctx.beginPath(); ctx.moveTo(mx0, gy); ctx.lineTo(mx0 + mw, gy); ctx.stroke();
-      }
-      ctx.strokeStyle = 'rgba(56,189,248,0.28)';
-      ctx.strokeRect(mx0 + 0.5, my0 + 0.5, mw - 1, mh - 1);
-
-      // Corner optical reticle brackets
-      const bl = 9;
-      ctx.strokeStyle = activeTf === 2 ? '#FB7185' : (activeTf === 3 ? '#10D998' : '#38BDF8');
-      ctx.lineWidth = 1.8;
-      [[mx0, my0, 1, 1], [mx0 + mw, my0, -1, 1], [mx0, my1, 1, -1], [mx0 + mw, my1, -1, -1]].forEach(([bx, by, dx, dy]) => {
-        ctx.beginPath(); ctx.moveTo(bx + dx * bl, by); ctx.lineTo(bx, by); ctx.lineTo(bx, by + dy * bl); ctx.stroke();
-      });
-
-      // Microscope header line
-      const shortRoles = ['CONTEXT', 'STRUCTURE', 'TRIGGER', 'TIMING'];
-      ctx.font = `700 ${isNarrow ? '8' : '9'}px "IBM Plex Mono", monospace`;
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#38BDF8';
-      ctx.fillText(isNarrow ? `${lyr.tf} · ${shortRoles[activeTf]}` : `OPTICAL LENS · ${lyr.tf} ${lyr.role.toUpperCase()}`, mx0 + 10, my0 + 15);
-      ctx.textAlign = 'right';
-      ctx.fillStyle = activeTf === 3 ? '#10D998' : 'rgba(148,163,184,0.82)';
-      ctx.font = `600 ${isNarrow ? '7.5' : '8.5'}px "IBM Plex Mono", monospace`;
-      ctx.fillText(activeTf === 3 ? `LIVE SPOT · ${utcStamp()}` : `CLOSED BAR LOCK · ${utcStamp()}`, mx0 + mw - 10, my0 + 15);
-
-      // Real 20-bar OHLCV datasets per timeframe
-      const tfSets = aligned ? [
-        // 4H macro trending HH/HL
-        [[-0.25,0.2,0.4,0.7],[0.38,0.18,0.22,0.8],[-0.16,0.24,0.18,0.6],[0.45,0.16,0.2,1.0],[0.32,0.2,0.18,0.85],[-0.28,0.15,0.34,0.9],[0.14,0.22,0.52,1.15],[0.52,0.14,0.22,1.3],[0.34,0.2,0.16,1.05],[-0.22,0.26,0.18,0.7],[0.18,0.18,0.38,0.95],[0.48,0.16,0.14,1.25],[0.36,0.22,0.16,1.0],[-0.18,0.2,0.24,0.75],[0.42,0.14,0.18,1.15],[0.28,0.24,0.16,0.9],[-0.14,0.18,0.26,0.7],[0.44,0.16,0.14,1.2],[0.32,0.18,0.16,1.05],[0.24,0.16,0.12,0.95]],
-        // 1H 3-touch S/R cluster
-        [[0.22,0.18,0.22,0.7],[-0.30,0.14,0.38,0.95],[-0.18,0.16,0.58,1.25],[0.42,0.14,0.28,1.1],[0.26,0.2,0.18,0.8],[-0.24,0.18,0.24,0.7],[-0.28,0.12,0.54,1.2],[0.38,0.16,0.32,1.05],[0.34,0.22,0.16,0.95],[-0.20,0.24,0.18,0.75],[-0.26,0.14,0.56,1.35],[0.48,0.12,0.30,1.3],[0.36,0.18,0.16,1.05],[0.28,0.2,0.14,0.9],[-0.14,0.18,0.2,0.65],[0.32,0.16,0.14,1.0],[0.38,0.14,0.12,1.15],[-0.12,0.22,0.18,0.7],[0.30,0.14,0.14,1.0],[0.26,0.12,0.12,0.9]],
-        // 15M liquidity sweep & setup trigger
-        [[0.12,0.16,0.18,0.55],[-0.18,0.14,0.22,0.6],[0.14,0.2,0.16,0.5],[-0.22,0.14,0.24,0.65],[0.08,0.18,0.2,0.5],[-0.46,0.10,0.72,1.55],[0.62,0.14,0.42,1.6],[0.44,0.16,0.16,1.25],[0.24,0.22,0.18,0.9],[-0.18,0.18,0.22,0.65],[-0.12,0.16,0.34,0.75],[0.36,0.14,0.16,1.1],[0.48,0.12,0.14,1.3],[0.22,0.2,0.14,0.85],[-0.14,0.18,0.18,0.6],[0.30,0.14,0.14,0.95],[0.34,0.16,0.12,1.05],[-0.08,0.18,0.18,0.55],[0.28,0.12,0.14,0.9],[0.22,0.14,0.12,0.85]],
-        // 5M live timing refinement
-        [[0.18,0.14,0.16,0.6],[0.12,0.18,0.14,0.55],[-0.16,0.14,0.22,0.65],[0.24,0.16,0.14,0.8],[0.30,0.14,0.12,0.95],[-0.14,0.18,0.16,0.6],[0.22,0.12,0.18,0.85],[0.36,0.14,0.10,1.15],[0.18,0.2,0.14,0.75],[-0.20,0.14,0.24,0.7],[0.14,0.16,0.28,0.75],[0.34,0.12,0.14,1.05],[0.26,0.16,0.12,0.9],[-0.12,0.18,0.16,0.55],[0.28,0.12,0.14,0.95],[0.20,0.14,0.12,0.8],[-0.10,0.16,0.18,0.6],[0.24,0.14,0.12,0.9],[0.18,0.14,0.10,0.8],[0.22,0.16,0.12,0.95]],
-      ] : [
-        // Mixed/ranging structure across all 4 TFs
-        [[0.30,0.22,0.18,0.7],[-0.34,0.18,0.24,0.8],[0.26,0.2,0.18,0.65],[-0.28,0.16,0.22,0.75],[0.32,0.2,0.16,0.8],[-0.30,0.18,0.2,0.7],[0.22,0.24,0.22,0.6],[-0.26,0.16,0.24,0.7],[0.28,0.22,0.18,0.75],[-0.32,0.18,0.2,0.85],[0.24,0.2,0.18,0.65],[-0.22,0.22,0.2,0.6],[0.30,0.18,0.16,0.75],[-0.28,0.18,0.22,0.7],[0.20,0.22,0.18,0.6],[-0.24,0.18,0.2,0.65],[0.26,0.18,0.16,0.7],[-0.20,0.2,0.18,0.6],[0.18,0.2,0.18,0.55],[-0.16,0.18,0.2,0.55]],
-        [[0.26,0.2,0.22,0.6],[-0.28,0.18,0.24,0.7],[0.30,0.22,0.16,0.75],[-0.32,0.14,0.28,0.8],[0.24,0.22,0.2,0.65],[-0.22,0.2,0.2,0.6],[0.26,0.2,0.18,0.7],[-0.30,0.16,0.26,0.8],[0.28,0.18,0.18,0.7],[-0.26,0.18,0.22,0.65],[0.22,0.2,0.2,0.6],[-0.20,0.18,0.2,0.55],[0.24,0.2,0.16,0.65],[-0.28,0.18,0.22,0.75],[0.26,0.18,0.18,0.7],[-0.22,0.2,0.2,0.6],[0.18,0.18,0.18,0.55],[-0.18,0.18,0.2,0.55],[0.16,0.2,0.16,0.5],[-0.14,0.18,0.18,0.5]],
-        [[0.20,0.18,0.2,0.55],[-0.24,0.18,0.24,0.65],[0.22,0.2,0.18,0.6],[-0.20,0.16,0.22,0.55],[0.18,0.2,0.2,0.5],[-0.26,0.16,0.26,0.7],[0.28,0.18,0.16,0.7],[0.14,0.22,0.18,0.5],[-0.22,0.16,0.22,0.6],[-0.18,0.18,0.22,0.55],[0.24,0.18,0.16,0.65],[0.16,0.2,0.18,0.5],[-0.20,0.16,0.2,0.6],[0.18,0.18,0.18,0.5],[-0.16,0.18,0.2,0.5],[0.20,0.16,0.18,0.55],[-0.18,0.18,0.2,0.55],[0.12,0.2,0.18,0.45],[-0.14,0.16,0.2,0.5],[0.10,0.18,0.18,0.45]],
-        [[0.14,0.18,0.18,0.5],[-0.16,0.16,0.2,0.5],[0.12,0.2,0.16,0.45],[-0.14,0.18,0.18,0.45],[0.16,0.16,0.16,0.5],[-0.12,0.18,0.18,0.45],[0.14,0.16,0.16,0.5],[-0.16,0.18,0.18,0.5],[0.12,0.18,0.16,0.45],[-0.10,0.18,0.18,0.4],[0.14,0.16,0.16,0.45],[-0.14,0.18,0.18,0.5],[0.10,0.18,0.16,0.4],[-0.12,0.16,0.18,0.45],[0.14,0.16,0.14,0.45],[-0.10,0.18,0.18,0.4],[0.12,0.16,0.16,0.45],[-0.12,0.16,0.18,0.45],[0.10,0.16,0.16,0.4],[0.08,0.16,0.16,0.45]],
+      const layers = ORACLE_DATA[snapMode].layers;
+      const compact = w < 540;
+      const oPos = glEngine ? glEngine.oracleOrbs : [
+        { pos: [-0.88, -0.34, 0.24] },
+        { pos: [0.86, -0.26, -0.24] },
+        { pos: [-0.66, 0.42, -0.26] },
+        { pos: [0.68, 0.36, 0.30] },
+      ];
+      const configs = [
+        { pal: PAL.violet,  tag: '4H CONTEXT · 2×2 SWINGS', title: `${layers[0].status} · 1.08120`, anchor: 'tl', layerIdx: 0, sz: compact ? 13 : 18 },
+        { pal: PAL.cyan,    tag: '1H ACTIVE STRUCTURE',     title: `${layers[1].status} · 0.35× ATR`, anchor: 'tr', layerIdx: 1, sz: compact ? 12 : 16 },
+        { pal: PAL.amber,   tag: '5M TIMING REFINEMENT',    title: `${layers[3].status} · Closed Bar`, anchor: 'bl', layerIdx: 3, sz: compact ? 11.5 : 15 },
+        { pal: aligned ? PAL.emerald : PAL.amber, tag: '15M SETUP · ONE-WAY', title: aligned ? 'READY · Inval 1.08640' : 'HOLD · Inside Range', anchor: 'br', layerIdx: 2, sz: compact ? 12.5 : 17 },
       ];
 
-      const seq = tfSets[activeTf];
-      const bars = [];
-      let p = 1.08620;
-      const unit = activeTf === 0 ? 0.0011 : activeTf === 1 ? 0.00072 : activeTf === 2 ? 0.00048 : 0.00028;
-      seq.forEach(([bd, uw, lw, vol], idx) => {
-        const liveJitter = (activeTf === 3 && idx === seq.length - 1) ? Math.sin(t * 4.5) * unit * 0.22 : 0;
-        const o = p;
-        const c = o + bd * unit + liveJitter;
-        const h = Math.max(o, c) + uw * unit;
-        const l = Math.min(o, c) - lw * unit;
-        bars.push({ o, h, l, c, vol });
-        p = o + bd * unit;
-      });
-      const shift = (aligned ? 1.08840 : 1.08720) - bars[bars.length - 1].c;
-      bars.forEach((b) => { b.o += shift; b.h += shift; b.l += shift; b.c += shift; });
-
-      const px0 = mx0 + 14, px1 = mx0 + mw - (isNarrow ? 14 : 62);
-      const py0 = my0 + 30, py1 = my1 - 24;
-      let lo = Math.min(...bars.map((b) => b.l));
-      let hi = Math.max(...bars.map((b) => b.h));
-      const pad = (hi - lo) * 0.20;
-      lo -= pad; hi += pad;
-      const yOf = (pr) => py0 + ((hi - pr) / Math.max(0.00001, hi - lo)) * (py1 - py0);
-      const step = (px1 - px0) / bars.length;
-      const bw = Math.max(4, Math.min(11, step * 0.64));
-      const maxV = Math.max(...bars.map((b) => b.vol));
-
-      // Right price axis ticks inside microscope (desktop)
-      if (!isNarrow) {
-        ctx.font = '500 8.5px "IBM Plex Mono", monospace';
-        ctx.textAlign = 'left';
-        ctx.fillStyle = 'rgba(148,163,184,0.68)';
-        for (let i = 0; i <= 3; i++) {
-          const gy = py0 + ((py1 - py0) / 3) * i;
-          const gp = hi - ((hi - lo) / 3) * i;
-          ctx.fillText(gp.toFixed(4), px1 + 8, gy + 3);
-        }
-      }
-
-      // 0.35x ATR(14) Multi-Touch S/R Liquidity Density Band (prominent on 1H & 4H)
-      if (activeTf === 1 || activeTf === 0) {
-        const srY = yOf(Math.min(bars[2].l, bars[6].l, bars[10].l) + (hi - lo) * 0.06);
-        ctx.fillStyle = 'rgba(56,189,248,0.14)';
-        ctx.fillRect(px0, srY - 10, px1 - px0, 20);
-        ctx.strokeStyle = 'rgba(56,189,248,0.34)';
-        ctx.strokeRect(px0, srY - 10, px1 - px0, 20);
-        ctx.fillStyle = 'rgba(125,211,252,0.9)';
-        ctx.font = '600 7.5px "IBM Plex Mono", monospace';
-        ctx.textAlign = 'left';
-        ctx.fillText('0.35× ATR S/R · 3× TOUCH', px0 + 4, srY - 13);
-        [2, 6, 10].forEach((ti, idx) => {
-          const tx = px0 + ti * step + step * 0.5;
-          ctx.strokeStyle = '#38BDF8'; ctx.lineWidth = 1.3;
-          ctx.beginPath(); ctx.arc(tx, srY, 5.5, 0, Math.PI * 2); ctx.stroke();
-          ctx.fillStyle = '#E0F2FE'; ctx.font = '700 7px "IBM Plex Mono", monospace'; ctx.textAlign = 'center';
-          ctx.fillText(String(idx + 1), tx, srY + 2.5);
+      // Traveling pearlescent pulse beads along the WebGL2 braided cathedral loops
+      if (glEngine && glEngine.oracleArcDefs) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        glEngine.oracleArcDefs.forEach((arc, ai) => {
+          const u = (t * arc.speed + arc.phase) % 1;
+          const iu = 1 - u;
+          const wx = iu * iu * arc.a[0] + 2 * iu * u * arc.c[0] + u * u * arc.b[0];
+          const wy = iu * iu * arc.a[1] + 2 * iu * u * arc.c[1] + u * u * arc.b[1];
+          const wz = iu * iu * arc.a[2] + 2 * iu * u * arc.c[2] + u * u * arc.b[2];
+          const sp = project(wx, wy, wz, w, h, curYaw, curPitch, 1);
+          const pr = (ai % 2 === 0 ? 5.2 : 3.8) * sp.s;
+          const g = ctx.createRadialGradient(sp.x, sp.y, 0, sp.x, sp.y, pr);
+          g.addColorStop(0, 'rgba(255,255,255,0.95)');
+          g.addColorStop(0.42, `rgba(${Math.round(arc.col[0]*255)},${Math.round(arc.col[1]*255)},${Math.round(arc.col[2]*255)},0.62)`);
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, pr, 0, Math.PI * 2);
+          ctx.fill();
         });
-      }
-
-      // Dual Invalidation Laser Planes (Amber Context vs Coral Setup)
-      if (activeTf <= 2) {
-        const ctxInvY = Math.min(py1 + 4, yOf(lo + (hi - lo) * 0.09));
-        ctx.save();
-        ctx.setLineDash([4, 3]);
-        ctx.strokeStyle = activeTf === 0 ? 'rgba(245,183,66,0.9)' : 'rgba(245,183,66,0.45)';
-        ctx.beginPath(); ctx.moveTo(px0, ctxInvY); ctx.lineTo(px1, ctxInvY); ctx.stroke();
-        ctx.fillStyle = '#F5B742';
-        ctx.font = '700 7.5px "IBM Plex Mono", monospace';
-        ctx.textAlign = 'left';
-        ctx.fillText(aligned ? 'CTX INVAL 1.0812 (−72p)' : 'CTX INVAL 1.0798 (−74p)', px0 + 4, ctxInvY - 4);
-        ctx.restore();
-      }
-      if (activeTf >= 2) {
-        const setInvY = yOf(lo + (hi - lo) * 0.24);
-        ctx.save();
-        ctx.setLineDash([3, 3]);
-        ctx.strokeStyle = 'rgba(244,63,94,0.88)';
-        ctx.beginPath(); ctx.moveTo(px0, setInvY); ctx.lineTo(px1, setInvY); ctx.stroke();
-        ctx.fillStyle = '#FB7185';
-        ctx.font = '700 7.5px "IBM Plex Mono", monospace';
-        ctx.textAlign = 'left';
-        ctx.fillText(aligned ? 'SETUP INVAL 1.0864 (−20p)' : 'SETUP RANGE 1.0861–1.0892', px0 + 4, setInvY - 4);
         ctx.restore();
       }
 
-      // Subtle volume histogram along bottom of microscope
-      bars.forEach((b, i) => {
-        const bx = px0 + i * step + step * 0.5;
-        const vh = (b.vol / maxV) * 18;
-        ctx.fillStyle = b.c >= b.o ? 'rgba(16,217,152,0.16)' : 'rgba(244,63,94,0.16)';
-        ctx.fillRect(Math.round(bx - bw * 0.5) + 0.5, my1 - vh - 1, Math.max(2, Math.round(bw) - 1), vh);
+      const activeOrbIdx = hoveredOrb >= 0 ? hoveredOrb
+        : (hoveredLayer >= 0 ? [0, 1, 3, 2][hoveredLayer]
+        : (scanState.active ? Math.floor((now - scanState.start) / 900) % 4 : [0, 1, 3, 2][selectedOracleLayer]));
+
+      const projOrbs = oPos.map((o) => project(o.pos[0], o.pos[1], o.pos[2], w, h, curYaw, curPitch, 1));
+      const order = projOrbs.map((_, i) => i).sort((a, b) => projOrbs[b].z - projOrbs[a].z);
+      order.forEach((i) => {
+        drawPlanetaryOrb(ctx, projOrbs[i], configs[i].sz, configs[i].pal, activeOrbIdx === i, t, i, true);
+        intelHits.push({ type: 'olayer', idx: configs[i].layerIdx, orbIdx: i, x: projOrbs[i].x, y: projOrbs[i].y, r: 30 });
       });
 
-      // Render crisp institutional candlesticks
-      bars.forEach((b, i) => {
-        const bx = px0 + i * step + step * 0.5;
-        drawProCandle(ctx, bx, bw, b.o, b.h, b.l, b.c, yOf, activeTf === 3 && i === bars.length - 1, false);
+      const slots = cornerSlots(w, h, compact);
+      configs.forEach((cfg, i) => {
+        drawCornerCallout(ctx, slots[cfg.anchor], projOrbs[i], cfg.pal, cfg.tag, cfg.title, activeOrbIdx === i, compact);
       });
-
-      // Confirmed 2x2 swing pivot markers (HH / HL) — offset cleanly from invalidation planes
-      const hiIdx = bars.reduce((best, b, i) => (b.h > bars[best].h ? i : best), 0);
-      const loIdx = activeTf === 2 ? 5 : 6;
-      const hx = px0 + hiIdx * step + step * 0.5, hy = yOf(bars[hiIdx].h) - 8;
-      const lx = px0 + loIdx * step + step * 0.5, ly = yOf(bars[loIdx].l) + (activeTf === 2 ? 6 : 8);
-      [[hx, hy, '#10D998', '2×2 HH', -8], [lx, ly, '#F5B742', activeTf === 2 ? 'SWEEP' : '2×2 HL', activeTf === 2 ? -8 : 11]].forEach(([px, py, c, txt, dy]) => {
-        ctx.fillStyle = c;
-        ctx.beginPath(); ctx.moveTo(px, py - 3.5); ctx.lineTo(px + 3.5, py); ctx.lineTo(px, py + 3.5); ctx.lineTo(px - 3.5, py); ctx.closePath(); ctx.fill();
-        ctx.font = '700 7px "IBM Plex Mono", monospace';
-        ctx.textAlign = activeTf === 2 && txt === 'SWEEP' ? 'left' : 'center';
-        ctx.fillText(txt, activeTf === 2 && txt === 'SWEEP' ? px + 7 : px, py + (activeTf === 2 && txt === 'SWEEP' ? 2.5 : dy));
-      });
-
-      // Subtle vertical optical scan beam
-      const sweepX = px0 + ((t * 0.16) % 1) * (px1 - px0);
-      ctx.strokeStyle = 'rgba(56,189,248,0.22)';
-      ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(sweepX, my0 + 20); ctx.lineTo(sweepX, my1 - 2); ctx.stroke();
-
-      // Live price hairline on 5M
-      if (activeTf === 3) {
-        const last = bars[bars.length - 1];
-        const lyPx = yOf(last.c);
-        ctx.save();
-        ctx.setLineDash([2, 3]);
-        ctx.strokeStyle = 'rgba(16,217,152,0.55)';
-        ctx.beginPath(); ctx.moveTo(px0, lyPx); ctx.lineTo(px1, lyPx); ctx.stroke();
-        ctx.restore();
-        if (!isNarrow) {
-          ctx.fillStyle = '#10D998';
-          ctx.fillRect(px1 + 2, lyPx - 7.5, 56, 15);
-          ctx.fillStyle = '#04070C';
-          ctx.font = '700 8px "IBM Plex Mono", monospace';
-          ctx.textAlign = 'left';
-          ctx.fillText(last.c.toFixed(5), px1 + 5, lyPx + 2.5);
-        }
-      }
-      ctx.restore();
-
-      // ── 3. Bottom AI Synthesis & ElevenLabs Voice Spectrum Strip ──
-      const sy = h - synthH - 8;
-      ctx.save();
-      ctx.fillStyle = 'rgba(6,13,24,0.95)';
-      ctx.fillRect(mx0, sy, mw, synthH);
-      ctx.strokeStyle = 'rgba(56,189,248,0.24)';
-      ctx.strokeRect(mx0 + 0.5, sy + 0.5, mw - 1, synthH - 1);
-
-      // 14-bar animated voice spectrum
-      const barCount = isNarrow ? 8 : 14;
-      for (let b = 0; b < barCount; b++) {
-        const amp = motionPaused ? 6 : (4 + Math.abs(Math.sin(t * 4.2 + b * 0.7)) * 13);
-        ctx.fillStyle = b % 3 === 0 ? '#10D998' : '#38BDF8';
-        ctx.fillRect(mx0 + 10 + b * 4, sy + synthH * 0.5 - amp * 0.5, 2.2, amp);
-      }
-      const txtX = mx0 + 16 + barCount * 4;
-      const synthMsgs = isNarrow ? (aligned ? [
-        '4H 2×2 HH/HL intact · bullish',
-        '1H 3-touch demand · clean S/R',
-        '15M sweep absorbed · 1.0864 SL',
-        '5M live forming · aligned w/ 4H',
-      ] : [
-        '4H overlapping swings · wait',
-        '1H mid-band chop · stand aside',
-        '15M no trigger · on hold',
-        '5M inside prior bar · wait close',
-      ]) : (aligned ? [
-        'AI: 4H 2×2 HH/HL intact · macro bias bullish · zero ARIA input',
-        'AI: 1H 3-touch demand at 0.35× ATR cluster · structure clean',
-        'AI: 15M sweep absorbed · setup invalidation locked at 1.0864',
-        'AI: 5M forming candle live · timing window aligned w/ 4H',
-      ] : [
-        'AI: 4H swings overlapping inside range · stay patient',
-        'AI: 1H rotating mid-band · avoid low-edge entries',
-        'AI: 15M no clean rejection · setup trigger on hold',
-        'AI: 5M snapping inside prior bar · wait for close',
-      ]);
-      ctx.fillStyle = '#E2E8F0';
-      ctx.font = `600 ${isNarrow ? '7.5' : '8.5'}px "IBM Plex Mono", monospace`;
-      ctx.textAlign = 'left';
-      ctx.save();
-      ctx.beginPath(); ctx.rect(txtX, sy, mx0 + mw - txtX - 8, synthH); ctx.clip();
-      ctx.fillText(synthMsgs[activeTf], txtX, sy + synthH * 0.5 + 3);
-      ctx.restore();
-      ctx.restore();
-
-      // ── 4. Right-Edge Photonic One-Way Diode Bus (ORACLE -> ARIA) ──
-      const bx0 = busX, bx1 = w - 12;
-      const bcx = (bx0 + bx1) * 0.5;
-      const topY = stripY, botY = h - 8;
-      const txY = topY + (botY - topY) * 0.40;
-      const rxY = topY + (botY - topY) * 0.72;
-
-      ctx.save();
-      ctx.fillStyle = 'rgba(4,10,20,0.92)';
-      ctx.fillRect(bx0, topY, bx1 - bx0, botY - topY);
-      ctx.strokeStyle = rxRejectFlash > 0.1 ? 'rgba(244,63,94,0.75)' : 'rgba(56,189,248,0.34)';
-      ctx.lineWidth = 1.2;
-      ctx.strokeRect(bx0 + 0.5, topY + 0.5, bx1 - bx0 - 1, botY - topY - 1);
-
-      ctx.strokeStyle = 'rgba(56,189,248,0.5)';
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath(); ctx.moveTo(bx0 + 4, topY + 4); ctx.lineTo(bx0 + 4, botY - 4); ctx.stroke();
-      ctx.setLineDash([]);
-
-      ctx.font = '700 8px "IBM Plex Mono", monospace';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#38BDF8';
-      ctx.fillText('ARIA BUS', bcx, topY + 16);
-      ctx.fillStyle = 'rgba(148,163,184,0.72)';
-      ctx.font = '600 7px "IBM Plex Mono", monospace';
-      ctx.fillText('ONE-WAY', bcx, topY + 27);
-
-      // Tap wire from microscope into diode
-      ctx.strokeStyle = diodePulse > 0.05 ? '#10D998' : 'rgba(16,217,152,0.4)';
-      ctx.lineWidth = diodePulse > 0.05 ? 2 : 1.1;
-      ctx.beginPath(); ctx.moveTo(mx0 + mw, txY); ctx.lineTo(bx0, txY); ctx.stroke();
-
-      ctx.fillStyle = diodePulse > 0.05 ? '#10D998' : 'rgba(16,217,152,0.8)';
-      ctx.strokeStyle = diodePulse > 0.05 ? '#A7F3D0' : '#10D998';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.moveTo(bcx - 9, txY - 7); ctx.lineTo(bcx - 9, txY + 7); ctx.lineTo(bcx + 4, txY); ctx.closePath(); ctx.fill();
-      ctx.beginPath(); ctx.moveTo(bcx + 6, txY - 8); ctx.lineTo(bcx + 6, txY + 8); ctx.stroke();
-      ctx.font = '700 7px "IBM Plex Mono", monospace';
-      ctx.fillText('TX: OPT', bcx, txY - 14);
-      ctx.fillStyle = 'rgba(16,217,152,0.82)';
-      ctx.fillText('ORACLE→ARIA', bcx, txY + 18);
-
-      if (diodePulse > 0.02) {
-        const px = bx0 + (1 - diodePulse) * (bx1 - bx0);
-        ctx.fillStyle = '#A7F3D0';
-        ctx.shadowColor = '#10D998';
-        ctx.shadowBlur = 16;
-        ctx.beginPath(); ctx.arc(px, txY, 4.2, 0, Math.PI * 2); ctx.fill();
-        ctx.shadowBlur = 0;
-      }
-
-      const rxCol = rxRejectFlash > 0.1 ? '#FDA4AF' : '#F43F5E';
-      ctx.strokeStyle = rxCol;
-      ctx.lineWidth = 1.7;
-      ctx.beginPath(); ctx.arc(bcx, rxY, 8.5, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(bcx - 4.5, rxY - 4.5); ctx.lineTo(bcx + 4.5, rxY + 4.5); ctx.moveTo(bcx + 4.5, rxY - 4.5); ctx.lineTo(bcx - 4.5, rxY + 4.5); ctx.stroke();
-      ctx.fillStyle = rxCol;
-      ctx.font = '700 7px "IBM Plex Mono", monospace';
-      ctx.fillText('RX: BLOCKED', bcx, rxY - 14);
-      ctx.fillStyle = 'rgba(148,163,184,0.68)';
-      ctx.fillText('0 BYTES', bcx, rxY + 18);
-
-      ctx.fillStyle = '#38BDF8';
-      ctx.font = '600 7px "IBM Plex Mono", monospace';
-      ctx.fillText('ISOLATED', bcx, botY - 12);
-      ctx.restore();
     }
 
-    function drawSentinel(ctx, w, h) {
-      const cx = w * 0.5, cy = h * 0.47;
-      const maxR = Math.min(w, h) * 0.355;
-      const rings = [maxR * 0.42, maxR * 0.72, maxR];
-      const labels = ['15m', '1h', '4h'];
-      const fSel = SENTINEL_FOCUS[selS] || SENTINEL_FOCUS[0];
+    /* ── Bespoke Overlay 2: SENTINEL — 3D Orbital Celestial Globe ── */
+    function drawSentinelOverlay(ctx, w, h, curYaw, curPitch) {
+      const compact = w < 540;
+      const slots = cornerSlots(w, h, compact);
+      const R_SURF = 1.08;
+      const R_ORBIT = 1.48;
 
-      // Top corner live UTC server clock & bar-close countdowns
-      ctx.save();
-      ctx.font = '600 9px "IBM Plex Mono", monospace';
-      ctx.textAlign = 'left';
-      ctx.fillStyle = 'rgba(16,217,152,0.88)';
-      ctx.fillText(`UTC ${utcStamp()} · SERVER LIVE`, 18, 22);
-      ctx.textAlign = 'right';
-      ctx.fillStyle = 'rgba(148,163,184,0.82)';
-      ctx.fillText(`15m CLOSE ${barCountdown(900)} · 1h ${barCountdown(3600)}`, w - 18, 22);
-
-      // Hatched Coral 15m FX exclusion sector arc (220°..262° on outer/15m band)
-      const exA0 = 2.15, exA1 = 2.86;
-      ctx.fillStyle = 'rgba(244,63,94,0.11)';
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.arc(cx, cy, rings[0] * 1.15, exA0, exA1);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(244,63,94,0.48)';
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath(); ctx.arc(cx, cy, rings[0] * 1.15, exA0, exA1); ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Polar crosshairs, degree ticks & concentric rings
-      ctx.strokeStyle = 'rgba(16,217,152,0.18)';
-      ctx.lineWidth = 1;
-      rings.forEach((r, idx) => {
-        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
-        ctx.fillStyle = 'rgba(148,163,184,0.72)';
-        ctx.font = '600 9px "IBM Plex Mono", monospace';
-        ctx.textAlign = 'left';
-        ctx.fillText(labels[idx], cx + 5, cy - r + 11);
-      });
-      ctx.beginPath(); ctx.moveTo(cx - maxR, cy); ctx.lineTo(cx + maxR, cy); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(cx, cy - maxR); ctx.lineTo(cx, cy + maxR); ctx.stroke();
-
-      // Polar degree markers around outer rim
-      ctx.fillStyle = 'rgba(148,163,184,0.58)';
-      ctx.font = '600 8px "IBM Plex Mono", monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      [['000°', 0, -maxR - 11], ['090°', maxR + 17, 0], ['180°', 0, maxR + 11], ['270°', -maxR - 17, 0]].forEach(([lbl, lx, ly]) => {
-        ctx.fillText(lbl, cx + lx, cy + ly);
+      const projBeacons = SENTINEL_BEACONS.map((b, i) => {
+        const sPos = beaconXYZ(b, R_SURF);
+        const oPos = beaconXYZ(b, R_ORBIT);
+        return {
+          b, i,
+          surf: project(sPos[0], sPos[1], sPos[2], w, h, curYaw, curPitch, 2),
+          orb: project(oPos[0], oPos[1], oPos[2], w, h, curYaw, curPitch, 2),
+        };
       });
 
-      // Sweeping radar wedge
+      // Vertical nadir tethers + high-altitude geodesic telemetry arcs
       ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(radarAngle);
-      const grad = ctx.createRadialGradient(0, 0, 6, 0, 0, maxR);
-      grad.addColorStop(0, 'rgba(16,217,152,0.04)');
-      grad.addColorStop(1, 'rgba(16,217,152,0.30)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.arc(0, 0, maxR, -0.56, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#10D998';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(maxR, 0); ctx.stroke();
+      ctx.globalCompositeOperation = 'lighter';
+      projBeacons.forEach(({ b, i, surf, orb }) => {
+        const isSel = i === selS || i === hoveredOrb;
+        ctx.strokeStyle = `rgba(${b.pal.glow[0]},${b.pal.glow[1]},${b.pal.glow[2]},${isSel ? 0.72 : 0.34})`;
+        ctx.lineWidth = isSel ? 1.4 : 0.9;
+        ctx.beginPath();
+        ctx.moveTo(surf.x, surf.y);
+        ctx.lineTo(orb.x, orb.y);
+        ctx.stroke();
+
+        // Surface footprint ping
+        ctx.fillStyle = b.pal.mid;
+        ctx.beginPath();
+        ctx.arc(surf.x, surf.y, (isSel ? 3.8 : 2.6) * surf.s, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // Geodesic relay arc from active beacon to siblings
+      const hub = projBeacons[selS] || projBeacons[0];
+      projBeacons.forEach(({ b, i, orb }) => {
+        if (i === selS) return;
+        const mx = (hub.orb.x + orb.x) * 0.5;
+        const my = (hub.orb.y + orb.y) * 0.5 - 38;
+        ctx.strokeStyle = `rgba(${b.pal.glow[0]},${b.pal.glow[1]},${b.pal.glow[2]},0.28)`;
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(hub.orb.x, hub.orb.y);
+        ctx.quadraticCurveTo(mx, my, orb.x, orb.y);
+        ctx.stroke();
+      });
       ctx.restore();
 
-      // Market blips
-      intelHits = [];
-      SENTINEL_FOCUS.forEach((m, i) => {
-        const r = rings[m.ring];
-        const bx = cx + Math.cos(m.angle) * r;
-        const by = cy + Math.sin(m.angle) * r;
-        const normSweep = ((radarAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-        const normBlip = ((m.angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-        if (Math.abs(normSweep - normBlip) < 0.08) echoes[i] = 1;
-        echoes[i] = Math.max(0, echoes[i] - 0.016);
+      // Depth-sorted elevated satellite beacons
+      const order = projBeacons.map((_, i) => i).sort((a, b) => projBeacons[b].orb.z - projBeacons[a].orb.z);
+      order.forEach((i) => {
+        const { b, orb } = projBeacons[i];
+        const isSel = i === selS || i === hoveredOrb;
+        drawPlanetaryOrb(ctx, orb, compact ? 10 : 12.5, b.pal, isSel, t, i, false);
+        intelHits.push({ type: 'sentinel', idx: i, orbIdx: i, x: orb.x, y: orb.y, r: 28 });
+      });
 
-        if (echoes[i] > 0.02) {
-          ctx.strokeStyle = `rgba(16,217,152,${echoes[i] * 0.72})`;
-          ctx.lineWidth = 1.4;
-          ctx.beginPath(); ctx.arc(bx, by, 8 + (1 - echoes[i]) * 28, 0, Math.PI * 2); ctx.stroke();
-        }
+      projBeacons.forEach(({ b, i, orb }) => {
+        const isSel = i === selS || i === hoveredOrb;
+        drawCornerCallout(ctx, slots[b.anchor], orb, b.pal, `${b.label.toUpperCase()} · ${SENTINEL_FOCUS[i].spreadPct} SPREAD`, b.sub, isSel, compact);
+      });
 
-        const sel = i === selS;
-        const col = sel ? '#38BDF8' : '#10D998';
-        ctx.fillStyle = col;
-        ctx.shadowColor = col;
-        ctx.shadowBlur = sel ? 18 : 10;
-        ctx.beginPath(); ctx.arc(bx, by, sel ? 6.5 : 4.8, 0, Math.PI * 2); ctx.fill();
-        ctx.shadowBlur = 0;
-
-        if (sel) {
-          const s = 14;
-          ctx.strokeStyle = '#38BDF8';
-          ctx.lineWidth = 1.6;
-          [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([dx, dy]) => {
-            ctx.beginPath();
-            ctx.moveTo(bx + dx * s, by + dy * (s - 5));
-            ctx.lineTo(bx + dx * s, by + dy * s);
-            ctx.lineTo(bx + dx * (s - 5), by + dy * s);
-            ctx.stroke();
-          });
-        }
-
-        ctx.fillStyle = sel ? '#FFFFFF' : '#CBD5E1';
-        ctx.font = sel ? '700 10px "IBM Plex Mono", monospace' : '600 9px "IBM Plex Mono", monospace';
+      // Excluded 15m FX slice badge on crimson meridian
+      const ex = beaconXYZ({ lon: 1.95, lat: -0.15 }, 1.12);
+      const exP = project(ex[0], ex[1], ex[2], w, h, curYaw, curPitch, 2);
+      if (exP.z > -0.35) {
+        ctx.save();
+        ctx.font = `600 8.5px "IBM Plex Mono", ui-monospace, monospace`;
+        ctx.fillStyle = 'rgba(253, 164, 175, 0.85)';
         ctx.textAlign = 'center';
-        ctx.fillText(`${m.sym} ${m.tf}`, bx, by - 16);
-        intelHits.push({ type: 'sentinel', idx: i, x: bx, y: by, r: 24 });
-      });
-
-      // Bottom vector telemetry bar + graphical Spread/Stop gauge vs 5.0% cap
-      const spNum = parseFloat(fSel.spreadPct) || 2.1;
-      const ratio = Math.min(1, spNum / 5.0);
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#38BDF8';
-      ctx.font = '700 9px "IBM Plex Mono", monospace';
-      ctx.fillText(`LOCKED: ${fSel.sym} ${fSel.tf}  ·  7.2c vs 7.3 (${fSel.shadow})`, 18, h - 22);
-      ctx.fillStyle = 'rgba(244,63,94,0.88)';
-      ctx.fillText('FX-15m EXCL (17% COST)', 18, h - 9);
-
-      const gx = w - 162, gy = h - 26, gw = 144, gh = 6;
-      ctx.textAlign = 'right';
-      ctx.fillStyle = 'rgba(148,163,184,0.85)';
-      ctx.font = '600 8.5px "IBM Plex Mono", monospace';
-      ctx.fillText(`SPREAD/STOP ${fSel.spreadPct} / 5.0% CAP`, w - 18, h - 32);
-      ctx.fillStyle = 'rgba(30,41,59,0.9)';
-      ctx.fillRect(gx, gy, gw, gh);
-      ctx.fillStyle = ratio < 0.75 ? '#10D998' : '#F5B742';
-      ctx.fillRect(gx, gy, gw * ratio, gh);
-      ctx.strokeStyle = 'rgba(56,189,248,0.3)';
-      ctx.strokeRect(gx + 0.5, gy + 0.5, gw - 1, gh - 1);
-      ctx.restore();
+        ctx.fillText('15m FX EXCLUDED (~17% COST)', exP.x, exP.y);
+        ctx.restore();
+      }
     }
 
-    function loop(now) {
-      const w = wrap.clientWidth || 560;
-      const h = wrap.clientHeight || 440;
+    function renderFrame(now) {
+      const w = wrap.clientWidth || 840;
+      const h = wrap.clientHeight || 540;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const mIdx = modeIndex();
+
+      if (glEngine) {
+        glEngine.resize(w, h, dpr);
+      }
       if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
         canvas.width = Math.round(w * dpr);
         canvas.height = Math.round(h * dpr);
       }
+
+      // Per-engine camera presets & gentle idle rotation
+      const targetPreset = mIdx === 0
+        ? { y: (motionPaused ? 0 : t * 0.08), p: 0.34 }
+        : mIdx === 1
+          ? { y: -0.06 + (motionPaused ? 0 : Math.sin(t * 0.24) * 0.14), p: 0.12 + (motionPaused ? 0 : Math.cos(t * 0.18) * 0.04) }
+          : { y: sentinelGoalYaw + (motionPaused ? 0 : t * 0.10), p: 0.22 };
+
+      const ty = targetPreset.y + hoverYaw + dragYaw;
+      const tp = targetPreset.p + hoverPitch + dragPitch;
+      yaw += (ty - yaw) * 0.07;
+      pitch += (tp - pitch) * 0.07;
+
+      if (glEngine) {
+        glEngine.render({
+          modeIdx: mIdx,
+          aligned: snapMode === 'aligned',
+          time: t,
+          yaw,
+          pitch,
+        });
+      }
+
       const ctx = canvas.getContext('2d');
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
 
+      intelHits = [];
+      if (mIdx === 0) drawAriaOverlay(ctx, w, h, yaw, pitch, now);
+      else if (mIdx === 1) drawOracleOverlay(ctx, w, h, yaw, pitch, now);
+      else drawSentinelOverlay(ctx, w, h, yaw, pitch);
+    }
+
+    function loop(now) {
       if (!motionPaused && !document.hidden) {
         t += 0.016;
-        radarAngle += scanState.active ? 0.09 : 0.022;
         diodePulse = Math.max(0, diodePulse - 0.022);
         rxRejectFlash = Math.max(0, rxRejectFlash - 0.018);
       }
-
-      if (intelMode === 'aria') drawAria(ctx, w, h, now);
-      else if (intelMode === 'oracle') drawOracle(ctx, w, h, now);
-      else drawSentinel(ctx, w, h);
-
+      renderFrame(now);
       requestAnimationFrame(loop);
     }
 
     function hitTest(clientX, clientY) {
       const r = canvas.getBoundingClientRect();
       const x = clientX - r.left, y = clientY - r.top;
-      for (let i = 0; i < intelHits.length; i++) {
+      for (let i = intelHits.length - 1; i >= 0; i--) {
         const h = intelHits[i];
-        if (h.type === 'olayer') {
-          if (x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1) return h;
-        } else if (Math.hypot(x - h.x, y - h.y) <= h.r) {
-          return h;
-        }
+        if (Math.hypot(x - h.x, y - h.y) <= h.r) return h;
       }
       return null;
     }
@@ -1839,7 +1524,7 @@
       if (motionPaused || document.hidden || scanState.active) return;
       evalCycle += 1;
       autoFocusGate = (autoFocusGate + 1) % 10;
-      if (hoveredGate >= 0 || hoveredLayer >= 0) return;
+      if (hoveredGate >= 0 || hoveredLayer >= 0 || hoveredOrb >= 0) return;
 
       liveStreamIdx = (liveStreamIdx + 1) % 3;
       const ts = utcStamp();
@@ -1864,15 +1549,40 @@
       }
     }, 2600);
 
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      dragging = true;
+      movedDist = 0;
+      startX = e.clientX; startY = e.clientY;
+      baseDragYaw = dragYaw; baseDragPitch = dragPitch;
+      canvas.classList.add('is-grabbing');
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+
     canvas.addEventListener('pointermove', (e) => {
-      const hit = hitTest(e.clientX, e.clientY);
-      if (!hit) {
-        if (hoveredGate !== -1 || hoveredLayer !== -1) {
-          hoveredGate = -1; hoveredLayer = -1;
-          $$('.gate-row.is-hovered, .oracle-layer.is-hovered').forEach((el) => el.classList.remove('is-hovered'));
-        }
+      const r = canvas.getBoundingClientRect();
+      if (dragging) {
+        const dx = e.clientX - startX, dy = e.clientY - startY;
+        movedDist = Math.hypot(dx, dy);
+        dragYaw = Math.max(-1.2, Math.min(1.2, baseDragYaw + dx * 0.0055));
+        dragPitch = Math.max(-0.55, Math.min(0.55, baseDragPitch + dy * 0.0040));
         return;
       }
+      if (!motionPaused) {
+        hoverYaw = ((e.clientX - r.left) / Math.max(1, r.width) - 0.5) * 0.22;
+        hoverPitch = ((e.clientY - r.top) / Math.max(1, r.height) - 0.5) * 0.14;
+      }
+      const hit = hitTest(e.clientX, e.clientY);
+      if (!hit) {
+        if (hoveredOrb !== -1 || hoveredGate !== -1 || hoveredLayer !== -1) {
+          hoveredOrb = -1; hoveredGate = -1; hoveredLayer = -1;
+          $$('.gate-row.is-hovered, .oracle-layer.is-hovered').forEach((el) => el.classList.remove('is-hovered'));
+        }
+        canvas.style.cursor = 'grab';
+        return;
+      }
+      canvas.style.cursor = 'pointer';
+      hoveredOrb = typeof hit.orbIdx === 'number' ? hit.orbIdx : -1;
       if (hit.type === 'gate' && hoveredGate !== hit.idx) {
         hoveredGate = hit.idx;
         const g = (snapMode === 'aligned' ? ARIA_GATES_ALIGNED : ARIA_GATES_MIXED)[hit.idx];
@@ -1883,23 +1593,42 @@
         const l = ORACLE_DATA[snapMode].layers[hit.idx];
         $$('.oracle-layer').forEach((el) => el.classList.toggle('is-hovered', Number(el.dataset.olayer) === hit.idx));
         if (l) setIntelStream(`[ORACLE ${l.tf} · ${l.role}] ${l.status} — ${l.desc}`);
+      } else if (hit.type === 'sentinel') {
+        const f = SENTINEL_FOCUS[hit.idx];
+        if (f) setIntelStream(`[SENTINEL · ${f.sym} ${f.tf}] ${f.note}`);
       }
     });
-    canvas.addEventListener('pointerleave', () => {
-      hoveredGate = -1; hoveredLayer = -1;
-      $$('.gate-row.is-hovered, .oracle-layer.is-hovered').forEach((el) => el.classList.remove('is-hovered'));
-    });
-    canvas.addEventListener('click', (e) => {
+
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      canvas.classList.remove('is-grabbing');
+      dragYaw = 0; dragPitch = 0;
+    };
+    canvas.addEventListener('pointerup', (e) => {
+      const wasClick = movedDist < 6;
+      endDrag();
+      if (!wasClick) return;
       const hit = hitTest(e.clientX, e.clientY);
       if (!hit) return;
-      if (hit.type === 'sentinel') { selS = hit.idx; renderIntel(); }
-      else if (hit.type === 'gate') { hoveredGate = hit.idx; }
-      else if (hit.type === 'olayer') {
+      if (hit.type === 'sentinel') {
+        selS = hit.idx;
+        sentinelGoalYaw = -SENTINEL_BEACONS[hit.idx].lon * 0.45;
+        renderIntel();
+      } else if (hit.type === 'gate') {
+        hoveredGate = hit.idx;
+      } else if (hit.type === 'olayer') {
         if (scanState.active) stopDiagnosticScan(true);
         selectedOracleLayer = hit.idx;
         hoveredLayer = hit.idx;
         renderIntel();
       }
+    });
+    canvas.addEventListener('pointercancel', endDrag);
+    canvas.addEventListener('pointerleave', () => {
+      hoverYaw = 0; hoverPitch = 0;
+      hoveredOrb = -1; hoveredGate = -1; hoveredLayer = -1;
+      $$('.gate-row.is-hovered, .oracle-layer.is-hovered').forEach((el) => el.classList.remove('is-hovered'));
     });
 
     requestAnimationFrame(loop);

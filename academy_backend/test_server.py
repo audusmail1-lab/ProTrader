@@ -119,6 +119,7 @@ class AcademyTests(unittest.TestCase):
             'v3/styles.css':'text/css; charset=utf-8',
             'v3/classroom-v3.css':'text/css; charset=utf-8',
             'v3/shader.js':'text/javascript; charset=utf-8',
+            'v3/intel-webgl.js':'text/javascript; charset=utf-8',
             'v3/app.js':'text/javascript; charset=utf-8',
             'v3/assets/candle-logo.png':'image/png',
             'v3/assets/favicon-192.png':'image/png',
