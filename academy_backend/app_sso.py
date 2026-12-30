@@ -34,17 +34,31 @@ TOKEN = re.compile(r'^[A-Za-z0-9_-]{16,128}$')
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Sign in to PROTrader · Pro Trader Academy</title><link rel="icon" href="/favicon.svg">
+<meta name="theme-color" content="#04070C">
+<title>Sign in to PROTrader · Pro Trader Academy</title>
+<link rel="icon" href="/v3/assets/favicon-192.png"><link rel="apple-touch-icon" href="/v3/assets/candle-logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Syne:wght@600;700;800&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;--bg:#0b1016;--panel:#121a23;--line:#243140;--ink:#e8edf3;--mute:#93a1b1;--accent:#e0a54a;--bad:#ef7a7a}
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;padding:24px 16px}
-main{width:min(420px,100%);display:grid;gap:18px}.tag{font:600 12px/1.3 ui-monospace,Menlo,monospace;letter-spacing:.1em;color:var(--accent)}
-h1{margin:0;font-size:28px;line-height:1.15}p{margin:0;color:var(--mute)}form{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;display:grid;gap:12px}
-label{display:grid;gap:6px;font-size:14px;color:var(--mute)}input{font:inherit;color:var(--ink);background:#0d141b;border:1px solid var(--line);border-radius:8px;padding:11px 12px;min-height:44px}
-input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-button{font:600 16px inherit;min-height:46px;border:0;border-radius:8px;background:var(--accent);color:#1b1206;cursor:pointer}button[disabled]{opacity:.6}
-.status{min-height:1.4em;font-size:14px;color:var(--bad)}.links{display:flex;gap:16px;flex-wrap:wrap;font-size:14px}a{color:var(--ink)}
+:root{color-scheme:dark;--bg:#04070C;--panel:rgba(9,16,28,.9);--line:rgba(56,189,248,.22);--ink:#F1F5F9;--mute:#A6B4C8;--emerald:#10D998;--ice:#38BDF8;--bad:#FDA4AF}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse 68% 45% at 82% 0%,rgba(16,217,152,.11),transparent 60%),radial-gradient(ellipse 60% 45% at 10% 90%,rgba(56,189,248,.09),transparent 60%),var(--bg);color:var(--ink);font:15px/1.55 'IBM Plex Sans',system-ui,-apple-system,sans-serif;padding:24px 16px}
+main{width:min(440px,100%);display:grid;gap:18px}
+.brand-row{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--ink)}
+.candle-mark{width:40px;height:40px;border-radius:10px;background:linear-gradient(145deg,#0D1626,#060B14);border:1px solid rgba(56,189,248,.3);box-shadow:0 0 20px rgba(16,217,152,.15);display:grid;place-items:center;padding:4px}
+.candle-mark img{width:100%;height:100%;object-fit:contain;display:block}
+.brand-row strong{display:block;font:800 15px/1.1 'Syne',system-ui,sans-serif;letter-spacing:.06em}
+.brand-row strong span{color:var(--emerald)}
+.brand-row small{display:block;font:500 9.5px/1.2 'IBM Plex Mono',ui-monospace,monospace;letter-spacing:.22em;color:var(--ice);margin-top:3px}
+.tag{font:600 11px/1.3 'IBM Plex Mono',ui-monospace,monospace;letter-spacing:.14em;color:var(--ice)}
+h1{margin:0;font:700 30px/1.12 'Syne',system-ui,sans-serif;letter-spacing:-.02em}p{margin:0;color:var(--mute)}
+form{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;display:grid;gap:14px;box-shadow:0 20px 56px rgba(0,0,0,.48);backdrop-filter:blur(14px)}
+label{display:grid;gap:6px;font-size:13px;color:var(--mute)}input{font:inherit;color:var(--ink);background:#04070C;border:1px solid rgba(148,163,184,.22);border-radius:8px;padding:11px 12px;min-height:44px}
+input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--ice);outline-offset:2px}
+input:focus{border-color:var(--ice);box-shadow:0 0 0 3px rgba(56,189,248,.16)}
+button{font:700 15px/1.2 'IBM Plex Sans',system-ui,sans-serif;min-height:46px;border:0;border-radius:9px;background:linear-gradient(135deg,var(--emerald),var(--ice));color:#03100B;cursor:pointer;box-shadow:0 6px 24px rgba(16,217,152,.2)}button:hover{filter:brightness(1.07)}button[disabled]{opacity:.6;cursor:wait}
+.status{min-height:1.4em;font-size:13.5px;color:var(--bad)}.links{display:flex;gap:16px;flex-wrap:wrap;font-size:13.5px}a{color:var(--emerald);text-decoration:none}a:hover{text-decoration:underline;text-underline-offset:3px}
 </style></head><body><main>
+<a class="brand-row" href="/"><span class="candle-mark"><img src="/v3/assets/candle-logo.png?v=20261230-v3" alt="ProTrader three-candle logo" width="32" height="32"></span><span><strong>PRO <span>TRADER</span></strong><small>ACADEMY</small></span></a>
 <div class="tag">PRO TRADER ACADEMY · PROTRADER APP</div>
 <h1>Sign in to PROTrader</h1>
 <p>Use your Academy email and password. Your PROTrader workspace follows this account on every device and browser.</p>
@@ -54,7 +68,7 @@ button{font:600 16px inherit;min-height:46px;border:0;border-radius:8px;backgrou
 <div class="status" role="status" id="s"></div>
 <button type="submit" id="b">Sign in and continue</button>
 </form>
-<div class="links"><a href="/classroom#forgot">Forgot password?</a><a href="/classroom#enroll">Apply to the Academy</a></div>
+<div class="links"><a href="/classroom#forgot">Forgot password?</a><a href="/classroom#enroll">Apply to the Academy</a><a href="/">Back to Academy</a></div>
 </main><script src="/app-login.js"></script></body></html>"""
 
 

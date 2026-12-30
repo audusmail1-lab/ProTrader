@@ -1,0 +1,947 @@
+/* ═══════════════════════════════════════════════════════
+   Pro Trader Academy V3 — Unified Site-Wide Classroom Layer
+   Matches https://protraderacademy.company/ (Obsidian · Emerald · Cyan · Titanium)
+   Loaded last in academy/live.html so every /classroom route matches V3 1:1.
+   ═══════════════════════════════════════════════════════ */
+
+:root {
+  color-scheme: dark;
+  --bg: #04070C;
+  --surface: #09101C;
+  --card: #09101C;
+  --line: rgba(148, 163, 184, 0.16);
+  --line-strong: rgba(56, 189, 248, 0.3);
+  --text: #F1F5F9;
+  --muted: #A6B4C8;
+  --lime: #10D998;
+  --green: #10D998;
+  --ice: #38BDF8;
+  --amber: #F5B742;
+  --coral: #F43F5E;
+  --ink: #03100B;
+  --v3-display: 'Syne', system-ui, -apple-system, sans-serif;
+  --v3-ui: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+  --v3-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+body,
+body.academy-workspace,
+body.academy-public {
+  --bg: #04070C;
+  --surface: #09101C;
+  --card: #09101C;
+  --line: rgba(148, 163, 184, 0.16);
+  --text: #F1F5F9;
+  --muted: #A6B4C8;
+  --lime: #10D998;
+  --green: #10D998;
+  --ink: #03100B;
+  color-scheme: dark;
+  background:
+    radial-gradient(ellipse 68% 45% at 82% 0%, rgba(16, 217, 152, 0.10), transparent 60%),
+    radial-gradient(ellipse 60% 45% at 10% 90%, rgba(56, 189, 248, 0.08), transparent 60%),
+    #04070C;
+  background-attachment: fixed;
+  color: #F1F5F9;
+  font-family: var(--v3-ui);
+}
+
+/* ── Typography ───────────────────────────────────────── */
+body h1,
+body h2,
+body h3,
+body.academy-workspace h1,
+body.academy-workspace h2,
+body.academy-workspace h3,
+body.academy-public h1,
+body.academy-public h2,
+body.academy-public h3 {
+  font-family: var(--v3-display);
+  font-weight: 700;
+  color: #F1F5F9;
+}
+
+body h1 em,
+body h2 em,
+body.academy-workspace h1 em,
+body.academy-workspace h2 em,
+body.academy-public h1 em,
+body.academy-public h2 em {
+  font-style: normal;
+  background: linear-gradient(120deg, #10D998 0%, #38BDF8 58%, #A5F3FC 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+body p,
+body.academy-workspace p,
+body.academy-public p {
+  color: #A6B4C8;
+  font-family: var(--v3-ui);
+}
+
+body .eyebrow,
+body .badge,
+body .workspace-breadcrumb,
+body .session-index,
+body .process-rule,
+body .policy-date,
+body .continue-number,
+body .td-topbar,
+body .td-eyebrow,
+body .td-stat strong,
+body.academy-workspace .eyebrow,
+body.academy-workspace .workspace-breadcrumb,
+body.academy-workspace .session-index,
+body.academy-workspace .process-rule,
+body.academy-workspace .continue-number {
+  font-family: var(--v3-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+body .eyebrow,
+body.academy-workspace .eyebrow,
+body.academy-public .eyebrow {
+  color: #38BDF8;
+  letter-spacing: 0.14em;
+}
+
+/* ── Focus Rings ──────────────────────────────────────── */
+body :focus-visible,
+body.academy-workspace :focus-visible,
+body.academy-public :focus-visible {
+  outline: 2px solid #38BDF8 !important;
+  outline-offset: 3px;
+}
+
+/* ── Header, Real 3-Candle Logo & Navigation ──────────── */
+body > header,
+body.academy-workspace > header,
+body.academy-public > header {
+  background: rgba(4, 7, 12, 0.86) !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14) !important;
+  height: 70px;
+  min-height: 70px;
+  padding: 0 4%;
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+
+body > header .brand,
+body.academy-workspace > header .brand,
+body.academy-public > header .brand {
+  gap: 11px;
+  color: #F1F5F9;
+  font-family: var(--v3-display);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-decoration: none;
+}
+
+body > header .brand small,
+body.academy-workspace > header .brand small,
+body.academy-public > header .brand small {
+  font-family: var(--v3-mono);
+  color: #38BDF8;
+  font-size: 9px;
+  letter-spacing: 0.24em;
+  margin-top: 2px;
+}
+
+body > header .mark,
+body.academy-workspace > header .mark,
+body.academy-workspace > header .mark.v3-candle-mark {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: linear-gradient(145deg, #0D1626, #060B14) !important;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  box-shadow: 0 0 18px rgba(16, 217, 152, 0.14);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+body > header .mark.v3-candle-mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+body > header nav a,
+body.academy-workspace > header nav a,
+body.academy-public > header nav a {
+  color: #A6B4C8;
+  font-family: var(--v3-ui);
+  font-size: 13.5px;
+  font-weight: 500;
+  border-bottom: 2px solid transparent;
+  transition: color 0.16s ease, border-color 0.16s ease;
+}
+
+body > header nav a:hover,
+body.academy-workspace > header nav a:hover,
+body.academy-public > header nav a:hover {
+  color: #F1F5F9;
+}
+
+body > header nav a[data-active],
+body > header nav a[aria-current="page"],
+body.academy-workspace > header nav a[data-active],
+body.academy-workspace > header nav a[aria-current="page"],
+body.academy-public > header nav a.active {
+  color: #10D998 !important;
+  border-color: #10D998 !important;
+}
+
+body > header > .button,
+body.academy-workspace > header > .button,
+body.academy-public > header > .button {
+  background: linear-gradient(135deg, #10D998, #38BDF8) !important;
+  color: #03100B !important;
+  border: 0 !important;
+  border-radius: 9px !important;
+  font-family: var(--v3-ui);
+  font-weight: 700 !important;
+  font-size: 13px !important;
+  padding: 9px 16px !important;
+  min-height: 38px !important;
+  box-shadow: 0 4px 18px rgba(16, 217, 152, 0.2);
+}
+
+body > header > .button:hover,
+body.academy-workspace > header > .button:hover,
+body > header > .button:focus-visible,
+body.academy-workspace > header > .button:focus-visible {
+  background: linear-gradient(135deg, #10D998, #38BDF8) !important;
+  color: #03100B !important;
+  filter: brightness(1.08);
+}
+
+body.academy-workspace .site-menu,
+body .site-menu {
+  background: rgba(9, 16, 28, 0.9) !important;
+  border: 1px solid rgba(56, 189, 248, 0.28) !important;
+  border-radius: 8px;
+  color: #F1F5F9 !important;
+  font-family: var(--v3-ui);
+}
+
+/* ── Cookie Note & Footer ─────────────────────────────── */
+body > .cookie-note,
+body.academy-workspace > .cookie-note,
+body.academy-public > .cookie-note {
+  background: #070C16 !important;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14) !important;
+  color: #8EA1BC !important;
+  font-family: var(--v3-ui);
+  font-size: 12px !important;
+  padding: 8px 4% !important;
+  max-width: none !important;
+}
+
+body > .cookie-note a,
+body.academy-workspace > .cookie-note a {
+  color: #10D998 !important;
+  text-decoration: underline;
+}
+
+body > footer,
+body.academy-workspace > footer,
+body.academy-public > footer {
+  background: #050911 !important;
+  border-top: 1px solid rgba(148, 163, 184, 0.14) !important;
+  color: #A6B4C8;
+}
+
+body > footer .brand,
+body.academy-workspace > footer .brand {
+  font-family: var(--v3-display);
+  color: #F1F5F9;
+}
+
+body > footer nav a,
+body.academy-workspace > footer nav a {
+  color: #A6B4C8;
+  transition: color 0.16s ease;
+}
+
+body > footer nav a:hover,
+body.academy-workspace > footer nav a:hover {
+  color: #10D998;
+}
+
+body > footer .footer-disclaimer a,
+body.academy-workspace > footer .footer-disclaimer a {
+  color: #38BDF8 !important;
+}
+
+/* ── Breadcrumb ───────────────────────────────────────── */
+body.academy-workspace .workspace-breadcrumb {
+  color: #7A8BA3;
+}
+body.academy-workspace .workspace-breadcrumb a {
+  color: #38BDF8;
+}
+body.academy-workspace .workspace-breadcrumb [aria-current] {
+  color: #F1F5F9;
+}
+
+/* ── Buttons, Forms, Inputs & Checkboxes ──────────────── */
+body .button,
+body.academy-workspace .button,
+body.academy-public .button {
+  background: linear-gradient(135deg, #10D998, #38BDF8) !important;
+  color: #03100B !important;
+  border: 0 !important;
+  border-radius: 9px !important;
+  font-family: var(--v3-ui);
+  font-weight: 700 !important;
+  box-shadow: 0 6px 24px rgba(16, 217, 152, 0.18);
+  transition: filter 0.16s ease, transform 0.16s ease;
+}
+
+body .button:hover,
+body.academy-workspace .button:hover,
+body.academy-public .button:hover {
+  background: linear-gradient(135deg, #10D998, #38BDF8) !important;
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+}
+
+body .button.secondary,
+body.academy-workspace .button.secondary,
+body.academy-public .button.secondary {
+  background: rgba(9, 16, 28, 0.85) !important;
+  border: 1px solid rgba(148, 163, 184, 0.28) !important;
+  color: #F1F5F9 !important;
+  box-shadow: none !important;
+}
+
+body .button.secondary:hover,
+body.academy-workspace .button.secondary:hover,
+body.academy-public .button.secondary:hover {
+  background: rgba(56, 189, 248, 0.10) !important;
+  border-color: #38BDF8 !important;
+  filter: none;
+}
+
+body .text-link,
+body.academy-workspace .text-link,
+body .notice a,
+body .intro-feedback a,
+body .legal-content a:not(.button),
+body .panel label a,
+body .auth-side a {
+  color: #10D998;
+}
+
+body input,
+body select,
+body textarea,
+body.academy-workspace input,
+body.academy-workspace select,
+body.academy-workspace textarea {
+  background: #04070C !important;
+  border: 1px solid rgba(148, 163, 184, 0.22) !important;
+  border-radius: 8px !important;
+  color: #F1F5F9 !important;
+  font-family: var(--v3-ui);
+}
+
+body input:focus,
+body select:focus,
+body textarea:focus,
+body.academy-workspace input:focus,
+body.academy-workspace select:focus,
+body.academy-workspace textarea:focus {
+  border-color: #38BDF8 !important;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16);
+}
+
+body input[type="checkbox"] {
+  accent-color: #10D998;
+}
+
+.password-control input {
+  border-radius: 8px 0 0 8px !important;
+}
+
+.password-toggle {
+  background: #0F172A !important;
+  border: 1px solid rgba(148, 163, 184, 0.22) !important;
+  border-left: 0 !important;
+  border-radius: 0 8px 8px 0 !important;
+  color: #38BDF8 !important;
+  font-family: var(--v3-ui);
+  font-weight: 600;
+}
+
+.password-toggle:hover {
+  background: #162238 !important;
+  color: #F1F5F9 !important;
+}
+
+.error {
+  background: rgba(244, 63, 94, 0.12) !important;
+  border: 1px solid rgba(244, 63, 94, 0.42) !important;
+  color: #FECDD3 !important;
+  border-radius: 10px;
+}
+
+/* ── Glass Panels & Auth Layout ───────────────────────── */
+body .panel,
+body.academy-workspace .panel,
+body.academy-public .panel,
+body.academy-workspace .auth-side {
+  background: rgba(9, 16, 28, 0.88) !important;
+  border: 1px solid rgba(56, 189, 248, 0.20) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.42) !important;
+  backdrop-filter: blur(12px);
+}
+
+body.academy-workspace .auth-side .panel {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+
+body.academy-workspace .auth-form-title .eyebrow {
+  color: #38BDF8;
+}
+
+body.academy-workspace .auth-process {
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+body.academy-workspace .auth-process .process-rule {
+  color: #A6B4C8;
+}
+
+body.academy-workspace .auth-process .process-rule i {
+  background: rgba(56, 189, 248, 0.35);
+}
+
+body.academy-workspace .auth-process .auth-grid {
+  stroke: rgba(148, 163, 184, 0.13);
+}
+
+body.academy-workspace .auth-process .auth-price {
+  stroke: #10D998 !important;
+  stroke-width: 2.25;
+  filter: drop-shadow(0 0 8px rgba(16, 217, 152, 0.45));
+}
+
+body .badge,
+body.academy-workspace .badge {
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  color: #38BDF8;
+  border-radius: 999px;
+}
+
+body fieldset,
+body.academy-workspace fieldset {
+  border-color: rgba(148, 163, 184, 0.18);
+  border-radius: 10px;
+}
+
+body legend,
+body.academy-workspace legend {
+  color: #10D998;
+  font-family: var(--v3-mono);
+}
+
+/* ── Learning Rail, Classroom, Lessons & Practice ─────── */
+body.academy-workspace .learning-rail {
+  background: rgba(7, 13, 24, 0.88) !important;
+  border: 1px solid rgba(148, 163, 184, 0.14) !important;
+  border-radius: 14px;
+}
+
+body.academy-workspace .rail-avatar {
+  background: linear-gradient(135deg, #10D998, #38BDF8) !important;
+  color: #03100B !important;
+  font-weight: 800;
+}
+
+body.academy-workspace .learning-rail nav a {
+  border-radius: 9px;
+  color: #A6B4C8;
+}
+
+body.academy-workspace .learning-rail nav a:hover {
+  background: rgba(56, 189, 248, 0.08);
+  color: #F1F5F9;
+}
+
+body.academy-workspace .learning-rail nav a[aria-current="page"] {
+  background: rgba(16, 217, 152, 0.14) !important;
+  border: 1px solid rgba(16, 217, 152, 0.32) !important;
+  color: #10D998 !important;
+}
+
+body.academy-workspace .continue-panel,
+body.academy-workspace .next-class,
+body.academy-workspace .classroom-summary > div,
+body.academy-workspace .gate-path,
+.beginner-banner,
+.workspace-map,
+.example-chart,
+.sample-ticket {
+  background: linear-gradient(155deg, rgba(16, 217, 152, 0.08), rgba(9, 16, 28, 0.94)) !important;
+  border: 1px solid rgba(56, 189, 248, 0.22) !important;
+  border-radius: 14px !important;
+}
+
+body.academy-workspace .continue-number {
+  color: rgba(56, 189, 248, 0.28) !important;
+}
+
+body.academy-workspace .progress-track,
+body .progress-track {
+  background: rgba(148, 163, 184, 0.14) !important;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+body.academy-workspace .progress-track > div,
+body .progress-track > div {
+  background: linear-gradient(90deg, #10D998, #38BDF8) !important;
+}
+
+body.academy-workspace .classroom-lessons a {
+  border-color: rgba(148, 163, 184, 0.14) !important;
+}
+
+body.academy-workspace .classroom-lessons a.next-lesson,
+body.academy-workspace .classroom-lessons a:hover {
+  background: rgba(56, 189, 248, 0.08) !important;
+  border-color: rgba(56, 189, 248, 0.3) !important;
+}
+
+.map-grid button,
+.quick-check button {
+  background: #0F172A !important;
+  border: 1px solid rgba(56, 189, 248, 0.25) !important;
+  color: #F1F5F9 !important;
+  border-radius: 8px;
+}
+
+.map-grid button:hover,
+.quick-check button:hover {
+  background: rgba(56, 189, 248, 0.14) !important;
+  border-color: #38BDF8 !important;
+}
+
+.tool-explanation {
+  border-left: 3px solid #10D998 !important;
+  color: #CBD5E1 !important;
+}
+
+.ticket-math,
+.quiz-feedback:not(:empty) {
+  background: rgba(16, 217, 152, 0.12) !important;
+  border: 1px solid rgba(16, 217, 152, 0.3) !important;
+  color: #D1FAE5 !important;
+  border-radius: 8px;
+}
+
+.glossary details,
+.answer {
+  border-bottom-color: rgba(148, 163, 184, 0.16) !important;
+}
+
+.glossary summary,
+.answer summary,
+.example-chart summary {
+  color: #F1F5F9 !important;
+}
+
+/* ── Library Filters, Video Cards & #player Dialog ────── */
+.guide-filters button {
+  background: #09101C !important;
+  border: 1px solid rgba(148, 163, 184, 0.22) !important;
+  color: #A6B4C8 !important;
+  font-family: var(--v3-ui);
+  border-radius: 999px !important;
+}
+
+.guide-filters button:hover {
+  border-color: #38BDF8 !important;
+  color: #F1F5F9 !important;
+}
+
+.guide-filters button[aria-pressed="true"] {
+  background: linear-gradient(135deg, #10D998, #38BDF8) !important;
+  color: #03100B !important;
+  border-color: transparent !important;
+  font-weight: 700;
+}
+
+.guide-ribbon a {
+  background: #09101C !important;
+  border: 1px solid rgba(148, 163, 184, 0.18) !important;
+  border-radius: 10px !important;
+}
+
+.guide-ribbon a:hover {
+  border-color: #38BDF8 !important;
+}
+
+.guide-ribbon a span {
+  color: #10D998 !important;
+}
+
+body:not(.academy-public) .video-image {
+  background: #04070C !important;
+  border: 1px solid rgba(56, 189, 248, 0.22) !important;
+  border-radius: 12px !important;
+  color: #10D998 !important;
+}
+
+body:not(.academy-public) .video-card > small {
+  color: #38BDF8 !important;
+  font-family: var(--v3-mono);
+}
+
+.intro-film-preview {
+  background: #04070C !important;
+}
+
+.intro-play-label {
+  background: linear-gradient(135deg, #10D998, #38BDF8) !important;
+  color: #03100B !important;
+  font-weight: 700;
+}
+
+#player {
+  background: #070D18 !important;
+  border: 1px solid rgba(56, 189, 248, 0.3) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
+}
+
+#player::backdrop {
+  background: rgba(4, 7, 12, 0.84) !important;
+  backdrop-filter: blur(10px);
+}
+
+.player-toolbar {
+  background: #050911 !important;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16) !important;
+  color: #38BDF8 !important;
+  font-family: var(--v3-mono);
+}
+
+.tutorial-media,
+.lesson-quality {
+  background: #04070C !important;
+  border-top-color: rgba(148, 163, 184, 0.16) !important;
+  color: #A6B4C8 !important;
+}
+
+.lesson-quality select {
+  background: #0F172A !important;
+  border-color: rgba(56, 189, 248, 0.28) !important;
+  color: #F1F5F9 !important;
+  max-width: 240px !important;
+  padding: 8px 14px !important;
+  white-space: nowrap;
+}
+
+.lesson-practice {
+  background: #09101C !important;
+  border-top-color: rgba(148, 163, 184, 0.16) !important;
+  color: #F1F5F9 !important;
+}
+
+.lesson-practice[open] summary {
+  color: #10D998 !important;
+}
+
+.practice-answers button {
+  background: #0F172A !important;
+  border-color: rgba(148, 163, 184, 0.2) !important;
+  color: #CBD5E1 !important;
+  border-radius: 8px;
+}
+
+.practice-answers button:hover {
+  border-color: #38BDF8 !important;
+  background: rgba(56, 189, 248, 0.1) !important;
+}
+
+.practice-answers button[aria-pressed="true"] {
+  background: rgba(16, 217, 152, 0.14) !important;
+  border-color: #10D998 !important;
+  color: #F1F5F9 !important;
+}
+
+/* ── Toast Notification ───────────────────────────────── */
+#toast {
+  background: #070D18 !important;
+  border: 1px solid rgba(16, 217, 152, 0.45) !important;
+  color: #F1F5F9 !important;
+  border-radius: 999px !important;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+}
+
+/* ── Instructor Dashboard (.teacher-shell) ────────────── */
+.teacher-shell {
+  --td-bg: #04070C;
+  --td-panel: #09101C;
+  --td-line: rgba(148, 163, 184, 0.16);
+  --td-muted: #A6B4C8;
+  --td-accent: #10D998;
+  background: #04070C !important;
+  color: #F1F5F9 !important;
+  font-family: var(--v3-ui);
+}
+
+.teacher-shell .td-sidebar {
+  background: #070D18 !important;
+  border-right-color: rgba(148, 163, 184, 0.14) !important;
+}
+
+.teacher-shell .td-wordmark {
+  font-family: var(--v3-display);
+  color: #F1F5F9 !important;
+}
+
+.teacher-shell .td-wordmark span {
+  font-family: var(--v3-mono);
+  color: #38BDF8 !important;
+}
+
+.teacher-shell .td-sidebar nav a[aria-current="page"] {
+  background: rgba(16, 217, 152, 0.14) !important;
+  color: #10D998 !important;
+  border-color: rgba(16, 217, 152, 0.32) !important;
+}
+
+.teacher-shell .td-panel,
+.teacher-shell .td-stat,
+.teacher-shell .support-inbox .panel {
+  background: #09101C !important;
+  border-color: rgba(148, 163, 184, 0.18) !important;
+  border-radius: 12px;
+}
+
+.teacher-shell .td-button,
+.teacher-shell .td-action {
+  background: linear-gradient(135deg, #10D998, #38BDF8) !important;
+  color: #03100B !important;
+  border: 0 !important;
+  font-weight: 700;
+}
+
+.teacher-shell .td-button.td-secondary,
+.teacher-shell .td-secondary {
+  background: #0F172A !important;
+  color: #F1F5F9 !important;
+  border: 1px solid rgba(56, 189, 248, 0.28) !important;
+}
+
+.teacher-shell .td-account {
+  color: #10D998 !important;
+}
+
+.teacher-shell input,
+.teacher-shell select,
+.teacher-shell textarea {
+  background: #04070C !important;
+  border-color: rgba(148, 163, 184, 0.22) !important;
+  color: #F1F5F9 !important;
+}
+
+.teacher-shell input[type="checkbox"] {
+  accent-color: #10D998 !important;
+}
+
+.teacher-shell #td-notice:not(:empty) {
+  background: rgba(16, 217, 152, 0.12) !important;
+  border-color: rgba(16, 217, 152, 0.36) !important;
+  color: #D1FAE5 !important;
+}
+
+.teacher-shell #td-dialog {
+  background: #070D18 !important;
+  border: 1px solid rgba(56, 189, 248, 0.32) !important;
+  color: #F1F5F9 !important;
+}
+
+.teacher-shell .td-question blockquote {
+  background: rgba(56, 189, 248, 0.08) !important;
+  border-left-color: #10D998 !important;
+}
+
+.teacher-shell .td-cancel-class {
+  color: #FDA4AF !important;
+}
+
+/* ── Real Ask Alex (Matching Homepage V3) ─────────────── */
+#alex.academy-alex-launch {
+  position: fixed;
+  right: 22px;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  z-index: 95;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(16, 217, 152, 0.48);
+  background: linear-gradient(135deg, rgba(16, 217, 152, 0.94), rgba(56, 189, 248, 0.9));
+  color: #03100B;
+  font: 600 12.5px/1.2 var(--v3-ui);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42), 0 0 22px rgba(16, 217, 152, 0.2);
+}
+
+#alex.academy-alex-launch .alex-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #03100B;
+}
+
+#alex.academy-alex-launch:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+#alex-voice-host.academy-alex-panel {
+  background: #070D18 !important;
+  border: 1px solid rgba(56, 189, 248, 0.36) !important;
+  color: #F1F5F9 !important;
+  font-family: var(--v3-ui);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.72);
+}
+
+.academy-alex-panel .alex-support-bar {
+  background: #050911 !important;
+  border-bottom-color: rgba(148, 163, 184, 0.18) !important;
+  color: #F1F5F9 !important;
+}
+
+.academy-alex-panel .alex-support-bar small,
+.academy-alex-panel .alex-support-bar .alex-status {
+  color: #A6B4C8 !important;
+}
+
+.academy-alex-panel .alex-support-bar button {
+  border-color: rgba(56, 189, 248, 0.32) !important;
+  color: #38BDF8 !important;
+  font-family: var(--v3-ui);
+}
+
+.academy-alex-panel .alex-support-bar button:hover {
+  background: rgba(56, 189, 248, 0.12) !important;
+}
+
+.academy-alex-panel .alex-support-bar nav a,
+.academy-alex-panel .alex-support-bar nav button {
+  color: #10D998 !important;
+  font-family: var(--v3-ui);
+}
+
+/* ── Support Chat Widget (Academy Team Handoff) ───────── */
+#academy-chat {
+  font-family: var(--v3-ui);
+  color: #F1F5F9;
+}
+
+#chat-launch {
+  background: linear-gradient(135deg, #10D998, #38BDF8) !important;
+  border: 0 !important;
+  color: #03100B !important;
+  font-weight: 700;
+}
+
+body #academy-chat.team-support #chat-window,
+#chat-window {
+  background: #070D18 !important;
+  border: 1px solid rgba(56, 189, 248, 0.34) !important;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.72) !important;
+}
+
+.chat-header {
+  background: #050911;
+  border-bottom-color: rgba(148, 163, 184, 0.16) !important;
+}
+
+.chat-header small {
+  color: #38BDF8 !important;
+}
+
+.chat-intro {
+  background: #09101C !important;
+}
+
+.chat-intro p {
+  color: #A6B4C8 !important;
+}
+
+.chat-intro a {
+  color: #10D998 !important;
+}
+
+.chat-message {
+  background: #0C1424 !important;
+  border-color: rgba(148, 163, 184, 0.18) !important;
+}
+
+.chat-visitor {
+  background: rgba(56, 189, 248, 0.12) !important;
+  border-color: rgba(56, 189, 248, 0.28) !important;
+}
+
+.chat-human {
+  border-color: rgba(16, 217, 152, 0.45) !important;
+}
+
+#chat-form {
+  border-top-color: rgba(148, 163, 184, 0.16) !important;
+}
+
+#chat-body {
+  background: #04070C !important;
+  border-color: rgba(148, 163, 184, 0.22) !important;
+  color: #F1F5F9 !important;
+}
+
+#chat-send {
+  background: linear-gradient(135deg, #10D998, #38BDF8) !important;
+  color: #03100B !important;
+  font-weight: 700;
+}
+
+#chat-human {
+  border-color: rgba(56, 189, 248, 0.34) !important;
+  color: #38BDF8 !important;
+}
+
+/* ── Mobile Drawer Polish ─────────────────────────────── */
+@media (max-width: 760px) {
+  body.academy-workspace > header nav.open,
+  body > header nav.open {
+    background: #070D18 !important;
+    border-bottom: 1px solid rgba(56, 189, 248, 0.22) !important;
+  }
+  #alex.academy-alex-launch {
+    right: 14px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    padding: 9px 15px;
+  }
+}

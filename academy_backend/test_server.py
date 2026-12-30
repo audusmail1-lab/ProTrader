@@ -117,6 +117,7 @@ class AcademyTests(unittest.TestCase):
     def test_v3_landing_assets_are_public_and_typed(self):
         expected={
             'v3/styles.css':'text/css; charset=utf-8',
+            'v3/classroom-v3.css':'text/css; charset=utf-8',
             'v3/shader.js':'text/javascript; charset=utf-8',
             'v3/app.js':'text/javascript; charset=utf-8',
             'v3/assets/candle-logo.png':'image/png',
