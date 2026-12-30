@@ -75,7 +75,12 @@
     const inT = new Set(tt.map(fillKey)), inK = new Set(trades.map(fillKey));
     const add = trades.filter(t => !inT.has(fillKey(t)) && (t.closeTime || 0) >= floor), gone = tt.filter(t => !inK.has(fillKey(t))), delta = sum(add, t => t.pnl) - sum(gone, t => t.pnl);
     const count = (k, f) => (Number(T[k]) || 0) + add.filter(f).length - gone.filter(f).length;
-    const doc = Object.assign({}, T, {balance: +((Number(T.balance) || 0) + delta).toFixed(6), pnlToday: +((Number(T.pnlToday) || 0) + delta).toFixed(6), wins: count('wins', t => t.won), losses: count('losses', t => !t.won),
+    // A balance set by hand (to match a practice challenge, or put back) is no result of a trade: count on from the copy that was set last.
+    const setAt = d => Number(d.balanceSet && d.balanceSet.t) || 0, mineSet = setAt(M) > setAt(T), money = () => {
+      const has = new Set(mt.map(fillKey)), from = mt.length >= LIMIT ? Math.min(...mt.map(t => t.closeTime || 0)) : -Infinity;
+      return (Number(M.balance) || 0) + sum(trades.filter(t => !has.has(fillKey(t)) && (t.closeTime || 0) >= from), t => t.pnl) - sum(mt.filter(t => !inK.has(fillKey(t))), t => t.pnl);
+    };
+    const doc = Object.assign({}, T, mineSet ? {balanceSet: M.balanceSet} : {}, {balance: +(mineSet ? money() : (Number(T.balance) || 0) + delta).toFixed(6), pnlToday: +((Number(T.pnlToday) || 0) + delta).toFixed(6), wins: count('wins', t => t.won), losses: count('losses', t => !t.won),
       bestTrade: Math.max(Number(T.bestTrade) || 0, Number(M.bestTrade) || 0), posStats: delta || add.length || gone.length ? (trades.length < LIMIT ? null : T.posStats || null) : T.posStats || null,
       trades: trades.slice(-LIMIT), positions: open, orders, seq, ticket: M.ticket || T.ticket});
     return pick(doc, 'merged');

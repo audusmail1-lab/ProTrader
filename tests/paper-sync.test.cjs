@@ -66,6 +66,23 @@ test('long histories: a full list never double counts', () => {
   const m = doc({ trades: many.slice(0, 499), balance: 10699 }); m.trades = [fill(pos(900), 1, { closeTime: 1 })].concat(m.trades);
   assert.equal(P.merge(P.sign(doc({ trades: many.slice(0, 499) })), m, t, true).doc.balance, 10700);
 });
+test('a balance set by hand on one device stands, and what the other did meanwhile is counted on it', () => {
+  const a = doc({ positions: [pos(1)] }), base = P.sign(a), set = { t: 5000, to: 100000, own: 10000 };
+  const mine = Object.assign(doc({ positions: [pos(1)] }), { balance: 100000, balanceSet: set }), theirs = after(a, fill(pos(1), -50));
+  for (const [x, y] of [[mine, theirs], [theirs, mine]]) for (const inUse of [true, false]) {
+    const d = P.merge(base, x, y, inUse).doc;
+    assert.deepEqual([d.balance, d.trades.length, d.balanceSet], [99950, 1, set]);
+    const again = P.merge(P.sign(d), d, d, true); assert.ok(!again.mineNew && !again.theirsNew);
+  }
+  // set on both: the later one stands, and is not added to the first
+  const later = Object.assign({}, mine, { balance: 50000, balanceSet: { t: 6000, to: 50000, own: 10000 } });
+  for (const [x, y] of [[mine, later], [later, mine]]) assert.deepEqual([P.merge(base, x, y, true).doc.balance, P.merge(base, x, y, true).doc.balanceSet.t], [50000, 6000]);
+  // the same trade closed on both: the close that stands is the one that counts, once
+  const p = pos(1), first = Object.assign(after(mine, fill(p, -20, { closeTime: 7000 })), { balance: 99980 }), second = after(a, fill(p, -35, { closeTime: 8000 }));
+  for (const [x, y] of [[first, second], [second, first]]) assert.equal(P.merge(base, x, y, true).doc.balance, 99980);
+  const lateMine = Object.assign(after(mine, fill(p, -35, { closeTime: 8000 })), { balance: 99965 }), earlyTheirs = after(a, fill(p, -20, { closeTime: 7000 }));
+  for (const [x, y] of [[lateMine, earlyTheirs], [earlyTheirs, lateMine]]) assert.equal(P.merge(base, x, y, true).doc.balance, 99980);
+});
 test('random histories on two devices always agree afterwards, whichever saves first', () => {
   let s = 7; const rnd = n => (s = (s * 1103515245 + 12345) & 0x7fffffff) % n;
   for (let run = 0; run < 400; run++) {
@@ -79,6 +96,11 @@ test('random histories on two devices always agree afterwards, whichever saves f
     assert.deepEqual(x.trades.map(P.fillKey), y.trades.map(P.fillKey)); assert.equal(x.positions.length, y.positions.length); assert.equal(x.orders.length, y.orders.length);
     assert.equal(new Set(x.positions.concat(x.orders).map(p => p.id)).size, x.positions.length + x.orders.length);
     const again = P.merge(P.sign(x), x, x, true); assert.ok(!again.mineNew && !again.theirsNew);
+    // the same two histories, with the balance also set by hand on one of them half-way
+    const to = 1000 * (1 + rnd(100)), c = act(Object.assign(JSON.parse(JSON.stringify(a)), { balance: to, balanceSet: { t: ++clock, to, own: 1 } }));
+    const u = P.merge(base, c, b, true).doc, w = P.merge(base, b, c, false).doc, inA = new Set(a.trades.map(P.fillKey)), sinceSet = c.trades.filter(t => !inA.has(P.fillKey(t)));
+    assert.equal(u.balance, w.balance); assert.equal(u.balanceSet.to, to);
+    if (!b.trades.length) assert.equal(u.balance, to + sinceSet.reduce((n, t) => n + t.pnl, 0));
   }
 });
 test('tracking records: a closed one wins, the better mark is kept', () => {

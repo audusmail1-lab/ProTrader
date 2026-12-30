@@ -359,6 +359,17 @@ def check_phone(page, port, shots):
     assert page.evaluate("document.documentElement.dataset.theme") == "forest" and visible(page, "#insightsPane")
     ok("phone: Dark, Light, and Forest themes switch cleanly on mobile")
 
+    # a market with long prices (Bitcoin): every number shown is shown whole, and what does not fit is left out rather than run off the screen
+    for price, theme in ((p, t) for p in (48350.45, 148350.45) for t in ("light", "dark", "forest")):
+        page.evaluate(f"setThemeMode('{theme}'); document.getElementById('ohlcBar').classList.toggle('m-touch', {str(theme == 'forest').lower()})"); page.wait_for_timeout(150)
+        page.evaluate(f"(() => {{ const dp = S.dp; S.dp = 3; CH.updateOhlcLegend({{open: {price}, high: {price + 90}, low: {price - 90}, close: {price + 8.2}}}); S.dp = dp; }})()")
+        strip = page.evaluate("""(() => { const bar = document.getElementById('ohlcBar'), b = bar.getBoundingClientRect(); return {bar: [b.left, b.right], screen: innerWidth,
+            shown: [...bar.querySelectorAll('.ohlc-item')].map(e => ({t: e.innerText.trim()[0], r: e.getBoundingClientRect()})).filter(x => x.r.width && x.r.top < b.bottom).map(x => [x.t, x.r.left, x.r.right]) }; })()""")
+        assert "".join(x[0] for x in strip["shown"]) == "OHLC" and strip["bar"][1] <= strip["screen"], (price, theme, strip)
+        assert all(x[1] >= strip["bar"][0] - .5 and x[2] <= strip["bar"][1] + .5 for x in strip["shown"]), (price, theme, strip)
+    page.evaluate("document.getElementById('ohlcBar').classList.remove('m-touch'); CH.updateOhlcLegend()")
+    ok("phone: Bitcoin's long prices stay inside the strip in all three themes")
+
     # turned sideways: one header row, a short bar, the sheet collapsed to its tabs, the chart gets the height
     page.set_viewport_size({"width": 844, "height": 390}); page.wait_for_timeout(400)
     assert page.evaluate("document.documentElement.dataset.theme") == "forest"

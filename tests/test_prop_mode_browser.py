@@ -37,6 +37,8 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, ROOT)
+import prop_presets  # noqa: E402
 
 ISOLATE_FEED = """
 (() => {
@@ -611,37 +613,179 @@ def run_prop_mode_browser(tmp_dir: str, shot_dir: str = "") -> None:
 
             m_ctx.close()
 
-            # ── PART C: a guest practises a $100,000 challenge on a $10,000 Paper account ──
-            g_ctx = browser.new_context(viewport={"width": 1440, "height": 900})
-            g_page = g_ctx.new_page()
-            g_page.on("pageerror", lambda e: page_errors.append("guest: " + str(e)))
-            g_page.add_init_script(ISOLATE_FEED)
-            g_page.goto(f"{base}/app", wait_until="networkidle", timeout=25000)
-            g_page.wait_for_function(
-                "typeof CH !== 'undefined' && CH.ready && typeof PROP !== 'undefined' && PROP._state.booted && typeof OT !== 'undefined'",
-                timeout=15000,
-            )
-            g_page.evaluate(SEED_EURUSD)
-            g_page.evaluate("S.balance = 10000; PROP.open('setup')")      # what Paper starts with; the practice chart above gives itself 100,000
-            g_page.select_option("#propBrokerType", "paper_practice")
-            g_page.locator('#propModal [data-prop-act="saveAccount"]').click()
-            g_page.wait_for_function("PROP.active()", timeout=5000)
-            read = """
-              (money => {
-                if (money) S.balance = money;
-                const a = PROP.activeAccountForCurrentRoute();
-                return [S.balance, a.initial_balance, a.status, Math.round(a.daily_loss_used)];
-              })
+            # ── PART C: a practice challenge counts Paper trades, for a member and for a guest ──
+            # A closed trade is written the way OT.closePosition writes one; nothing is ordered.
+            helpers = """
+              (() => {
+                let id = 7000;
+                window.fill = (pnl, extra) => {
+                  const t = Date.now();
+                  S.trades.push(Object.assign({id: ++id, sym: 'frxEURUSD', pair: 'EUR/USD', type: 'buy', volume: 1, entry: 1.05 + id / 1e6, exit: 1.05, pnl,
+                    openTime: t - 2, closeTime: t, won: pnl >= 0, reason: 'Manual', risk0: 1000, tf: '1m', final: true, mode: 'guided'}, extra || {}));
+                  S.balance += pnl; OT.save();
+                };
+                window.stands = () => {
+                  const a = PROP.activeAccountForCurrentRoute(), r = a.paper;
+                  return [Math.round(a.balance), Math.round(a.daily_loss_used), a.status, r.count, r.ended && r.ended.kind];
+                };
+                window.ticket = risk => {
+                  S.riskPct = risk; const q = otQuote(S.sym);
+                  TK.side = 'buy'; TK.type = 'market'; TK.slOn = true; TK.sl = +(q.bid - 0.002).toFixed(5); TK.auto = true;
+                  OT.sizeToRisk(true); OT.render(); OT.validate();
+                  return [PROP._state.lastPreTrade.decision, PROP._state.lastPreTrade.msg];
+                };
+              })()
             """
-            guest = g_page.evaluate(read, None)
-            assert guest == [10000, 100000, "safe", 0], f"The gap between Paper and the challenge was read as a loss: {guest}"
-            # matched to the challenge, a real loss still counts
-            assert g_page.evaluate(read, 100000) == [100000, 100000, "safe", 0]
-            assert g_page.evaluate(read, 96000)[2:] == ["caution", 4000]
-            assert g_page.evaluate(read, 95600)[2:] == ["danger", 4400]
-            assert g_page.evaluate(read, 94900)[2:] == ["breached", 5100]
-            assert g_page.evaluate(read, 89000)[2:] == ["breached", 11000]
-            g_ctx.close()
+            for who in ("member", "guest"):
+                c_ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+                if who == "member":
+                    c_ctx.add_cookies([{"name": "pt_session", "value": session_token, "domain": "127.0.0.1", "path": "/"}])
+                c_page = c_ctx.new_page()
+                c_page.on("pageerror", lambda e, w=who: page_errors.append(f"{w}: {e}"))
+                c_page.add_init_script(ISOLATE_FEED)
+                ready = "typeof CH !== 'undefined' && CH.ready && typeof PROP !== 'undefined' && PROP._state.booted && typeof OT !== 'undefined'"
+                c_page.goto(f"{base}/app", wait_until="networkidle", timeout=25000)
+                c_page.wait_for_function(ready, timeout=15000)
+                c_page.evaluate(SEED_EURUSD)
+                c_page.evaluate("S.balance = 10000; S.trades = []; OT.save()")      # what Paper starts with; the practice chart above gives itself 100,000
+                c_page.evaluate(helpers)
+                c_page.evaluate("fill(-400)")                                       # before the challenge: never counted
+                if who == "member":                                                   # the account from part A is this member's too: put it away
+                    c_page.evaluate("Promise.all(PROP._state.accounts.map(a => fetch('/api/prop/accounts/' + a.id, {method: 'DELETE', credentials: 'same-origin'}))).then(() => PROP.refresh())")
+                    c_page.wait_for_function("PROP._state.accounts.length === 0", timeout=5000)
+
+                # Paper holds a tenth of the challenge: that gap is no loss, it is said, and one press closes it for good
+                c_page.evaluate("PROP.open('setup')")
+                if who == "member":                                                   # a form nobody typed in gives each firm's own rules, for every firm and phase
+                    sent = c_page.evaluate("""
+                      async () => {
+                        const real = window.fetch, sent = [], pause = ms => new Promise(ok => setTimeout(ok, ms));
+                        window.fetch = (u, o) => /\\/accounts$/.test(String(u)) && o && o.method === 'POST'
+                          ? (sent.push(JSON.parse(o.body)), Promise.resolve(new Response('{"detail":"kept out by the test"}', {status: 503, headers: {'Content-Type': 'application/json'}}))) : real(u, o);
+                        try {
+                          for (const p of PROP._state.presets) for (const ph of ['phase_1', 'phase_2', 'funded']) {
+                            document.querySelector(`#propModal [data-prop-preset="${p.preset_id || p.id}"]`).click(); await pause(30);
+                            const sel = document.querySelector('#pfPhase'); sel.value = ph; sel.dispatchEvent(new Event('change', {bubbles: true})); await pause(30);
+                            document.querySelector('#propModal [data-prop-act="saveAccount"]').click(); await pause(40);
+                          }
+                        } finally { window.fetch = real; }
+                        return sent;
+                      }
+                    """)
+                    assert len(sent) == 3 * len(prop_presets.PRESETS)
+                    for d in sent:
+                        got, own = (prop_presets.resolve_account_rules(d["preset_id"], d["phase"], o) for o in (d["rules_config"], None))
+                        assert got == own, (d["preset_id"], d["phase"], {k: (got[k], own[k]) for k in own if got[k] != own[k]})
+                    c_page.evaluate("document.querySelector('#propModal [data-prop-preset=FTMO_2STEP_STANDARD]').click()")
+                c_page.select_option("#propBrokerType", "paper_practice")
+                c_page.locator('#propModal [data-prop-act="saveAccount"]').click()
+                c_page.wait_for_function("PROP.active()", timeout=5000)
+                c_page.evaluate("PROP.close()")
+                assert c_page.evaluate("stands()") == [100000, 0, "safe", 0, None], f"{who}: a fresh challenge starts clean"
+                strip = c_page.locator("#propHudBar .prop-paper-note")
+                assert "Paper holds $9,600, this challenge $100,000" in strip.inner_text(), f"{who}: {strip.inner_text()}"
+                c_page.locator('#propHudBar [data-prop-act="matchPaper"]').click()
+                c_page.wait_for_function("S.balance === 100000", timeout=5000)
+                assert strip.count() == 0
+                assert '"balance":100000' in c_page.evaluate("localStorage.getItem(TRADE_STORE_KEY)"), f"{who}: the matched balance is kept, not just shown"
+
+                # APEX's own record, arriving later, does not put the balance back to where APEX stands
+                c_page.evaluate("""
+                  (async () => {
+                    const real = window.fetch, kept = S.trades; S.trades = [];
+                    window.toApex = [];
+                    window.fetch = (u, o) => String(u).includes('/api/apex/paper-sync') ? (o && o.method === 'POST' && toApex.push(JSON.parse(o.body).balance), Promise.resolve(new Response(JSON.stringify({online: true, activeAccountKind: 'paper', balance: 9712.5, openPositions: [], closedFills: []}), {headers: {'Content-Type': 'application/json'}}))) : real(u, o);
+                    try { await APEX_SYNC.pull(true); } finally { window.fetch = real; S.trades = kept; }
+                  })()
+                """)
+                assert c_page.evaluate("S.balance") == 100000, f"{who}: APEX's record undid the matched balance"
+                assert c_page.evaluate("toApex") == [100000], f"{who}: APEX is told of it, once: {c_page.evaluate('toApex')}"
+
+                # a trade of exactly the cap goes through, a bigger one is refused with the size that fits
+                assert c_page.evaluate("ticket(1)")[0] == "ALLOW", f"{who}: 1% with a 1% cap: {c_page.evaluate('ticket(1)')}"
+                c_page.evaluate("TK.auto = false; OT.setLots(8); OT.render(); OT.validate()")
+                big = c_page.evaluate("[PROP._state.lastPreTrade.decision, PROP._state.lastPreTrade.msg]")
+                assert big[0] == "RESIZE_SUGGESTED" and "Your cap is $1,000 a trade" in big[1], f"{who}: {big}"
+
+                # results count as they close; APEX's own do not
+                c_page.wait_for_timeout(20)
+                c_page.evaluate("fill(-1500)")
+                c_page.evaluate("fill(-900, {id: 'apex-1', mode: 'apex', reason: 'APEX stop'})")
+                assert c_page.evaluate("stands()") == [98500, 1500, "safe", 1, None], f"{who}: {c_page.evaluate('stands()')}"
+                assert "App-Calculated from 1 Paper trade since" in c_page.locator("#propHudBar").inner_text()
+                c_page.evaluate("fill(-2200)")
+                assert c_page.evaluate("stands()") == [96300, 3700, "caution", 2, None]
+                left = c_page.evaluate("ticket(1)")
+                assert left[0] == "RESIZE_SUGGESTED" and "of safe room is left" in left[1], f"{who}: {left}"
+
+                # a new day gives the daily room back; the overall loss stays
+                assert c_page.evaluate("(() => { const real = Date.now; Date.now = () => real() + 864e5; try { return stands(); } finally { Date.now = real; } })()") == [96300, 0, "safe", 2, None]
+
+                # past the firm's limit it is over, stays over after a reload, and the ticket says so
+                c_page.evaluate("fill(-1400)")
+                c_page.evaluate("fill(4000)")
+                assert c_page.evaluate("stands()")[2:] == ["breached", 4, "daily"]
+                over = c_page.evaluate("ticket(1)")
+                assert over[0] == "BLOCK" and "the daily loss limit ($5,000) was reached on" in over[1], f"{who}: {over}"
+                assert "This attempt is over" in strip.inner_text()
+                if who == "member":                                                   # the balance and the trades reach the account before the page goes
+                    c_page.wait_for_timeout(3600)
+                c_page.reload(wait_until="networkidle")
+                c_page.wait_for_function(ready + " && PROP.active()", timeout=15000)
+                c_page.evaluate(helpers)
+                assert c_page.evaluate("stands()")[2:] == ["breached", 4, "daily"], f"{who}: after a reload {c_page.evaluate('stands()')}"
+
+                # a new attempt is asked for twice, starts clean, and puts a matched Paper account back at the challenge size
+                again = c_page.locator('#propHudBar [data-prop-act="newAttempt"]')
+                again.click()
+                assert again.inner_text() == "Tap again to start over" and c_page.evaluate("stands()")[2] == "breached"
+                again.click()
+                c_page.wait_for_function("stands()[2] === 'safe'", timeout=5000)
+                assert c_page.evaluate("[...stands(), S.balance]") == [100000, 0, "safe", 0, None, 100000]
+
+                # Paper can go back to what it held before it was matched; the challenge keeps its own count
+                c_page.evaluate("PROP.open('overview')")
+                back = c_page.locator('#propModal [data-prop-act="paperBack"]')
+                assert back.inner_text() == "Put Paper back to $9,600", f"{who}: {back.inner_text()}"
+                assert ("on any of your devices" in c_page.locator("#propModal").inner_text()) == (who == "member"), f"{who}: a guest's trades stay on this device"
+                back.click()
+                c_page.wait_for_function("S.balance === 9600", timeout=5000)
+                assert back.count() == 0 and c_page.evaluate("stands()") == [100000, 0, "safe", 0, None]
+                c_page.evaluate("PROP.close()")
+                assert "Paper holds $9,600, this challenge $100,000" in strip.inner_text()
+                c_page.locator('#propHudBar [data-prop-act="matchPaper"]').click()
+                c_page.wait_for_function("S.balance === 100000 && S.balanceSet.own === 9600", timeout=5000)
+
+                # an open trade counts while it runs: one bad price ends nothing, a limit touched for two seconds does, even if price comes back
+                c_page.evaluate(SEED_EURUSD)
+                c_page.evaluate("""
+                  (() => {
+                    const base = otQuote; window.shift = 0;
+                    otQuote = (...a) => { const q = base(...a); return Object.assign({}, q, {bid: q.bid + shift, ask: q.ask + shift}); };
+                    TR.positions.push({id: 8001, symbol: 'frxEURUSD', label: 'EUR/USD', side: 'buy', volume: 10, entry: base('frxEURUSD').bid, sl: 1, tp: null, margin: 0, trail: 0, openTime: Date.now(), tf: '1m', mode: 'guided'});
+                    shift = -0.0052;
+                  })()
+                """)
+                assert c_page.evaluate("stands()")[1:3] == [5200, "danger"], f"{who}: {c_page.evaluate('stands()')}"
+                c_page.evaluate("shift = 0")
+                c_page.wait_for_timeout(2500)
+                assert c_page.evaluate("stands()")[1:3] == [0, "safe"], f"{who}: one bad price ended the attempt"
+                c_page.evaluate("shift = -0.0052")
+                c_page.wait_for_function("stands()[2] === 'breached'", timeout=6000)
+                c_page.evaluate("shift = 0.001")
+                assert c_page.evaluate("stands()")[2:] == ["breached", 1, "daily"]
+                if who == "member":                                                   # every device is told
+                    c_page.wait_for_function("(async () => (await (await fetch('/api/prop/accounts', {credentials: 'same-origin'})).json()).accounts.some(a => (a.rules_config.paper_ended || {}).kind === 'daily'))()", timeout=5000)
+
+                # a press on the bar is not lost while its numbers move
+                off = c_page.locator('#propHudBar [data-prop-act="toggleOff"]')
+                off.hover()
+                c_page.mouse.down()
+                c_page.evaluate("shift = 0.002; OT.save()")
+                c_page.wait_for_timeout(300)
+                c_page.mouse.up()
+                c_page.wait_for_function("!PROP.active()", timeout=5000)
+                c_ctx.close()
             browser.close()
 
         non_preview_console = [

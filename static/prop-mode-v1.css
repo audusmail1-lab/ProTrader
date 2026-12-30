@@ -272,6 +272,18 @@ button.prop-tag:hover {
   font-weight: 600;
 }
 
+/* tick boxes keep their size and stay beside their words, whatever the page does to inputs */
+.prop-check-row input[type="checkbox"] { flex: 0 0 18px; width: 18px; height: 18px; min-height: 0; margin: 0; }
+
+/* What a practice challenge says about itself: over, passed, or Paper holding another amount */
+.prop-paper-note > span { flex: 1 1 200px; line-height: 1.4; }
+@media (max-width: 480px) { .prop-paper-note { justify-content: flex-start; } .prop-paper-note > span { flex-basis: 100%; } }
+[data-theme] .prop-paper-note[data-tone="bad"] { border-color: rgba(242, 54, 69, 0.5); background: rgba(242, 54, 69, 0.12); color: var(--red-lt); }
+[data-theme] .prop-paper-note[data-tone="good"] { border-color: rgba(16, 185, 129, 0.5); background: rgba(16, 185, 129, 0.12); color: var(--green-lt); }
+[data-theme] .prop-paper-note[data-tone="info"] { border-color: var(--bd-2); background: var(--bg-3); color: var(--tx-1); font-weight: 500; }
+[data-theme="light"] .prop-paper-note[data-tone="bad"] { color: var(--red); }
+[data-theme="light"] .prop-paper-note[data-tone="good"] { color: var(--green); }
+
 /* Meters Grid */
 .prop-meters {
   display: grid;

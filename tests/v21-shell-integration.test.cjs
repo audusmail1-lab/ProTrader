@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v187-practice-prop', () => {
-  assert.match(html, /const SHELL_BUILD = 'v187-practice-prop';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v187-practice-prop';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v188-prop-counts-paper', () => {
+  assert.match(html, /const SHELL_BUILD = 'v188-prop-counts-paper';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v188-prop-counts-paper';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -33,7 +33,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v187
     '/static/journal-pro-v1.js?v=v186-20261229',
     '/static/journal-v3.js?v=v186-20261229',
     '/static/events-v1.js?v=v155-20261225',
-    '/static/paper-sync.js?v=v136-20261223',
+    '/static/paper-sync.js?v=v188-20261229',
     '/static/day-core.js?v=v137-20261223',
     '/static/plan-watch.js?v=v186-20261229',
     '/static/plan-score.js?v=v186-20261229',
@@ -44,7 +44,7 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v187
     '/static/replay-core.js?v=v136-20261223',
     '/static/trade-review-v1.js?v=v147-20261224',
     '/static/trade-review-v1.css?v=v182-quant-icons',
-    '/static/day-v1.css?v=v186-20261229',
+    '/static/day-v1.css?v=v188-20261229',
     '/static/sessions-v1.js?v=v103-20261215',
     '/static/frvp-poc-v1.js?v=v145-20261224',
     '/static/multichart-v1.js?v=v151-20261225',
@@ -55,8 +55,9 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v187
     '/static/video-studio-v1.js?v=v158-20261225',
     '/static/patterns-v1.css?v=v110-20261215',
     '/static/patterns-v1.js?v=v136-20261223',
-    '/static/prop-mode-v1.css?v=v119-20261216',
-    '/static/prop-mode-v1.js?v=v187-20261229',
+    '/static/prop-mode-v1.css?v=v188-20261229',
+    '/static/prop-paper.js?v=v188-20261229',
+    '/static/prop-mode-v1.js?v=v188-20261229',
     '/static/pro-indicators-v1.css?v=v133-20261222',
     '/static/pro-indicators-schema.js?v=v133-20261222',
     '/static/pro-indicators-engine.js?v=v133-20261222',

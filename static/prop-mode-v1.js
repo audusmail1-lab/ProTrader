@@ -89,6 +89,7 @@
   };
 
   /* ── Verified 2026 Fallback Presets (synced with prop_presets.py) ── */
+  /* For the first second, and for when the server cannot be reached; prop_presets.py is the original. tests/test_prop_paper.py keeps the two the same. */
   const DEFAULT_PRESETS = [
     {
       preset_id: 'FTMO_2STEP_STANDARD',
@@ -98,6 +99,7 @@
       reset_time: '00:00:00',
       drawdown_model: 'STATIC',
       daily_loss_basis: 'day_start_balance',
+      daily_loss_amount_basis: 'initial_balance',
       equity_based_loss_check: true,
       include_floating_swaps_fees: true,
       us_ctrader_supported: false,
@@ -118,6 +120,7 @@
       reset_time: '00:00:00',
       drawdown_model: 'STATIC',
       daily_loss_basis: 'day_start_balance',
+      daily_loss_amount_basis: 'initial_balance',
       equity_based_loss_check: true,
       include_floating_swaps_fees: true,
       us_ctrader_supported: false,
@@ -138,6 +141,7 @@
       reset_time: '00:00:00',
       drawdown_model: 'STATIC',
       daily_loss_basis: 'max_of_balance_equity',
+      daily_loss_amount_basis: 'daily_baseline',
       equity_based_loss_check: true,
       include_floating_swaps_fees: true,
       us_ctrader_supported: false,
@@ -158,6 +162,7 @@
       reset_time: '00:00:00',
       drawdown_model: 'STATIC',
       daily_loss_basis: 'day_start_balance',
+      daily_loss_amount_basis: 'daily_baseline',
       equity_based_loss_check: true,
       include_floating_swaps_fees: true,
       us_ctrader_supported: false,
@@ -178,6 +183,7 @@
       reset_time: '00:00:00',
       drawdown_model: 'STATIC',
       daily_loss_basis: 'initial_balance',
+      daily_loss_amount_basis: 'initial_balance',
       equity_based_loss_check: true,
       include_floating_swaps_fees: true,
       us_ctrader_supported: false,
@@ -199,6 +205,7 @@
       reset_time: '00:00:00',
       drawdown_model: 'STATIC',
       daily_loss_basis: 'max_of_balance_equity',
+      daily_loss_amount_basis: 'daily_baseline',
       equity_based_loss_check: true,
       include_floating_swaps_fees: true,
       us_ctrader_supported: false,
@@ -207,8 +214,8 @@
       api_bot_policy: 'cBots/Open API allowed within news & arbitrage rules.',
       notes: 'Phase 1 target defaults to 8% (editable to 10%). Min 3 profitable days (>=0.5%). ±2m news window in ALL phases.',
       phases: {
-        phase_1: { profit_target_pct: 8.0, daily_loss_pct: 5.0, max_loss_pct: 10.0, min_trading_days: 3, consistency_cap_pct: null, news_restriction_enabled: true, news_window_minutes_before: 2, news_window_minutes_after: 2, weekend_holding_allowed: true },
-        phase_2: { profit_target_pct: 5.0, daily_loss_pct: 5.0, max_loss_pct: 10.0, min_trading_days: 3, consistency_cap_pct: null, news_restriction_enabled: true, news_window_minutes_before: 2, news_window_minutes_after: 2, weekend_holding_allowed: true },
+        phase_1: { profit_target_pct: 8.0, daily_loss_pct: 5.0, max_loss_pct: 10.0, min_trading_days: 3, min_profitable_day_pct: 0.5, consistency_cap_pct: null, news_restriction_enabled: true, news_window_minutes_before: 2, news_window_minutes_after: 2, weekend_holding_allowed: true },
+        phase_2: { profit_target_pct: 5.0, daily_loss_pct: 5.0, max_loss_pct: 10.0, min_trading_days: 3, min_profitable_day_pct: 0.5, consistency_cap_pct: null, news_restriction_enabled: true, news_window_minutes_before: 2, news_window_minutes_after: 2, weekend_holding_allowed: true },
         funded: { profit_target_pct: null, daily_loss_pct: 5.0, max_loss_pct: 10.0, min_trading_days: 0, consistency_cap_pct: null, news_restriction_enabled: true, news_window_minutes_before: 2, news_window_minutes_after: 2, weekend_holding_allowed: true }
       }
     },
@@ -216,10 +223,11 @@
       preset_id: 'CUSTOM_PROP',
       firm: 'Custom Prop',
       program: 'Custom Rulebook',
-      reset_timezone: 'UTC',
+      reset_timezone: 'Europe/Prague',
       reset_time: '00:00:00',
       drawdown_model: 'STATIC',
       daily_loss_basis: 'day_start_balance',
+      daily_loss_amount_basis: 'daily_baseline',
       equity_based_loss_check: true,
       include_floating_swaps_fees: true,
       us_ctrader_supported: true,
@@ -227,9 +235,9 @@
       api_bot_policy: 'User-defined custom prop or personal discipline rules.',
       notes: 'Editable template supporting all 5 drawdown models & Paper/Demo practice.',
       phases: {
-        phase_1: { profit_target_pct: 8.0, daily_loss_pct: 4.0, max_loss_pct: 8.0, min_trading_days: 3, consistency_cap_pct: null, news_restriction_enabled: false, news_window_minutes_before: 2, news_window_minutes_after: 2, weekend_holding_allowed: true },
-        phase_2: { profit_target_pct: 5.0, daily_loss_pct: 4.0, max_loss_pct: 8.0, min_trading_days: 3, consistency_cap_pct: null, news_restriction_enabled: false, news_window_minutes_before: 2, news_window_minutes_after: 2, weekend_holding_allowed: true },
-        funded: { profit_target_pct: null, daily_loss_pct: 4.0, max_loss_pct: 8.0, min_trading_days: 0, consistency_cap_pct: null, news_restriction_enabled: false, news_window_minutes_before: 2, news_window_minutes_after: 2, weekend_holding_allowed: true }
+        phase_1: { profit_target_pct: 8.0, daily_loss_pct: 5.0, max_loss_pct: 10.0, min_trading_days: 3, consistency_cap_pct: null, news_restriction_enabled: false, news_window_minutes_before: 2, news_window_minutes_after: 2, weekend_holding_allowed: true },
+        phase_2: { profit_target_pct: 5.0, daily_loss_pct: 5.0, max_loss_pct: 10.0, min_trading_days: 3, consistency_cap_pct: null, news_restriction_enabled: false, news_window_minutes_before: 2, news_window_minutes_after: 2, weekend_holding_allowed: true },
+        funded: { profit_target_pct: null, daily_loss_pct: 5.0, max_loss_pct: 10.0, min_trading_days: 0, consistency_cap_pct: null, news_restriction_enabled: false, news_window_minutes_before: 2, news_window_minutes_after: 2, weekend_holding_allowed: true }
       }
     }
   ];
@@ -345,20 +353,188 @@
   /* Runs on the app's own Paper account. The setup form saves 'paper_practice'. */
   const isPractice = a => ['paper', 'paper_practice', 'practice'].includes(String((a && a.broker_type) || 'paper').toLowerCase());
 
+  /* ── A practice challenge: the Paper account stands in for the broker ──
+     Every Paper trade opened since the attempt began counts, on any device, by the firm's own rules. The trades come from the
+     journal (this device's and the ones the server keeps), the sums are in static/prop-paper.js. APEX's trades are not the
+     trader's and are left out, as they are in Your Trading Day. */
+  // Nothing was counted before this build. Older challenges start here, so past losses cannot stop anyone.
+  const COUNT_FROM = Date.UTC(2026, 11, 30, 7, 30);
+  const PAPER_KEY = 'protrader.prop.paper.v1';      // what this device has seen of an attempt: its best equity, and a limit an open trade touched
+  let paperMem = null, bookOf = null, books = new Map();
+  const low = {};
+  const cash = v => money(v).replace(/\.00$/, '');      // in a sentence: $5,000, not $5,000.00
+  const city = tz => String(tz || 'UTC').split('/').pop().replace(/_/g, ' ');
+  const when = ms => new Date(ms).toLocaleString('en-GB', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}).replace(',', '');
+
+  function paperSince(a) {
+    const cfg = a.rules_config || {}, made = a._local ? parseInt(String(a.id).slice(8), 36) || 0 : num(a.created_at, 0) * 1000;
+    return Math.round(Math.max(COUNT_FROM, made, num(cfg.paper_since, 0) * 1000));
+  }
+  function paperSeen(a) {
+    if (!paperMem) { try { paperMem = JSON.parse(localStorage.getItem(PAPER_KEY)) || {}; } catch (_) { paperMem = {}; } }
+    const m = paperMem[a.id], at = paperSince(a);
+    return m && m.since === at ? m : (paperMem[a.id] = {since: at});
+  }
+  const keepSeen = () => { try { localStorage.setItem(PAPER_KEY, JSON.stringify(paperMem)); } catch (_) {} };
+
+  function paperRules(a) {
+    const R = a.resolved_rules, cfg = a.rules_config || {}, base = presetById(a.preset_id) || {}, phase = a.phase || 'phase_1';
+    const ph = R || Object.assign({}, (base.phases || {})[phase], (cfg.phases || {})[phase]);      // signed in, the server has settled them already
+    const pick = (k, d) => R && R[k] != null ? R[k] : cfg[k] != null && cfg[k] !== '' ? cfg[k] : base[k] != null ? base[k] : d;
+    return {
+      model: pick('drawdown_model', 'STATIC'), basis: pick('daily_loss_basis', 'day_start_balance'), amountBasis: pick('daily_loss_amount_basis', ''),
+      dailyPct: num(ph.daily_loss_pct, 5), maxPct: num(ph.max_loss_pct, 10), minDayPct: num(ph.min_profitable_day_pct, 0), consistencyPct: num(ph.consistency_cap_pct, 0),
+      buffer: num(a.safety_buffer_pct, 15), tz: pick('reset_timezone', 'Europe/Prague'), reset: pick('reset_time', '00:00:00'),
+      riskPct: num(R ? R.max_risk_per_trade_pct : a.max_risk_per_trade_pct, 1), phase: ph,
+    };
+  }
+
+  function paperTrades(since) {
+    let E = null; try { E = window.JV3.dayEngine(); } catch (_) {}
+    if (!E || bookOf !== E) { bookOf = E; books = new Map(); }
+    let out = books.get(since); if (out) return out;
+    out = {fills: [], spans: [], keys: new Set(), ledgers: new Map()};
+    (E ? E.POS : []).forEach(p => {
+      if (p.account !== 'paper' || p.mode === 'apex' || !p.fills.length) return;
+      const from = p.openTime || p.fills[0].closeTime; if (from < since) return;
+      p.fills.forEach(f => out.fills.push({t: f.closeTime, pnl: f.c / 100}));
+      out.spans.push({from, to: p.closeTime}); out.keys.add(p.key);
+    });
+    books.set(since, out); return out;
+  }
+
+  /* Where the attempt stands this moment. Null when the sums are not on the page. */
+  function paperNow(a) {
+    const P = window.PROP_PAPER; if (!P || typeof S === 'undefined' || typeof TR === 'undefined') return null;
+    const since = paperSince(a), rules = paperRules(a), T = paperTrades(since), open = TR.positions.filter(p => !p._apexManaged && (p.openTime || 0) >= since);
+    const key = [a.initial_balance, JSON.stringify(rules), open.map(p => `${p.id}@${p.openTime}`).join()].join('|');
+    let L = T.ledgers.get(key);
+    if (!L) T.ledgers.set(key, L = P.ledger({initial: num(a.initial_balance, 100000), since, rules, fills: T.fills, spans: T.spans.concat(open.map(p => ({from: p.openTime, to: Infinity})))}));
+    let floating = 0, unpriced = 0;
+    open.forEach(p => { const q = otQuote(p.symbol), v = q && q.ok ? otPnl(p.side, p.entry, p.side === 'buy' ? q.bid : q.ask, p.volume, p.symbol) : null; if (v == null) unpriced++; else floating += v; });
+    const m = paperSeen(a), kept = (a.rules_config || {}).paper_ended, ended = kept && num(kept.since, 0) === since ? kept : m.ended;
+    const r = P.standing(L, {now: Date.now(), floating, peak: m.peak, out: ended});
+    return Object.assign(r, {since, rules, unpriced, open: open.length, count: new Set([...T.keys, ...open.map(p => `paper|id${p.id}@${p.entry}`)]).size, gap: S.balance - r.balance});
+  }
+
+  function onPaper(a, r) {
+    const R = r.rules, phase = a.phase || 'phase_1';
+    return Object.assign({}, a, {
+      balance: r.balance, equity: r.equity, day_start_balance: r.dayBalance, day_start_equity: r.dayBalance, hwm_balance: r.topBalance, hwm_equity: r.topEquity,
+      daily_loss_limit: r.dailyLimit, daily_loss_floor: r.dailyFloor, daily_loss_used: r.dailyUsed, daily_loss_room: Math.max(0, r.dailyRoom),
+      max_loss_limit: r.maxLimit, max_loss_floor: r.maxFloor, max_loss_used: r.maxUsed, max_loss_room: Math.max(0, r.maxRoom), safety_buffer_room: Math.max(0, r.safeRoom),
+      safety_buffer_pct: R.buffer, drawdown_model: R.model, reset_timezone: R.tz, rules_config: Object.assign({}, a.rules_config, {phases: {[phase]: R.phase}}),
+      trading_days_completed: r.days, best_day_profit: Math.max(0, r.bestDay), total_net_profit: r.net, consistency_share_pct: r.share, max_risk_per_trade_pct: R.riskPct,
+      profit_progress_pct: null, effective_max_risk_pct: null, protect_the_pass_active: false, protect_the_pass_tier: '', protect_the_pass_reason: '', coach_tip: null,
+      is_breached: !!r.ended, paper: r,
+      // a practice account only disconnects when that is played from the Command Center; a limit just touched warns until it is certain
+      status: a.connection_state === 'disconnected' ? 'disconnected' : r.out && !r.ended ? 'danger' : window.PROP_PAPER.status(r, a.is_daily_locked),
+    });
+  }
+
+  /* While the app is open the open account is watched too: a limit touched by equity ends the attempt even if price comes back.
+     It has to be seen twice, two seconds apart, with a live price for every open trade: one bad tick ends nothing. */
+  function watchPaper() {
+    let dirty = false;
+    STATE.accounts.forEach(a => {
+      if (!a || !a.is_enabled || !isPractice(a)) return;
+      const r = paperNow(a); if (!r) return;
+      const m = paperSeen(a), now = Date.now();
+      if (r.unpriced) { delete low[a.id]; return; }
+      if (/EQUITY|LOCK/.test(r.rules.model) && r.topEquity > num(m.peak, 0) + .005) { m.peak = +r.topEquity.toFixed(2); dirty = true; }
+      if (r.out && !r.ended) {
+        if (!low[a.id]) low[a.id] = now;
+        else if (now - low[a.id] >= 2000) {
+          m.ended = {since: r.since, t: now, kind: r.maxRoom <= 0 ? 'max' : 'daily'}; r.ended = m.ended; delete low[a.id]; dirty = true;
+        }
+      } else delete low[a.id];
+      // the account is told, so every device shows the same; without a connection it is tried again each minute
+      if (m.ended && !m.sent && !a._local && STATE.signedIn && now - num(m.tried, 0) > 60000) {
+        m.tried = now;
+        apiFetch(`/accounts/${encodeURIComponent(a.id)}`, {method: 'PATCH', body: {rules_config: {paper_ended: m.ended}}}).then(x => { m.sent = 1; keepSeen(); if (x && x.account) updateAccountInState(x.account); }).catch(() => {});
+      }
+      if (r.ended && m.told !== r.ended.t) { m.told = r.ended.t; dirty = true; if (now - r.ended.t < 600000) toast(`Your practice challenge ended: ${endedText(r)}.`, 7000); }
+    });
+    if (dirty) { keepSeen(); renderAll(true); if (typeof OT !== 'undefined') OT.render(); }
+  }
+  const endedText = r => `the ${r.ended && r.ended.kind === 'max' ? 'overall' : 'daily'} loss limit (${cash(r.ended && r.ended.kind === 'max' ? r.maxLimit : r.dailyLimit)}) was reached on ${when(r.ended ? r.ended.t : Date.now())}`;
+
+  /* Puts the Paper balance at the challenge size, so a 1% trade there is 1% of the challenge. What Paper held before is remembered, for the way back. */
+  function setPaper(amount, back) {
+    const v = num(amount, 0); if (!(v > 0) || typeof S === 'undefined') return;
+    const own = back ? null : S.balanceSet && S.balanceSet.own > 0 ? S.balanceSet.own : +num(S.balance, 0).toFixed(2);
+    S.balance = +v.toFixed(2); S.balanceSet = {t: Date.now(), to: S.balance, own};
+    try { OT.save(); } catch (_) {}
+    ['updateBalDisplay', 'renderPortfolio', 'renderAcctChip'].forEach(f => { try { if (typeof window[f] === 'function') window[f](); } catch (_) {} });
+    try { if (TK.auto) OT.sizeToRisk(true); OT.render(); OT.renderRisk(); } catch (_) {}
+  }
+  const apexToo = () => { try { return window.APEX_SYNC.linked() ? " APEX's practice account follows." : ''; } catch (_) { return ''; } };      // the owner's two share one balance
+  const paperOwn = () => { const own = typeof S !== 'undefined' && S.balanceSet ? num(S.balanceSet.own, 0) : 0; return own > 0 && Math.abs(own - S.balance) > .004 ? own : 0; };
+
+  async function savePaperNote(raw, keep, extra) {
+    if (STATE.serverAvailable && STATE.signedIn && !raw._local) {
+      const res = await apiFetch(`/accounts/${encodeURIComponent(raw.id)}`, {method: 'PATCH', body: Object.assign({rules_config: keep}, extra)});
+      if (res && res.account) updateAccountInState(res.account);
+    } else { Object.assign(raw, extra, {rules_config: Object.assign({}, raw.rules_config, keep)}); saveLocalPreview(); }
+  }
+
+  /* A clean slate: trades opened from now on count, nothing before. Asked twice, because it cannot be taken back. */
+  async function newAttempt(id) {
+    const raw = STATE.accounts.find(x => x.id === id); if (!raw) return;
+    if (!STATE.sure || STATE.sure.id !== id || Date.now() - STATE.sure.at > 6000) { STATE.sure = {id, at: Date.now()}; renderAll(); setTimeout(() => { if (STATE.sure && Date.now() - STATE.sure.at > 5900) { STATE.sure = null; renderAll(true); } }, 6100); return; }
+    STATE.sure = null;
+    try { await savePaperNote(raw, {paper_since: Date.now() / 1000, paper_ended: null}, {is_breached: false, is_daily_locked: false, status: 'safe'}); } catch (e) { toast('✕ ' + e.message, 4500); return; }
+    if (raw._local) recordLocalAudit(id, 'NEW_ATTEMPT', 'info', 'Started a new practice attempt');
+    if ((raw.rules_config || {}).paper_match) setPaper(raw.initial_balance);
+    renderAll(); if (typeof OT !== 'undefined') OT.render();
+    let shut = null; try { shut = paperLimits().locked; } catch (_) {}      // Paper's own daily stop is not part of the challenge, and stays
+    toast(shut ? 'New attempt started. Paper has reached its own stop for today, so you can trade again tomorrow.' : 'New attempt started. Trades you open from now on count.', shut ? 7000 : 4200);
+  }
+  async function matchPaper(id) {
+    const raw = STATE.accounts.find(x => x.id === id), r = raw && paperNow(raw); if (!r) return;
+    const was = S.balance;
+    try { await savePaperNote(raw, {paper_match: true}, {}); } catch (e) { toast('✕ ' + e.message, 4500); return; }
+    setPaper(r.balance); renderAll();
+    toast(`Paper now holds ${cash(S.balance)} (it was ${cash(was)}).${apexToo()}`, 5000);
+  }
+  /* Paper back to what it held before it was matched. The challenge keeps its own count. */
+  async function paperBack(id) {
+    const raw = STATE.accounts.find(x => x.id === id), own = paperOwn(); if (!raw || !own) return;
+    try { await savePaperNote(raw, {paper_match: false}, {}); } catch (e) { toast('✕ ' + e.message, 4500); return; }
+    setPaper(own, true); renderAll();
+    toast(`Paper is back to ${cash(own)}. This challenge keeps its own count.${apexToo()}`, 5000);
+  }
+  const attemptBtn = (a, cls) => `<button type="button" class="${cls}" data-prop-act="newAttempt" data-prop-id="${esc(a.id)}">${STATE.sure && STATE.sure.id === a.id ? 'Tap again to start over' : 'Start a new attempt'}</button>`;
+  /* What a practice challenge has to say for itself, worst news first. */
+  function paperStrip(a) {
+    const r = a.paper; if (!r) return '';
+    const strip = (tone, icon, text, btn) => `<div class="prop-warn-strip prop-paper-note" data-tone="${tone}"><span>${icon ? icon + ' ' : ''}${text}</span>${btn}</div>`;
+    if (r.ended) return strip('bad', '✕', `This attempt is over: ${esc(endedText(r))}. A real challenge would end here.`, attemptBtn(a, 'prop-hud-btn'));
+    if (a.profit_target_amount > 0 && r.net >= a.profit_target_amount) {
+      const counts = r.rules.minDayPct > 0 ? r.today >= a.initial_balance * r.rules.minDayPct / 100 : Math.abs(r.today) > .004, left = Math.max(0, num(a.min_trading_days, 0) - r.days - (counts ? 1 : 0));
+      return strip('good', '✓', left > 0 ? `Target reached. ${left} more trading day${left === 1 ? '' : 's'} to pass.` : r.open ? 'Target reached. Close your open trades to pass.' : 'You passed. On a real challenge this phase would be done.', left > 0 || r.open ? '' : attemptBtn(a, 'prop-hud-btn'));
+    }
+    if (Math.abs(r.gap) > a.initial_balance * .02 && !paperSeen(a).gapOk)
+      return strip('info', '', `Paper holds ${esc(cash(S.balance))}, this challenge ${esc(cash(a.balance))}. Results count dollar for dollar.`,
+        `<button type="button" class="prop-hud-btn" data-prop-act="matchPaper" data-prop-id="${esc(a.id)}">Set Paper to ${esc(cash(a.balance))}</button><button type="button" class="prop-hud-btn" data-prop-act="gapOk" data-prop-id="${esc(a.id)}" aria-label="Keep Paper as it is">✕</button>`);
+    return '';
+  }
+
   function computeLocalMetrics(acct) {
+    const practice = isPractice(acct), onP = practice ? paperNow(acct) : null;
+    if (onP) acct = onPaper(acct, onP);
+    else if (practice) acct = Object.assign({}, acct, {balance: acct.initial_balance, equity: acct.initial_balance});      // the sums are missing from the page: claim nothing
     const cfg = acct.rules_config || {};
     const phaseKey = acct.phase || 'phase_1';
     const phases = cfg.phases || {};
     const ph = phases[phaseKey] || phases.phase_1 || {};
     const initial = num(acct.initial_balance, 50000);
-    const live = liveBrokerTelemetry(), practice = isPractice(acct);
-    const useLive = acct._local && (acct.broker_type === 'paper_practice' || acct.broker_type === 'ctrader_demo' || acct.broker_type === 'ctrader_live');
+    const live = liveBrokerTelemetry();
+    const useLive = acct._local && (acct.broker_type === 'ctrader_demo' || acct.broker_type === 'ctrader_live');
     const rawBal = acct.balance != null ? acct.balance : acct.current_balance;
     const rawEq = acct.equity != null ? acct.equity : acct.current_equity;
-    /* Paper often holds another amount than the challenge (10,000 against 100,000). Unless the two were matched, that gap is not a loss. */
-    const apart = practice && useLive && (live.balance < initial * (.95 - num(ph.max_loss_pct, 10) / 100) || live.balance > initial * 1.5);
-    const balance = apart ? initial : rawBal != null && !useLive ? num(rawBal, initial) : (useLive ? live.balance : initial);
-    const equity = apart ? initial + live.equity - live.balance : rawEq != null && !useLive ? num(rawEq, balance) : (useLive ? live.equity : balance);
+    const balance = rawBal != null && !useLive ? num(rawBal, initial) : (useLive ? live.balance : initial);
+    const equity = rawEq != null && !useLive ? num(rawEq, balance) : (useLive ? live.equity : balance);
 
     const dayStartBal = num(acct.day_start_balance, initial);
     const dayStartEq = num(acct.day_start_equity, dayStartBal);
@@ -370,9 +546,7 @@
     const bufPct = num(acct.safety_buffer_pct, 15.0);
     const basis = cfg.daily_loss_basis || 'day_start_balance';
     const amountBasis = cfg.daily_loss_amount_basis || '';
-    const dlAnchor = basis === 'initial_balance' ? initial
-      : basis === 'max_of_balance_equity' ? Math.max(dayStartBal, dayStartEq)
-      : dayStartBal;
+    const dlAnchor = basis === 'max_of_balance_equity' ? Math.max(dayStartBal, dayStartEq) : dayStartBal;      // the day's loss counts from where the day began, for every firm
     const dlRef = (basis === 'initial_balance' || amountBasis === 'initial_balance') ? initial : dlAnchor;
     const dlLimit = acct.daily_loss_limit != null ? num(acct.daily_loss_limit) : (dlRef * dlPct / 100);
     const dlFloor = acct.daily_loss_floor != null ? num(acct.daily_loss_floor) : (dlAnchor - dlLimit);
@@ -408,7 +582,7 @@
     const ageSec = Math.max(0, Math.floor(Date.now() / 1000) - lastSyncTs);
 
     let status = acct.status || 'safe';
-    if (!acct.status || acct._local) {
+    if ((!acct.status || acct._local) && !onP) {
       if (connState === 'disconnected' || ageSec > 45) status = 'disconnected';
       else if (dlRoom <= 0 || mlRoom <= 0) status = 'breached';
       else if (acct.is_daily_locked) status = 'locked';
@@ -535,7 +709,7 @@
   }
 
   function isActive() {
-    return !!activeAccountForCurrentRoute();
+    return STATE.accounts.some(a => a && a.is_enabled && matchesCurrentWorkspaceAccount(a));
   }
 
   function maxRiskPct() {
@@ -625,7 +799,7 @@
     const pipVal = (typeof otPipValue === 'function' ? otPipValue(sym, 1) : null) || 10;
 
     if (!slOn || !Number.isFinite(sl)) {
-      return { sym, side, slOn: false, sl: null, entry, lots: null, worstLoss: null, riskPerLot: null, lossPerLot: null, digits, pipSize, pipVal, step: sp.lotStep || 0.01, minLot: sp.minLot || 0.01, eq };
+      return { sym, side, slOn: false, sl: null, entry, lots: null, loss: null, worstLoss: null, riskPerLot: null, lossPerLot: null, digits, pipSize, pipVal, step: sp.lotStep || 0.01, minLot: sp.minLot || 0.01, eq };
     }
 
     if (isCtr) {
@@ -643,7 +817,7 @@
     const oneLotPnl = (typeof otPnl === 'function' && Number.isFinite(entry)) ? otPnl(side, entry, sl, 1, sym) : null;
     const lossPerLot = oneLotPnl != null && oneLotPnl < 0 ? -oneLotPnl : null;
     const riskPerLot = lossPerLot != null ? (lossPerLot * 1.05) : null;
-    return { sym, side, slOn: true, sl, entry, lots: vol, worstLoss, riskPerLot, lossPerLot, digits, pipSize, pipVal, step: sp.lotStep || 0.01, minLot: sp.minLot || 0.01, isCtr: false, eq };
+    return { sym, side, slOn: true, sl, entry, lots: vol, loss: baseLoss, worstLoss, riskPerLot, lossPerLot, digits, pipSize, pipVal, step: sp.lotStep || 0.01, minLot: sp.minLot || 0.01, isCtr: false, eq };
   }
 
   function evaluateLocalPreTrade(acct, params) {
@@ -667,7 +841,7 @@
         reason_code: 'ACCOUNT_BREACHED',
         block: true,
         is_lockout: true,
-        msg: 'Prop account limit breached. New entries are disabled; manage or close existing positions only.',
+        msg: acct.paper ? `This practice attempt is over: ${endedText(acct.paper)}. Start a new attempt, or turn Prop Mode off.` : 'Prop account limit breached. New entries are disabled; manage or close existing positions only.',
         worst_case_loss: est.worstLoss,
         remaining_buffer_after_loss: 0,
       };
@@ -705,6 +879,16 @@
         remaining_buffer_after_loss: acct.safety_buffer_room,
       };
     }
+    if (acct.paper && acct.weekend_cutoff_active) {
+      return {
+        decision: 'BLOCK',
+        reason_code: 'WEEKEND_HOLDING_RESTRICTED',
+        block: true,
+        msg: acct.weekend_cutoff_reason || 'This phase does not allow holding over the weekend.',
+        worst_case_loss: est.worstLoss,
+        remaining_buffer_after_loss: acct.safety_buffer_room,
+      };
+    }
     if (!est.slOn || !Number.isFinite(est.sl)) {
       return {
         decision: 'BLOCK',
@@ -731,7 +915,10 @@
     const maxTradePct = num(acct.effective_max_risk_pct != null ? acct.effective_max_risk_pct : acct.max_risk_per_trade_pct, 0);
     const eqBase = Math.max(1, num(acct.equity, est.eq));
     const capUsd = maxTradePct > 0 ? eqBase * (maxTradePct / 100) : Infinity;
-    const effectiveBudget = Math.min(room, capUsd);
+    /* On Paper a trade of exactly your cap is within your cap: the 5% kept for slippage comes out of the room to the limits, not out of the
+       cap. (half a percent of play, as in the ticket's own rule: price moves between sizing and pressing) */
+    const paper = acct.paper || null, play = paper ? 1.005 : 1;
+    const effectiveBudget = Math.min(room, paper ? capUsd * 1.05 : capUsd);
     const worst = num(est.worstLoss, 0);
     const after = room - worst;
 
@@ -741,13 +928,16 @@
         reason_code: 'SAFETY_BUFFER_EXHAUSTED',
         block: true,
         is_lockout: true,
-        msg: 'Internal safety buffer is exhausted. Reduce open exposure or wait for reset.',
+        msg: !paper ? 'Internal safety buffer is exhausted. Reduce open exposure or wait for reset.'
+          : paper.dailyRoom - paper.dailyLimit * paper.rules.buffer / 100 <= paper.maxRoom - paper.maxLimit * paper.rules.buffer / 100
+            ? `You are ${cash(Math.max(0, paper.dailyRoom))} from the daily loss limit, inside your safety buffer. New trades open again at the reset, in ${tzMidnightCountdown(acct.reset_timezone).replace(/:\d\d$/, '')} hours.`
+            : `You are ${cash(Math.max(0, paper.maxRoom))} from the overall loss limit, inside your safety buffer. Only profit from your open trades, or a new attempt, makes room.`,
         worst_case_loss: worst,
         remaining_buffer_after_loss: 0,
       };
     }
 
-    if (worst > effectiveBudget + 0.01) {
+    if (worst > Math.min(room, effectiveBudget * play) + 0.01) {
       let suggestedLots = null;
       let suggestedRiskPct = null;
       if (est.isCtr) {
@@ -774,12 +964,12 @@
         const fitLots = Math.floor(effectiveBudget / est.riskPerLot / est.step + 1e-9) * est.step;
         if (fitLots >= est.minLot - 1e-9) {
           suggestedLots = +fitLots.toFixed(6);
-          suggestedRiskPct = Math.max(0.1, Math.floor(((suggestedLots * est.riskPerLot / 1.05) / Math.max(1, est.eq) * 100) * 100) / 100);
+          suggestedRiskPct = Math.max(0.1, Math.floor(((suggestedLots * est.riskPerLot / 1.05) / Math.max(1, paper ? num(S.balance, est.eq) : est.eq) * 100) * 100) / 100);
           return {
             decision: 'RESIZE_SUGGESTED',
             reason_code: 'RESIZE_REQUIRED',
             block: true,
-            msg: `Worst-case loss (${money(worst)}) exceeds Prop trade budget (${money(effectiveBudget)}). Resize to ${suggestedLots} lots (${suggestedRiskPct}% risk).`,
+            msg: paper ? `This trade would lose ${cash(est.loss)} at its stop. ${capUsd * 1.05 <= room ? `Your cap is ${cash(capUsd)} a trade` : `Only ${cash(room / 1.05)} of safe room is left`}: ${suggestedLots} lots fits.` : `Worst-case loss (${money(worst)}) exceeds Prop trade budget (${money(effectiveBudget)}). Resize to ${suggestedLots} lots (${suggestedRiskPct}% risk).`,
             worst_case_loss: worst,
             remaining_buffer_after_loss: after,
             suggested_lots: suggestedLots,
@@ -808,7 +998,7 @@
   }
 
   function maybeSyncServerPreTrade(acct, params) {
-    if (!STATE.serverAvailable || !STATE.signedIn || !acct || acct._local) return;
+    if (!STATE.serverAvailable || !STATE.signedIn || !acct || acct._local || acct.paper) return;      // the server does not know Paper's results; its news and weekend stops come with the account
     const est = estimateTicketRisk(params);
     if (!est.slOn || !Number.isFinite(est.sl) || !Number.isFinite(est.entry)) return;
     const sig = [acct.id, est.sym, est.side, est.sl, est.lots, params && params.riskPct, Math.round(acct.equity * 10)].join('|');
@@ -937,6 +1127,7 @@
       <div class="ot-prop-acts">
         ${res.missing_sl ? `<button type="button" class="prop-sl-btn" data-prop-act="enableSl">Add Required Stop Loss</button>` : ''}
         ${dec === 'RESIZE_SUGGESTED' ? `<button type="button" class="prop-resize-btn" data-prop-act="autoResize">1-Tap Auto-Resize${res.suggested_lots ? ` (${esc(res.suggested_lots)} lots)` : ''}</button>` : ''}
+        ${res.reason_code === 'ACCOUNT_BREACHED' && a.paper ? attemptBtn(a, 'prop-resize-btn') : ''}
         ${res.block ? `<button type="button" class="prop-ot-link" data-prop-act="toggleOffMatched">Turn Prop Mode Off</button>` : ''}
         <button type="button" class="prop-ot-link" data-prop-act="openModal">Prop Hub</button>
       </div>
@@ -966,7 +1157,7 @@
     if (!a) {
       hud.hidden = true;
       hud.classList.remove('is-compact');
-      hud.innerHTML = '';
+      hud.innerHTML = ''; hudHtml = '';
       return;
     }
 
@@ -984,10 +1175,10 @@
     const targetTxt = a.profit_target_amount != null
       ? `${money(Math.max(0, a.balance - a.initial_balance))} / ${money(a.profit_target_amount)} (${pctFmt(a.profit_progress_pct, 0)})`
       : `Funded · Net ${money(a.balance - a.initial_balance)}`;
-    const srcLbl = a.broker_source_label || brokerSourceLabel(a.broker_type, a.broker_account_id);
+    const srcLbl = a.broker_source_label || brokerSourceLabel(a.broker_type, a.broker_account_id), r = a.paper;
     const warnBanner = [a.upcoming_news_warning, a.weekend_warning].filter(Boolean).join(' · ');
 
-    hud.innerHTML = `
+    const html = `
       <div class="prop-hud-top">
         <span class="prop-badge-on"><i></i>PROP MODE ON</span>
         <span class="prop-acct-name" title="${esc(a.label || a.firm)}">${esc(a.firm)} · ${esc(a.label || a.program)}</span>
@@ -995,7 +1186,8 @@
         <button type="button" class="prop-tag" data-prop-act="openSetup" title="View verified firm rules">Rules Verified: ${esc(a.verified_at || VERIFIED_DATE)}</button>
         <span class="prop-status-pill" data-status="${esc(sm.key)}"><span>${sm.icon}</span><span>${sm.label}</span></span>
         ${a.protect_the_pass_active ? `<span class="prop-ptp-pill" title="${esc(a.protect_the_pass_reason || 'Protect-the-Pass active')}">🛡 Risk ≤ ${pctFmt(a.effective_max_risk_pct, 2)}</span>` : ''}
-        <span class="prop-hb" data-conn="${esc(a.connection_state)}" title="Broker connection heartbeat"><span class="prop-hb-dot"></span><span>${connLbl} · <span data-prop-age>${esc(ageTxt)}</span></span></span>
+        ${r && a.connection_state !== 'disconnected' ? `<span class="prop-hb" data-conn="live" title="Counted from your Paper trades"><span class="prop-hb-dot"></span><span>Paper practice</span></span>`
+        : `<span class="prop-hb" data-conn="${esc(a.connection_state)}" title="Broker connection heartbeat"><span class="prop-hb-dot"></span><span>${connLbl} · <span data-prop-age>${esc(ageTxt)}</span></span></span>`}
         ${a.outside_trade_alert ? `<button type="button" class="prop-outside-pill" data-prop-act="openOverview">⚠ Outside Trade</button>` : ''}
         <div class="prop-hud-acts">
           <button type="button" class="prop-hud-btn prop-hud-toggle" data-prop-act="toggleCompact" aria-expanded="${!STATE.compact}" title="${STATE.compact ? 'Expand Prop HUD meters' : 'Compact Prop HUD bar'}">${STATE.compact ? '▾' : '▴'}</button>
@@ -1010,6 +1202,7 @@
         <span>Target <b>${esc(a.profit_target_amount != null ? pctFmt(a.profit_progress_pct, 0) : 'Funded')}</b></span>
         <span>Source <b>${esc(srcLbl)}</b></span>
       </div>
+      ${paperStrip(a)}
       ${warnBanner ? `<div class="prop-warn-strip"><span>⚠ ${esc(warnBanner)}</span><button type="button" class="prop-hud-btn" data-prop-act="openOverview">Details</button></div>` : ''}
       <div class="prop-meters">
         <div class="prop-meter">
@@ -1057,11 +1250,16 @@
         </div>
       </div>
       <div class="prop-hud-foot">
-        <span class="prop-disclaimer">${DISCLAIMER_SHORT}</span>
+        <span class="prop-disclaimer">${r ? `App-Calculated from ${r.count} Paper trade${r.count === 1 ? '' : 's'} since ${esc(when(r.since))}` : DISCLAIMER_SHORT}</span>
         <span>${esc(srcLbl)} · ${esc(a.reset_timezone)} midnight · Equity ${money(a.equity)} · Bal ${money(a.balance)}</span>
       </div>
     `;
+    /* With a trade open the numbers move every second. Nothing is redrawn when nothing changed, or under a finger. */
+    if (html === hudHtml && hud.firstChild) return;
+    if (hud.firstChild && Date.now() - hudPress < 1200) { clearTimeout(hudWait); hudWait = setTimeout(renderHud, 250); return; }
+    hudHtml = html; hud.innerHTML = html;
   }
+  let hudHtml = '', hudPress = 0, hudWait = 0;
 
   /* ── Render: Deposit / Account Sheet Option ── */
   function renderAccountOption() {
@@ -1213,7 +1411,7 @@
             <button type="button" class="prop-btn" data-prop-act="ackOutside">Acknowledge</button>
           </div>
         </div>` : ''}
-      ${a.status === 'breached' || a.is_breached ? `
+      ${a.paper ? paperStrip(a) : a.status === 'breached' || a.is_breached ? `
         <div class="prop-warn-strip">
           <span>✕ Marked as breached. If this came from a balance mismatch with another account, reset or turn Prop Mode off for this profile.</span>
           <button type="button" class="prop-btn" data-prop-act="resetBreach" data-prop-id="${esc(a.id)}">Reset False Breach</button>
@@ -1248,6 +1446,17 @@
           <button type="button" class="prop-btn ${a.is_enabled ? 'danger' : 'ok'}" data-prop-act="toggleAccount">${a.is_enabled ? 'Turn Prop Mode OFF' : 'Turn Prop Mode ON'}</button>
         </div>
       </div>
+      ${a.paper ? `
+        <div class="prop-card">
+          <h3>This attempt</h3>
+          <p class="prop-sub">Every Paper trade you open counts${STATE.signedIn ? ', on any of your devices,' : ''} since <b>${esc(when(a.paper.since))}</b>. APEX's own trades do not. Your firm's day ends at midnight in ${esc(city(a.reset_timezone))}.</p>
+          <div class="prop-grid-3">
+            <div class="prop-kpi"><div class="prop-kpi-l">Paper trades</div><div class="prop-kpi-v">${a.paper.count}</div><div class="prop-kpi-s">${a.paper.open ? `${a.paper.open} open now` : 'None open'}</div></div>
+            <div class="prop-kpi"><div class="prop-kpi-l">Result so far</div><div class="prop-kpi-v">${a.paper.net > 0 ? '+' : ''}${money(a.paper.net)}</div><div class="prop-kpi-s">Closed trades</div></div>
+            <div class="prop-kpi"><div class="prop-kpi-l">Today</div><div class="prop-kpi-v">${a.paper.today > 0 ? '+' : ''}${money(a.paper.today)}</div><div class="prop-kpi-s">Closed since the last reset</div></div>
+          </div>
+          ${a.paper.ended && !paperOwn() ? '' : `<div class="prop-btn-row">${a.paper.ended ? '' : attemptBtn(a, 'prop-btn')}${paperOwn() ? `<button type="button" class="prop-btn" data-prop-act="paperBack" data-prop-id="${esc(a.id)}">Put Paper back to ${esc(cash(paperOwn()))}</button>` : ''}</div>`}
+        </div>` : ''}
       <div class="prop-grid-3">
         <div class="prop-kpi">
           <div class="prop-kpi-l">Min Trading Days</div>
@@ -1278,7 +1487,7 @@
             <button type="button" class="prop-btn" data-prop-act="simEvent" data-prop-ev="outside_trade">Test Outside Trade</button>
             <button type="button" class="prop-btn" data-prop-act="simEvent" data-prop-ev="disconnect">Test Disconnect</button>
             ${a.status === 'disconnected' ? `<button type="button" class="prop-btn ok" data-prop-act="simEvent" data-prop-ev="clear_disconnect">Restore Connection</button>` : ''}
-            <button type="button" class="prop-btn" data-prop-act="simEvent" data-prop-ev="rollover">Simulate Rollover</button>
+            ${a.paper ? '' : `<button type="button" class="prop-btn" data-prop-act="simEvent" data-prop-ev="rollover">Simulate Rollover</button>`}
           </div>
         </div>
       </div>
@@ -1436,7 +1645,7 @@
             <label for="pfBasis">Daily Loss Reset Basis</label>
             <select id="pfBasis" data-prop-field="daily_loss_basis">
               <option value="day_start_balance" ${d.daily_loss_basis === 'day_start_balance' ? 'selected' : ''}>Day Start Balance (equity checked)</option>
-              <option value="initial_balance" ${d.daily_loss_basis === 'initial_balance' ? 'selected' : ''}>Initial Balance (fixed cap)</option>
+              <option value="initial_balance" ${d.daily_loss_basis === 'initial_balance' ? 'selected' : ''}>Day Start Balance, limit fixed from the initial balance</option>
               <option value="max_of_balance_equity" ${d.daily_loss_basis === 'max_of_balance_equity' ? 'selected' : ''}>Max(Start Balance, Start Equity)</option>
             </select>
           </div>
@@ -1475,7 +1684,8 @@
           </div>
           ${d.broker_type === 'paper_practice' ? `
           <div class="prop-field full">
-            <label class="prop-check-row"><input type="checkbox" ${d.sync_paper_balance ? 'checked' : ''} data-prop-check="sync_paper_balance"/> Sync PROTrader Paper balance to this challenge size (${money(d.initial_balance)})</label>
+            <label class="prop-check-row"><input type="checkbox" ${d.sync_paper_balance ? 'checked' : ''} data-prop-check="sync_paper_balance"/> Set Paper to ${cash(num(d.initial_balance, 0))} to match this challenge (it holds ${cash(typeof S !== 'undefined' ? S.balance : 0)} now)</label>
+            <small class="prop-sub">Every Paper trade you open from now on counts, dollar for dollar. Matching the two makes a 1% trade a real 1%.</small>
           </div>` : ''}
         </div>
         <div class="prop-btn-row" style="margin-top:6px">
@@ -1752,11 +1962,8 @@
       }),
     };
 
-    if (d.broker_type === 'paper_practice' && d.sync_paper_balance && typeof S !== 'undefined') {
-      S.balance = payload.initial_balance;
-      try { if (typeof save === 'function') save(); } catch (_) {}
-      try { if (typeof renderAcctChip === 'function') renderAcctChip(); } catch (_) {}
-    }
+    const match = d.broker_type === 'paper_practice' && d.sync_paper_balance;
+    if (match) payload.rules_config.paper_match = true;
 
     if (STATE.serverAvailable && STATE.signedIn) {
       try {
@@ -1772,6 +1979,7 @@
         updateAccountInState(acc);
         STATE.activeId = res.active_account_id || acc.id;
         STATE.modalTab = 'overview';
+        if (match) setPaper(payload.initial_balance);
         renderAll();
         if (typeof OT !== 'undefined') { OT.render(); OT.renderRisk(); }
         if (typeof window !== 'undefined' && typeof window.onAccountSwitched === 'function') { try { window.onAccountSwitched(); } catch (_) {} }
@@ -1782,13 +1990,12 @@
       }
     }
 
-    const live = liveBrokerTelemetry();
     const id = 'preview-' + Date.now().toString(36);
     const localAcc = Object.assign({}, payload, {
       id,
       _local: true,
-      balance: payload.broker_type === 'paper_practice' ? live.balance : payload.initial_balance,
-      equity: payload.broker_type === 'paper_practice' ? live.equity : payload.initial_balance,
+      balance: payload.initial_balance,
+      equity: payload.initial_balance,
       day_start_balance: payload.initial_balance,
       day_start_equity: payload.initial_balance,
       hwm_balance: payload.initial_balance,
@@ -1802,6 +2009,7 @@
     recordLocalAudit(id, 'ACCOUNT_CREATED_PREVIEW', 'info', `Created Guest Preview profile for ${localAcc.firm} (${localAcc.phase})`);
     saveLocalPreview();
     STATE.modalTab = 'overview';
+    if (match) setPaper(payload.initial_balance);
     renderAll();
     if (typeof OT !== 'undefined') OT.render();
     toast('Prop Mode activated in Guest Preview. Sign in anytime to sync server-backed accounts.', 4500);
@@ -1817,7 +2025,7 @@
         const relPts = r.relative_sl_test?.points ?? r.relative_sl_points ?? 'verified';
         STATE.syncResult = {
           ok: r.ok !== false,
-          message: `Connection ${r.connection_state || 'live'} · Balance ${money(r.balance ?? a.balance)} · Spotware relativeStopLoss check: ${relPts} points.`,
+          message: `Connection ${r.connection_state || 'live'} · Balance ${money(isPractice(a) ? a.balance : r.balance ?? a.balance)} · Spotware relativeStopLoss check: ${relPts} points.`,
         };
         renderAll();
         return;
@@ -1964,8 +2172,11 @@
   function bindEvents() {
     if (STATE._bound) return;
     STATE._bound = true;
+    document.addEventListener('pointerdown', ev => { if (ev.target && ev.target.closest && ev.target.closest('#propHudBar')) hudPress = Date.now(); }, {capture: true, passive: true});
+    ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => { if (hudPress) setTimeout(() => { hudPress = 0; }, 40); }, {capture: true, passive: true}));
 
     document.addEventListener('click', async ev => {
+      hudPress = 0;                                  // the press has landed: draw again at once
       const btn = ev.target && ev.target.closest ? ev.target.closest('[data-prop-act]') : null;
       if (!btn) {
         const modal = document.getElementById('propModal');
@@ -1990,6 +2201,7 @@
         const id = btn.dataset.propId || (activeAccount() && activeAccount().id);
         const raw = id && STATE.accounts.find(x => x.id === id);
         if (!raw) return;
+        if (isPractice(raw)) { await newAttempt(id); return; }
         if (STATE.serverAvailable && STATE.signedIn && !raw._local) {
           try {
             const res = await apiFetch(`/accounts/${encodeURIComponent(id)}/reset-breach`, { method: 'POST', body: { disable: false } });
@@ -2015,6 +2227,10 @@
         renderAll();
         if (typeof OT !== 'undefined') OT.render();
       }
+      else if (act === 'newAttempt') await newAttempt(btn.dataset.propId);
+      else if (act === 'matchPaper') await matchPaper(btn.dataset.propId);
+      else if (act === 'paperBack') await paperBack(btn.dataset.propId);
+      else if (act === 'gapOk') { const raw = STATE.accounts.find(x => x.id === btn.dataset.propId); if (raw) { paperSeen(raw).gapOk = true; keepSeen(); renderAll(); } }
       else if (act === 'toggleAccount') await toggle();
       else if (act === 'toggleCompact') {
         STATE.compact = !STATE.compact;
@@ -2179,6 +2395,8 @@
           if (ph.min_trading_days != null) STATE.wizardDraft.min_trading_days = ph.min_trading_days;
           STATE.wizardDraft.consistency_cap_pct = ph.consistency_cap_pct != null ? ph.consistency_cap_pct : '';
           STATE.wizardDraft.news_restriction_enabled = !!ph.news_restriction_enabled;
+          STATE.wizardDraft.news_window_minutes_before = num(ph.news_window_minutes_before, 2);
+          STATE.wizardDraft.news_window_minutes_after = num(ph.news_window_minutes_after, 2);
           STATE.wizardDraft.weekend_holding_allowed = ph.weekend_holding_allowed !== false;
           renderModal();
         } else if (t.dataset.propField === 'broker_type') {
@@ -2194,12 +2412,14 @@
     });
   }
 
-  function renderAll() {
+  /* quiet: a redraw nobody asked for. It leaves the Command Center alone while something is being typed there. */
+  function renderAll(quiet) {
     renderHud();
     renderAccountOption();
     const otBox = document.getElementById('otProp');
     if (otBox) renderTicket(otBox);
-    if (STATE.modalOpen) renderModal();
+    const at = quiet === true ? document.activeElement : null, typing = !!(at && at.closest && at.closest('#propModal') && /^(INPUT|SELECT|TEXTAREA)$/.test(at.tagName) && at.type !== 'checkbox');
+    if (STATE.modalOpen && !typing) renderModal();
   }
 
   async function refresh() {
@@ -2216,7 +2436,7 @@
         }
       } catch (_) {}
     }
-    renderAll();
+    renderAll(true);
   }
 
   async function init() {
@@ -2258,6 +2478,7 @@
           }
           if (STATE.signedIn) {
             await Promise.all([refresh(), loadCtraderStatus()]);
+            if (STATE.accounts.some(isPractice)) try { window.JV3.dayLoad().then(() => renderAll(true)).catch(() => {}); } catch (_) {}      // the trades the server keeps
           }
         }
       }
@@ -2278,6 +2499,8 @@
           el.textContent = formatAge(a.last_sync_ts);
         });
       }
+      watchPaper();
+      if (isActive() && typeof TR !== 'undefined' && TR.positions.length) renderHud();
     }, 1000);
 
     clearInterval(STATE._pollTimer);

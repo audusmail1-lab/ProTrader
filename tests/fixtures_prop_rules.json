@@ -1,0 +1,289 @@
+{
+ "FTMO_2STEP_STANDARD": {
+  "drawdown_model": "STATIC",
+  "daily_loss_basis": "day_start_balance",
+  "daily_loss_amount_basis": "initial_balance",
+  "reset_timezone": "Europe/Prague",
+  "reset_time": "00:00:00",
+  "phases": {
+   "phase_1": {
+    "profit_target_pct": 10.0,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 4,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": false,
+    "weekend_holding_allowed": true
+   },
+   "phase_2": {
+    "profit_target_pct": 5.0,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 4,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": false,
+    "weekend_holding_allowed": true
+   },
+   "funded": {
+    "profit_target_pct": null,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 0,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": true,
+    "weekend_holding_allowed": false,
+    "news_window_minutes_before": 2,
+    "news_window_minutes_after": 2
+   }
+  }
+ },
+ "FTMO_2STEP_SWING": {
+  "drawdown_model": "STATIC",
+  "daily_loss_basis": "day_start_balance",
+  "daily_loss_amount_basis": "initial_balance",
+  "reset_timezone": "Europe/Prague",
+  "reset_time": "00:00:00",
+  "phases": {
+   "phase_1": {
+    "profit_target_pct": 10.0,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 4,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": false,
+    "weekend_holding_allowed": true
+   },
+   "phase_2": {
+    "profit_target_pct": 5.0,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 4,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": false,
+    "weekend_holding_allowed": true
+   },
+   "funded": {
+    "profit_target_pct": null,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 0,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": false,
+    "weekend_holding_allowed": true
+   }
+  }
+ },
+ "FUNDINGPIPS_2STEP_STANDARD": {
+  "drawdown_model": "STATIC",
+  "daily_loss_basis": "max_of_balance_equity",
+  "daily_loss_amount_basis": "daily_baseline",
+  "reset_timezone": "Europe/Athens",
+  "reset_time": "00:00:00",
+  "phases": {
+   "phase_1": {
+    "profit_target_pct": 8.0,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 3,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": false,
+    "weekend_holding_allowed": true
+   },
+   "phase_2": {
+    "profit_target_pct": 5.0,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 3,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": false,
+    "weekend_holding_allowed": true
+   },
+   "funded": {
+    "profit_target_pct": null,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 0,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": 35.0,
+    "news_restriction_enabled": true,
+    "weekend_holding_allowed": false,
+    "news_window_minutes_before": 5,
+    "news_window_minutes_after": 5
+   }
+  }
+ },
+ "ALPHA_PRO_10_2STEP": {
+  "drawdown_model": "STATIC",
+  "daily_loss_basis": "day_start_balance",
+  "daily_loss_amount_basis": "daily_baseline",
+  "reset_timezone": "Europe/Athens",
+  "reset_time": "00:00:00",
+  "phases": {
+   "phase_1": {
+    "profit_target_pct": 10.0,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 3,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": false,
+    "weekend_holding_allowed": true
+   },
+   "phase_2": {
+    "profit_target_pct": 5.0,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 3,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": false,
+    "weekend_holding_allowed": true
+   },
+   "funded": {
+    "profit_target_pct": null,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 0,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": 40.0,
+    "news_restriction_enabled": true,
+    "weekend_holding_allowed": false,
+    "news_window_minutes_before": 5,
+    "news_window_minutes_after": 5
+   }
+  }
+ },
+ "FUNDEDNEXT_STELLAR_2STEP": {
+  "drawdown_model": "STATIC",
+  "daily_loss_basis": "initial_balance",
+  "daily_loss_amount_basis": "initial_balance",
+  "reset_timezone": "Europe/Athens",
+  "reset_time": "00:00:00",
+  "phases": {
+   "phase_1": {
+    "profit_target_pct": 8.0,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 5,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": false,
+    "weekend_holding_allowed": true
+   },
+   "phase_2": {
+    "profit_target_pct": 5.0,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 5,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": false,
+    "weekend_holding_allowed": true
+   },
+   "funded": {
+    "profit_target_pct": null,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 0,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": true,
+    "weekend_holding_allowed": true,
+    "news_window_minutes_before": 5,
+    "news_window_minutes_after": 5
+   }
+  }
+ },
+ "THE5ERS_HIGH_STAKES_2STEP": {
+  "drawdown_model": "STATIC",
+  "daily_loss_basis": "max_of_balance_equity",
+  "daily_loss_amount_basis": "daily_baseline",
+  "reset_timezone": "Europe/Athens",
+  "reset_time": "00:00:00",
+  "phases": {
+   "phase_1": {
+    "profit_target_pct": 8.0,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 3,
+    "min_profitable_day_pct": 0.5,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": true,
+    "weekend_holding_allowed": true,
+    "news_window_minutes_before": 2,
+    "news_window_minutes_after": 2
+   },
+   "phase_2": {
+    "profit_target_pct": 5.0,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 3,
+    "min_profitable_day_pct": 0.5,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": true,
+    "weekend_holding_allowed": true,
+    "news_window_minutes_before": 2,
+    "news_window_minutes_after": 2
+   },
+   "funded": {
+    "profit_target_pct": null,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 0,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": true,
+    "weekend_holding_allowed": true,
+    "news_window_minutes_before": 2,
+    "news_window_minutes_after": 2
+   }
+  }
+ },
+ "CUSTOM_PROP": {
+  "drawdown_model": "STATIC",
+  "daily_loss_basis": "day_start_balance",
+  "daily_loss_amount_basis": "daily_baseline",
+  "reset_timezone": "Europe/Prague",
+  "reset_time": "00:00:00",
+  "phases": {
+   "phase_1": {
+    "profit_target_pct": 8.0,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 3,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": false,
+    "weekend_holding_allowed": true
+   },
+   "phase_2": {
+    "profit_target_pct": 5.0,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 3,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": false,
+    "weekend_holding_allowed": true
+   },
+   "funded": {
+    "profit_target_pct": null,
+    "daily_loss_pct": 5.0,
+    "max_loss_pct": 10.0,
+    "min_trading_days": 0,
+    "min_profitable_day_pct": null,
+    "consistency_cap_pct": null,
+    "news_restriction_enabled": false,
+    "weekend_holding_allowed": true
+   }
+  }
+ }
+}
