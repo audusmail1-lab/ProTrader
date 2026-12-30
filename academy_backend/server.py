@@ -23,6 +23,7 @@ PUBLIC = {f'posters/polished-{i}.jpg' for i in range(10)} | {'posters/polished-7
 PUBLIC |= {'ui-icons.svg','ui-controls.css'}
 PUBLIC |= {f'posters/motion-{i}.jpg' for i in range(10)} | {f'captions/motion-{i}.vtt' for i in range(10)}
 PUBLIC |= {str(p.relative_to(ROOT/'academy')) for p in (ROOT/'academy/cinematic').rglob('*') if p.is_file() and p.suffix in {'.js','.css','.png','.webp','.glb'}}
+PUBLIC |= {str(p.relative_to(ROOT/'academy')) for p in (ROOT/'academy/v3').rglob('*') if p.is_file() and p.suffix in {'.js','.css','.png','.jpg','.webp','.svg'}}
 POLICY = json.loads((ROOT / 'academy_backend/public_policy.json').read_text())
 EMAIL = re.compile(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
 

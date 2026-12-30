@@ -1,19 +1,862 @@
-<!doctype html><html lang="en"><head><meta name="description" content="Understand ARIA, Oracle, Sentinel and trading risk. Learn through written guides, short videos and guided Academy practice."><link rel="icon" href="favicon.svg"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pro Trader Academy — Understand the chart. Build your process.</title><link rel="stylesheet" href="academy-design.css?v=20261013-alex1"><link rel="stylesheet" href="academy-premium.css?v=20261013-alex1"><link rel="stylesheet" href="/cinematic/experience.css?v=20261013-alex1"><link rel="stylesheet" href="/cinematic/alex-support.css?v=20261013-alex1"><link rel="stylesheet" href="/cinematic/product-refinement.css?v=20261013-alex1"><link rel="canonical" href="https://protraderacademy.company/"><link rel="stylesheet" href="/ui-controls.css?v=20261013-alex1"></head><body><a class="skip-link" href="#main-content">Skip to content</a>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Pro Trader Academy — Understand the chart. Prove your process.</title>
+  <meta name="description" content="A futuristic, process-first trading academy and live-price practice platform. Learn market structure, ARIA's 10 gates & 14 Iron Laws, Oracle's independent 4-timeframe analysis, Sentinel closed-candle monitoring, and risk-first sizing with zero hype.">
+  <meta name="theme-color" content="#04070C">
+  <link rel="icon" href="/v3/assets/favicon-192.png">
+  <link rel="apple-touch-icon" href="/v3/assets/candle-logo.png">
+  <link rel="canonical" href="https://protraderacademy.company/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Pro Trader Academy">
+  <meta property="og:title" content="Pro Trader Academy — Understand the chart. Prove your process.">
+  <meta property="og:description" content="Master market structure, 1% risk-first sizing, and honest trade review with $10,000 paper practice. Free intake, no card required.">
+  <meta property="og:url" content="https://protraderacademy.company/">
+  <meta property="og:image" content="https://protraderacademy.company/v3/assets/workspace/ws_eurusd_15m_analysis.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://protraderacademy.company/v3/assets/workspace/ws_eurusd_15m_analysis.jpg">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "EducationalOrganization",
+    "name": "Pro Trader Academy",
+    "url": "https://protraderacademy.company",
+    "email": "support@protraderacademy.company",
+    "founder": { "@type": "Person", "name": "Joel Idoga Audu" },
+    "address": { "@type": "PostalAddress", "addressLocality": "Abuja", "addressRegion": "FCT", "addressCountry": "NG" },
+    "sameAs": [
+      "https://t.me/+XBYuBmZxBhVjNjBk",
+      "https://t.me/+K8S_EWzwj8NiZjU0",
+      "https://t.me/protrader_support_bot",
+      "https://www.youtube.com/channel/UCFp5sEYEmSsnMcKV6P1U4DQ",
+      "https://www.youtube.com/playlist?list=PLdnPuhs91fPo"
+    ]
+  }
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Syne:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/cinematic/alex-support.css?v=20261013-alex1">
+  <link rel="stylesheet" href="/ui-controls.css?v=20261013-alex1">
+  <link rel="stylesheet" href="/v3/styles.css?v=20261230-v3">
+</head>
+<body>
+  <!-- Live Futuristic Obsidian / Emerald / Electric-Cyan WebGL2 Backdrop -->
+  <canvas id="glBackdrop" class="gl-backdrop" aria-hidden="true"></canvas>
+  <div class="ambient-overlay" aria-hidden="true"></div>
 
-<div id="academy"><header class="site-header"><a href="#" class="logo" aria-label="Pro Trader Academy home"><span class="brandmark" aria-hidden="true"><svg class="academy-brand-mark" viewBox="0 0 40 40" focusable="false"><use href="/ui-icons.svg#brand"></use></svg></span><b>PRO TRADER<small>ACADEMY</small></b></a><nav><a href="#learn">Learning library</a><a href="#path">How it works</a><a href="/classroom#classroom">My classroom</a></nav><a class="dark-button" id="account-link" href="/classroom#login">Sign in</a></header>
-<main class="academy-main" id="main-content" tabindex="-1"><section class="hero"><div class="hero-copy"><div class="eyebrow"><i></i> A CLEARER WAY TO LEARN TRADING</div><h1>Understand the chart.<br><em>Build your process.</em></h1><p>A clearer view of the market. A stronger reason for your next move. Bring ARIA’s reasoning, Oracle’s agreement and Sentinel’s monitoring into one deliberate process.</p><div class="hero-actions"><a class="dark-button" href="#learn">Explore the lessons</a><button class="text-button" id="tour">Take a workspace tour</button></div><div class="hero-facts"><span>Short, focused lessons</span><span>Paper trading practice</span><span>Human support</span></div></div><div class="hero-visual"><div class="visual-top"><span><i></i> FROM UNDERSTANDING TO PRACTICE</span><span>01 / 03</span></div><div class="mini-terminal"><div class="mini-head"><b>EUR / USD</b><span>15m</span><span class="sample-tag">SAMPLE</span></div><svg viewBox="0 0 520 210" class="hero-chart" aria-label="Illustrative chart and planned entry, target and stop" role="img"><defs><pattern id="grid" width="52" height="42" patternUnits="userSpaceOnUse"><path d="M 52 0 L 0 0 0 42" fill="none" stroke="#ffffff" stroke-opacity=".055"/></pattern></defs><rect width="520" height="210" fill="url(#grid)"/><rect x="290" y="35" width="132" height="83" fill="#92c7ae" opacity=".13"/><rect x="290" y="118" width="132" height="48" fill="#e2a19b" opacity=".12"/><path d="M20 173 L45 153 68 165 92 127 119 145 143 128 166 140 187 97 213 110 238 91 260 120 286 86 309 99 332 66 355 83 380 54 405 68" fill="none" stroke="#b5d5b6" stroke-width="2.5"/><path d="M285 35H495 M285 118H495 M285 166H495" stroke="#94b598" stroke-dasharray="3 4"/><g fill="#b9c6bd" font-family="sans-serif" font-size="10"><text x="427" y="29">TARGET</text><text x="427" y="112">ENTRY</text><text x="427" y="182">STOP LOSS</text></g></svg><div class="mini-metrics"><div><span>Risk</span><b>$100.00</b></div><div><span>Potential reward</span><b class="green">$200.00</b></div><div><span>Reward / risk</span><b>2.00 : 1</b></div></div></div><div class="visual-caption"><span class="chapter">01</span><div><b>Every trade starts with a reason.</b><p>Connect your analysis, risk and review.</p></div><button id="visual-tour" aria-label="Explore the sample workspace">View workspace</button></div></div></section>
-<section id="intelligence" class="intelligence"></section>
-<section id="path" class="path"><div><span class="eyebrow">THE LEARNING LOOP</span><h2>Less noise.<br>More understanding.</h2></div><article><span>01 — LEARN</span><h3>One concept at a time.</h3><p>Clear explanations of charts, ARIA, Oracle and risk. Know what each tool does—and what it doesn’t.</p></article><article><span>02 — PRACTISE</span><h3>Put it on the chart.</h3><p>Use a paper workspace to place your entry, stop and target. See how changing one changes your risk.</p></article><article><span>03 — REVIEW</span><h3>Learn from your decisions.</h3><p>Record why you took a trade. Review the process as well as the result.</p></article></section>
-<section id="learn" class="library"><div class="section-heading"><div><span class="eyebrow">YOUR NEXT STEP</span><h2>A little clarity goes a long way.</h2></div><div class="filter-group" aria-label="Lesson filters"><button class="selected" data-filter="all">All lessons</button><button data-filter="foundation">Foundations</button><button data-filter="tools">Your tools</button></div></div><div class="lesson-grid"><button class="lesson-card" data-lesson="Chart essentials" data-kind="foundation"><div class="lesson-art art-chart"><span>01</span><svg viewBox="0 0 240 80" aria-hidden="true"><path d="M10 64 40 48 63 57 95 21 121 36 155 16 182 26 226 5"/></svg><b>Read the structure.</b></div><div class="lesson-info"><small>FOUNDATIONS · 3 MIN</small><h3>Chart essentials</h3><p>Price, timeframes and the bigger picture.</p></div></button><button class="lesson-card" data-lesson="ARIA & Oracle, explained" data-kind="tools"><div class="lesson-art art-analysis"><span>02</span><div class="bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><b>Agreement isn’t certainty.</b></div><div class="lesson-info"><small>YOUR TOOLS · 4 MIN</small><h3>ARIA & Oracle, explained</h3><p>Understand conditions, context and limits.</p></div></button><button class="lesson-card" data-lesson="Plan your risk" data-kind="foundation"><div class="lesson-art art-risk"><span>03</span><div class="risk-art"><b>1%</b><small>START WITH YOUR LIMIT</small></div><b>Define the downside.</b></div><div class="lesson-info"><small>FOUNDATIONS · 3 MIN</small><h3>Plan your risk</h3><p>Connect position size to your stop distance.</p></div></button></div></section>
-<section class="closing"><div><span class="eyebrow">BUILT FOR DELIBERATE PRACTICE</span><h2>Your next trade starts<br>with a better question.</h2></div><div><p>What would invalidate this idea?<br>What am I prepared to risk?<br>What will I learn from the outcome?</p><button class="dark-button" data-page="terminal">Open PROTrader</button></div></section></main><footer><a href="#" class="footer-brand">PRO TRADER ACADEMY</a><p class="academy-risk-footer">Trading involves risk of loss. Nothing here is financial advice.</p><nav class="footer-links"><a href="/classroom#classes">Live classes</a><a href="/classroom#contact">Contact</a><a href="/classroom#privacy">Privacy</a><a href="/classroom#terms">Terms</a><a href="/classroom#risk">Risk disclaimer</a><a href="/classroom#teaching">Instructor dashboard</a></nav></footer><button id="alex" aria-controls="alex-voice-host"><span class="alex-dot"></span> Ask Alex</button></div>
-<dialog id="modal"><div class="modal-top"><span class="eyebrow" id="modal-kicker">PRO TRADER ACADEMY</span><button id="close-modal" aria-label="Close dialog"><svg class="academy-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="/ui-icons.svg#close"></use></svg></button></div><h2 id="modal-title"></h2><div id="modal-body"></div><p class="academy-risk-note">Trading involves risk of loss. Nothing here is financial advice.</p></dialog><div id="toast" role="status"></div><template id="workspace-preview-template"><div class="terminal-surface">
- <div class="terminal-top"><b><i class="terminal-mark">P</i> PROTrader</b><span>Workspace / EUR/USD</span><small>ACADEMY EXAMPLE</small></div>
- <div class="terminal-workspace"><aside class="terminal-watch"><div class="terminal-heading">WATCHLIST <span>5</span></div><small>FOREX / MAJORS</small><div class="watch-row current"><b>EUR/USD</b><span>1.08840</span><small class="positive">+0.18%</small></div><div class="watch-row "><b>GBP/USD</b><span>1.26482</span><small class="positive">+0.12%</small></div><div class="watch-row "><b>USD/JPY</b><span>149.672</span><small class="negative">−0.24%</small></div><div class="watch-row "><b>AUD/USD</b><span>0.65183</span><small class="positive">+0.08%</small></div><div class="watch-row "><b>USD/CHF</b><span>0.88461</span><small class="negative">−0.11%</small></div><div class="watch-bottom">SAMPLE SNAPSHOT<br>Prices are illustrative.</div></aside>
- <div class="terminal-main"><div class="terminal-quote"><div><b>EUR/USD</b><span>Euro / US Dollar</span></div><strong>1.08840</strong><small class="positive">+0.18%</small></div><div class="terminal-toolbar"><span>1m</span><span>5m</span><b>15m</b><span>1h</span><span>4h</span><span>1D</span><i></i><span>Indicators</span><span>Drawing tools</span></div><div class="terminal-plot"><div class="chart-ohlc">O 1.08839 <span>H 1.08858</span><span>L 1.08815</span><b>C 1.08840</b></div><div class="terminal-chart-view"><svg class="terminal-chart" viewBox="0 0 900 400" preserveAspectRatio="none" aria-hidden="true"><g class="chart-grid"><path d="M20 28H822"/><text x="832" y="32">1.08960</text><path d="M20 95.2H822"/><text x="832" y="99.2">1.08892</text><path d="M20 162.4H822"/><text x="832" y="166.4">1.08824</text><path d="M20 229.6H822"/><text x="832" y="233.6">1.08756</text><path d="M20 296.8H822"/><text x="832" y="300.8">1.08688</text><path d="M20 364H822"/><text x="832" y="368">1.08620</text><path d="M34.85185185185185 28V364"/><text x="34.85185185185185" y="390" text-anchor="start">03:00</text><path d="M272.48148148148147 28V364"/><text x="272.48148148148147" y="390" text-anchor="middle">07:00</text><path d="M510.1111111111111 28V364"/><text x="510.1111111111111" y="390" text-anchor="middle">11:00</text></g><path class="ema-slow" d="M34.85185185185185 323.4432340480783 L49.7037037037037 322.97879351567684 L64.55555555555556 321.50535061758137 L79.4074074074074 320.33428508070324 L94.25925925925925 319.5478635319366 L109.11111111111111 318.15756416945203 L123.96296296296296 316.6689066715836 L138.8148148148148 315.69597159263424 L153.66666666666666 313.7430542596317 L168.5185185185185 309.69753366596103 L183.37037037037035 304.99863638462836 L198.22222222222223 300.8278655231313 L213.07407407407408 296.41968795885776 L227.92592592592592 291.6887005717869 L242.77777777777777 287.69696633228205 L257.6296296296296 283.93842400336166 L272.48148148148147 279.1427362669523 L287.3333333333333 274.3189830999171 L302.18518518518516 271.2229665065937 L317.037037037037 269.30372349524384 L331.88888888888886 267.43045548449743 L346.7407407407407 266.11089830547456 L361.59259259259255 265.3742689068349 L376.44444444444446 263.7719096270473 L391.2962962962963 261.31485075338986 L406.14814814814815 259.6957873323603 L421 258.81621604513305 L435.85185185185185 256.95032993033755 L450.7037037037037 253.98103960560206 L465.55555555555554 250.7101169744718 L480.4074074074074 246.46772957281627 L495.25925925925924 240.8868002707413 L510.1111111111111 235.65371527222024 L524.9629629629629 231.645871916494 L539.8148148148148 227.38995299767993 L554.6666666666666 222.23543895869193 L569.5185185185185 217.4376029678455 L584.3703703703703 213.27855783201576 L599.2222222222222 209.04669611036152 L614.074074074074 205.61779746214467 L628.9259259259259 204.11417915686914 L643.7777777777777 203.2158036078456 L658.6296296296296 201.31435234560502 L673.4814814814814 199.16823010830137"/><path class="ema-fast" d="M34.85185185185185 291.9068605624806 L49.7037037037037 293.7823976967545 L64.55555555555556 292.98464549844306 L79.4074074074074 292.85688682497045 L94.25925925925925 293.5639009928122 L109.11111111111111 292.66212278292807 L123.96296296296296 291.4749489915831 L138.8148148148148 291.511531197936 L153.66666666666666 289.0720119982772 L168.5185185185185 281.5967993433148 L183.37037037037035 272.8614520717829 L198.22222222222223 265.7931213427229 L213.07407407407408 258.4241895609889 L227.92592592592592 250.5532676588969 L242.77777777777777 244.77671621178544 L257.6296296296296 239.7364705673338 L272.48148148148147 232.29951020140032 L287.3333333333333 225.0459407067651 L302.18518518518516 222.21971396997375 L317.037037037037 222.22567166018626 L331.88888888888886 222.15993047548318 L346.7407407407407 223.26677018446136 L361.59259259259255 225.55820622791384 L376.44444444444446 225.45876823211557 L391.2962962962963 223.14049586229103 L406.14814814814815 222.84413754374975 L421 224.21771677847045 L435.85185185185185 222.98137423942316 L450.7037037037037 219.00537923084713 L465.55555555555554 214.39272525761416 L480.4074074074074 207.54858363614926 L495.25925925925924 197.70148351556085 L510.1111111111111 189.10545011489972 L524.9629629629629 183.80528436124453 L539.8148148148148 178.0257277065491 L554.6666666666666 170.20897697292725 L569.5185185185185 163.51199070812166 L584.3703703703703 158.5472251172939 L599.2222222222222 153.48235452805153 L614.074074074074 150.44687129500699 L628.9259259259259 152.0496007600292 L643.7777777777777 154.82636284545273 L658.6296296296296 154.81707080501994 L673.4814814814814 154.03337218494372"/><g class="candle-down"><path d="M34.85185185185185 299.0203656871531V338.2522364321279"/><rect x="30.54481481481481" y="312.2900246248293" width="8.614074074074074" height="9.276499274254434"/><rect class="volume-bar" x="30.54481481481481" y="345.38" width="8.614074074074074" height="18.62"/></g><g class="candle-up"><path d="M49.7037037037037 293.5721013865942V337.12463293494557"/><rect x="45.39666666666667" y="311.6000004724338" width="8.614074074074074" height="7.3171682823615924"/><rect class="volume-bar" x="45.39666666666667" y="349.94" width="8.614074074074074" height="14.06"/></g><g class="candle-up"><path d="M64.55555555555556 260.7190082971148V314.4779768380395"/><rect x="60.24851851851852" y="285.4059996144182" width="8.614074074074074" height="5.112948194088631"/><rect class="volume-bar" x="60.24851851851852" y="335.88" width="8.614074074074074" height="28.12"/></g><g class="candle-down"><path d="M79.4074074074074 268.4770131669553V300.5816244076396"/><rect x="75.10037037037037" y="285.189468197706" width="8.614074074074074" height="6.4537112292633765"/><rect class="volume-bar" x="75.10037037037037" y="333.6" width="8.614074074074074" height="30.4"/></g><g class="candle-down"><path d="M94.25925925925925 283.1681001550038V323.5105353356957"/><rect x="89.95222222222222" y="297.92154067494624" width="8.614074074074074" height="2.358994912329706"/><rect class="volume-bar" x="89.95222222222222" y="343.86" width="8.614074074074074" height="20.14"/></g><g class="candle-up"><path d="M109.11111111111111 259.65893378414717V308.1854538042449"/><rect x="104.80407407407408" y="284.0952297889413" width="8.614074074074074" height="4.332357540301416"/><rect class="volume-bar" x="104.80407407407408" y="351.46" width="8.614074074074074" height="12.540000000000001"/></g><g class="candle-up"><path d="M123.96296296296296 260.4926611977078V296.6756097666506"/><rect x="119.65592592592593" y="280.19679797383947" width="8.614074074074074" height="1.6167727204372113"/><rect class="volume-bar" x="119.65592592592593" y="336.64" width="8.614074074074074" height="27.36"/></g><g class="candle-down"><path d="M138.8148148148148 278.48998431237436V316.5282451930027"/><rect x="134.50777777777776" y="289.6182019170292" width="8.614074074074074" height="2.2408602412144205"/><rect class="volume-bar" x="134.50777777777776" y="333.22" width="8.614074074074074" height="30.78"/></g><g class="candle-down"><path d="M153.66666666666666 239.8006402513693V278.6818459733863"/><rect x="149.3596296296296" y="263.1394748923884" width="8.614074074074074" height="2.757104709163457"/><rect class="volume-bar" x="149.3596296296296" y="342.72" width="8.614074074074074" height="21.28"/></g><g class="candle-up"><path d="M168.5185185185185 188.49082305061285V233.17558068506213"/><rect x="164.21148148148146" y="210.58227912113912" width="8.614074074074074" height="1.369152978502683"/><rect class="volume-bar" x="164.21148148148146" y="352.6" width="8.614074074074074" height="11.4"/></g><g class="candle-up"><path d="M183.37037037037035 181.40181970778298V217.04254964112243"/><rect x="179.0633333333333" y="189.87565299221887" width="8.614074074074074" height="4.978417535732547"/><rect class="volume-bar" x="179.0633333333333" y="337.78" width="8.614074074074074" height="26.22"/></g><g class="candle-down"><path d="M198.22222222222223 174.74580956153213V209.78406048979585"/><rect x="193.91518518518518" y="196.1966339544978" width="8.614074074074074" height="2.447345462176827"/><rect class="volume-bar" x="193.91518518518518" y="332.84" width="8.614074074074074" height="31.16"/></g><g class="candle-down"><path d="M213.07407407407408 157.6111815815703V212.89128653879195"/><rect x="208.76703703703703" y="181.36330469841138" width="8.614074074074074" height="7.0560329359734055"/><rect class="volume-bar" x="208.76703703703703" y="341.58" width="8.614074074074074" height="22.42"/></g><g class="candle-up"><path d="M227.92592592592592 163.5444832570053V197.66275757580078"/><rect x="223.61888888888888" y="175.77950958892387" width="8.614074074074074" height="5.515278565002404"/><rect class="volume-bar" x="223.61888888888888" y="354.12" width="8.614074074074074" height="9.88"/></g><g class="candle-up"><path d="M242.77777777777777 171.03049937987308V216.11021569609153"/><rect x="238.47074074074072" y="189.89947746431443" width="8.614074074074074" height="7.713351147658642"/><rect class="volume-bar" x="238.47074074074072" y="338.54" width="8.614074074074074" height="25.46"/></g><g class="candle-down"><path d="M257.6296296296296 157.36589906446514V215.7001196834042"/><rect x="253.32259259259257" y="181.96696975090742" width="8.614074074074074" height="9.88716719419088"/><rect class="volume-bar" x="253.32259259259257" y="332.84" width="8.614074074074074" height="31.16"/></g><g class="candle-down"><path d="M272.48148148148147 139.86034171120968V170.21709373357126"/><rect x="268.1744444444444" y="155.63480183946356" width="8.614074074074074" height="6.013584885513353"/><rect class="volume-bar" x="268.1744444444444" y="340.44" width="8.614074074074074" height="23.56"/></g><g class="candle-up"><path d="M287.3333333333333 140.4114804005377V193.83757207568243"/><rect x="283.02629629629627" y="156.1370305078077" width="8.614074074074074" height="14.322538755670735"/><rect class="volume-bar" x="283.02629629629627" y="355.64" width="8.614074074074074" height="8.36"/></g><g class="candle-up"><path d="M302.18518518518516 170.77574830492424V216.52795470818558"/><rect x="297.8781481481481" y="195.37055997035682" width="8.614074074074074" height="1.664770328994706"/><rect class="volume-bar" x="297.8781481481481" y="339.3" width="8.614074074074074" height="24.7"/></g><g class="candle-down"><path d="M317.037037037037 186.01217967316165V237.47958304412995"/><rect x="312.72999999999996" y="204.92300778993044" width="8.614074074074074" height="17.35926192730787"/><rect class="volume-bar" x="312.72999999999996" y="332.84" width="8.614074074074074" height="31.16"/></g><g class="candle-up"><path d="M331.88888888888886 209.35382749571164V251.0226742498494"/><rect x="327.5818518518518" y="221.53538922081466" width="8.614074074074074" height="4.846627427293697"/><rect class="volume-bar" x="327.5818518518518" y="339.3" width="8.614074074074074" height="24.7"/></g><g class="candle-up"><path d="M346.7407407407407 210.04808074921718V263.93220814937774"/><rect x="342.43370370370366" y="233.78174741971057" width="8.614074074074074" height="17.720608674928144"/><rect class="volume-bar" x="342.43370370370366" y="355.64" width="8.614074074074074" height="8.36"/></g><g class="candle-down"><path d="M361.59259259259255 213.51037388708292V268.77340809189764"/><rect x="357.2855555555555" y="234.99384456692087" width="8.614074074074074" height="12.333004073747333"/><rect class="volume-bar" x="357.2855555555555" y="340.44" width="8.614074074074074" height="23.56"/></g><g class="candle-down"><path d="M376.44444444444446 201.40793222832474V246.5042027694078"/><rect x="372.1374074074074" y="209.82648503041992" width="8.614074074074074" height="14.687622241579191"/><rect class="volume-bar" x="372.1374074074074" y="332.84" width="8.614074074074074" height="31.16"/></g><g class="candle-up"><path d="M391.2962962962963 179.05516072355033V231.79684994993553"/><rect x="386.98925925925926" y="201.11690834895774" width="8.614074074074074" height="19.177383131576136"/><rect class="volume-bar" x="386.98925925925926" y="338.54" width="8.614074074074074" height="25.46"/></g><g class="candle-up"><path d="M406.14814814814815 196.66812863262172V252.89432249594404"/><rect x="401.8411111111111" y="220.02873351767343" width="8.614074074074074" height="8.336100582837474"/><rect class="volume-bar" x="401.8411111111111" y="354.12" width="8.614074074074074" height="9.88"/></g><g class="candle-down"><path d="M421 202.35288762770318V253.31283664727243"/><rect x="416.69296296296295" y="213.535369862186" width="8.614074074074074" height="23.73134964614215"/><rect class="volume-bar" x="416.69296296296295" y="341.58" width="8.614074074074074" height="22.42"/></g><g class="candle-up"><path d="M435.85185185185185 191.57142197904088V230.4460672116011"/><rect x="431.5448148148148" y="211.23612011847416" width="8.614074074074074" height="1.2"/><rect class="volume-bar" x="431.5448148148148" y="332.84" width="8.614074074074074" height="31.16"/></g><g class="candle-up"><path d="M450.7037037037037 156.78735161831685V229.69528122984002"/><rect x="446.39666666666665" y="181.23342664935234" width="8.614074074074074" height="24.736658612812704"/><rect class="volume-bar" x="446.39666666666665" y="337.78" width="8.614074074074074" height="26.22"/></g><g class="candle-down"><path d="M465.55555555555554 145.72176119138976V178.77115968215884"/><rect x="461.2485185185185" y="160.5256707973813" width="8.614074074074074" height="10.046841714519871"/><rect class="volume-bar" x="461.2485185185185" y="352.6" width="8.614074074074074" height="11.4"/></g><g class="candle-down"><path d="M480.4074074074074 104.20331384602218V166.04773087894614"/><rect x="476.10037037037034" y="120.86862028221334" width="8.614074074074074" height="21.66061795007427"/><rect class="volume-bar" x="476.10037037037034" y="342.72" width="8.614074074074074" height="21.28"/></g><g class="candle-up"><path d="M495.25925925925924 79.46975417218472V142.04045219732166"/><rect x="490.9522222222222" y="104.154032369905" width="8.614074074074074" height="18.664663982434178"/><rect class="volume-bar" x="490.9522222222222" y="333.22" width="8.614074074074074" height="30.78"/></g><g class="candle-up"><path d="M510.1111111111111 89.37114544608733V137.82892836238017"/><rect x="505.80407407407404" y="107.443132808674" width="8.614074074074074" height="14.856748675898487"/><rect class="volume-bar" x="505.80407407407404" y="336.64" width="8.614074074074074" height="27.36"/></g><g class="candle-down"><path d="M524.9629629629629 95.67477224968833V158.05771549849663"/><rect x="520.6559259259259" y="108.8919878091754" width="8.614074074074074" height="24.561721892421517"/><rect class="volume-bar" x="520.6559259259259" y="351.46" width="8.614074074074074" height="12.540000000000001"/></g><g class="candle-down"><path d="M539.8148148148148 93.5500156677504V135.19218039435174"/><rect x="535.5077777777777" y="117.61302815884518" width="8.614074074074074" height="5.50691132807556"/><rect class="volume-bar" x="535.5077777777777" y="343.86" width="8.614074074074074" height="20.14"/></g><g class="candle-up"><path d="M554.6666666666666 75.13053591497889V144.17750639715143"/><rect x="550.3596296296296" y="95.94984500364026" width="8.614074074074074" height="26.56526640095825"/><rect class="volume-bar" x="550.3596296296296" y="333.6" width="8.614074074074074" height="30.4"/></g><g class="candle-down"><path d="M569.5185185185185 85.7509775305785V121.6754938097258"/><rect x="565.2114814814814" y="95.24803057978134" width="8.614074074074074" height="4.642590612709341"/><rect class="volume-bar" x="565.2114814814814" y="335.88" width="8.614074074074074" height="28.12"/></g><g class="candle-down"><path d="M584.3703703703703 64.43937346889811V123.24524133161061"/><rect x="580.0633333333333" y="87.05347555101052" width="8.614074074074074" height="24.32847645329855"/><rect class="volume-bar" x="580.0633333333333" y="349.94" width="8.614074074074074" height="14.06"/></g><g class="candle-up"><path d="M599.2222222222222 82.46093997216016V143.63021711549916"/><rect x="594.9151851851851" y="105.36608393024925" width="8.614074074074074" height="13.685177687082799"/><rect class="volume-bar" x="594.9151851851851" y="345.38" width="8.614074074074074" height="18.62"/></g><g class="candle-up"><path d="M614.074074074074 111.493399117607V155.7378527473239"/><rect x="609.767037037037" y="121.60978058113857" width="8.614074074074074" height="18.407760191155447"/><rect class="volume-bar" x="609.767037037037" y="333.98" width="8.614074074074074" height="30.02"/></g><g class="candle-down"><path d="M628.9259259259259 126.86732457533861V186.33719564366265"/><rect x="624.6188888888888" y="147.27909159712985" width="8.614074074074074" height="19.996439080478666"/><rect class="volume-bar" x="624.6188888888888" y="335.5" width="8.614074074074074" height="28.5"/></g><g class="candle-down"><path d="M643.7777777777777 146.86399916587266V204.80233002835854"/><rect x="639.4707407407407" y="171.0866447992519" width="8.614074074074074" height="10.118957857647644"/><rect class="volume-bar" x="639.4707407407407" y="348.42" width="8.614074074074074" height="15.58"/></g><g class="candle-up"><path d="M658.6296296296296 140.92397738067015V185.31521520356057"/><rect x="654.3225925925925" y="154.7287964208756" width="8.614074074074074" height="22.603099242744946"/><rect class="volume-bar" x="654.3225925925925" y="346.52" width="8.614074074074074" height="17.48"/></g><g class="candle-up"><path d="M673.4814814814814 129.0194139550554V171.44968379115883"/><rect x="669.1744444444444" y="146.5882352941099" width="8.614074074074074" height="1.2100474668382049"/><rect class="volume-bar" x="669.1744444444444" y="334.36" width="8.614074074074074" height="29.64"/></g><path class="quote-line" d="M20 146.5882352941099H822"/><rect class="quote-badge" x="822" y="136.5882352941099" width="76" height="20"/><text class="quote-text" x="830" y="150.5882352941099">1.08840</text></svg></div><div class="terminal-plan"><div class="terminal-profit-fill"></div><div class="terminal-loss-fill"></div><div class="terminal-level terminal-tp"><b>TP <span>+$188.64</span></b><small>1.09240</small></div><div class="terminal-level terminal-entry"><b>BUY <span>0.48 lot</span></b><small>1.08840</small></div><div class="terminal-level terminal-sl"><b>SL <span>−$99.36</span></b><small>1.08640</small></div></div></div><div class="terminal-dock"><div class="terminal-dock-tabs"><b>Paper plan</b><span>Orders</span><span>Journal</span><small>USD ACCOUNT</small></div><div class="terminal-position"><span><b>EUR/USD</b><small>LONG · LIMIT PLAN</small></span><span><small>Quantity</small>0.48 lot</span><span><small>Entry</small>1.08840</span><span><small>At stop · est.</small><b class="negative">−$99.36</b></span><span><small>At target · est.</small><b class="positive">+$188.64</b></span></div></div></div>
- <aside class="terminal-analysis">
-  <section class="terminal-aria"><div class="terminal-heading">ARIA <span>15m · EUR/USD</span></div><div class="terminal-verdict"><b>Review the evidence</b><span>8 of 10 conditions matched</span></div><div class="terminal-checks"><div class="terminal-check"><span>Trend & structure</span><b class="positive">3 / 3</b></div><div class="terminal-check"><span>Momentum</span><b class="positive">3 / 3</b></div><div class="terminal-check"><span>Range & close</span><b class="positive">2 / 2</b></div><div class="terminal-check"><span>Pattern & Fib</span><b class="neutral">0 / 2</b></div></div><div class="terminal-agreement-strip" aria-hidden="true"><i class="matched"></i><i class="matched"></i><i class="matched"></i><i class="matched"></i><i class="matched"></i><i class="matched"></i><i class="matched"></i><i class="matched"></i><i class=""></i><i class=""></i></div><small class="terminal-aria-note">Context first. Confirmation next.</small></section>
-  <section class="terminal-oracle"><div class="terminal-heading">ORACLE <span>Agreement</span></div><div class="terminal-oracle-body"><div class="terminal-allocation"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="terminal-ring-track" cx="50" cy="50" r="42"/><circle class="terminal-ring-value" cx="50" cy="50" r="42" pathLength="100" stroke-dasharray="80 20"/></svg><b>80<span>%</span></b></div><div class="terminal-oracle-key"><b>8 / 10</b><span>Matched checks</span><small>Agreement, not<br>win probability.</small></div></div></section>
-  <section class="terminal-sentinel"><div class="terminal-heading">SENTINEL <span>24/7 monitor</span></div><div class="terminal-scan-head"><span>MARKET</span><span>15m</span><span>1h</span><span>4h</span></div><div class="terminal-scan-row"><b>EUR/USD</b><i class="scan-review">—</i><i class="scan-aligned">✓</i><i class="scan-aligned">✓</i></div><div class="terminal-scan-row"><b>GBP/USD</b><i class="scan-mixed">—</i><i class="scan-review">—</i><i class="scan-aligned">✓</i></div><div class="terminal-scan-row"><b>USD/JPY</b><i class="scan-mixed">—</i><i class="scan-mixed">—</i><i class="scan-direction">↓</i></div><div class="terminal-scan-row"><b>BTC/USD</b><i class="scan-pending">·</i><i class="scan-review">—</i><i class="scan-aligned">✓</i></div><small>Closed-candle context · Example</small></section>
- </aside></div>
- <div class="terminal-review"><span class="terminal-heading">JOURNAL / PAPER REVIEW</span><b>Record the reason before the result.</b><div><span>CONTEXT<small>4h trend · 15m structure</small></span><span>RISK PLAN<small>1.0% budget · defined stop</small></span><span>REFLECTION<small>What changed after entry?</small></span></div></div>
- <div class="terminal-status"><span>Illustrative workspace · No live market feed</span><span>EMA 20 / 50 · Volume</span><span>UTC</span></div></div></template><script src="academy-site.js?v=20261013-alex1"></script><script src="academy-films.js?v=20261013-alex1"></script><script src="academy-guides.js?v=20261013-alex1"></script><script src="academy-library-toggle.js?v=20261013-alex1"></script><script src="academy-intelligence.js?v=20261013-alex1"></script><script src="academy-premium.js?v=20261013-alex1"></script><script src="/cinematic/experience.js?v=20261013-alex1"></script></body></html>
+  <!-- Sleek Top Institutional Live Price Strip -->
+  <div class="ticker-strip" aria-label="Live preview market ticker">
+    <div class="ticker-label mono"><span class="pulse-dot"></span><span>LIVE MARKETS</span></div>
+    <div class="ticker-viewport">
+      <div class="ticker-track" id="tickerTrack"></div>
+    </div>
+  </div>
+
+  <!-- Sticky Glass Navigation -->
+  <header class="site-header" id="siteHeader">
+    <div class="container header-inner">
+      <a href="#top" class="brand" aria-label="Pro Trader Academy Home">
+        <span class="candle-badge">
+          <img src="/v3/assets/candle-logo.png?v=20261230-v3" alt="ProTrader three-candle logo" width="34" height="34">
+        </span>
+        <span class="brand-word"><strong>PRO <span>TRADER</span></strong><small>ACADEMY</small></span>
+      </a>
+
+      <nav class="main-nav" aria-label="Primary navigation">
+        <a href="#workspace-3d">3D App</a>
+        <a href="#intelligence">Intelligence</a>
+        <a href="#risk-lab">Risk Lab</a>
+        <a href="#journal">Journal</a>
+        <a href="#library">Library</a>
+        <a href="#classes">Classes</a>
+        <a href="#community">Community</a>
+        <a href="#plans">Plans</a>
+      </nav>
+
+      <div class="header-actions">
+        <a href="/classroom#login" class="btn btn-ghost btn-sm hide-tablet" id="account-link">Sign in</a>
+        <button type="button" class="btn btn-primary btn-sm" id="openEnrollHeaderBtn">Start Free</button>
+        <button type="button" class="menu-toggle" id="menuToggleBtn" aria-label="Toggle menu" aria-expanded="false" aria-controls="mobileDrawer">
+          <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="mobile-drawer" id="mobileDrawer" hidden>
+      <nav aria-label="Mobile navigation">
+        <a href="#workspace-3d">00 · Real App in 3D</a>
+        <a href="#journey">01 · 5-Chapter Journey</a>
+        <a href="#skill-check">02 · 2-Min Skill Check</a>
+        <a href="#intelligence">03 · Intelligence Suite</a>
+        <a href="#risk-lab">04 · Draggable Risk Lab</a>
+        <a href="#journal">05 · Real Trade Journal</a>
+        <a href="#library">06 · 10 Real Video Guides</a>
+        <a href="#classes">07 · 7 Guided Sessions</a>
+        <a href="#community">08 · YouTube &amp; Telegram</a>
+        <a href="#plans">09 · Access &amp; Plans</a>
+        <a href="#faq">10 · FAQ</a>
+        <a href="/classroom#login" id="accountLinkMobile">Sign in to Classroom</a>
+        <a href="/classroom#classroom">My Classroom</a>
+        <a href="https://app.protraderacademy.company/" target="_blank" rel="noopener noreferrer">Open Paper Workspace ↗</a>
+        <div class="mobile-drawer-btns">
+          <button type="button" class="btn btn-primary btn-block" id="openEnrollMobileBtn">Apply Free — 18+ Intake</button>
+          <button type="button" class="btn btn-outline btn-block" id="openAlexMobileBtn">Ask Alex Guide</button>
+        </div>
+      </nav>
+    </div>
+    <div class="scroll-rail" aria-hidden="true"><i id="scrollProgressBar"></i></div>
+  </header>
+
+  <main id="top">
+    <!-- ═══ 1. FUTURISTIC SPATIAL HERO (Upgrade of V2 + Real 3D Candle Monolith) ═══ -->
+    <section class="hero">
+      <div class="container hero-layout">
+        <div class="hero-copy">
+          <div class="trust-pill">
+            <span class="pulse-dot"></span>
+            <span>$10,000 Paper Practice · Live Market Feed · Zero Signal Hype</span>
+          </div>
+          <h1>Understand the chart.<br><span class="text-gradient">Prove your process.</span></h1>
+          <p class="hero-lede">
+            Most trading courses sell predictions. Pro Trader Academy trains you to read structure, audit ARIA’s ten gates, consult Oracle’s independent 4-timeframe analysis, and size every trade strictly by risk — without risking a dollar.
+          </p>
+          <div class="hero-ctas">
+            <button type="button" class="btn btn-primary btn-lg" id="heroStartBtn">
+              <span>Start Learning Free</span>
+              <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg>
+            </button>
+            <a href="#skill-check" class="btn btn-outline btn-lg">Take 2-Min Skill Check</a>
+          </div>
+          <p class="compliance-line">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 1.5l5 2v4c0 3.3-2.1 5.6-5 6.8-2.9-1.2-5-3.5-5-6.8v-4l5-2z"/><path d="M5.7 8.2l1.6 1.5 3-3.2"/></svg>
+            <span>ProTrader never holds your money · No card required · Non-custodial education</span>
+          </p>
+
+          <dl class="hero-stats">
+            <div><dt>Paper Balance</dt><dd class="mono">$10,000</dd></div>
+            <div><dt>Video Guides</dt><dd class="mono">10</dd></div>
+            <div><dt>Live Markets</dt><dd class="mono">89</dd></div>
+            <div><dt>Cost to Start</dt><dd class="mono text-emerald">$0</dd></div>
+          </dl>
+        </div>
+
+        <!-- Apple VisionOS-Style Spatial Floating ProTrader Display (Pick It Up in 3D!) -->
+        <div class="ti-spatial-scene" id="heroSpatialScene">
+          <div class="ti-floor-shadow" id="tiFloorShadow" aria-hidden="true"></div>
+          <div class="ti-bezel" id="heroTiBezel">
+            <div class="ti-chassis-back" aria-hidden="true"></div>
+            <div class="ti-glass">
+              <div class="ti-topbar">
+                <div class="ti-lights" aria-hidden="true"><i></i><i></i><i></i></div>
+                <span class="ti-url mono">app.protraderacademy.company</span>
+                <div class="ti-live-pill mono">
+                  <span class="pulse-dot"></span>
+                  <span id="heroLiveSym">EUR/USD</span>
+                  <span id="heroLivePrice">1.06021</span>
+                  <span class="dir-down" id="heroLiveDelta">↓ -0.24%</span>
+                  <a href="https://app.protraderacademy.company/app" target="_blank" rel="noopener noreferrer" class="ti-open-live" aria-label="Open live ProTrader app">Live ↗</a>
+                </div>
+              </div>
+
+              <div class="ti-screen-wrap ti-real-stage" id="heroScreenWrap">
+                <img src="/v3/assets/workspace/ws_eurusd_15m_analysis.jpg?v=20261230-v3" alt="Real Pro Trader live workspace — EUR/USD 15M Analysis" class="ti-real-img is-front" id="tiRealImgA" width="1024" height="640" draggable="false">
+                <img src="/v3/assets/workspace/ws_eurusd_15m_analysis.jpg?v=20261230-v3" alt="" class="ti-real-img is-back" id="tiRealImgB" width="1024" height="640" draggable="false" aria-hidden="true">
+                <div class="ti-hotspots" id="tiHotspots" aria-label="Interactive controls mapped directly onto the real ProTrader workspace"></div>
+                <div class="ti-glare-band" aria-hidden="true"></div>
+                <div class="ti-sheen" aria-hidden="true"></div>
+              </div>
+
+              <div class="ti-foot ti-foot-4" role="tablist" aria-label="Quick switch real ProTrader views">
+                <button type="button" class="ti-stat ti-stat-btn is-active" role="tab" aria-selected="true" data-wsstate="eurusd_15m_analysis">
+                  <span class="ti-stat-lbl mono">ANALYSIS</span>
+                  <strong class="mono text-ice">ARIA CHECKLIST</strong>
+                </button>
+                <button type="button" class="ti-stat ti-stat-btn" role="tab" aria-selected="false" data-wsstate="eurusd_15m_sentinel">
+                  <span class="ti-stat-lbl mono">SENTINEL</span>
+                  <strong class="mono text-silver">LIVE RADAR</strong>
+                </button>
+                <button type="button" class="ti-stat ti-stat-btn" role="tab" aria-selected="false" data-wsstate="eurusd_15m_oracle">
+                  <span class="ti-stat-lbl mono">ORACLE</span>
+                  <strong class="mono text-emerald">4-TF ANALYST</strong>
+                </button>
+                <button type="button" class="ti-stat ti-stat-btn" role="tab" aria-selected="false" data-wsstate="eurusd_15m_trade">
+                  <span class="ti-stat-lbl mono">TRADE</span>
+                  <strong class="mono text-amber">1% PAPER TICKET</strong>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="ti-spatial-bar">
+            <button type="button" class="ti-grab-pill" id="tiGrabBar" aria-label="Grab and drag to pick up and rotate the 3D display">
+              <i></i>
+            </button>
+            <span class="ti-spatial-hint mono" id="tiSpatialHint">GRAB BAR OR DRAG TO PICK UP · CLICK SCREEN TO USE</span>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- ═══ 1B. REAL PRO TRADER INTERFACE IN 3D (Dual-Device Hardware Studio · 4 Themes) ═══ -->
+    <section class="section section-alt" id="workspace-3d">
+      <div class="container">
+        <div class="section-head intel-head">
+          <div>
+            <span class="eyebrow">Real Desktop &amp; Mobile Hardware · Titanium Studio</span>
+            <h2>Step inside the real Pro Trader interface.</h2>
+            <p class="section-sub">Your actual live Pro Trader desktop and mobile interface — TradingView candlesticks, watchlist, ARIA checklist, Oracle, and 1% risk-first ticket — staged in machined aerospace-titanium hardware.</p>
+          </div>
+          <a href="https://app.protraderacademy.company/" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Open Live Workspace ↗</a>
+        </div>
+
+        <div class="ws3d-shell" id="ws3dShell">
+          <div class="ws3d-stage" id="ws3dStage" data-theme="titanium">
+            <div class="ws3d-topbar mono">
+              <span class="ws3d-live-tag"><i class="pulse-dot"></i> REAL PROTRADER HARDWARE · DESKTOP + MOBILE</span>
+              <div class="ws3d-views" role="group" aria-label="Switch live ProTrader desktop screen view">
+                <button type="button" class="ws3d-vbtn is-active" data-hwscreen="eurusd_15m_analysis">Analysis</button>
+                <button type="button" class="ws3d-vbtn" data-hwscreen="eurusd_15m_oracle">Oracle</button>
+                <button type="button" class="ws3d-vbtn" data-hwscreen="eurusd_15m_trade">Trade</button>
+                <button type="button" class="ws3d-vbtn" data-hwscreen="eurusd_15m_journal">Journal</button>
+                <button type="button" class="ws3d-vbtn" data-hwscreen="eurusd_4h_analysis">4H</button>
+                <button type="button" class="ws3d-vbtn" data-hwscreen="gbpusd_15m_analysis">GBP/USD</button>
+              </div>
+              <span class="badge-pill badge-ice mono" id="ws3dBadge">TITANIUM STUDIO · LIVE UI</span>
+            </div>
+
+            <div class="hw3d-scene" id="hw3dScene">
+              <div class="hw3d-softbox" aria-hidden="true"></div>
+              <div class="hw3d-floor" aria-hidden="true"></div>
+
+              <div class="hw3d-rig" id="hw3dRig">
+                <!-- Device A: Machined Pro Display Monitor -->
+                <div class="hw3d-monitor" id="hw3dMonitor">
+                  <div class="hw3d-mon-body">
+                    <div class="hw3d-backplate" aria-hidden="true"></div>
+                    <div class="hw3d-mon-screen">
+                      <img src="/v3/assets/workspace/ws_eurusd_15m_analysis.jpg?v=20261230-v3" alt="Real Pro Trader live desktop workspace inside machined 3D monitor" class="hw3d-mon-img is-front" id="hwDeskImgA" width="1024" height="640" draggable="false">
+                      <img src="/v3/assets/workspace/ws_eurusd_15m_analysis.jpg?v=20261230-v3" alt="" class="hw3d-mon-img is-back" id="hwDeskImgB" width="1024" height="640" draggable="false" aria-hidden="true">
+                      <div class="hw3d-glass-glare" aria-hidden="true"></div>
+                    </div>
+                  </div>
+                  <div class="hw3d-mon-stand" aria-hidden="true">
+                    <div class="hw3d-neck"></div>
+                    <div class="hw3d-foot-plate"></div>
+                    <div class="hw3d-shadow"></div>
+                    <div class="hw3d-reflection"></div>
+                  </div>
+                </div>
+
+                <!-- Device B: Matching Machined Smartphone -->
+                <div class="hw3d-phone" id="hw3dPhone">
+                  <div class="hw3d-ph-body">
+                    <div class="hw3d-ph-back" aria-hidden="true"></div>
+                    <div class="hw3d-ph-screen">
+                      <div class="hw3d-ph-island" aria-hidden="true"></div>
+                      <img src="/v3/assets/blender/ui_mobile.png?v=20261230-v3" alt="Real Pro Trader live mobile trading chart interface" class="hw3d-ph-img" width="390" height="844" draggable="false">
+                      <div class="hw3d-glass-glare" aria-hidden="true"></div>
+                    </div>
+                  </div>
+                  <div class="hw3d-ph-shadow" aria-hidden="true"></div>
+                  <div class="hw3d-ph-reflection" aria-hidden="true"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="ws3d-bottombar mono">
+              <span id="ws3dCaption">Brushed aerospace titanium bezel · Cool gallery daylight softboxes · Satin slate desk</span>
+              <span>DRAG OR MOVE CURSOR TO INSPECT 3D ANGLE</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ 2. INTERACTIVE 5-CHAPTER JOURNEY ═══ -->
+    <span id="path" class="nav-anchor" aria-hidden="true"></span>
+    <section class="section" id="journey">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">01 · The 5-Chapter Journey</span>
+            <h2>From first chart to deliberate execution.</h2>
+            <p class="section-sub">A calm, structured path with zero overlapping scroll gimmicks. Select any chapter to inspect the exact habit it builds.</p>
+          </div>
+        </div>
+
+        <div class="chapter-stepper" role="tablist" aria-label="5-Chapter Journey" id="chapterTabs"></div>
+        <div class="chapter-stage spot-card" id="chapterStage" role="tabpanel"></div>
+      </div>
+    </section>
+
+    <!-- ═══ 3. 2-MINUTE SKILL-TRACK QUIZ ═══ -->
+    <section class="section section-alt" id="skill-check">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">02 · Personalized Starting Point</span>
+            <h2>Which track fits where you are today?</h2>
+            <p class="section-sub">Three quick questions generate your exact starting modules inside Pro Trader Academy.</p>
+          </div>
+        </div>
+
+        <div class="quiz-grid spot-card">
+          <div class="quiz-left">
+            <div class="quiz-prog">
+              <span class="mono text-emerald" id="quizStepLabel">Question 1 of 3</span>
+              <div class="qp-track"><i id="quizProgressBar"></i></div>
+            </div>
+            <h3 id="quizQuestion">How would you describe your trading experience right now?</h3>
+            <div class="quiz-opts" id="quizOptions"></div>
+            <button type="button" class="btn btn-ghost btn-sm" id="quizResetBtn" style="margin-top:12px">Reset quiz</button>
+          </div>
+          <aside class="quiz-res" aria-live="polite">
+            <span class="eyebrow">Recommended Track</span>
+            <h3 id="qrTitle">Complete the 3 quick checks</h3>
+            <p class="muted" id="qrDesc">Select your experience, biggest friction point, and weekly practice time to unlock a tailored learning plan.</p>
+            <ul class="check-list" id="qrList">
+              <li>Sequenced video guide order</li>
+              <li>Recommended Risk Lab starting cap</li>
+              <li>Best next live session to join</li>
+            </ul>
+            <button type="button" class="btn btn-primary btn-block" id="qrActionBtn">Start with Foundations →</button>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ 4. HOLOGRAPHIC NEURAL INTELLIGENCE COMMAND CORE (Real ARIA / Oracle / Sentinel Architecture) ═══ -->
+    <section class="section" id="intelligence">
+      <div class="container">
+        <div class="section-head intel-head">
+          <div>
+            <span class="eyebrow">03 · Workspace Intelligence Architecture</span>
+            <h2>Meet the intelligence behind your workspace.</h2>
+            <p class="section-sub">Three specialized engines built for clarity, never blind signals: ARIA audits 10 real-time chart gates, Oracle runs an independent 4-timeframe top-down market review, and Sentinel observes closed candles 24/7 with versioned cohort research.</p>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" id="openWorkflowBtn">See the connected workflow</button>
+        </div>
+
+        <div class="intel-bar">
+          <div class="seg-control intel-tabs" role="tablist" aria-label="Intelligence Engines">
+            <button type="button" class="seg-btn is-active is-explored" role="tab" aria-selected="true" data-intel="aria"><span class="it-num mono">01</span><span>ARIA · 10 Gates</span></button>
+            <button type="button" class="seg-btn is-next-cue" role="tab" aria-selected="false" data-intel="oracle"><span class="it-num mono">02</span><span>Oracle · 4-TF</span><span class="it-next mono">NEXT →</span></button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-intel="sentinel"><span class="it-num mono">03</span><span>Sentinel · Radar</span><span class="it-next mono">NEXT →</span></button>
+          </div>
+          <div class="snap-group">
+            <button type="button" class="snap-pill is-active" data-snap="aligned">8/10 MATCHED</button>
+            <button type="button" class="snap-pill" data-snap="mixed">5/10 WAITING</button>
+            <button type="button" class="btn-scan mono" id="runDiagScanBtn"><span class="pulse-dot"></span><span>▶ Run Live Scan</span></button>
+          </div>
+        </div>
+
+        <div class="intel-core-shell">
+          <div class="intel-deck">
+            <div class="intel-viz-stage">
+              <div class="intel-viz-hud mono">
+                <span id="ivHudLeft">ARIA v7.2 · NEURAL GATE CORE</span>
+                <span class="badge-pill badge-emerald mono" id="ivHudBadge">MATCHED · 8/10</span>
+                <span id="ivHudRight">14 IRON LAWS ARMED</span>
+              </div>
+              <div class="intel-canvas-wrap" id="intelCanvasWrap">
+                <canvas id="intelCoreCanvas" width="660" height="440" aria-label="Interactive holographic visualization of ARIA, Oracle, and Sentinel"></canvas>
+              </div>
+              <div class="intel-viz-foot mono">
+                <span id="ivFootHint">Hover or click any filament to lock gate telemetry</span>
+                <span id="ivFootMeta">Deterministic Math · Privacy-Scrubbed AI</span>
+              </div>
+            </div>
+            <div class="intel-inspector" id="intelInspector" aria-live="polite"></div>
+          </div>
+          <div class="intel-stream-bar mono">
+            <div class="scan-progress-track" aria-hidden="true"><i id="scanProgressFill"></i></div>
+            <div class="stream-left">
+              <span class="stream-tag"><i class="pulse-dot"></i> LIVE TELEMETRY</span>
+              <span class="stream-text" id="intelStreamText">[ARIA v7.2] 10 deterministic gates initialized · 14 Iron Laws active · waiting for scan</span>
+            </div>
+            <a href="https://app.protraderacademy.company/" target="_blank" rel="noopener noreferrer" class="stream-link">OPEN WORKSPACE ↗</a>
+          </div>
+        </div>
+
+        <div class="eco-grid" aria-label="Real shipped workspace ecosystem systems">
+          <article class="eco-card spot-card">
+            <span class="eco-tag mono text-emerald">PROCESS ≠ RESULTS</span>
+            <h3>Your Trading Day &amp; Kept Days</h3>
+            <p class="muted">Separate Process and Results scores (nothing before 30 trades, provisional until 100). Kept Days counts prepared + zero broken rules + all trades reviewed — profit never counts.</p>
+          </article>
+          <article class="eco-card spot-card">
+            <span class="eco-tag mono text-ice">MFE / MAE + 8H LOOKAHEAD</span>
+            <h3>Tick &amp; 1-Minute Trade Replay</h3>
+            <p class="muted">Replay closed trades on real Deriv ticks or broker 1-minute candles with best/worst excursion (MFE/MAE) and post-exit 1–8h outcome context.</p>
+          </article>
+          <article class="eco-card spot-card">
+            <span class="eco-tag mono text-amber">FED · BLS · ECB · 89 MARKETS</span>
+            <h3>Official News-Pause Guard</h3>
+            <p class="muted">Real FOMC, CPI/NFP, and ECB schedules mapped across 89 terminal markets (41 synthetics excluded) with configurable 30/15-min pre/post warn, tick, or block rules.</p>
+          </article>
+          <article class="eco-card spot-card">
+            <span class="eco-tag mono text-coral">20+ TRADES · PROP · BRIDGES</span>
+            <h3>Decision DNA &amp; Bridges</h3>
+            <p class="muted">Behavioral pattern audit unlocks after 20 reviewed decisions, paired with Prop Mode rules, cTrader Demo, and MT5 Bridge connectivity.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ 5. UPGRADED DRAGGABLE CANDLESTICK RISK LAB ═══ -->
+    <section class="section section-alt" id="risk-lab">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">04 · Interactive Risk Lab</span>
+            <h2>Drag every level. See the math respond live.</h2>
+            <p class="section-sub">Drag <strong>TP</strong>, <strong>ENTRY</strong>, or <strong>SL</strong> directly on the EUR/USD candlestick chart to test commission-adjusted risk-to-reward and notional exposure before placing a paper order.</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="plannerResetBtn">Reset plan</button>
+        </div>
+
+        <div class="planner-shell spot-card">
+          <div class="planner-side">
+            <div class="pl-top">
+              <span class="mono muted">Position planner</span>
+              <span class="badge-pill badge-amber">PAPER PRACTICE</span>
+            </div>
+
+            <div class="seg-control seg-full" role="group" aria-label="Trade direction">
+              <button type="button" class="seg-btn is-active is-buy" id="plLongBtn">↑ Long / Buy</button>
+              <button type="button" class="seg-btn" id="plShortBtn">↓ Short / Sell</button>
+            </div>
+
+            <div class="field-grid two">
+              <label class="field"><span>Position size (lots)</span><input type="number" id="plLots" value="0.48" min="0.01" max="20" step="0.01" class="mono"></label>
+              <label class="field"><span>Entry price</span><input type="number" id="plEntry" value="1.08840" step="0.00010" class="mono"></label>
+              <label class="field"><span>Stop loss</span><input type="number" id="plSL" value="1.08640" step="0.00010" class="mono"></label>
+              <label class="field"><span>Take profit</span><input type="number" id="plTP" value="1.09240" step="0.00010" class="mono"></label>
+            </div>
+
+            <p class="muted" style="font-size:12px">Fixed size · <span class="mono text-ice" id="plUnits">48,000 EUR units</span>. Moving SL changes risk, not TP profit.</p>
+
+            <div class="pl-metrics">
+              <div class="pm-row"><span>Estimated loss at stop</span><strong class="mono text-coral" id="plLossVal">−$99.36</strong></div>
+              <div class="pm-sub mono muted" id="plSlPips">20.0 pips from entry</div>
+              <div class="pm-row"><span>Estimated profit at target</span><strong class="mono text-emerald" id="plProfitVal">+$188.64</strong></div>
+              <div class="pm-sub mono muted" id="plTpPips">40.0 pips from entry</div>
+              <div class="pm-row pm-rr"><span>Reward / risk after fees</span><strong class="mono text-ice" id="plRRVal">1.90 : 1</strong></div>
+              <div class="pm-sub mono muted" id="plFeeNote">$3.36 assumed commission · Notional $52,243.20</div>
+            </div>
+
+            <p class="pl-disc">Illustrative EUR/USD prices and contract assumptions. Excludes spread and slippage. Local calculation — no order placed.</p>
+          </div>
+
+          <div class="planner-chart">
+            <div class="pc-bar">
+              <div class="pc-title"><strong class="mono">EUR/USD 15m</strong><span class="muted">Candles · EMA 20 / 50 · Illustrative Data</span></div>
+              <span class="badge-pill badge-ice mono">↕ Drag TP · ENTRY · SL</span>
+            </div>
+            <div class="pc-wrap" id="plannerWrap">
+              <canvas id="plannerCanvas" width="760" height="430" aria-label="Draggable EUR/USD candlestick Risk Lab chart"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ 5B. REAL TRADE JOURNAL & REVIEW SHOWCASE (5 Live App Captures) ═══ -->
+    <section class="section" id="journal">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">05 · Real Trade Journal &amp; Review</span>
+            <h2>Review the process, not lucky wins.</h2>
+            <p class="section-sub">Every paper and broker trade flows straight into your Pro Trader Journal — calendar, stats, playbooks, Decision DNA habits, and a pre-trade coach grounded in your own history.</p>
+          </div>
+          <a href="https://app.protraderacademy.company/app" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Open Real Journal ↗</a>
+        </div>
+
+        <div class="jnl-shell" id="jnlShell">
+          <div class="jnl-frame">
+            <div class="jnl-bar">
+              <div class="jnl-tabs" role="tablist" aria-label="Real ProTrader Journal views">
+                <button type="button" class="jnl-tab is-active" role="tab" aria-selected="true" data-jnltab="calendar">Calendar</button>
+                <button type="button" class="jnl-tab" role="tab" aria-selected="false" data-jnltab="stats">Stats</button>
+                <button type="button" class="jnl-tab" role="tab" aria-selected="false" data-jnltab="playbooks">Playbooks</button>
+                <button type="button" class="jnl-tab" role="tab" aria-selected="false" data-jnltab="habits">Habits · DNA</button>
+                <button type="button" class="jnl-tab" role="tab" aria-selected="false" data-jnltab="coach">Coach</button>
+              </div>
+              <span class="badge-pill badge-ice mono" id="jnlBadge">REAL APP · CALENDAR</span>
+            </div>
+
+            <div class="jnl-stage">
+              <img src="/v3/assets/workspace/journal_calendar.jpg?v=20261230-v3" alt="Real Pro Trader Journal — December 2026 P&amp;L Calendar and daily review" class="jnl-img is-front" id="jnlImgA" width="1024" height="640" draggable="false">
+              <img src="/v3/assets/workspace/journal_calendar.jpg?v=20261230-v3" alt="" class="jnl-img is-back" id="jnlImgB" width="1024" height="640" draggable="false" aria-hidden="true">
+              <div class="jnl-sheen" aria-hidden="true"></div>
+            </div>
+
+            <div class="jnl-foot mono">
+              <span id="jnlCaption">Monthly P&amp;L calendar with $ / R toggle, equity curve, daily notes, and automatic rule-break tracking.</span>
+              <span>LIVE PROTRADER CAPTURE · PAPER MODE</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="eco-grid">
+          <article class="eco-card spot-card">
+            <span class="eco-tag mono text-emerald">CALENDAR &amp; KEPT DAYS</span>
+            <h3>Discipline streak without profit bias</h3>
+            <p class="muted">A day is kept when you prepare, break zero rules, and review every closed trade. Profit never counts toward the streak.</p>
+          </article>
+          <article class="eco-card spot-card">
+            <span class="eco-tag mono text-ice">TICK / 1M TRADE REPLAY</span>
+            <h3>Exact fills, MFE/MAE &amp; what came after</h3>
+            <p class="muted">Re-live closed trades on real Deriv ticks or broker 1m candles with entry and exit placed inside the exact forming bar.</p>
+          </article>
+          <article class="eco-card spot-card">
+            <span class="eco-tag mono text-amber">PROCESS VS. RESULTS</span>
+            <h3>One lucky win can’t hide bad habits</h3>
+            <p class="muted">Separate discipline and outcome scores keep honest stats — requiring 30 trades minimum and staying provisional until 100.</p>
+          </article>
+          <article class="eco-card spot-card">
+            <span class="eco-tag mono text-coral">DECISION DNA &amp; COACH</span>
+            <h3>Behavioral mirror after 20+ trades</h3>
+            <p class="muted">Flags revenge re-entries, widened stops, and sizing spikes in R and dollars — private by default, emotion tags stripped if shared.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ 6. REAL 10-GUIDE VIDEO LIBRARY (Real Posters + Playable CloudFront MP4s) ═══ -->
+    <span id="learn" class="nav-anchor" aria-hidden="true"></span>
+    <section class="section section-alt" id="library">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">06 · Curriculum &amp; Real Video Library</span>
+            <h2>Read it. See it. Try it.</h2>
+            <p class="section-sub">Your real three-phase roadmap and all ten video demonstrations with real poster artwork and instant playable streams.</p>
+          </div>
+        </div>
+
+        <div class="roadmap-grid">
+          <div class="road-card spot-card"><span class="phase-tag mono">Phase 01</span><h3>Market Mechanics</h3><p class="muted">Candles, liquidity sweeps, timeframes, and marking one explainable level on EUR/USD.</p></div>
+          <div class="road-card spot-card"><span class="phase-tag mono">Phase 02</span><h3>Risk Architecture</h3><p class="muted">Position sizing from dollar risk, ATR noise buffers, and strict daily limits.</p></div>
+          <div class="road-card spot-card"><span class="phase-tag mono">Phase 03</span><h3>Execution &amp; Review</h3><p class="muted">Auditing ARIA/Oracle/Sentinel, running paper drills, and building Decision DNA.</p></div>
+        </div>
+
+        <div class="lib-bar">
+          <div class="seg-control" role="tablist" aria-label="Filter video guides">
+            <button type="button" class="seg-btn is-active" role="tab" data-kind="all">All 10 videos</button>
+            <button type="button" class="seg-btn" role="tab" data-kind="foundation">Foundations</button>
+            <button type="button" class="seg-btn" role="tab" data-kind="tools">Tools</button>
+            <button type="button" class="seg-btn" role="tab" data-kind="orientation">Getting started</button>
+          </div>
+          <span class="mono muted" id="libCount">Showing 10 of 10</span>
+        </div>
+
+        <div class="video-grid" id="videoGrid"></div>
+      </div>
+    </section>
+
+    <!-- ═══ 7. 7 REAL GUIDED SESSIONS, PROCESS RECORD 001 & COMPARISON ═══ -->
+    <section class="section" id="classes">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">07 · Live Classes &amp; Process Proof</span>
+            <h2>Seven guided sessions. Room for your questions.</h2>
+            <p class="section-sub">Walk through foundations, tools, and honest review habits with direct instructor support.</p>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="classesApplyBtn">Join Academy — Free</button>
+        </div>
+
+        <div class="academy-grid">
+          <ol class="session-list" id="sessionList"></ol>
+          <aside class="journal-card spot-card" aria-label="Example Record 001">
+            <div class="jc-head">
+              <span class="eyebrow" style="margin:0">Example Record · 001</span>
+              <span class="badge-pill badge-emerald">EUR/USD · Long</span>
+            </div>
+            <h3>Paper plan · Review note</h3>
+            <div class="seg-control seg-full" role="tablist">
+              <button type="button" class="seg-btn is-active" role="tab" data-jtab="context">Context</button>
+              <button type="button" class="seg-btn" role="tab" data-jtab="plan">Plan</button>
+              <button type="button" class="seg-btn" role="tab" data-jtab="reflection">Reflection</button>
+            </div>
+            <div class="jc-body" id="journalBody"></div>
+            <p class="jc-foot muted" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span>A sample learning record. No personal trading history.</span><a href="#journal" class="text-ice mono" style="font-size:11px;white-space:nowrap">Inspect Full Journal ↑</a></p>
+          </aside>
+        </div>
+
+        <div class="compare-grid">
+          <article class="compare-card spot-card is-bad">
+            <span class="badge-pill badge-coral">Typical Signal Groups</span>
+            <h3>Blind alerts &amp; broken habits</h3>
+            <ul class="x-list">
+              <li>Cherry-picked win screenshots with hidden drawdowns</li>
+              <li>Entries sent without invalidation or risk-sizing rules</li>
+              <li>Broker-affiliate pressure to deposit before learning</li>
+            </ul>
+          </article>
+          <article class="compare-card spot-card is-good">
+            <span class="badge-pill badge-emerald">Pro Trader Academy</span>
+            <h3>Inspectable rules &amp; real ownership</h3>
+            <ul class="check-list">
+              <li>Every read traces to 10 inspectable ARIA conditions</li>
+              <li>Oracle runs an independent 4-timeframe top-down review with separate setup &amp; context invalidation</li>
+              <li>Free 18+ intake, non-custodial education, $10k paper practice</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ 8. PLANS, OPERATOR & YOUTUBE + 3 OFFICIAL TELEGRAM HUB ═══ -->
+    <section class="section section-alt" id="plans">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">08 · Simple, Honest Access</span>
+            <h2>Start free today. No card, no lock-in.</h2>
+          </div>
+        </div>
+        <div class="plans-grid">
+          <article class="plan-card spot-card is-featured">
+            <div class="plan-top"><span class="badge-pill badge-emerald">Recommended Start</span><strong class="mono plan-price">$0 <span class="muted">/ forever</span></strong></div>
+            <h3>Free Classroom &amp; Paper Practice</h3>
+            <p class="muted">All 10 real video guides, $10,000 live-price paper workspace, draggable Risk Lab, and official Telegram channels.</p>
+            <ul class="check-list">
+              <li>Full 10-video library with chapter guides</li>
+              <li>$10,000 live-price paper practice account</li>
+              <li>Telegram Community &amp; Official Updates access</li>
+            </ul>
+            <button type="button" class="btn btn-primary btn-block" id="planFreeBtn">Start Free — Lesson 1</button>
+          </article>
+          <article class="plan-card spot-card">
+            <div class="plan-top"><span class="badge-pill badge-ice">Guided Mentorship</span><strong class="mono plan-price">Live <span class="muted">/ cohorts</span></strong></div>
+            <h3>Live Classroom &amp; Journal Reviews</h3>
+            <p class="muted">Weekly instructor-led structure walkthroughs, Decision DNA reviews, and direct support.</p>
+            <ul class="check-list">
+              <li>7 guided live sessions with Q&amp;A</li>
+              <li>Anonymized journal &amp; process review clinics</li>
+              <li>Direct support via Telegram bot</li>
+            </ul>
+            <a href="#classes" class="btn btn-outline btn-block">Explore the 7 Sessions</a>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="community">
+      <div class="container">
+        <div class="operator-card spot-card">
+          <div class="op-id">
+            <div class="op-mono mono" aria-hidden="true">JA</div>
+            <span class="badge-pill badge-emerald">Founder &amp; Instructor</span>
+            <span class="muted" style="font-size:13px">Abuja, FCT · Nigeria</span>
+          </div>
+          <div class="op-copy">
+            <span class="eyebrow">08 · Real Accountability</span>
+            <h2>Operated by Joel Idoga Audu.</h2>
+            <p class="muted">Pro Trader Academy delivers educational lessons, guided simulated exercises, and direct instructor support — backed by NDPC-aligned privacy and zero hype. Reach out anytime through official channels.</p>
+            <div class="op-actions">
+              <a href="https://t.me/protrader_support_bot" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">Chat on Telegram ↗</a>
+              <a href="mailto:support@protraderacademy.company?subject=Pro%20Trader%20Academy%20inquiry" class="btn btn-ghost btn-sm">support@protraderacademy.company</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-head" style="margin-top:64px">
+          <div>
+            <span class="eyebrow">09 · Official Channels</span>
+            <h2>YouTube &amp; Telegram Hub.</h2>
+            <p class="section-sub">Follow weekly breakdowns, connect with fellow students, get official updates, or message support directly.</p>
+          </div>
+        </div>
+
+        <div class="comm-bento">
+          <article class="yt-card spot-card">
+            <div class="yt-banner">
+              <div class="yt-play" aria-hidden="true"><svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2 31.3 31.3 0 0 0 0 12a31.3 31.3 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1A31.3 31.3 0 0 0 24 12a31.3 31.3 0 0 0-.5-5.8zM9.6 15.6V8.4l6.3 3.6-6.3 3.6z"/></svg></div>
+              <span class="mono yt-chip">YOUTUBE · BREAKDOWNS &amp; REPLAYS</span>
+            </div>
+            <div class="yt-body">
+              <h3>Pro Trader Academy on YouTube</h3>
+              <p class="muted">Free video walkthroughs on market structure, liquidity sweeps, risk sizing, and session debriefs.</p>
+              <div class="yt-actions">
+                <a href="https://www.youtube.com/channel/UCFp5sEYEmSsnMcKV6P1U4DQ" data-youtube-link target="_blank" rel="noopener noreferrer" class="btn btn-yt">Subscribe on YouTube ↗</a>
+                <a href="https://www.youtube.com/playlist?list=PLdnPuhs91fPo" target="_blank" rel="noopener noreferrer" class="btn btn-outline">Watch Playlist ↗</a>
+              </div>
+            </div>
+          </article>
+
+          <div class="tg-stack">
+            <a href="https://t.me/+XBYuBmZxBhVjNjBk" data-tg="community" target="_blank" rel="noopener noreferrer" class="tg-card spot-card">
+              <div class="tg-head"><span class="tg-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M11.94 0A12 12 0 1 0 24 12 12 12 0 0 0 11.94 0zm5.88 8.21l-1.97 9.28c-.15.66-.54.82-1.09.51l-3-2.21-1.45 1.39a.75.75 0 0 1-.6.3l.21-3.05 5.56-5.02c.24-.21-.05-.33-.37-.12l-6.87 4.33-2.96-.92c-.64-.2-.66-.64.13-.95l11.57-4.46c.54-.2 1.01.13.85.92z"/></svg></span><span class="badge-pill badge-ice">Community Group</span></div>
+              <h3>Join Telegram Community</h3>
+              <p class="muted">Discuss chart markups, lessons, and journal discipline with fellow students.</p>
+              <span class="tg-go mono">Open group ↗</span>
+            </a>
+            <a href="https://t.me/+K8S_EWzwj8NiZjU0" data-tg="updates" target="_blank" rel="noopener noreferrer" class="tg-card spot-card">
+              <div class="tg-head"><span class="tg-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M11.94 0A12 12 0 1 0 24 12 12 12 0 0 0 11.94 0zm5.88 8.21l-1.97 9.28c-.15.66-.54.82-1.09.51l-3-2.21-1.45 1.39a.75.75 0 0 1-.6.3l.21-3.05 5.56-5.02c.24-.21-.05-.33-.37-.12l-6.87 4.33-2.96-.92c-.64-.2-.66-.64.13-.95l11.57-4.46c.54-.2 1.01.13.85.92z"/></svg></span><span class="badge-pill badge-emerald">Official Updates</span></div>
+              <h3>Get Updates on Telegram</h3>
+              <p class="muted">Broadcast channel for new guides, updates, and live class reminders.</p>
+              <span class="tg-go mono">Follow channel ↗</span>
+            </a>
+            <a href="https://t.me/protrader_support_bot" data-tg="support" target="_blank" rel="noopener noreferrer" class="tg-card spot-card">
+              <div class="tg-head"><span class="tg-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M11.94 0A12 12 0 1 0 24 12 12 12 0 0 0 11.94 0zm5.88 8.21l-1.97 9.28c-.15.66-.54.82-1.09.51l-3-2.21-1.45 1.39a.75.75 0 0 1-.6.3l.21-3.05 5.56-5.02c.24-.21-.05-.33-.37-.12l-6.87 4.33-2.96-.92c-.64-.2-.66-.64.13-.95l11.57-4.46c.54-.2 1.01.13.85.92z"/></svg></span><span class="badge-pill badge-amber">Direct Support Bot</span></div>
+              <h3>Chat on Telegram</h3>
+              <p class="muted">Private onboarding help &amp; notifications via <code>@protrader_support_bot</code>.</p>
+              <span class="tg-go mono">Start chat ↗</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="brief-bar spot-card">
+          <div>
+            <strong>Official Channels &amp; Live Updates</strong>
+            <p class="muted">Get new video guides, class reminders, and process breakdowns straight from our official channels — zero spam.</p>
+          </div>
+          <div class="channels-actions">
+            <a href="https://t.me/+K8S_EWzwj8NiZjU0" data-tg="updates" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">Telegram Updates ↗</a>
+            <a href="https://www.youtube.com/channel/UCFp5sEYEmSsnMcKV6P1U4DQ" data-youtube-link target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">YouTube Channel ↗</a>
+            <button type="button" class="btn btn-primary btn-sm" id="channelsEnrollBtn">Join Free Classroom</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ 9. FAQ & FINAL CTA ═══ -->
+    <section class="section" id="faq">
+      <div class="container faq-layout">
+        <div class="faq-intro">
+          <span class="eyebrow">10 · Clarity Starts Here</span>
+          <h2>Common questions, answered plainly.</h2>
+          <p class="muted">Straight answers on Oracle, Sentinel, account safety, and where to begin.</p>
+          <button type="button" class="btn btn-outline" id="openAlexFaqBtn">Ask Alex a question</button>
+        </div>
+        <div class="faq-list" id="faqList"></div>
+      </div>
+    </section>
+
+    <section class="final-cta">
+      <div class="container final-cta-card spot-card">
+        <div>
+          <span class="eyebrow">Your Next Step. Clearer.</span>
+          <h2>Make your next step a deliberate one.</h2>
+          <p class="muted">Explore the tools. Learn their limits. Make your process your own. Free intake, no card required.</p>
+        </div>
+        <div class="final-cta-btns">
+          <button type="button" class="btn btn-primary btn-lg" id="finalStartBtn">Start Learning Free</button>
+          <a href="https://app.protraderacademy.company/" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-lg">Open Paper Workspace ↗</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Clean Footer with Real Candle Logo -->
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div>
+        <div class="brand">
+          <span class="candle-badge">
+            <img src="/v3/assets/candle-logo.png?v=20261230-v3" alt="ProTrader three-candle logo" width="32" height="32">
+          </span>
+          <span class="brand-word"><strong>PRO <span>TRADER</span></strong><small>ACADEMY</small></span>
+        </div>
+        <p class="footer-risk muted">Trading involves risk of loss. Nothing here is financial advice. No guaranteed outcomes. Enrollment does not create a broker account or connect MT5. Operated by Joel Idoga Audu · Abuja, FCT, Nigeria.</p>
+        <div class="footer-social-pills">
+          <a href="https://www.youtube.com/channel/UCFp5sEYEmSsnMcKV6P1U4DQ" data-youtube-link target="_blank" rel="noopener noreferrer">YouTube ↗</a>
+          <a href="https://t.me/+XBYuBmZxBhVjNjBk" data-tg="community" target="_blank" rel="noopener noreferrer">Community ↗</a>
+          <a href="https://t.me/+K8S_EWzwj8NiZjU0" data-tg="updates" target="_blank" rel="noopener noreferrer">Updates ↗</a>
+          <a href="https://t.me/protrader_support_bot" data-tg="support" target="_blank" rel="noopener noreferrer">Support ↗</a>
+        </div>
+      </div>
+      <div class="footer-links">
+        <div><h4>Learn</h4><a href="#journey">5-Chapter Journey</a><a href="#library">10 Video Guides</a><a href="#risk-lab">Risk Lab</a><a href="#classes">7 Sessions</a></div>
+        <div><h4>Classroom</h4><a href="/classroom#classroom">My Classroom</a><a href="/classroom#classes">Live Classes</a><a href="/classroom#login">Sign In</a><a href="/classroom#contact">Contact Team</a><a href="/classroom#teaching">Instructor Dashboard</a><button type="button" class="f-btn" id="footerEnrollBtn">Join Free (18+)</button><button type="button" class="f-btn" id="footerAlexBtn">Ask Alex</button></div>
+        <div><h4>Legal</h4><a href="/classroom#privacy">Privacy Policy</a><a href="/classroom#terms">Terms of Use</a><a href="/classroom#risk">Risk Disclaimer</a><a href="mailto:support@protraderacademy.company">Contact Email</a></div>
+      </div>
+    </div>
+    <div class="container footer-bottom">
+      <span>© 2026 Pro Trader Academy · protraderacademy.company</span>
+      <button type="button" class="motion-btn" id="motionToggleBtn" aria-pressed="false">Pause motion</button>
+    </div>
+  </footer>
+
+  <div class="mobile-sticky"><button type="button" class="btn btn-primary btn-block" id="mobileStickyBtn">Start Free — Lesson 1</button></div>
+
+  <!-- Real CloudFront Video Lightbox -->
+  <div class="modal-backdrop" id="videoModal" hidden>
+    <div class="modal-card modal-video spot-card" role="dialog" aria-modal="true" aria-labelledby="vmTitle">
+      <div class="modal-head">
+        <div><span class="eyebrow" id="vmCategory" style="margin:0 0 4px">GUIDE + VIDEO</span><h3 id="vmTitle">Video Guide</h3></div>
+        <button type="button" class="icon-btn" id="closeVideoModalBtn" aria-label="Close video player"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3l10 10M13 3L3 13"/></svg></button>
+      </div>
+      <div class="vm-wrap"><video id="vmPlayer" controls playsinline preload="metadata"></video></div>
+      <p id="vmDesc" class="muted"></p>
+      <div class="modal-foot"><span class="mono muted" id="vmDur">0:32</span><button type="button" class="btn btn-primary btn-sm" id="vmApplyBtn">Join Academy Free</button></div>
+    </div>
+  </div>
+
+  <!-- Connected Workflow Modal -->
+  <div class="modal-backdrop" id="workflowModal" hidden>
+    <div class="modal-card spot-card" role="dialog" aria-modal="true" aria-labelledby="wfTitle">
+      <div class="modal-head">
+        <div><span class="eyebrow" style="margin:0 0 4px">Connected Workflow</span><h3 id="wfTitle">One shared set of checks.</h3></div>
+        <button type="button" class="icon-btn" id="closeWorkflowBtn" aria-label="Close workflow dialog"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3l10 10M13 3L3 13"/></svg></button>
+      </div>
+      <ol class="wf-list">
+        <li><span class="mono wf-n">01</span><div><strong>Sentinel observes closed candles 24/7</strong><p class="muted">Server-side watch across NAS100 15m, XAU/USD 15m &amp; 1h, and BTC/USD 1h running ARIA 7.2c Incumbent alongside 7.3 Challenger research cohorts.</p></div></li>
+        <li><span class="mono wf-n">02</span><div><strong>ARIA audits 10 real-time gates &amp; 14 Iron Laws</strong><p class="muted">Deterministic in-browser checks (EMA Stack through Fibonacci Zone) yielding MATCHED / QUALIFIED / WAITING / OBSERVER / BLOCKED, plus privacy-scrubbed Gemini Copilot explanations.</p></div></li>
+        <li><span class="mono wf-n">03</span><div><strong>Oracle delivers independent 4-TF top-down analysis</strong><p class="muted">Strictly one-way independent (never reads ARIA scores): evaluates 4H → 1H → 15M → 5M hierarchy, confirmed 2×2 swings, 0.35× ATR S/R clusters, and separate setup vs. context invalidation. Optional one-way handoff to ARIA.</p></div></li>
+        <li><span class="mono wf-n">04</span><div><strong>Risk Lab, Trading Day &amp; Replay close the loop</strong><p class="muted">Size risk before entry, protect Kept Days streaks, replay closed trades on 1m/tick data, and audit Decision DNA after 20+ decisions.</p></div></li>
+      </ol>
+      <div class="modal-foot"><button type="button" class="btn btn-primary btn-sm" id="wfStartBtn">Start Learning Free</button><button type="button" class="btn btn-outline btn-sm" id="wfCloseBtn">Close</button></div>
+    </div>
+  </div>
+
+  <!-- Real 18+ Free Intake Modal -->
+  <div class="modal-backdrop" id="enrollModal" hidden>
+    <div class="modal-card modal-split spot-card" role="dialog" aria-modal="true" aria-labelledby="enrollTitle">
+      <div class="enroll-aside">
+        <span class="candle-badge"><img src="/v3/assets/candle-logo.png?v=20261230-v3" alt="ProTrader logo" width="34" height="34"></span>
+        <span class="eyebrow" style="margin:0">Application for review</span>
+        <h3>Begin your learning journey.</h3>
+        <p class="muted">The current intake is free and for adults 18+. Your instructor reviews every application. No card or payment required.</p>
+        <div class="enroll-note mono">Free for now · Zero checkout · Non-custodial</div>
+      </div>
+      <form class="enroll-form" id="enrollForm">
+        <div class="modal-head">
+          <h3 id="enrollTitle">Join the Academy</h3>
+          <button type="button" class="icon-btn" id="closeEnrollBtn" aria-label="Close application form"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3l10 10M13 3L3 13"/></svg></button>
+        </div>
+        <div class="field-grid two">
+          <label class="field"><span>Your name</span><input type="text" name="name" minlength="2" maxlength="80" autocomplete="name" required placeholder="Full name"></label>
+          <label class="field"><span>Email address</span><input type="email" name="email" autocomplete="email" required placeholder="you@example.com"></label>
+          <label class="field field-full"><span>Create password</span><div class="pw-wrap"><input type="password" name="password" id="enrollPassword" minlength="12" maxlength="128" autocomplete="new-password" required placeholder="Minimum 12 characters"><button type="button" class="pw-toggle" id="toggleEnrollPw" aria-pressed="false">Show</button></div><span class="field-hint">At least 12 characters — used for both Classroom and the Pro Trader app.</span></label>
+          <label class="field"><span>Experience</span><select name="experience"><option value="Complete beginner">Complete beginner</option><option value="Practicing trader">Practicing trader</option><option value="Returning trader">Returning trader</option></select></label>
+          <label class="field"><span>Main difficulty</span><select name="difficulty"><option value="I’m new / not sure yet">I’m new / not sure yet</option><option value="Reading charts">Reading charts</option><option value="Following a consistent process">Following a consistent process</option><option value="Understanding analysis">Understanding analysis</option><option value="Position sizing and risk">Position sizing and risk</option></select></label>
+          <label class="field field-full"><span>Your learning goal</span><textarea name="goal" minlength="10" maxlength="1000" rows="2" required placeholder="What do you want to improve in your trading process?"></textarea></label>
+        </div>
+        <label class="ef-check"><input type="checkbox" name="adult" required><span>I confirm I am at least 18 years old.</span></label>
+        <label class="ef-check"><input type="checkbox" name="terms" required><span>I have read the <a href="/classroom#privacy">Privacy Policy</a>, <a href="/classroom#terms">Terms of Use</a>, and <a href="/classroom#risk">Risk Disclaimer</a>.</span></label>
+        <button type="submit" class="btn btn-primary btn-block" id="enrollSubmitBtn">Send application (Free)</button>
+        <p class="enroll-status muted" id="enrollStatus" role="status">Free intake reviewed personally by your instructor. No card required.</p>
+        <div id="enrollNextLink" hidden style="text-align:center"><a href="/classroom#account" class="btn btn-outline btn-sm">Open My Account →</a></div>
+        <div class="enroll-links">
+          <span>Already have an account? <a href="/classroom#login">Sign in</a></span>
+          <a href="/classroom#enroll">Open full portal</a>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script src="/v3/shader.js?v=20261230-v3"></script>
+  <script src="/v3/app.js?v=20261230-v3"></script>
+</body>
+</html>

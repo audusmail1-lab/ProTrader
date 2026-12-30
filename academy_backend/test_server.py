@@ -114,6 +114,35 @@ class AcademyTests(unittest.TestCase):
                 self.assertNotIn('content-security-policy',html.lower())
                 conn.close()
 
+    def test_v3_landing_assets_are_public_and_typed(self):
+        expected={
+            'v3/styles.css':'text/css; charset=utf-8',
+            'v3/shader.js':'text/javascript; charset=utf-8',
+            'v3/app.js':'text/javascript; charset=utf-8',
+            'v3/assets/candle-logo.png':'image/png',
+            'v3/assets/favicon-192.png':'image/png',
+            'v3/assets/blender/ui_mobile.png':'image/png',
+            'v3/assets/workspace/ws_eurusd_15m_analysis.jpg':'image/jpeg',
+            'v3/assets/workspace/journal_calendar.jpg':'image/jpeg',
+        }
+        for name,mime in expected.items():
+            with self.subTest(name=name):
+                conn=http.client.HTTPConnection('127.0.0.1',self.port,timeout=5)
+                conn.request('GET','/'+name)
+                response=conn.getresponse();response.read()
+                self.assertEqual(response.status,200)
+                self.assertEqual(response.getheader('Content-Type'),mime)
+                self.assertEqual(response.getheader('Cache-Control'),'no-cache')
+                conn.close()
+        for doc in ('/','/classroom'):
+            with self.subTest(doc=doc):
+                conn=http.client.HTTPConnection('127.0.0.1',self.port,timeout=5)
+                conn.request('GET',doc)
+                response=conn.getresponse();response.read()
+                self.assertEqual(response.status,200)
+                self.assertEqual(response.getheader('Cache-Control'),'no-store')
+                conn.close()
+
     def test_recovery_copy_is_private_and_visitor_facing(self):
         self.teacher();self.student()
         known=self.request('/api/reset-request',{'email':'student@example.com'})
