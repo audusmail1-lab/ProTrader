@@ -1,4 +1,4 @@
-# Stand Aside (phase 1)
+# Stand Aside
 
 What the trader sees: a **Stand aside** button under ARIA's checks and on the order ticket, a short
 sheet (one reason, one press), a verdict, and an entry in the Journal beside the trades. Paper only.
@@ -38,6 +38,33 @@ A check that could not be read, and a playbook rule nobody has ticked, count as 
 reason to wait. The rules are in `stand_aside.py` (server) and `static/stand-aside-core.js` (browser);
 `tests/fixtures/stand_aside_cases.json` holds both to the same answers.
 
+## Patterns over time
+
+Journal, **Habits**, then **Stood aside**. The Decision DNA panel and each locked entry link to it. It
+counts the verdicts already given and never judges an entry again. There is no score, and it says that
+more entries is not better.
+
+| Part | What it shows |
+|---|---|
+| Reasons the app could check | How many were supported. Unknown and personal reasons are counted apart |
+| What keeps coming back | A reason the checks often contradict or cannot test, going back in while ARIA is below 7, or one check that is usually missing. From 5 it is an early sign, from 10 it "keeps happening" |
+| Waited or traded, by ARIA's score | The same line (7 of 10) asked of both, so skipping good setups shows as clearly as trading weak ones |
+| Went back in within an hour | The same market and side opened after standing aside, with ARIA's score both times |
+| Month by month | Decisions, checked, supported, and trades opened |
+
+How it is counted:
+
+- The same reason, market, side and timeframe within an hour is one decision, with its first verdict.
+- Trades count only from the first Stand Aside, by the time they opened. Open positions are included.
+- APEX trades are left out: they are not the trader's own decisions. A waiting order that filled later
+  is never "went back in", and its score counts as not known.
+- A trade is compared on ARIA's plain score, because a trade does not record which way ARIA pointed.
+- Trades are passed in as market, side, time and score. A result cannot reach the counts.
+- Filters: dates and pair. The others (wins, setups) would choose trades by result or do not apply.
+
+The rules are in `static/stand-aside-patterns.js`. They run in the browser for everyone, signed in or not,
+so there is one copy and no new server route.
+
 ## Kept apart on purpose
 
 - Leaving the sheet, a rejected order, a lost connection or a closed app records nothing.
@@ -52,7 +79,8 @@ reason to wait. The rules are in `stand_aside.py` (server) and `static/stand-asi
 
 - The news reason needs `ECON_EVENTS=1` (see `NEWS_EVENTS.md`). Without it the verdict is "Not enough
   information", unless the market was closed or it was outside the trader's hours.
-- Not in phase 1: patterns over time in Decision DNA, and the ten-minute exercise.
+- The patterns read the latest 500 entries.
+- Not built yet: the ten-minute exercise.
 
-Tests: `tests/test_stand_aside.py`, `tests/stand-aside-core.test.cjs`,
+Tests: `tests/test_stand_aside.py`, `tests/stand-aside-core.test.cjs`, `tests/stand-aside-patterns.test.cjs`,
 `python3 tests/test_stand_aside_browser.py`.

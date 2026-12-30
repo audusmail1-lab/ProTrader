@@ -123,6 +123,61 @@ def signed_out(pg, port, n, mob):
     pg.evaluate("acctRoute = window.__r; renderCheck(); OT.render()")
 
 
+SEED = """() => {
+  const names = checkModel().gates.gates.map(g => g.name), hour = 3600000;
+  const aria = n => ({known: true, state: 'scored', dir: 'buy', gates: names.map((name, i) => ({name, pass: i < n}))});
+  const row = (at, reason, score, extra) => { const x = Object.assign({symbol: 'R_50', timeframe: '1h', side: 'buy', reason, evidence: {aria: score == null ? {} : aria(score)}}, extra);
+    if (x.side === 'sell') x.evidence.aria.dir = 'sell';
+    return {id: 'local_p-' + at, symbol: x.symbol, timeframe: x.timeframe, account_mode: 'paper', created_at: Date.parse(at) / 1000, device: true, later: [], ...StandAsideCore.prepare(x, false)}; };
+  localStorage.setItem('protrader.standaside.v1', JSON.stringify([
+    row('2026-11-20T10:00:00Z', 'setup', 5), row('2026-11-20T10:30:00Z', 'setup', 5),
+    row('2026-11-27T10:00:00Z', 'confirm', 9), row('2026-12-02T10:00:00Z', 'confirm', 9), row('2026-12-03T10:00:00Z', 'confirm', 9), row('2026-12-04T10:00:00Z', 'confirm', 9),
+    row('2026-12-05T10:00:00Z', 'confirm', 6), row('2026-12-08T10:00:00Z', 'news', null), row('2026-12-09T10:00:00Z', 'state', null),
+    row('2026-12-10T10:00:00Z', 'setup', 5, {symbol: 'frxEURUSD', side: 'sell'}), row('2026-12-11T10:00:00Z', 'setup', 5), row('2026-12-12T10:00:00Z', 'setup', 5)]));
+  let id = 900; const t = (at, sym, type, aria0, extra) => { const o = Date.parse(at); return Object.assign({id: id++, sym, pair: sym === 'R_50' ? 'Volatility 50 Index' : 'EUR/USD', type, volume: 1, entry: 100, exit: 150, pnl: 777, openTime: o, closeTime: o + hour, won: true, reason: 'Manual', sl0: 90, tp0: 160, tf: '1h', risk0: 100, aria0, mode: 'guided'}, extra); };
+  S.trades = [t('2026-11-10T10:00:00Z', 'R_50', 'buy', 3), t('2026-12-10T10:14:00Z', 'frxEURUSD', 'sell', 4), t('2026-12-11T10:20:00Z', 'R_50', 'buy', 8), t('2026-12-12T10:05:00Z', 'R_50', 'sell', 9),
+    t('2026-12-02T10:10:00Z', 'R_50', 'buy', 2, {mode: 'apex', id: 'apex-1'}), t('2026-12-03T10:10:00Z', 'R_50', 'buy', 2, {fromOrder: 'o1'})];
+  TR.positions = [{id: 5000, symbol: 'R_50', label: 'Volatility 50 Index', side: 'buy', volume: 1, entry: 100, sl: null, tp: null, openTime: Date.parse('2026-12-05T10:10:00Z'), aria0: 3, mode: 'guided', margin: 0, realized: 0}];
+}"""
+
+
+def patterns(pg, port, n, mob):
+    """Decision DNA's view of the decisions not to trade: counted from the entries, with no result in sight."""
+    T.boot(pg, port); pg.evaluate(GUEST); pg.evaluate(SEED)
+    say = lambda k: " ".join(pg.inner_text(f"#jv3 [data-k='{k}']").split())      # noqa: E731
+    pg.evaluate("JV3.open()"); pg.wait_for_selector("#jv3 .monthbar", timeout=15000); pg.click("#jvtabHabits"); pg.wait_for_selector("#jvhabHead")
+    trades = pg.inner_text("[data-k='hab-union']"); pg.click("#jvmainCard [data-hview='aside']"); pg.wait_for_selector("[data-k='as-head']")
+    check(say("as-head") == "5 of 9 supported", f"{n}: the headline counts only reasons that could be checked", say("as-head"))
+    check(say("as-count") == "11 decisions · 1 could not be checked · 1 your own call · 1 repeat within an hour not counted", f"{n}: and says what was left out", say("as-count")); shot(pg, f"{n}-8-patterns")
+    check("didn't match the checks" in say("as-find") and "4 of the 5 times" in say("as-find") and "Early sign" in say("as-find"), f"{n}: a reason the checks keep contradicting is named", say("as-find"))
+    check("Below 7 5 2" in say("as-line") and "7 or more 4 2" in say("as-line") and "Not known 2 1" in say("as-line"), f"{n}: waiting and trading are asked the same question, without APEX or older trades", say("as-line"))
+    back = say("as-back"); check("3 of 11" in back and "Traded 14 min later · ARIA 5 then, 4 at the trade" in back and "Traded 10 min later · ARIA 6 then, 3 at the trade" in back, f"{n}: going back in is shown, a trade still open included", back)
+    check("Nov 2026 2 2 1 0" in say("as-months") and "Dec 2026 9 7 4 5" in say("as-months"), f"{n}: month by month", say("as-months"))
+    page = pg.inner_text("#jvmainCard"); check("$" not in page and "777" not in page and "%" not in page and "+" not in page, f"{n}: no money, result or percentage anywhere on it")
+    check(pg.evaluate("document.documentElement.scrollWidth") <= pg.viewport_size["width"], f"{n}: patterns fit the screen")
+    pg.locator("[data-k='as-line']").scroll_into_view_if_needed(); shot(pg, f"{n}-9-patterns-lower")
+
+    edge = pg.evaluate("[...document.querySelectorAll('#jvmainCard button')].map(b => b.getBoundingClientRect()).filter(r => r.right > innerWidth || r.height < 32).length")
+    check(edge == 0, f"{n}: every button is on the screen and big enough to press", edge)
+    pg.click("[data-k='as-reasons'] [data-hopen='reason:setup']"); check(pg.locator("[data-k='as-reasons'] .trow").count() == 4, f"{n}: a reason opens its entries")
+    pg.click("[data-find='mismatch:confirm'] [data-hopen]"); check(pg.locator("[data-find='mismatch:confirm'] .trow").count() == 4, f"{n}: a pattern opens the entries behind it")
+    pg.locator("[data-find='mismatch:confirm'] .trow").first.click(); pg.wait_for_selector("#jvasideTitle")
+    check(pg.inner_text("#jvasideTitle") == "Not supported by the checks", f"{n}: and each entry opens its locked record"); shot(pg, f"{n}-10-pattern-entry")
+    if mob:
+        pg.evaluate("document.querySelector('#jv3 .sheet-bg').click()")
+    pg.select_option("#jv3 #jvf_pair", label="EUR/USD"); check(say("as-count").startswith("1 decision") and "Nothing is called a pattern before 5" in say("as-find"), f"{n}: one market only, and too few to call a pattern", say("as-find"))
+    pg.select_option("#jv3 #jvf_pair", value=""); pg.click("#jvmainCard [data-hview='trades']"); check(pg.inner_text("[data-k='hab-union']") == trades, f"{n}: the numbers for trades taken are unchanged")
+    pg.evaluate("JV3.close()")
+
+    pg.evaluate("(m) => { m ? openMobilePanel('journal') : setRTab('journal', null); }", mob); pg.wait_for_selector("[data-dna-asides]")
+    card = pg.inner_text("[data-dna-asides]"); check("supported 5 of the 9" in card and "Not part of the score" in card, f"{n}: the Decision DNA panel mentions it beside the score", card)
+    pg.locator("[data-dna-asides]").scroll_into_view_if_needed(); shot(pg, f"{n}-11-dna-panel")
+    pg.click("[data-dna-asides-open]"); pg.wait_for_selector("[data-k='as-head']", timeout=15000); check(True, f"{n}: and opens the patterns")
+    pg.evaluate("JV3.close()"); pg.click("[data-dna-mode='demo']"); pg.wait_for_selector("[data-dna-dashboard='demo']"); check(pg.query_selector("[data-dna-asides]") is None, f"{n}: a demo account's view does not show Paper decisions")
+    pg.evaluate("localStorage.removeItem('protrader.standaside.v1'); JV3.open({patterns: true})"); pg.wait_for_selector("#jv3 #jvmainCard .empty")
+    check("Nothing here yet" in pg.inner_text("#jvmainCard"), f"{n}: with none, it says how to add one"); pg.evaluate("JV3.close()")
+
+
 def signed_in(pg, port, n, mob):
     """Bob, who has agreed to keeping feelings, against the real router."""
     app = FastAPI(); decision_dna.mount(app, accounts_mod=MockAccounts()); api = TestClient(app); net = {"down": False, "posts": []}
@@ -158,15 +213,16 @@ def signed_in(pg, port, n, mob):
     pg.evaluate("JV3.close()"); net["down"] = True; pg.evaluate("JV3.open()"); pg.wait_for_selector("#jv3 .monthbar")
     check("could not be loaded" in pg.inner_text("#jvmainCard"), f"{n}: entries that cannot be read are not shown as none")
     pg.evaluate("JV3.close(); window.__s = window.StandAside; window.StandAside = undefined; JV3.open()"); pg.wait_for_selector("#jv3 .monthbar")
-    check("could not be loaded" in pg.inner_text("#jvmainCard"), f"{n}: nor when the file behind them did not load"); pg.evaluate("window.StandAside = window.__s")
+    check("could not be loaded" in pg.inner_text("#jvmainCard"), f"{n}: nor when the file behind them did not load"); pg.evaluate("window.StandAside = window.__s; JV3.close(); JV3.open({patterns: true})"); pg.wait_for_selector("#jv3 #jvmainCard .empty")
+    check("could not be loaded" in pg.inner_text("#jvmainCard"), f"{n}: and the patterns say the same instead of counting none")
 
 
 def main():
     httpd = T.serve(); port = httpd.server_address[1]
     with sync_playwright() as p:
         b = p.chromium.launch()
-        for name, vp, mob in (("desktop", {"width": 1366, "height": 900}, False), ("phone", {"width": 390, "height": 844}, True)):
-            for run in (signed_out, signed_in):
+        for name, vp, mob in (v for v in (("desktop", {"width": 1366, "height": 900}, False), ("phone", {"width": 390, "height": 844}, True)) if os.environ.get("ONLY", v[0]) == v[0]):
+            for run in (signed_out, signed_in, patterns):
                 ctx = b.new_context(viewport=vp, is_mobile=mob, has_touch=mob, timezone_id="Africa/Lagos", service_workers="block")
                 pg = ctx.new_page(); pg.set_default_timeout(8000); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
                 try:

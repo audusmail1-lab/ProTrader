@@ -724,9 +724,12 @@
     }
 
     const queryAcctId = (activeMode !== 'all' && scopeToAccount && activeBrokerAccountId) ? activeBrokerAccountId : '';
-    const [profile, listRes] = await Promise.all([
+    // decisions not to trade (stand-aside-v1.js) are shown beside the score and never in it
+    const paperView = activeMode === 'paper' || activeMode === 'all', SA = paperView && root.StandAside, SP = root.StandAsidePatterns;
+    const [profile, listRes, asides] = await Promise.all([
       getDnaProfile(activeMode, queryAcctId),
       listDecisions({ mode: activeMode, brokerAccountId: queryAcctId, limit: 25, days: 90 }),
+      SA && SP ? SA.list().catch(() => null) : [],
     ]);
     const decisions = listRes.decisions || [];
     const interventions = profile.interventions || [];
@@ -775,11 +778,17 @@
       </div>`;
     }).join('') : '<p class="dna-sub" style="margin:6px 0 0">No decisions recorded for this account yet.</p>'}</div>`;
 
-    el.innerHTML = `<div class="dna-dash" data-dna-dashboard="${esc(activeMode)}">${tabsHtml}${acctScopeHtml}${sampleBanner}${dimsHtml}${trendsHtml}${intHtml}${recentHtml}</div>`;
+    const sn = asides && asides.length ? SP.summarize(asides, [], () => '').n : null;
+    const asideHtml = asides && !asides.length ? '' : `<div class="dna-card" data-dna-asides><strong>When you stood aside${activeMode === 'all' ? ' · Paper' : ''}</strong><p class="dna-sub" style="margin:4px 0 8px">${sn
+      ? `${sn.all} decision${sn.all === 1 ? '' : 's'} not to trade. ${sn.checked ? `The checks supported ${sn.supported} of the ${sn.checked} reasons they could test.` : 'None could be checked yet.'} Not part of the score above.`
+      : 'Your Stand Aside entries could not be loaded.'}</p>${sn ? '<button type="button" class="dna-btn sec" data-dna-asides-open>See the patterns</button>' : ''}</div>`;
+
+    el.innerHTML = `<div class="dna-dash" data-dna-dashboard="${esc(activeMode)}">${tabsHtml}${acctScopeHtml}${sampleBanner}${dimsHtml}${trendsHtml}${asideHtml}${intHtml}${recentHtml}</div>`;
 
     if (!el._dnaBound) {
       el._dnaBound = true;
       el.addEventListener('click', async ev => {
+        if (ev.target?.closest?.('[data-dna-asides-open]')) { root.JV3?.open({ patterns: true }); return; }
         const scopeBtn = ev.target?.closest?.('[data-dna-scope]');
         if (scopeBtn) {
           scopeToAccount = scopeBtn.dataset.dnaScope === 'exact';
