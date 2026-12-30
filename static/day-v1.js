@@ -658,17 +658,188 @@
     if (keep) { const [dx, v, dl, val] = keep.split('|'), t = [...r.querySelectorAll(dx ? `[data-dx="${dx}"]` : dl ? `[data-dxl="${dl}"]` : 'none')].find(e => dx ? (e.dataset.v || '') === v : e.type !== 'radio' || e.value === val); if (t) t.focus({preventScroll: true}); }
   }
 
-  /* ── a minute to breathe ── */
-  function breathe() {
-    let el = $('dxBreath'); if (el) return;
-    el = document.createElement('div'); el.id = 'dxBreath'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Sixty-second reset');
-    el.innerHTML = '<div class="dxb-o" aria-hidden="true"></div><p id="dxbT" aria-live="polite">Breathe in</p><small id="dxbL">60</small><button type="button" class="dx-btn" data-dx="breathend">Back to the chart</button>';
-    document.body.appendChild(el); el.querySelector('button').focus();
-    const t0 = Date.now(); let last = '';
-    st.breath = setInterval(() => { const s = (Date.now() - t0) / 1000, t = s >= 60 ? 'Done. Is the next trade in your plan?' : s % 10 < 4 ? 'Breathe in' : 'Breathe out'; if (t !== last) { last = t; $('dxbT').textContent = t; el.classList.toggle('in', s < 60 && s % 10 < 4); } $('dxbL').textContent = s >= 60 ? '' : Math.ceil(60 - s); if (s >= 60) { clearInterval(st.breath); } }, 200);
-    el.classList.add('in');
+  /* ── a minute to breathe: fused Liquid Horizon waves + Living Petals ── */
+  const BREATH_LS = 'protrader.breath.v1';
+  const BREATH_PROTOS = {
+    calm: {name: '4–6 Calm', cycles: 6, phases: [{id: 'in', label: 'Breathe in', dur: 4, from: 0, to: 1, freq: 396}, {id: 'out', label: 'Breathe out', dur: 6, from: 1, to: 0, freq: 264}]},
+    box: {name: '4–4–4–4 Box', cycles: 4, phases: [{id: 'in', label: 'Breathe in', dur: 4, from: 0, to: 1, freq: 396}, {id: 'hold', label: 'Hold', dur: 4, from: 1, to: 1, freq: 440}, {id: 'out', label: 'Breathe out', dur: 4, from: 1, to: 0, freq: 297}, {id: 'hold', label: 'Rest', dur: 4, from: 0, to: 0, freq: 264}]},
+    sigh: {name: 'Physiological Sigh', cycles: 6, phases: [{id: 'in', label: 'Inhale deeply', dur: 3, from: 0, to: 0.78, freq: 352}, {id: 'top', label: 'Top-up inhale', dur: 1.5, from: 0.78, to: 1, freq: 440}, {id: 'out', label: 'Long exhale', dur: 5.5, from: 1, to: 0, freq: 264}]},
+  };
+  const BREATH_CUES = [
+    'Drop your shoulders. Unclench your jaw.',
+    'One trade never defines your edge.',
+    'Let the last candle go.',
+    'Slow exhale. Your nervous system resets right here.',
+    'Only take the next trade when your mind is quiet.',
+    'Patience is a position.',
+  ];
+  const breathPrefs = () => { const o = safe(() => JSON.parse(localStorage.getItem(BREATH_LS)), null) || {}; return {proto: BREATH_PROTOS[o.proto] ? o.proto : 'calm', sound: !!o.sound}; };
+  const saveBreathPrefs = p => { try { localStorage.setItem(BREATH_LS, JSON.stringify({proto: p.proto, sound: !!p.sound})); } catch (_) {} };
+  const breathEase = t => -(Math.cos(Math.PI * t) - 1) / 2;
+  function breathChime(b, freq) {
+    if (!b || !b.sound) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+      if (!b.audio) b.audio = new AC();
+      if (b.audio.state === 'suspended') b.audio.resume();
+      const now = b.audio.currentTime, o1 = b.audio.createOscillator(), o2 = b.audio.createOscillator(), g = b.audio.createGain(), g2 = b.audio.createGain();
+      o1.type = 'sine'; o1.frequency.setValueAtTime(freq, now);
+      o2.type = 'sine'; o2.frequency.setValueAtTime(freq * 1.5, now);
+      g2.gain.setValueAtTime(0.08, now);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(0.06, now + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 1.85);
+      o1.connect(g); o2.connect(g2); g2.connect(g); g.connect(b.audio.destination);
+      o1.start(now); o2.start(now); o1.stop(now + 1.95); o2.stop(now + 1.95);
+    } catch (_) {}
   }
-  function breathEnd() { clearInterval(st.breath); const el = $('dxBreath'); if (el) el.remove(); }
+  function breathe() {
+    if ($('dxBreath')) return;
+    const pref = breathPrefs(), reduced = safe(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches, false);
+    const el = document.createElement('div');
+    el.id = 'dxBreath'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Sixty-second reset');
+    el.innerHTML = `<canvas id="dxbWave" class="dxb-wave" aria-hidden="true"></canvas><div id="dxbHalo" class="dxb-halo" aria-hidden="true"></div>
+      <div class="dxb-ui">
+        <div class="dxb-top">
+          <div class="dxb-seg" role="group" aria-label="Breathing protocol">${Object.entries(BREATH_PROTOS).map(([k, p]) => `<button type="button" class="dxb-pill" data-dx="breathproto" data-v="${k}" aria-pressed="${pref.proto === k}">${esc(p.name)}</button>`).join('')}</div>
+          <button type="button" id="dxbSnd" class="dxb-pill" data-dx="breathsound" aria-pressed="${pref.sound}">${pref.sound ? 'Sound: Soft Chime' : 'Sound: Off'}</button>
+        </div>
+        <div class="dxb-meta"><span id="dxbMeta"></span><div id="dxbDots" class="dxb-dots" aria-hidden="true"></div></div>
+        <div class="dxb-stage">
+          <svg class="dxb-svg" viewBox="0 0 320 320" aria-hidden="true">
+            <circle class="dxb-track" cx="160" cy="160" r="144"/>
+            <circle id="dxbArc" class="dxb-arc" cx="160" cy="160" r="144" transform="rotate(-90 160 160)"/>
+            <g id="dxbP1" transform="translate(160 160)"></g>
+            <g id="dxbP2" transform="translate(160 160)"></g>
+          </svg>
+          <div id="dxbCore" class="dxb-core"><b id="dxbBeat">1</b><small id="dxbL">60s</small></div>
+        </div>
+        <p id="dxbT" aria-live="polite">Breathe in</p>
+        <div id="dxbCue" class="dxb-cue">${esc(BREATH_CUES[0])}</div>
+        <div class="dxb-acts" id="dxbActLive">
+          <button type="button" id="dxbPause" class="dxb-pill" data-dx="breathpause">Pause</button>
+          <button type="button" class="dxb-pill" data-dx="breathagain">Restart</button>
+          <button type="button" class="dxb-pill" data-dx="breathend">Back to the chart</button>
+        </div>
+        <div class="dxb-acts" id="dxbActDone" hidden>
+          <button type="button" class="dxb-pill done-pri" data-dx="breathend">Calm &amp; back to chart</button>
+          <button type="button" class="dxb-pill" data-dx="breathagain">Another 60 seconds</button>
+          <button type="button" class="dxb-pill" data-dx="breathstop">Step away today</button>
+        </div>
+      </div>`;
+    document.body.appendChild(el);
+    const ns = 'http://www.w3.org/2000/svg', p1 = $('dxbP1'), p2 = $('dxbP2'), N = 8, outer = [], inner = [];
+    for (let i = 0; i < N; i++) {
+      const a = document.createElementNS(ns, 'ellipse'), c = document.createElementNS(ns, 'ellipse');
+      a.setAttribute('cx', '0'); a.setAttribute('cy', '-42'); a.setAttribute('rx', '34'); a.setAttribute('ry', '52'); a.setAttribute('class', 'dxb-petal-1');
+      c.setAttribute('cx', '0'); c.setAttribute('cy', '-30'); c.setAttribute('rx', '24'); c.setAttribute('ry', '38'); c.setAttribute('class', 'dxb-petal-2');
+      p1.appendChild(a); p2.appendChild(c); outer.push(a); inner.push(c);
+    }
+    const arc = $('dxbArc'), arcC = 2 * Math.PI * 144, canvas = $('dxbWave'), ctx = safe(() => canvas.getContext('2d'), null);
+    arc.setAttribute('stroke-dasharray', `${arcC.toFixed(2)} ${arcC.toFixed(2)}`);
+    arc.setAttribute('stroke-dashoffset', `${arcC.toFixed(2)}`);
+    const b = {raf: 0, audio: null, paused: false, elapsed: 0, lastTs: 0, lastKey: '', lastDots: '', proto: pref.proto, sound: pref.sound, reduced, from: document.activeElement, onResize: null};
+    st.breath = b;
+    const resizeWave = () => {
+      if (!ctx) return;
+      const r = el.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.max(1, Math.round(r.width * dpr)); canvas.height = Math.max(1, Math.round(r.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    b.onResize = resizeWave;
+    resizeWave();
+    window.addEventListener('resize', resizeWave);
+    const drawWave = (expand, tSec, isDone) => {
+      if (!ctx) return;
+      const r = el.getBoundingClientRect(), w = r.width, h = r.height;
+      ctx.clearRect(0, 0, w, h);
+      const cs = getComputedStyle(el);
+      const cols = isDone
+        ? [cs.getPropertyValue('--dxb-wd1').trim(), cs.getPropertyValue('--dxb-wd2').trim(), cs.getPropertyValue('--dxb-wd2').trim()]
+        : [cs.getPropertyValue('--dxb-w1').trim(), cs.getPropertyValue('--dxb-w2').trim(), cs.getPropertyValue('--dxb-w3').trim()];
+      const baseY = h * (0.80 - expand * 0.34), drift = reduced ? 0 : tSec;
+      for (let L = 0; L < 3; L++) {
+        ctx.beginPath();
+        const amp = (reduced ? 6 : 10 + L * 5 + expand * 7), freq = 0.0055 + L * 0.002, spd = 0.42 + L * 0.2, off = L * 22;
+        ctx.moveTo(0, h);
+        for (let x = 0; x <= w; x += 8) {
+          const y = baseY + off + Math.sin(x * freq + drift * spd + L * 1.4) * amp + Math.cos(x * freq * 1.65 - drift * spd * 0.7) * (amp * 0.35);
+          ctx.lineTo(x, y);
+        }
+        ctx.lineTo(w, h); ctx.closePath(); ctx.fillStyle = cols[L]; ctx.fill();
+      }
+    };
+    const tick = ts => {
+      if (st.breath !== b || !$('dxBreath')) return;
+      if (!b.lastTs) b.lastTs = ts;
+      const dt = Math.min(0.1, (ts - b.lastTs) / 1000); b.lastTs = ts;
+      const pr = BREATH_PROTOS[b.proto], cDur = pr.phases.reduce((a, p) => a + p.dur, 0), tot = pr.cycles * cDur;
+      if (!b.paused) b.elapsed = Math.min(tot, b.elapsed + dt);
+      const done = b.elapsed >= tot, tSec = ts / 1000;
+      el.classList.toggle('done', done);
+      $('dxbActLive').hidden = done; $('dxbActDone').hidden = !done;
+      let expand = 0.48, curC = pr.cycles;
+      if (done) {
+        expand = reduced ? 0.46 : 0.48 + Math.sin(tSec * 1.1) * 0.04;
+        arc.setAttribute('stroke-dashoffset', '0');
+        $('dxbMeta').textContent = `${pr.name} · Complete`;
+        $('dxbBeat').textContent = '✓'; $('dxbL').textContent = 'steady';
+        $('dxbT').textContent = 'You are steady.';
+        $('dxbCue').textContent = 'Is the next trade genuinely inside your plan?';
+      } else {
+        curC = Math.min(pr.cycles - 1, Math.floor(b.elapsed / cDur));
+        let pEl = b.elapsed % cDur, ph = pr.phases[0];
+        for (const x of pr.phases) { if (pEl < x.dur) { ph = x; break; } pEl -= x.dur; }
+        expand = ph.from + (ph.to - ph.from) * breathEase(Math.max(0, Math.min(1, pEl / ph.dur)));
+        if (ph.id === 'hold' && !reduced) expand += Math.sin(tSec * 2.1) * 0.018;
+        const pk = `${b.proto}:${curC}:${ph.label}`;
+        if (pk !== b.lastKey) { if (b.lastKey) breathChime(b, ph.freq); b.lastKey = pk; }
+        arc.setAttribute('stroke-dashoffset', (arcC * (1 - b.elapsed / tot)).toFixed(2));
+        $('dxbMeta').textContent = `${pr.name} · Cycle ${curC + 1} of ${pr.cycles}`;
+        $('dxbBeat').textContent = String(Math.min(Math.ceil(ph.dur), Math.floor(pEl) + 1));
+        $('dxbL').textContent = `${Math.max(0, Math.ceil(tot - b.elapsed))}s`;
+        $('dxbT').textContent = ph.label;
+        $('dxbCue').textContent = BREATH_CUES[curC % BREATH_CUES.length];
+      }
+      const dSig = `${pr.cycles}:${curC}:${done}`;
+      if (dSig !== b.lastDots) {
+        b.lastDots = dSig;
+        $('dxbDots').innerHTML = Array.from({length: pr.cycles}, (_, i) => `<i class="${done || i < curC ? 'on' : i === curC ? 'cur' : ''}"></i>`).join('');
+      }
+      const pe = reduced ? 0.5 : expand;
+      $('dxbHalo').style.transform = `translate(-50%,-50%) scale(${(0.76 + pe * 0.40).toFixed(3)})`;
+      $('dxbHalo').style.opacity = (0.5 + expand * 0.42).toFixed(3);
+      $('dxbCore').style.transform = reduced ? 'none' : `scale(${(0.94 + expand * 0.13).toFixed(3)})`;
+      const rot = reduced ? 0 : (done ? tSec * 4 : tSec * 7 + pe * 18);
+      p1.setAttribute('transform', `translate(160 160) rotate(${rot.toFixed(2)})`);
+      p2.setAttribute('transform', `translate(160 160) rotate(${(-rot * 0.7 + 22.5).toFixed(2)})`);
+      const cy1 = -18 - pe * 42, rx1 = 24 + pe * 13, ry1 = 30 + pe * 27, cy2 = -12 - pe * 30, rx2 = 18 + pe * 10, ry2 = 22 + pe * 19;
+      for (let i = 0; i < N; i++) {
+        const deg = (i * 360) / N, op = outer[i], ip = inner[i];
+        op.setAttribute('transform', `rotate(${deg})`); op.setAttribute('cy', cy1.toFixed(2)); op.setAttribute('rx', rx1.toFixed(2)); op.setAttribute('ry', ry1.toFixed(2));
+        ip.setAttribute('transform', `rotate(${deg})`); ip.setAttribute('cy', cy2.toFixed(2)); ip.setAttribute('rx', rx2.toFixed(2)); ip.setAttribute('ry', ry2.toFixed(2));
+      }
+      drawWave(pe, tSec, done);
+      b.raf = requestAnimationFrame(tick);
+    };
+    b.raf = requestAnimationFrame(tick);
+    const focusBtn = el.querySelector('[data-dx="breathend"]'); if (focusBtn) focusBtn.focus();
+  }
+  function breathReset() {
+    const b = st.breath; if (!b) return;
+    b.elapsed = 0; b.lastTs = 0; b.lastKey = ''; b.lastDots = ''; b.paused = false;
+    const p = $('dxbPause'); if (p) p.textContent = 'Pause';
+  }
+  function breathEnd() {
+    const b = st.breath; st.breath = null;
+    if (b) {
+      if (b.raf) cancelAnimationFrame(b.raf);
+      if (b.onResize) window.removeEventListener('resize', b.onResize);
+      if (b.audio) safe(() => b.audio.close());
+    }
+    const el = $('dxBreath'); if (el) el.remove();
+    if (b && b.from) safe(() => b.from.focus());
+  }
 
   /* ── the order ticket: limits, cost to open, margin at the stop ── */
   function ticketHtml() {
@@ -722,7 +893,13 @@
     ans: (v, b) => { const p = posOf(b.dataset.k); if (!p) return; answer(p.key, {[b.dataset.f]: p[b.dataset.f] === v ? null : v}); st.askAt = Date.now() + 30000; if (isOpen()) render(true); askCard(); paintBar(); },
     askdone: () => { st.ask.shift(); st.askAt = Date.now(); askCard(); paint(); }, asklater: () => { st.ask = []; askCard(); say('It waits in Today, under Review.'); },
     hush, news: () => { hush(); safe(() => EVX.open('events')); }, full: v => { st.ask = st.ask.filter(k => k !== v); review(v); },
-    breathe: () => { st.ask = []; askCard(); breathe(); }, breathend: breathEnd, journal: () => { close(); window.JV3.open(); },
+    breathe: () => { st.ask = []; askCard(); breathe(); }, breathend: breathEnd,
+    breathproto: v => { const b = st.breath; if (!b || !BREATH_PROTOS[v]) return; b.proto = v; saveBreathPrefs(b); document.querySelectorAll('#dxBreath [data-dx="breathproto"]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.v === v))); breathReset(); },
+    breathsound: () => { const b = st.breath; if (!b) return; b.sound = !b.sound; saveBreathPrefs(b); const btnS = $('dxbSnd'); if (btnS) { btnS.setAttribute('aria-pressed', String(b.sound)); btnS.textContent = b.sound ? 'Sound: Soft Chime' : 'Sound: Off'; } if (b.sound) breathChime(b, 396); },
+    breathpause: () => { const b = st.breath; if (!b) return; b.paused = !b.paused; b.lastTs = 0; const p = $('dxbPause'); if (p) p.textContent = b.paused ? 'Resume' : 'Pause'; },
+    breathagain: breathReset,
+    breathstop: () => { breathEnd(); open('today', 'close'); },
+    journal: () => { close(); window.JV3.open(); },
     notrade: v => { const r = rec('me', today()); patch('me', today(), {noTrade: r.noTrade === v ? null : v}); render(true); },
     endday: () => { patch('me', today(), {end: Date.now()}); st.step = null; const v = view(today()); say(v.result === 'kept' ? 'Day kept. Well done.' : 'Day closed.'); syncSum(true); render(true); paintBar(); },
     reopen: () => { patch('me', today(), {end: null}); render(true); paintBar(); },

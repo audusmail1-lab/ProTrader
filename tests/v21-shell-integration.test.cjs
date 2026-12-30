@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v188-prop-counts-paper', () => {
-  assert.match(html, /const SHELL_BUILD = 'v188-prop-counts-paper';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v188-prop-counts-paper';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v189-living-breath', () => {
+  assert.match(html, /const SHELL_BUILD = 'v189-living-breath';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v189-living-breath';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -40,11 +40,11 @@ test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v188
     '/static/plan-watch-v1.js?v=v186-20261229',
     '/static/plan-story.js?v=v146-20261224',
     '/static/plan-story-v1.js?v=v146-20261224',
-    '/static/day-v1.js?v=v186-20261229',
+    '/static/day-v1.js?v=v189-living-breath',
     '/static/replay-core.js?v=v136-20261223',
     '/static/trade-review-v1.js?v=v147-20261224',
     '/static/trade-review-v1.css?v=v182-quant-icons',
-    '/static/day-v1.css?v=v188-20261229',
+    '/static/day-v1.css?v=v189-living-breath',
     '/static/sessions-v1.js?v=v103-20261215',
     '/static/frvp-poc-v1.js?v=v145-20261224',
     '/static/multichart-v1.js?v=v151-20261225',
@@ -485,4 +485,29 @@ test('Trading Day isolates counts strictly to active account, excludes APEX bot 
   assert.equal(paperView.trades, 1);
   assert.equal(paperView.breaks, 1);
   assert.equal(paperView.f.list[0].pair, 'EUR/USD');
+});
+
+test('Breathwork Reset fuses Liquid Horizon canvas + Living Petals SVG with 3 protocols, soft chime, and completion check-in', () => {
+  const dayJs = fs.readFileSync(path.join(ROOT, 'static/day-v1.js'), 'utf8');
+  const dayCss = fs.readFileSync(path.join(ROOT, 'static/day-v1.css'), 'utf8');
+  const breathBlock = dayJs.slice(dayJs.indexOf('const BREATH_LS ='), dayJs.indexOf('/* ── the order ticket:'));
+  assert.ok(breathBlock.length > 500, 'breathwork block must exist');
+  assert.match(breathBlock, /BREATH_PROTOS/);
+  for (const key of ['calm:', 'box:', 'sigh:']) assert.ok(breathBlock.includes(key), `missing protocol ${key}`);
+  assert.match(breathBlock, /BREATH_CUES/);
+  assert.match(breathBlock, /id="dxbWave"/);
+  assert.match(breathBlock, /id="dxbP1"/);
+  assert.match(breathBlock, /id="dxbP2"/);
+  assert.match(breathBlock, /id="dxbArc"/);
+  assert.match(breathBlock, /id="dxbActDone"/);
+  assert.match(breathBlock, /Calm &amp; back to chart/);
+  assert.match(breathBlock, /Another 60 seconds/);
+  assert.match(breathBlock, /Step away today/);
+  assert.match(breathBlock, /prefers-reduced-motion: reduce/);
+  assert.doesNotMatch(breathBlock, /\bonclick\s*=/i, 'zero inline onclick attributes allowed');
+  assert.doesNotMatch(breathBlock, /#[0-9a-fA-F]{3,8}\b|rgba?\(/, 'zero hardcoded colors inside breathe() JS');
+
+  for (const tok of ['#dxBreath', '.dxb-wave', '.dxb-petal-1', '.dxb-petal-2', '[data-theme=light] #dxBreath', '[data-theme=forest] #dxBreath', '#dxBreath.done']) {
+    assert.ok(dayCss.includes(tok), `day-v1.css missing ${tok}`);
+  }
 });
