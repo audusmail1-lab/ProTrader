@@ -18,23 +18,24 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v191-stand-aside-dna', () => {
-  assert.match(html, /const SHELL_BUILD = 'v191-stand-aside-dna';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v191-stand-aside-dna';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v192-stand-aside-exercise', () => {
+  assert.match(html, /const SHELL_BUILD = 'v192-stand-aside-exercise';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v192-stand-aside-exercise';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
     '/static/decision-dna.js?v=v191-20261230',
     '/static/stand-aside-core.js?v=v190-20261230',
     '/static/stand-aside-patterns.js?v=v191-20261230',
-    '/static/stand-aside-v1.js?v=v190-20261230',
+    '/static/stand-aside-v1.js?v=v192-20261230',
+    '/static/stand-aside-exercise.js?v=v192-20261230',
     '/static/support-privacy.js?v=v136-20261223',
     '/static/oracle-evidence.js?v=v84-20261209',
     '/static/oracle-analyst.js?v=v84-20261209',
     '/static/ctrader-trade.js?v=v186-20261229',
     '/static/journal-pro-v1.css?v=v136-20261223',
     '/static/journal-pro-v1.js?v=v186-20261229',
-    '/static/journal-v3.js?v=v191-20261230',
+    '/static/journal-v3.js?v=v192-20261230',
     '/static/events-v1.js?v=v155-20261225',
     '/static/paper-sync.js?v=v188-20261229',
     '/static/day-core.js?v=v137-20261223',

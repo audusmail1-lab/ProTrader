@@ -310,6 +310,13 @@ def list_academy_students() -> list[dict]:
     } for r in rows]
 
 
+def member_ids() -> dict[int, bool]:
+    """Everyone who has come here from the Academy at least once, without the instructor: {user id: may sign in}."""
+    with _db() as db:
+        rows = db.execute("SELECT id, role, status, verified FROM users WHERE role != 'teacher'").fetchall()
+    return {int(r["id"]): allowed(dict(r)) for r in rows}
+
+
 # ── sessions ────────────────────────────────────────────────────────────────
 
 def _ensure_session_meta(db, tok_hash: str, created: float, ip_hint: str = "") -> sqlite3.Row:

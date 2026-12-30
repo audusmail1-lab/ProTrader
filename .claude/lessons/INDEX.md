@@ -15,3 +15,4 @@ before relying on it, and delete it when it turns out wrong.
 | A module saves to an account-synced localStorage key | `entries/2026-12-07-no-blank-saves-in-synced-keys.md` |
 | A browser suite fails at random: a button or script is missing, `CH.ready` times out | `entries/2026-12-30-test-server-drops-scripts.md` |
 | `test_prop_mode` or `test_joel_twin` fails after splitting the unit tests into groups | `entries/2026-12-30-pytest-order-matters.md` |
+| A test that sets `ACCOUNTS_DB` passes alone but finds other users in the full run | `entries/2026-12-30-accounts-db-read-at-import.md` |

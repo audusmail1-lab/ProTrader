@@ -80,7 +80,45 @@ so there is one copy and no new server route.
 - The news reason needs `ECON_EVENTS=1` (see `NEWS_EVENTS.md`). Without it the verdict is "Not enough
   information", unless the market was closed or it was outside the trader's hours.
 - The patterns read the latest 500 entries.
-- Not built yet: the ten-minute exercise.
 
-Tests: `tests/test_stand_aside.py`, `tests/stand-aside-core.test.cjs`, `tests/stand-aside-patterns.test.cjs`,
-`python3 tests/test_stand_aside_browser.py`.
+## The ten-minute exercise
+
+Learn, then **Trade or stand aside?** Five made-up charts, a try in the real workspace, five different
+charts, then the answers. It tests whether someone can name a valid reason to stand aside, or see that
+there is none, before and after using the workspace. Paper only. No order is placed.
+
+What keeps it honest:
+
+- Answers are marked by the same rules as a real Stand Aside (`judge`). There is no separate answer key.
+- Two charts in each five have no valid reason to wait, so always standing aside scores 1 of 5 and
+  never standing aside scores 2 of 5.
+- The rules are on every chart, both times. Otherwise scores would rise just because the rules appeared.
+- The two sets share no chart but match in kind, checks met, risk and news. Every other person gets
+  them the other way round.
+- No marks or answers appear until the end. There is one try, and each part is saved once.
+- The workspace step uses the real sheet and real checks, marked "Practice". It saves nothing to the
+  Journal and ends after one verdict. On a real or demo account it asks the trader to switch to Paper.
+
+What the instructor sees (account menu, **See totals**):
+
+- People with an account here, those approved to sign in, and how many started, finished the first five,
+  tried the workspace and completed it. Each is its own count.
+- Averages before and after, for the same people, only those who said the checks were new to them, and
+  only from 5 completions. How many finished in under two minutes is shown too.
+- No names and no single person's answers.
+
+Limits:
+
+- A higher second score means someone matched more reasons to the rules on made-up charts. There is no
+  comparison group, so it cannot show the workspace caused it, or that anyone trades better.
+- Signed out, it stays on the device and is never counted.
+- "Tried the workspace" is the browser's word that a verdict was shown.
+- Academy sign-ups who have never opened PROTrader are not visible here.
+
+The charts and rules are in `static/stand-aside-exercise.json`, read by the browser
+(`static/stand-aside-exercise.js`) and the server (`stand_aside_exercise.py`). Change a chart and its
+`version` must change too, so old and new results are never averaged together.
+
+Tests: `tests/test_stand_aside.py`, `tests/test_stand_aside_exercise.py`, `tests/stand-aside-core.test.cjs`,
+`tests/stand-aside-patterns.test.cjs`, `tests/stand-aside-exercise.test.cjs`,
+`python3 tests/test_stand_aside_browser.py`, `python3 tests/test_stand_aside_exercise_browser.py`.

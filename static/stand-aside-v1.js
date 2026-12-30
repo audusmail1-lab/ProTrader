@@ -93,12 +93,14 @@
   const PICK = ['setup', 'confirm', 'news', 'risk', 'state', 'other'];
   const SIDES = [['buy', 'Buy'], ['sell', 'Sell'], ['', 'No direction']];
 
-  let sheet = null;
-  function close() { if (!sheet) return; document.removeEventListener('keydown', sheet.key, true); sheet.el.remove(); const b = sheet.back; sheet = null; if (b && b.isConnected) safe(() => b.focus()); }
+  /* Practice (stand-aside-exercise.js): the same sheet and the same checks, but nothing is saved. It lasts for one verdict. */
+  let sheet = null, trial = null;
+  function practice(t) { trial = t && typeof t.done === 'function' ? t : null; }
+  function close() { if (!sheet) return; document.removeEventListener('keydown', sheet.key, true); sheet.el.remove(); const b = sheet.back, after = sheet.after; sheet = null; if (after) return void after(); if (b && b.isConnected) safe(() => b.focus()); }
   function open(source) {
     if (sheet || !offered() || !safe(() => S.sym, '')) return;
     safe(() => DNA().injectStyle()); style();
-    const st = {snap: capture(source === 'ticket' ? 'ticket' : 'aria'), key: id(), reason: '', emotion: '', consent: false, busy: false, done: null}; st.side = st.snap.side;
+    const st = {snap: capture(source === 'ticket' ? 'ticket' : 'aria'), key: id(), reason: '', emotion: '', consent: false, busy: false, done: null, trial}; st.side = st.snap.side;
     const el = document.createElement('div'); el.className = 'dna-backdrop sa-sheet'; el.id = 'saSheet';
     el.innerHTML = '<div class="dna-modal" role="dialog" aria-modal="true" aria-labelledby="saTitle"></div>';
     document.body.appendChild(el);
@@ -108,28 +110,29 @@
     const chips = (name, items, on) => `<div class="dna-chips" role="group" aria-label="${name}">${items.map(([v, t]) => `<button type="button" class="dna-chip${v === on ? ' on' : ''}" aria-pressed="${v === on}" data-sa-${name}="${esc(v)}">${esc(t)}</button>`).join('')}</div>`;
     const head = t => `<div class="dna-head"><h3 class="dna-title" id="saTitle">${esc(t)}</h3><button type="button" class="dna-close" data-sa-x aria-label="Close">×</button></div>`;
 
+    const press = () => st.trial ? 'Check my reason' : 'Save to Journal';
     function draw() {
       const note = q('#saNote') ? q('#saNote').value : '', re = q('#saRe') ? q('#saRe').value : '', at = document.activeElement && document.activeElement.dataset ? Object.entries(document.activeElement.dataset)[0] : null;
       const quiet = st.reason === 'state' && !st.consent;
-      box.innerHTML = head(`Stand aside · ${label(st.snap.symbol)} ${tf}`) + `<p class="dna-sub">Write down a decision not to trade. Paper only. It is saved once and cannot be edited.</p>
+      box.innerHTML = head(`${st.trial ? 'Practice' : 'Stand aside'} · ${label(st.snap.symbol)} ${tf}`) + `<p class="dna-sub">${st.trial ? 'Choose a reason and see if the checks support it. Nothing is saved.' : 'Write down a decision not to trade. Paper only. It is saved once and cannot be edited.'}</p>
         <span class="dna-lbl">Main reason</span>${chips('reason', PICK.map(k => [k, C.REASONS[k]]), st.reason)}
         <span class="dna-lbl">Trade you were considering</span>${chips('side', SIDES, st.side)}
         ${st.reason === 'state' && st.consent ? `<span class="dna-lbl">How you feel (optional)</span>${chips('feel', (safe(() => DNA().EMOTIONS, []) || []).map(x => [x, x]), st.emotion)}` : ''}
-        ${quiet ? '<p class="dna-sub" style="margin-top:12px">Saved as “Personal reason”, with no feeling and no note. PROTrader keeps feelings only if you allow it in Privacy Controls.</p>'
+        ${st.trial ? '' : quiet ? '<p class="dna-sub" style="margin-top:12px">Saved as “Personal reason”, with no feeling and no note. PROTrader keeps feelings only if you allow it in Privacy Controls.</p>'
           : `<label class="dna-lbl" for="saNote">${st.reason === 'other' ? 'Why?' : 'Note (optional)'}</label><input id="saNote" class="dna-input" maxlength="600" autocomplete="off" placeholder="What you see right now">
         <label class="dna-lbl" for="saRe">What would change your mind? (optional)</label><input id="saRe" class="dna-input" maxlength="280" autocomplete="off" placeholder="For example: a close above the zone">`}
         <p class="sa-err" role="alert"></p>
-        <div class="dna-acts"><button type="button" class="dna-btn" data-sa-save ${st.reason ? '' : 'disabled'}>Save to Journal</button><button type="button" class="dna-btn sec" data-sa-x>Cancel</button></div>
-        ${guest() ? '<p class="dna-sub" style="margin:10px 0 0">You are signed out, so this stays on this device only.</p>' : ''}`;
+        <div class="dna-acts"><button type="button" class="dna-btn" data-sa-save ${st.reason ? '' : 'disabled'}>${press()}</button><button type="button" class="dna-btn sec" data-sa-x>Cancel</button></div>
+        ${guest() && !st.trial ? '<p class="dna-sub" style="margin:10px 0 0">You are signed out, so this stays on this device only.</p>' : ''}`;
       if (q('#saNote')) { q('#saNote').value = note; q('#saRe').value = re; }
       if (at) { const k = at[0].replace(/[A-Z]/g, c => '-' + c.toLowerCase()), b = [...box.querySelectorAll(`[data-${k}]`)].find(x => x.dataset[at[0]] === at[1]); if (b) b.focus(); }
     }
     function result(r) {
       const v = r.verdict;
-      box.innerHTML = head('Saved to your Journal') + `<h4 class="sa-v ${esc(v.code)}" tabindex="-1">${esc(v.label)}</h4>${v.because.map(x => `<p>${esc(x)}</p>`).join('')}
+      box.innerHTML = head(st.trial ? 'Practice result' : 'Saved to your Journal') + `<h4 class="sa-v ${esc(v.code)}" tabindex="-1">${esc(v.label)}</h4>${v.because.map(x => `<p>${esc(x)}</p>`).join('')}
         ${v.also.length ? `<p class="dna-sub" style="margin-top:12px">${v.code === 'supported' ? 'On the other side' : 'Also true at the time'}: ${v.also.map(esc).join(' ')}</p>` : ''}
-        <p class="dna-sub" style="margin-top:12px">Locked at ${clock(r.created_at)}. This checks your reason against what was known then. What price does next will not change it.${r.device ? ' Kept on this device only.' : ''}</p>
-        <div class="dna-acts"><button type="button" class="dna-btn" data-sa-journal>See it in the Journal</button><button type="button" class="dna-btn sec" data-sa-x>Done</button></div>`;
+        ${st.trial ? '<p class="dna-sub" style="margin-top:12px">This was practice, so nothing was saved.</p><div class="dna-acts"><button type="button" class="dna-btn" data-sa-x>Back to the exercise</button></div>' : `<p class="dna-sub" style="margin-top:12px">Locked at ${clock(r.created_at)}. This checks your reason against what was known then. What price does next will not change it.${r.device ? ' Kept on this device only.' : ''}</p>
+        <div class="dna-acts"><button type="button" class="dna-btn" data-sa-journal>See it in the Journal</button><button type="button" class="dna-btn sec" data-sa-x>Done</button></div>`}`;
       safe(() => q('.sa-v').focus());
     }
     async function submit() {
@@ -139,9 +142,10 @@
         // what counts is what was on screen at the press; after a minute on the sheet, look once more
         if (Date.now() - st.snap.at > FRESH && safe(() => S.sym === st.snap.symbol && S.tf === st.snap.timeframe, false)) st.snap = capture(st.snap.source);
         const {at, ...snap} = st.snap;
-        st.done = await save(Object.assign(snap, {client_key: st.key, reason: st.reason, side: st.side, emotion: st.emotion, note: q('#saNote') ? q('#saNote').value : '', reconsider: q('#saRe') ? q('#saRe').value : ''}));
-        if (sheet && sheet.el === el) result(st.done);
-      } catch (e) { b.disabled = false; b.textContent = 'Save to Journal'; err.textContent = e.message || 'Could not save. Try again.'; }
+        if (st.trial) { st.done = C.prepare(Object.assign(snap, {reason: st.reason, side: st.side, note: 'Practice'}), true); if (trial === st.trial) trial = null; if (sheet && sheet.el === el) sheet.after = st.trial.back; result(st.done); st.trial.done(st.done); }
+        else st.done = await save(Object.assign(snap, {client_key: st.key, reason: st.reason, side: st.side, emotion: st.emotion, note: q('#saNote') ? q('#saNote').value : '', reconsider: q('#saRe') ? q('#saRe').value : ''}));
+        if (!st.trial && sheet && sheet.el === el) result(st.done);
+      } catch (e) { b.disabled = false; b.textContent = press(); err.textContent = e.message || 'Could not save. Try again.'; }
       st.busy = false;
     }
     el.addEventListener('click', e => {
@@ -155,10 +159,10 @@
       else if ('saJournal' in d) { const r = st.done; close(); safe(() => window.JV3.open({aside: r.id})); }
     });
     draw(); safe(() => q('[data-sa-reason]').focus());
-    if (known()) fetch('/api/account/privacy-consent', {credentials: 'same-origin', cache: 'no-store'}).then(r => r.ok ? r.json() : null).then(j => { if (j && sheet && sheet.el === el && !st.done && !st.busy) { st.consent = !!j.emotionalConsent; if (st.reason === 'state') draw(); } }).catch(() => {});
+    if (known() && !st.trial) fetch('/api/account/privacy-consent', {credentials: 'same-origin', cache: 'no-store'}).then(r => r.ok ? r.json() : null).then(j => { if (j && sheet && sheet.el === el && !st.done && !st.busy) { st.consent = !!j.emotionalConsent; if (st.reason === 'state') draw(); } }).catch(() => {});
   }
 
-  window.StandAside = {offered, open, close, list, addLater, label, _capture: capture, _save: save};
+  window.StandAside = {offered, open, close, list, addLater, label, practice, _capture: capture, _save: save, _call: call, _guest: guest};
   style();
   const ready = () => safe(() => { renderCheck(); OT.render(); });      // the buttons wait for this file
   if (document.readyState === 'complete') ready(); else document.addEventListener('DOMContentLoaded', ready);

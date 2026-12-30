@@ -899,7 +899,7 @@
       const P = window.StandAsidePatterns, box = $('jvmainCard'), f = ST.f, top = `<h2 style="margin:0;font-size:19px">Habits</h2>${habitSwitch()}<p class="hint" style="margin:4px 0 10px">Your decisions not to trade on Paper, and what keeps coming back. More of them is not better. What price did next is never used.</p>`;
       if (ST.acct !== 'all' && ST.acct !== 'paper') return void (box.innerHTML = top + '<p class="empty">Stand Aside works on the Paper account only.</p><div class="acts"><button class="btn sm" data-acct="paper">Show Paper</button></div>');
       if (D.asides === null || !P) return void (box.innerHTML = top + '<p class="empty">Your Stand Aside entries could not be loaded. Close the journal and open it again.</p>');
-      if (!ASIDES.length) return void (box.innerHTML = top + '<p class="empty">Nothing here yet. When you decide not to trade on Paper, press Stand aside under ARIA\'s checks or on the ticket.</p>');
+      if (!ASIDES.length) return void (box.innerHTML = top + '<p class="empty">Nothing here yet. When you decide not to trade on Paper, press Stand aside under ARIA\'s checks or on the ticket.</p>' + (window.StandAsideExercise ? '<div class="acts"><button class="btn sm" data-exercise>Practise it first: 10 minutes</button></div>' : ''));
       const pairs = [...new Set(ASIDES.map(asidePair).concat(f.pair || []))].sort(), keep = k => !ST.range || (k >= ST.range.a && k <= ST.range.b), sym = f.pair ? new Set(ASIDES.filter(a => asidePair(a) === f.pair).map(a => a.symbol)) : null;
       const R = P.summarize(ASIDES.filter(a => (!sym || sym.has(a.symbol)) && keep(asideDay(a))), ownEntries(keep).filter(t => !sym || sym.has(t.symbol)), ms => dayKey(ms).slice(0, 7)), n = R.n;
       const s = (k, one) => `${k} ${one}${k === 1 ? '' : 's'}`, when = a => esc(DATEFMT.format(new Date(a.created_at * 1000))) + ' ' + TIMEFMT.format(new Date(a.created_at * 1000));
@@ -1128,6 +1128,7 @@
       const t = e.target.closest('button,[data-close]'); if (!t) return;
       if (t.dataset.acct) { ST.acct = t.dataset.acct; ST.f = {pair: '', tf: '', setup: '', res: '', aria: '', mode: ''}; ST.day = null; ST.trade = null; ST.hopen = null; return render(); }
       if (t.dataset.tab) { ST.tab = t.dataset.tab; ST.trade = null; ST.rangeMode = false; ST.rangeA = null; if (ST.tab !== 'cal') ST.day = null; return render(); }
+      if ('exercise' in t.dataset) { close(); return void window.LessonPractice?.open('aside'); }
       if (t.dataset.hview) { Object.assign(ST, {tab: 'habits', hview: t.dataset.hview, trade: null, day: null, hopen: null}); return render(); }
       if (t.dataset.unit) { ST.unit = t.dataset.unit; return render(); }
       if (t.id === 'jvprevM' || t.id === 'jvnextM') { const i = months.indexOf(monthKey()) + (t.id === 'jvprevM' ? -1 : 1); const [y, m] = months[Math.max(0, Math.min(months.length - 1, i))].split('-'); ST.y = +y; ST.m = +m - 1; ST.day = null; ST.trade = null; return render(); }
