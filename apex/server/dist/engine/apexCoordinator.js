@@ -87,10 +87,10 @@ export class ApexCoordinator extends EventEmitter {
         if (persisted?.journalEntries && persisted.journalEntries.length > 0) {
             this.journal.hydrate(persisted.journalEntries);
         }
-        // Migrate pre-v175 persisted settings (version < 4), pre-v200 (version < 5), & pre-v200.4 (version < 6)
+        // Migrate pre-v175 (v<4), pre-v200.4 (v<6), & pre-v201 Full-Spectrum (v<7) persisted settings
         const isPreV175 = !persisted || (persisted.version ?? 0) < 4;
-        const isPreV200 = !persisted || (persisted.version ?? 0) < 5;
         const isPreV2004 = !persisted || (persisted.version ?? 0) < 6;
+        const isPreV201 = !persisted || (persisted.version ?? 0) < 7;
         const migratedTrailingAtr = isPreV175
             ? Math.max(2.4, persisted?.preferences?.trailingAtrMultiple ?? 2.4)
             : Math.max(2.0, persisted?.preferences?.trailingAtrMultiple ?? 2.4);
@@ -121,9 +121,9 @@ export class ApexCoordinator extends EventEmitter {
             ...(persisted?.preferences?.maxOpenPortfolioRiskPct !== undefined
                 ? { maxOpenPortfolioRiskPct: persisted.preferences.maxOpenPortfolioRiskPct }
                 : { maxOpenPortfolioRiskPct: 5.0 }),
-            ...(persisted?.preferences?.quantCoreMode !== undefined && !isPreV200
+            ...(persisted?.preferences?.quantCoreMode !== undefined && !isPreV201
                 ? { quantCoreMode: persisted.preferences.quantCoreMode }
-                : { quantCoreMode: !options?.disableEnvLoad }),
+                : { quantCoreMode: false }),
         });
         if (persisted?.lastActedDailyBarBySymbol) {
             const openSyms = new Set((persisted.openPositions ?? []).map((p) => p.symbol));
@@ -143,11 +143,13 @@ export class ApexCoordinator extends EventEmitter {
                 trailingAtrMultiple: migratedTrailingAtr,
             }, this.journal.getEntries());
         }
-        if (isPreV200 && persisted && !options?.disableEnvLoad) {
+        if (isPreV201 && persisted && !options?.disableEnvLoad) {
+            // v201 Full-Spectrum migration: unlock all 17 markets (Regular + 24/7 Synthetics) + intraday 15m/5m alongside additive 1D Quant Core
             this.brain.updatePreferences({
-                quantCoreMode: true,
+                quantCoreMode: false,
                 maxOpenPortfolioRiskPct: 5.0,
-                enabledSymbols: [...INSTITUTIONAL_CORE_SYMBOLS],
+                autopilotAllSymbols: true,
+                enabledSymbols: [...ALL_SYMBOLS],
             }, this.journal.getEntries());
         }
         if (persisted?.openPositions || persisted?.portfolio) {
@@ -159,19 +161,22 @@ export class ApexCoordinator extends EventEmitter {
                 tradingDayUtc: persisted.portfolio?.tradingDayUtc,
             });
         }
-        if (persisted?.preferences?.autopilotAllSymbols !== undefined) {
+        if (persisted?.preferences?.autopilotAllSymbols !== undefined && !isPreV201) {
             this.autopilotAllSymbols = persisted.preferences.autopilotAllSymbols;
         }
         if (this.execution.getRiskConfig().quantCoreMode) {
-            // v200 Institutional Quant Core mandate: strictly 6 real markets; PRNG synthetics retired from autonomous execution
+            // Strict Daily Quant Core mode (opt-in): strictly 6 real markets
             this.enabledSymbols = new Set(INSTITUTIONAL_CORE_SYMBOLS);
             if (isSyntheticSymbol(this.activeSymbol)) {
                 this.activeSymbol = 'XAU/USD';
             }
         }
-        else if (persisted?.preferences?.enabledSymbols?.length) {
+        else if (!isPreV201 && persisted?.preferences?.enabledSymbols?.length) {
             const merged = new Set(persisted.preferences.enabledSymbols.filter((s) => ALL_SYMBOLS.includes(s)));
             this.enabledSymbols = merged.size > 0 ? merged : new Set(ALL_SYMBOLS);
+        }
+        else {
+            this.enabledSymbols = new Set(ALL_SYMBOLS);
         }
         const saved = options?.disableEnvLoad ? {} : this.loadLocalEnv();
         this.desk = new MultiAgentTradingDesk(options?.disableEnvLoad ? '' : saved.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '', saved.GEMINI_MODEL || process.env.GEMINI_MODEL || 'gemini-4-hydrogen');
@@ -409,7 +414,6 @@ export class ApexCoordinator extends EventEmitter {
                     // (protected by IBS livePx <= prevBar.high and CTA livePx >= low10 stale catch-up guards)
                     if (lastClosed &&
                         nowSec - (lastClosed.time + 86400) <= 18 * 3600 &&
-                        this.execution.getRiskConfig().quantCoreMode &&
                         this.feedSource === 'DERIV_LIVE') {
                         const forming = candles1d[candles1d.length - 1];
                         const livePx = forming && !forming.isClosed ? forming.close : undefined;
@@ -432,7 +436,7 @@ export class ApexCoordinator extends EventEmitter {
                     list1d.push(candle1d);
                     if (list1d.length > 320)
                         list1d.shift();
-                    if (this.execution.getRiskConfig().quantCoreMode && this.feedSource === 'DERIV_LIVE') {
+                    if (this.feedSource === 'DERIV_LIVE') {
                         void this.evaluateQuantCoreDailyClose(sym, closedSnapshot, candle1d.close);
                     }
                     this.scheduleBroadcast();
@@ -468,7 +472,7 @@ export class ApexCoordinator extends EventEmitter {
             this.macroIntel.start();
             this.newsShield.startLiveSync();
             this.quantCoreWatchTimer = setInterval(() => {
-                if (this.feedSource !== 'DERIV_LIVE' || !this.execution.getRiskConfig().quantCoreMode) {
+                if (this.feedSource !== 'DERIV_LIVE') {
                     return;
                 }
                 const nowSec = Math.floor(Date.now() / 1000);
@@ -582,7 +586,7 @@ export class ApexCoordinator extends EventEmitter {
     }
     computeQuantCoreSnapshot() {
         return buildQuantCoreSnapshot({
-            active: Boolean(this.execution.getRiskConfig().quantCoreMode),
+            active: this.feedSource === 'DERIV_LIVE' || Boolean(this.execution.getRiskConfig().quantCoreMode),
             dailyCandlesBySymbol: this.liveDailyCandlesBySymbol,
             openPositions: this.execution.getPositions(),
             equity: this.execution.getPortfolio().equity,
@@ -591,8 +595,6 @@ export class ApexCoordinator extends EventEmitter {
     }
     async evaluateQuantCoreDailyClose(symbol, dailyCandles, liveEntryPrice) {
         if (!INSTITUTIONAL_CORE_SYMBOLS.includes(symbol))
-            return;
-        if (!this.execution.getRiskConfig().quantCoreMode)
             return;
         const closedBars = getClosedDailyBars(dailyCandles);
         const lastClosed = closedBars[closedBars.length - 1];
@@ -895,13 +897,19 @@ export class ApexCoordinator extends EventEmitter {
             this.liveDailyCandlesBySymbol.clear();
             this.decisionsBySymbol.clear();
             this.lastAnalysisCandleKeyBySymbol.clear();
-            // v200: Activate Institutional Quant Core on live feed (6 real markets, 5-year proven daily IBS+CTA)
-            this.execution.updateRiskConfig({ quantCoreMode: true, maxOpenPortfolioRiskPct: 5.0 });
-            this.enabledSymbols = new Set(INSTITUTIONAL_CORE_SYMBOLS);
-            if (isSyntheticSymbol(this.activeSymbol)) {
-                this.activeSymbol = 'XAU/USD';
+            // v201 Full-Spectrum Mode: preserve all enabled markets (17 markets by default: Regular + 24/7 Synthetics)
+            // alongside additive 1D Quant Core unless strict quantCoreMode was explicitly turned on.
+            this.execution.updateRiskConfig({ maxOpenPortfolioRiskPct: 5.0 });
+            if (this.execution.getRiskConfig().quantCoreMode) {
+                this.enabledSymbols = new Set(INSTITUTIONAL_CORE_SYMBOLS);
+                if (isSyntheticSymbol(this.activeSymbol)) {
+                    this.activeSymbol = 'XAU/USD';
+                }
             }
-            this.execution.setFeedStatus('DERIV_LIVE', false, false, 'Connecting to api.derivws.com (1D Quant Core + 15m/5m)...', 0);
+            else if (this.enabledSymbols.size === 0) {
+                this.enabledSymbols = new Set(ALL_SYMBOLS);
+            }
+            this.execution.setFeedStatus('DERIV_LIVE', false, false, 'Connecting to api.derivws.com (17 Markets · 15m/5m Intraday + 1D Quant Core)...', 0);
             this.derivFeed.connect(ALL_SYMBOLS);
             this.startLiveOpportunityHunter();
         }
