@@ -359,8 +359,9 @@ body.academy-workspace textarea {
 
 body select,
 body.academy-workspace select,
+.teacher-shell select,
 .lesson-quality select {
-  display: inline-block !important;
+  display: revert !important;
   height: auto !important;
   min-height: 44px !important;
   padding: 10px 12px !important;
