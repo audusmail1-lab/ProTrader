@@ -2964,7 +2964,7 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
   body:has(.vx-wrap.open.min) .ot-foot{--foot-pad:84px;padding:14px 80px 14px 4px}   /* and the order button sits beside it */
 }
 </style>
-<link rel="stylesheet" href="/static/lesson-practice.css?v=v140-apex-dock" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="/static/lesson-practice.css?v=v192-20261230" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/community-v1.css?v=v157-20261225" media="print" onload="this.media='all'"/>
@@ -2976,8 +2976,8 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223" media="print" onload="this.media='all'"/>
 <link rel="stylesheet" href="/static/day-v1.css?v=v189-living-breath"/>
 <link rel="stylesheet" href="/static/trade-review-v1.css?v=v182-quant-icons"/>
-<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=v140-apex-dock"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v157-20261225"/><link rel="stylesheet" href="/static/video-studio-v1.css?v=v158-20261225"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v188-20261229"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v156-20261225"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223"/></noscript>
-<script defer src="/static/lesson-practice.js?v=v140-apex-dock"></script>
+<noscript><link rel="stylesheet" href="/static/lesson-practice.css?v=v192-20261230"/><link rel="stylesheet" href="/static/oracle-workspace.css?v=readiness-20261022-stylefix"/><link rel="stylesheet" href="/static/oracle-analyst.css?v=oracle-md-20261207"/><link rel="stylesheet" href="/static/community-v1.css?v=v157-20261225"/><link rel="stylesheet" href="/static/video-studio-v1.css?v=v158-20261225"/><link rel="stylesheet" href="/static/patterns-v1.css?v=v110-20261215"/><link rel="stylesheet" href="/static/prop-mode-v1.css?v=v188-20261229"/><link rel="stylesheet" href="/static/pro-indicators-v1.css?v=v133-20261222"/><link rel="stylesheet" href="/static/mobile-parity-v1.css?v=v156-20261225"/><link rel="stylesheet" href="/static/journal-pro-v1.css?v=v136-20261223"/></noscript>
+<script defer src="/static/lesson-practice.js?v=v192-20261230"></script>
 </head>
 <body>
 <div class="app">
@@ -3547,6 +3547,9 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
             <div class="ot-acct-i"><div class="ot-acct-l">Margin %</div><div class="ot-acct-v" id="acLvl">—</div></div>
           </div>
 
+          <!-- deciding not to trade (static/stand-aside-v1.js): Paper only, never blocks or sends anything -->
+          <button type="button" class="sa-aside" id="otAside" onclick="StandAside.open('ticket')" hidden>Not taking this one? Stand aside</button>
+
           <!-- the foot of the ticket: always in view, always in the same place, with the reason when it cannot be pressed -->
           <div class="ot-foot" id="otFoot">
             <button class="ot-submit buy" id="otSubmit" onclick="OT.submit(true)">Buy Market</button>
@@ -3746,11 +3749,15 @@ html[data-theme="forest"]{background:var(--f-deep)}   /* Safari paints the canva
 <script defer src="/static/oracle-conversation.js?v=candle-cache-20261207"></script>
 <script defer src="/static/oracle-analyst.js?v=v84-20261209"></script>
 <script defer src="/static/ctrader-trade.js?v=v186-20261229"></script>
-<script defer src="/static/decision-dna.js?v=v118-20261216"></script>
+<script defer src="/static/decision-dna.js?v=v191-20261230"></script>
+<script defer src="/static/stand-aside-core.js?v=v190-20261230"></script>
+<script defer src="/static/stand-aside-patterns.js?v=v191-20261230"></script>
+<script defer src="/static/stand-aside-v1.js?v=v192-20261230"></script>
+<script defer src="/static/stand-aside-exercise.js?v=v192-20261230"></script>
 <script src="/static/paper-sync.js?v=v188-20261229"></script>
 <script defer src="/static/day-core.js?v=v137-20261223"></script>
 <script defer src="/static/journal-pro-v1.js?v=v186-20261229"></script>
-<script defer src="/static/journal-v3.js?v=v186-20261229"></script>
+<script defer src="/static/journal-v3.js?v=v192-20261230"></script>
 <script defer src="/static/events-v1.js?v=v155-20261225"></script>
 <script defer src="/static/sessions-v1.js?v=v103-20261215"></script>
 <script defer src="/static/replay-core.js?v=v136-20261223"></script>
@@ -9070,7 +9077,7 @@ function renderCheck(precomputed) {
     <section class="chk-list"><button class="chk-moretog" id="chkMoreToggle" aria-controls="chkMore" aria-expanded="${CHECK_UI.expanded}" onclick="toggleMoreChecks()">${CHECK_UI.expanded?'Hide all 10 checks ▴':'See all 10 checks ▾'}</button><div class="chk-more ${CHECK_UI.expanded?'open':''}" id="chkMore">${gates.gates.map(row).join('')}<p class="chk-score-meta">Each condition has equal weight. Several use related price inputs; agreement is not ten independent confirmations.</p><button id="chkAria" class="chk-score-explain" onclick="setRTab('aria',null)">ARIA method and context →</button></div></section>
     <div class="chk-actions"><button id="chkOracle" class="chk-score-explain" onclick="openOracleFromCheck()">Ask Oracle for another view →</button><button id="chkJournal" class="chk-score-explain" onclick="openLearningJournal()">Journal · Review my idea</button></div>
     <p class="chk-score-meta">${savedTime?'Oracle uses saved completed-candle evidence from '+checkEscape(savedTime)+'. Refresh there for a new reading.':'Oracle loads its own completed-candle evidence when opened.'}</p>
-    ${canPlan?(qualified?'':`<p class="chk-score-meta chk-caution" data-lower-match="1">Lower match (${pass}/10, ${gates.percentage}%). Not met: ${checkEscape(concerns.map(term).join(', '))}. You can review the plan; check these before you send.</p>`)+checkPlanHTML(anchored,dir,dp):`${dualScenarioHTML()}<p class="chk-score-meta">${planReason}</p><button class="review-btn" disabled>Review a trade plan</button>`}`);
+    ${canPlan?(qualified?'':`<p class="chk-score-meta chk-caution" data-lower-match="1">Lower match (${pass}/10, ${gates.percentage}%). Not met: ${checkEscape(concerns.map(term).join(', '))}. You can review the plan; check these before you send.</p>`)+checkPlanHTML(anchored,dir,dp):`${dualScenarioHTML()}<p class="chk-score-meta">${planReason}</p><button class="review-btn" disabled>Review a trade plan</button>`}${window.StandAside?.offered?.()?`<button type="button" id="chkAside" class="sa-aside" onclick="StandAside.open('aria')">Stand aside and note why</button>`:''}`);
 }
 // The measured effect behind "quiet hours": the spread is a bigger share of a
 // tight stop. Shown at any hour when it is over 10% of the stop distance.
@@ -17092,6 +17099,7 @@ const OT = {
       jw.style.display = lines.length ? '' : 'none';
       jw.innerHTML = lines.length ? `<b class="t">From your journal</b>${lines.map(t => `<div>${esc(t)}</div>`).join('')}<div class="hint">Advice only. It never blocks the order.</div>` : '';
     }
+    const aside = el('otAside'); if (aside) aside.hidden = !window.StandAside?.offered?.();
     // Details only holds margin/point value now; lot size is always visible directly under Risk this trade.
     const btn = el('otSubmit');
     if (btn) {
@@ -21259,7 +21267,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v189-living-breath';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v192-stand-aside-exercise';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -22333,7 +22341,7 @@ init();
 const ACCOUNT = (() => {
   const DOCS = { trade: 'protrader.trade.v2', mgmt: 'protrader.mgmt.v1', autoprotect: 'protrader.autoprotect.v1', favorites: 'protrader.favorites.v1', drawings: 'protrader.drawings.v1', learning: 'protrader.learning.v1', oracleAnalyst:'protrader.oracle.analyst-preview.v1', oracleReviews:'protrader.oracle.learning.v1', lessonPractice:'protrader.lesson.explain-idea.v1' };
   const EDUCATION=['oracleAnalyst','oracleReviews','lessonPractice'];
-  const EXTRA_WIPE=['protrader.mt5bridge.v1','protrader.sentinelKey','protrader.aria.chat.v1','protrader.aria.threads.v1','protrader.aria.alerts.v1','protrader.notify.v1','protrader.backup.v1'];
+  const EXTRA_WIPE=['protrader.mt5bridge.v1','protrader.sentinelKey','protrader.aria.chat.v1','protrader.aria.threads.v1','protrader.aria.alerts.v1','protrader.notify.v1','protrader.backup.v1','protrader.standaside.v1','protrader.standaside.exercise.v1'];
   function clearSensitiveInMemory(){if(typeof LIVE!=='undefined'){LIVE.key='';LIVE.bound=false;LIVE.channelHash='';LIVE.route=false;LIVE.on=false;if(LIVE.stop)try{LIVE.stop();}catch(_){}}}
   function stopEducation(){window.OracleAnalyst?.clearForAccountChange?.();window.OracleWorkspace?.clearForAccountChange?.();window.LessonPractice?.clearForAccountChange?.();}
   function reloadEducation(){window.OracleAnalyst?.reloadStorage?.();window.OracleWorkspace?.reloadStorage?.();window.LessonPractice?.reloadStorage?.();}
@@ -22792,7 +22800,7 @@ const ACCOUNT = (() => {
       <p>Your paper account, trade journal, auto-protect, favourites, drawings and notification settings follow this account in Telegram, Safari, the installed app and on your other devices.${user.owner ? ' As the instructor you are also the Sentinel owner here, without typing the owner key.' : ''}</p>
       ${tgRow}
       <h3 class="ac-h">Accounts on this browser</h3>
-      ${user.owner ? '<div class="ac-row"><div><strong>APEX for members</strong><small>Open it to students, see how it does, and stop it.</small></div><a class="ws-button" href="/apex/members" style="display:grid;place-items:center;text-decoration:none">Open</a></div>' : ''}
+      ${user.owner ? '<div class="ac-row"><div><strong>APEX for members</strong><small>Open it to students, see how it does, and stop it.</small></div><a class="ws-button" href="/apex/members" style="display:grid;place-items:center;text-decoration:none">Open</a></div><div class="ac-row"><div><strong>Trade or stand aside?</strong><small>Who finished the ten-minute exercise, counted apart from accounts.</small></div><button type="button" class="ws-button" data-exercise-report>See totals</button></div><div id="acctExercise"></div>' : ''}
       <div class="ac-row ac-current"><div><strong>${esc(user.name || user.email)}</strong><small>In use</small></div></div>
       ${list}
       <div class="ac-actions">
@@ -22808,6 +22816,7 @@ const ACCOUNT = (() => {
     loadBackups();
     if (window.ProTraderTrust?.renderSessionsPanel) window.ProTraderTrust.renderSessionsPanel('acctSessionsMount').catch(() => {});
     if (window.ProTraderTrust?.renderPrivacyPanel) window.ProTraderTrust.renderPrivacyPanel('acctPrivacyMount').catch(() => {});
+    const totals = body.querySelector('[data-exercise-report]'); if (totals) totals.onclick = () => window.StandAsideExercise?.report(body.querySelector('#acctExercise'));
     body.querySelector('[data-open]').onclick = handoff;
     body.querySelector('[data-out]').onclick = signOut;
     body.querySelector('[data-add]').onclick = addAccount;

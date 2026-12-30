@@ -39,6 +39,10 @@ from typing import Any, Optional
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
+
+import stand_aside
+import stand_aside_exercise
 
 log = logging.getLogger("decision_dna")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -201,6 +205,19 @@ def _init_schema(con: sqlite3.Connection) -> None:
             updated_at REAL NOT NULL,
             PRIMARY KEY (user_id, flag_key)
         );
+
+        -- the ten-minute exercise (stand_aside_exercise.py): one try each, every part written once
+        CREATE TABLE IF NOT EXISTS exercise_runs (
+            user_id INTEGER PRIMARY KEY,
+            version TEXT NOT NULL,
+            form_order TEXT NOT NULL CHECK(form_order IN ('AB','BA')),
+            new_to INTEGER NOT NULL,
+            started_at REAL NOT NULL,
+            before_json TEXT NOT NULL DEFAULT '',
+            tried_at REAL,
+            after_json TEXT NOT NULL DEFAULT '',
+            completed_at REAL
+        );
     """)
     con.execute(
         "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('schema_version', ?)",
@@ -210,6 +227,13 @@ def _init_schema(con: sqlite3.Connection) -> None:
         cols = {r[1] for r in con.execute(f"PRAGMA table_info({tbl})").fetchall()}
         if "broker_account_id" not in cols:
             con.execute(f"ALTER TABLE {tbl} ADD COLUMN broker_account_id TEXT NOT NULL DEFAULT ''")
+    # A Stand Aside is a decision record with status 'wait' and its locked JSON here;
+    # client_key makes saving it twice (a double click, a retry) give one record.
+    cols = {r[1] for r in con.execute("PRAGMA table_info(decision_records)").fetchall()}
+    for col in ("stand_aside_json", "client_key"):
+        if col not in cols:
+            con.execute(f"ALTER TABLE decision_records ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+    con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_decisions_user_client_key ON decision_records(user_id, client_key) WHERE client_key != ''")
     con.execute(
         """
         CREATE INDEX IF NOT EXISTS idx_decisions_user_mode_acct
@@ -1130,7 +1154,7 @@ def record_event_sync(
                         )
                     elif el in ("position_closed", "closed", "close"):
                         db.execute(
-                            "UPDATE decision_records SET status='closed', closed_at=COALESCE(closed_at, ?) WHERE id=? AND user_id=?",
+                            "UPDATE decision_records SET status='closed', closed_at=COALESCE(closed_at, ?) WHERE id=? AND user_id=? AND status!='wait'",
                             (now, dec_id, uid),
                         )
                     elif el in ("order_rejected", "rejected"):
@@ -1176,6 +1200,7 @@ def export_user_data(user_id: int) -> dict[str, Any]:
                 (uid,),
             ).fetchall()
         }
+        exercise = _row_to_run(db.execute("SELECT * FROM exercise_runs WHERE user_id=?", (uid,)).fetchone())
     return {
         "schema_version": SCHEMA_VERSION,
         "rubric_version": RUBRIC_VERSION,
@@ -1184,6 +1209,7 @@ def export_user_data(user_id: int) -> dict[str, Any]:
         "events": events,
         "reviews": reviews,
         "intervention_flags": flags,
+        "stand_aside_exercise": exercise,
     }
 
 
@@ -1192,7 +1218,7 @@ def delete_user_data(user_id: int) -> int:
     uid = int(user_id)
     deleted = 0
     with _lock, _db() as db:
-        for tbl in ("decision_reviews", "decision_events", "decision_records", "intervention_flags"):
+        for tbl in ("decision_reviews", "decision_events", "decision_records", "intervention_flags", "exercise_runs"):
             cur = db.execute(f"DELETE FROM {tbl} WHERE user_id=?", (uid,))
             deleted += max(0, cur.rowcount or 0)
     return deleted
@@ -1202,7 +1228,9 @@ def delete_user_data(user_id: int) -> int:
 
 def _row_to_decision(row: sqlite3.Row) -> dict[str, Any]:
     keys = row.keys() if hasattr(row, "keys") else ()
+    locked = _json_loads(row["stand_aside_json"], None) if "stand_aside_json" in keys and row["stand_aside_json"] else None
     return {
+        **({"stand_aside": locked} if locked else {}),
         "id": row["id"],
         "user_id": row["user_id"],
         "account_mode": row["account_mode"],
@@ -1248,6 +1276,24 @@ def _row_to_review(row: sqlite3.Row) -> dict[str, Any]:
         "r_multiple": row["r_multiple"],
         "reflection": row["reflection"],
         "reviewed_at": row["reviewed_at"],
+    }
+
+
+def _row_to_run(row: Optional[sqlite3.Row]) -> Optional[dict[str, Any]]:
+    if row is None:
+        return None
+    return {
+        "version": row["version"], "order": row["form_order"], "new_to": bool(row["new_to"]), "started_at": row["started_at"],
+        "before": _json_loads(row["before_json"], None) if row["before_json"] else None, "tried_at": row["tried_at"],
+        "after": _json_loads(row["after_json"], None) if row["after_json"] else None, "completed_at": row["completed_at"],
+    }
+
+
+def _row_to_stand_aside(row: sqlite3.Row, later: Optional[list[dict[str, Any]]] = None) -> dict[str, Any]:
+    """What was known then (locked) and, apart from it, anything the trader wrote afterwards."""
+    return {
+        "id": row["id"], "symbol": row["symbol"], "timeframe": row["timeframe"], "account_mode": row["account_mode"],
+        "created_at": row["created_at"], **_json_loads(row["stand_aside_json"], {}), "later": later or [],
     }
 
 
@@ -1297,6 +1343,9 @@ def build_router(accounts_mod: Any = None) -> APIRouter:
         side = _norm_side(body.get("side"))
         default_status = "wait" if side == "wait" else "planned"
         status = _norm_status(body.get("status"), default=default_status)
+        if status == "wait" or side == "wait":
+            # one way in: a reason, the server's clock, one record per press, no score
+            raise HTTPException(400, "Save a decision not to trade with Stand Aside.")
 
         consent_ok = _has_emotional_consent(accounts_mod, u["id"], body)
         raw_pre = body.get("pre_trade") if isinstance(body.get("pre_trade"), dict) else {}
@@ -1330,6 +1379,134 @@ def build_router(accounts_mod: Any = None) -> APIRouter:
             row = db.execute("SELECT * FROM decision_records WHERE id=?", (dec_id,)).fetchone()
         return {"ok": True, "id": dec_id, "decision": _row_to_decision(row), "emotion_stored": consent_ok}
 
+    @r.post("/stand-aside")
+    async def create_stand_aside(request: Request) -> dict[str, Any]:
+        """Lock one deliberate decision not to trade. Paper only; written once, never scored."""
+        _same_origin(request)
+        u = _resolve_user(request, accounts_mod)
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(400, "Send JSON body")
+        if not isinstance(body, dict):
+            raise HTTPException(400, "Send JSON object")
+        if str(body.get("account_mode") or "paper").strip().lower() != "paper":
+            raise HTTPException(400, "Stand Aside works on the Paper account only.")
+        symbol = str(body.get("symbol") or "").strip()[:48]
+        if not symbol:
+            raise HTTPException(400, "symbol is required")
+        key = str(body.get("client_key") or "")
+        if not (8 <= len(key) <= 64 and key.replace("-", "").replace("_", "").isalnum()):
+            raise HTTPException(400, "client_key is required")
+        timeframe = str(body.get("timeframe") or "").strip()[:16]
+        now = time.time()                 # always the server's clock: no backdating
+
+        def save() -> dict[str, Any]:
+            consent_ok = _has_emotional_consent(accounts_mod, u["id"], body)
+            rec = stand_aside.prepare(body, consent_ok)
+            with _lock, _db() as db:
+                cur = db.execute(
+                    """
+                    INSERT INTO decision_records(
+                        id, user_id, account_mode, symbol, timeframe, side, status, stand_aside_json, client_key, created_at
+                    ) VALUES(?,?,'paper',?,?,?,'wait',?,?,?)
+                    ON CONFLICT(user_id, client_key) WHERE client_key != '' DO NOTHING
+                    """,
+                    ("dec_" + secrets.token_hex(12), u["id"], symbol, timeframe, rec["side"], _json_dumps(rec), key, now),
+                )
+                row = db.execute("SELECT * FROM decision_records WHERE user_id=? AND client_key=?", (u["id"], key)).fetchone()
+            return {"ok": True, "duplicate": cur.rowcount == 0, "stand_aside": _row_to_stand_aside(row)}
+
+        try:
+            return await run_in_threadpool(save)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
+    @r.get("/stand-aside")
+    def list_stand_asides(
+        request: Request,
+        limit: int = Query(default=200, ge=1, le=500),
+        days: int = Query(default=365, ge=1, le=365),
+    ) -> dict[str, Any]:
+        u = _resolve_user(request, accounts_mod)
+        with _db() as db:
+            rows = db.execute(
+                "SELECT * FROM decision_records WHERE user_id=? AND stand_aside_json!='' AND created_at>=? ORDER BY created_at DESC LIMIT ?",
+                (u["id"], time.time() - days * 86400.0, limit),
+            ).fetchall()
+            later: dict[str, list[dict[str, Any]]] = {}
+            for e in db.execute(
+                "SELECT decision_id, payload_json, ts FROM decision_events WHERE user_id=? AND event_type='later_note' ORDER BY ts ASC, id ASC",
+                (u["id"],),
+            ).fetchall():
+                later.setdefault(e["decision_id"], []).append({"text": _json_loads(e["payload_json"], {}).get("text", ""), "ts": e["ts"]})
+        return {"stand_asides": [_row_to_stand_aside(r, later.get(r["id"])) for r in rows], "count": len(rows)}
+
+    @r.get("/exercise")
+    def get_exercise(request: Request) -> dict[str, Any]:
+        u = _resolve_user(request, accounts_mod)
+        with _db() as db:
+            return {"run": _row_to_run(db.execute("SELECT * FROM exercise_runs WHERE user_id=?", (u["id"],)).fetchone())}
+
+    @r.post("/exercise")
+    async def step_exercise(request: Request) -> dict[str, Any]:
+        """One step of the ten-minute exercise, in order and on the server's clock. Sending a step twice changes nothing."""
+        _same_origin(request)
+        u = _resolve_user(request, accounts_mod)
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(400, "Send JSON body")
+        step = body.get("step") if isinstance(body, dict) else None
+        if step not in ("start", "before", "tried", "after"):
+            raise HTTPException(400, "Unknown step.")
+        if step == "start" and not isinstance(body.get("new_to"), bool):
+            raise HTTPException(400, "Say whether ARIA's checks are new to you.")
+
+        def save() -> dict[str, Any]:
+            now, uid, ex = time.time(), u["id"], stand_aside_exercise
+            read = "SELECT * FROM exercise_runs WHERE user_id=?"
+            with _lock, _db() as db:
+                run = _row_to_run(db.execute(read, (uid,)).fetchone())
+                if step == "start" and run is None:
+                    # every other person gets the two sets the other way round, so a harder set cannot look like progress
+                    order = ex.ORDERS[db.execute("SELECT COUNT(*) FROM exercise_runs").fetchone()[0] % 2]
+                    db.execute("INSERT INTO exercise_runs(user_id, version, form_order, new_to, started_at) VALUES(?,?,?,?,?)",
+                               (uid, ex.VERSION, order, int(body["new_to"]), now))
+                elif step != "start":
+                    if run is None:
+                        raise HTTPException(409, "Start the exercise first.")
+                    if step == "before" and not run["before"]:
+                        db.execute("UPDATE exercise_runs SET before_json=? WHERE user_id=?",
+                                   (_json_dumps(ex.clean_answers(run["order"], "before", body.get("answers"))), uid))
+                    elif step == "tried" and not run["tried_at"]:
+                        if not run["before"]:
+                            raise HTTPException(409, "Finish the first five charts first.")
+                        db.execute("UPDATE exercise_runs SET tried_at=? WHERE user_id=?", (now, uid))
+                    elif step == "after" and not run["after"]:
+                        if not run["tried_at"]:
+                            raise HTTPException(409, "Try it in the workspace first.")
+                        db.execute("UPDATE exercise_runs SET after_json=?, completed_at=? WHERE user_id=?",
+                                   (_json_dumps(ex.clean_answers(run["order"], "after", body.get("answers"))), now, uid))
+                return {"run": _row_to_run(db.execute(read, (uid,)).fetchone())}
+
+        try:
+            return await run_in_threadpool(save)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
+    @r.get("/exercise/report")
+    def exercise_report(request: Request) -> dict[str, Any]:
+        """The owner's totals: sign-ups, starts and completions, each counted on its own."""
+        if _resolve_user(request, accounts_mod).get("role") != "teacher":
+            raise HTTPException(403, "Only the instructor can see these totals.")
+        ids = getattr(accounts_mod, "member_ids", None)
+        members = ids() if callable(ids) else None          # unknown is not zero
+        with _db() as db:
+            rows = db.execute("SELECT * FROM exercise_runs").fetchall()
+        runs = [_row_to_run(r) for r in rows if members is None or r["user_id"] in members]
+        return stand_aside_exercise.report(runs, None if members is None else len(members), None if members is None else sum(members.values()))
+
     @r.get("")
     def list_decisions(
         request: Request,
@@ -1342,7 +1519,8 @@ def build_router(accounts_mod: Any = None) -> APIRouter:
     ) -> dict[str, Any]:
         u = _resolve_user(request, accounts_mod)
         cutoff = time.time() - days * 86400.0
-        clauses = ["d.user_id = ?", "d.created_at >= ?"]
+        # Stand Asides have their own list, so they never push a trade out of this one
+        clauses = ["d.user_id = ?", "d.created_at >= ?", "d.stand_aside_json = ''"]
         params: list[Any] = [u["id"], cutoff]
         if mode and mode.strip().lower() != "all":
             clauses.append("d.account_mode = ?")
@@ -1493,11 +1671,16 @@ def build_router(accounts_mod: Any = None) -> APIRouter:
 
         with _lock, _db() as db:
             dec = db.execute(
-                "SELECT id, account_mode, symbol, side FROM decision_records WHERE id=? AND user_id=?",
+                "SELECT id, account_mode, symbol, side, status, stand_aside_json FROM decision_records WHERE id=? AND user_id=?",
                 (decision_id, u["id"]),
             ).fetchone()
             if not dec:
                 raise HTTPException(404, "Decision not found")
+            if dec["status"] == "wait":
+                text = " ".join(str(payload.get("text") or "").split())[:stand_aside.MAX_NOTE]
+                if event_type != "later_note" or not text or _json_loads(dec["stand_aside_json"], {}).get("reason") == "personal":
+                    raise HTTPException(409, "A Stand Aside is locked. Only a later note can be added to it.")
+                payload, ts = {"text": text}, time.time()
             cur = db.execute(
                 """
                 INSERT INTO decision_events(decision_id, user_id, account_mode, event_type, symbol, side, payload_json, ts)
@@ -1536,6 +1719,8 @@ def build_router(accounts_mod: Any = None) -> APIRouter:
             if not row:
                 raise HTTPException(404, "Decision not found")
             dec = _row_to_decision(row)
+            if dec["status"] == "wait":
+                raise HTTPException(409, "A Stand Aside is locked. It has a verdict, not a score or a result.")
 
             # Merge any updated trade snapshot (e.g. exit price, compact bars)
             if isinstance(body.get("trade_snapshot"), dict):
@@ -1585,7 +1770,7 @@ def build_router(accounts_mod: Any = None) -> APIRouter:
                 SELECT d.*, r.pnl AS rev_pnl, r.r_multiple AS rev_r, r.reviewed_at AS rev_at
                 FROM decision_records d
                 LEFT JOIN decision_reviews r ON r.decision_id = d.id AND r.user_id = d.user_id
-                WHERE d.user_id = ? AND d.account_mode = ? AND d.id != ? AND d.created_at <= ?
+                WHERE d.user_id = ? AND d.account_mode = ? AND d.id != ? AND d.created_at <= ? AND d.stand_aside_json = ''
                 ORDER BY d.created_at DESC
                 LIMIT 40
                 """,

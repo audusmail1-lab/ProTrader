@@ -1,0 +1,4 @@
+{
+  "a-low": ["setup", "confirm"], "a-clear": [], "a-risk": ["risk"], "a-tempting": [], "a-news": ["news"],
+  "b-news": ["news"], "b-tempting": [], "b-low": ["setup", "confirm"], "b-risk": ["risk"], "b-clear": []
+}

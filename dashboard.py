@@ -1583,7 +1583,7 @@ def privacy_page() -> HTMLResponse:
     <h2>2. What We Store &amp; Retention</h2>
     <ul>
       <li><strong>Academy Account &amp; Sessions</strong> — Identity is managed by Pro Trader Academy. PROTrader stores your canonical user mapping, server-side session metadata (30-day maximum lifetime, 7-day idle timeout), and optional Telegram link.</li>
-      <li><strong>Saved Workspace &amp; Decision DNA</strong> — Your paper account, drawings, learning progress, pre-trade assessments, and trade reviews (including compact 90-day chart snapshots for weekend replay) are isolated per user ID.</li>
+      <li><strong>Saved Workspace &amp; Decision DNA</strong> — Your paper account, drawings, learning progress, pre-trade assessments, and trade reviews (including compact 90-day chart snapshots for weekend replay) are isolated per user ID. If you do the ten-minute "Trade or stand aside?" exercise, your answers and times are kept with your account. The instructor sees totals only.</li>
       <li><strong>Broker Credentials</strong> — cTrader OAuth tokens and MT5 bridge bindings are encrypted at rest with Fernet symmetric encryption and are never stored in plaintext workspace documents.</li>
       <li><strong>Support Reports</strong> — Bug/incident reports accept only allowlisted diagnostic fields, automatically redact secret patterns, and are capped at the 500 most recent entries.</li>
     </ul>

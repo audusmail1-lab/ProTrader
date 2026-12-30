@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "updatedAt": "2026-12-09",
+  "updatedAt": "2026-12-30",
   "canonicalIdNamespace": "pt",
   "meta": {
     "ariaChecklistModel": "checklist-v2",
@@ -108,6 +108,17 @@
       ],
       "concepts": ["pt.law.7", "pt.law.11", "pt.oracle.separate_invalidation"],
       "prerequisites": ["pt.lesson.structure", "pt.lesson.invalidation"],
+      "video": null
+    },
+    {
+      "id": "pt.lesson.practice.stand_aside",
+      "source": "StandAsideExercise",
+      "legacyId": "stand-aside",
+      "order": 9,
+      "title": "Trade or stand aside?",
+      "short": "Tell a valid reason to stand aside from no reason at all, before and after using the workspace",
+      "concepts": [],
+      "prerequisites": [],
       "video": null
     },
     {

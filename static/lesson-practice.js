@@ -177,19 +177,22 @@
     let content='';
     if(activeSection==='rules') {
       content=rulesHTML();
+    } else if(activeSection==='aside') {
+      content='<div id="lpAside"></div>';   // drawn by stand-aside-exercise.js
     } else if(state.step===0) content=`<h2 id="lpStepTitle">Explain your trade idea before acting</h2><p>Practise making a decision you can explain. Start with facts, develop an idea, name what would invalidate it, and choose a sensible paper plan or a deliberate wait.</p><div class="lp-note"><strong>About 8–12 minutes · ${state.caseIndex===0?'guided example':'second example with reduced help'}</strong><br/>Frozen fictional candles, with no future bars or outcome reveal. The active market chart behind this lesson is separate and is not used to mark your answers.</div><ul><li>Observation describes what happened. Interpretation explains what it might mean.</li><li>Setup-check agreement is not a measured win probability.</li><li>A well-reasoned wait is a valid decision. One profit or loss does not grade your process.</li></ul><p class="lp-muted">This is transparent self-review, not an AI tutor. ${esc(persistenceLabel())} Reopen Learn to resume. Export a copy when you finish.</p>`;
     else if(state.step===1)content=evidenceForm();
     else if(state.step===2)content=decisionForm();
     else if(state.step===3)content=reviewForm();
     else if(state.step===4)content=reflectForm();
     else content=completed();
-    const tabs=`<div class="lp-tabs" role="tablist" aria-label="Learn sections"><button type="button" role="tab" aria-selected="${activeSection==='lesson'}" class="lp-tab${activeSection==='lesson'?' active':''}" data-action="tab-lesson">Practice Lessons</button><button type="button" role="tab" aria-selected="${activeSection==='rules'}" class="lp-tab${activeSection==='rules'?' active':''}" data-action="tab-rules">Rules (14 Iron Laws)</button></div>`;
-    const bodyInner = activeSection === 'rules'
+    const tabs=`<div class="lp-tabs" role="tablist" aria-label="Learn sections"><button type="button" role="tab" aria-selected="${activeSection==='lesson'}" class="lp-tab${activeSection==='lesson'?' active':''}" data-action="tab-lesson">Practice Lessons</button><button type="button" role="tab" aria-selected="${activeSection==='aside'}" class="lp-tab${activeSection==='aside'?' active':''}" data-action="tab-aside">Trade or stand aside?</button><button type="button" role="tab" aria-selected="${activeSection==='rules'}" class="lp-tab${activeSection==='rules'?' active':''}" data-action="tab-rules">Rules (14 Iron Laws)</button></div>`;
+    const bodyInner = activeSection !== 'lesson'
       ? content
       : `<ol class="lp-progress" aria-label="Lesson progress">${STEPS.map((s,i)=>`<li ${state.step===i?'aria-current="step"':''}>${i+1}. ${s}</li>`).join('')}</ol>${content}<p id="lpError" class="lp-error" role="alert"></p><div class="lp-actions">${state.step>0&&state.step<5?'<button data-action="back">Back</button>':''}${state.step<5?`<button class="lp-primary" data-action="next">${state.step===0?'Start '+(state.caseIndex===0?'guided case':'second case'):state.step===4?'Complete learning record':state.step===2?'Review my decision':'Continue'}</button>`:state.attempts[1].completedAt?'':'<button class="lp-primary" data-action="second">Try a similar case with less help</button>'}<button data-action="export" class="lp-small">Export learning record</button>${state.step===5?'<button data-action="oracle">Apply this process in Journal</button>':''}</div>`;
-    doc.getElementById('lessonPracticeContent').innerHTML=`<div class="lp-head"><div><div class="lp-eyebrow">Learn · Academy &amp; Rules</div><strong>${activeSection==='rules'?'14 Iron Laws':esc(c.title)}</strong></div>${tabs}<button type="button" data-action="close" aria-label="Close learn">×</button></div><div class="lp-body">${bodyInner}</div><div id="lpSave" class="lp-save" role="status" aria-live="polite"></div>`;
+    doc.getElementById('lessonPracticeContent').innerHTML=`<div class="lp-head"><div><div class="lp-eyebrow">Learn · Academy &amp; Rules</div><strong>${activeSection==='rules'?'14 Iron Laws':activeSection==='aside'?'Ten-minute exercise':esc(c.title)}</strong></div>${tabs}<button type="button" data-action="close" aria-label="Close learn">×</button></div><div class="lp-body">${bodyInner}</div><div id="lpSave" class="lp-save" role="status" aria-live="polite"></div>`;
     save(false);
     dialog.scrollTop=0;
+    if(activeSection==='aside'){window.StandAsideExercise?.show(doc.getElementById('lpAside'));return;}
     const heading=doc.getElementById('lpStepTitle');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}
   }
   function handleChange(event) {
@@ -229,6 +232,7 @@
       if(action==='close')dialog.close();
       else if(action==='tab-lesson'){activeSection='lesson';render();}
       else if(action==='tab-rules'){activeSection='rules';render();}
+      else if(action==='tab-aside'){activeSection='aside';render();}
       else if(action==='next')next();
       else if(action==='back'){state.step--;render();}
       else if(action==='second'&&state.attempts[0].completedAt){state.caseIndex=1;state.step=0;render();}
@@ -240,12 +244,12 @@
   }
   function open(section) {
     if(!dialog||accountChanging)return;
-    activeSection = section === 'rules' ? 'rules' : 'lesson';
+    activeSection = section === 'rules' || section === 'aside' && window.StandAsideExercise ? section : 'lesson';
     if(!dialog.open)dialog.showModal();
     render();
   }
   function clearForAccountChange(){
-    accountChanging=true;dialog?.close();
+    accountChanging=true;dialog?.close();window.StandAsideExercise?.reset();
     // Keep the content host so the incoming account can reopen Learn.
     const content=doc?.getElementById('lessonPracticeContent');if(content)content.innerHTML='';
     state=blankState();warning='Changing account…';storageReadable=false;
@@ -256,5 +260,5 @@
     const loaded=readState(storage);state=loaded.state;warning=loaded.warning;storageReadable=!warning;accountChanging=false;
     const button=doc?.getElementById('lessonEntry');if(button)button.textContent=state.attempts.every(a=>a.completedAt)?'Learn ✓':'Learn';
   }
-  return {mount,open,clearForAccountChange,reloadStorage,KEY,CASES,blankState,blankAttempt,planMath,reviewAttempt,validateStep,readState,writeState,record,getState:()=>state?JSON.parse(JSON.stringify(state)):null};
+  return {chart,mount,open,clearForAccountChange,reloadStorage,KEY,CASES,blankState,blankAttempt,planMath,reviewAttempt,validateStep,readState,writeState,record,getState:()=>state?JSON.parse(JSON.stringify(state)):null};
 });
