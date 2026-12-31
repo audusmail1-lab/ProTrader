@@ -295,7 +295,89 @@ class UsabilitySandboxTests(unittest.TestCase):
         data = res.json()
         self.assertFalse(data["signedIn"])
         self.assertTrue(data["guest"])
-        self.assertIsNone(data["user"])
+        self.assertEqual(data["user"], None)
+
+    def test_public_asset_allowlist_blocks_private_files_and_symlinks(self) -> None:
+        # Allowlisted assets load cleanly
+        self.assertEqual(self.client.get("/static/usability-sandbox.js").status_code, 200)
+        self.assertEqual(self.client.get("/vendor/lightweight-charts.standalone.production.js").status_code, 200)
+        # Non-allowlisted / excluded / sensitive assets fail closed
+        for bad in (
+            "/static/apex-follow.js",
+            "/static/elevenlabs-client-1.28.0.js",
+            "/static/landing-terminal.jpg",
+            "/static/.env",
+            "/vendor/lightweight-charts-drawing.LICENSE",
+            "/static/../usability_sandbox.py",
+            "/static/%2e%2e/dashboard.py",
+        ):
+            r = self.client.get(bad)
+            self.assertIn(r.status_code, (403, 404), f"Expected 403/404 for {bad}, got {r.status_code}")
+
+        # Symlink placed inside a temp static root must be rejected (404)
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            secret = td_path / "secret.txt"
+            secret.write_text("TOP_SECRET", "utf-8")
+            sroot = td_path / "static"
+            sroot.mkdir()
+            link = sroot / "usability-sandbox.js"
+            link.symlink_to(secret)
+            sym_app = sbx.UsabilitySandboxASGI(
+                self.app.inner,
+                expires_at=time.time() + 3600,
+                static_root=sroot,
+            )
+            sc = TestClient(sym_app)
+            res = sc.get("/static/usability-sandbox.js")
+            self.assertEqual(res.status_code, 404)
+            self.assertNotIn("TOP_SECRET", res.text)
+
+    def test_tester_access_link_gate_and_absolute_expiry(self) -> None:
+        exp = sbx.parse_expires_at("2027-01-03T04:22:19Z")
+        gated = sbx.UsabilitySandboxASGI(
+            self.app.inner,
+            expires_at=exp,
+            access_token="tok-review-999",
+        )
+        gc = TestClient(gated, follow_redirects=False)
+
+        # /api/health works and never leaks token
+        h = gc.get("/api/health")
+        self.assertEqual(h.status_code, 200)
+        self.assertEqual(h.json()["expiresAt"], "2027-01-03T04:22:19Z")
+        self.assertTrue(h.json()["accessGateEnabled"])
+        self.assertNotIn("tok-review-999", h.text)
+
+        # Unauthenticated requests fail closed (401)
+        self.assertEqual(gc.get("/").status_code, 401)
+        self.assertEqual(gc.get("/static/usability-sandbox.js").status_code, 401)
+        self.assertEqual(gc.get("/api/status").status_code, 401)
+
+        # Hard-blocked broker routes remain 403 even without auth
+        self.assertEqual(gc.post("/api/bridge/cmd").status_code, 403)
+        self.assertEqual(gc.post("/api/brokers/ctrader/trade/send").status_code, 403)
+
+        # Valid access link redirects to / stripping ?access= and sets HttpOnly cookie
+        ok = gc.get("/?access=tok-review-999")
+        self.assertEqual(ok.status_code, 302)
+        self.assertEqual(ok.headers["location"], "/")
+        sc_hdr = ok.headers.get("set-cookie", "")
+        self.assertIn("pt_sbx_access=", sc_hdr)
+        self.assertIn("HttpOnly", sc_hdr)
+        self.assertIn("SameSite=Lax", sc_hdr)
+
+        # Authenticated session can load shell & assets, still 403 on brokers
+        self.assertEqual(gc.get("/").status_code, 200)
+        self.assertEqual(gc.get("/static/usability-sandbox.js").status_code, 200)
+        self.assertEqual(gc.post("/api/bridge/cmd").status_code, 403)
+
+        # Invalid access tokens return 401 and rate-limit to 429 after 10 failures
+        bad_c = TestClient(gated, follow_redirects=False)
+        statuses = [bad_c.get("/?access=wrong").status_code for _ in range(12)]
+        self.assertEqual(statuses[0], 401)
+        self.assertIn(429, statuses)
 
 
 if __name__ == "__main__":

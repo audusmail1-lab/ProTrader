@@ -24,6 +24,8 @@ import atexit
 from collections import OrderedDict, deque
 from datetime import datetime, timezone
 import hashlib
+import hmac
+from http.cookies import SimpleCookie
 import json
 import math
 import os
@@ -92,6 +94,8 @@ SCRUB_ENV_KEYS = (
     "ARIA_ELEVEN_API_ROOT",
     "ORACLE_PUBLIC_ORIGIN",
     "ORACLE_ALLOWED_USER_IDS",
+    # Tester access token (read before scrubbing and kept in memory only)
+    "SANDBOX_ACCESS_TOKEN",
 )
 
 STATE_DB_ENV_MAP = {
@@ -671,6 +675,39 @@ _EXTERNAL_LINK_RE = re.compile(
     re.IGNORECASE,
 )
 _HTML_TAG_RE = re.compile(r"<html(?=[\s>])", re.IGNORECASE)
+_ASSET_REF_RE = re.compile(r'(?:src|href)=["\']/(static|vendor)/([A-Za-z0-9._-]+)(?:\?[^"\']*)?["\']')
+_STATIC_TYPES = {
+    ".js": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".webmanifest": "application/manifest+json",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+    ".woff2": "font/woff2",
+}
+_STATIC_EXCLUDED_PREFIXES = ("apex-", "elevenlabs-client-", "landing-terminal")
+_STATIC_EXCLUDED_SUFFIXES = (".LICENSE", ".md", ".map")
+_EXTRA_PUBLIC_STATIC = frozenset({
+    "usability-sandbox.css",
+    "usability-sandbox.js",
+    "manifest.webmanifest",
+    "icon-192.png",
+    "icon-512.png",
+    "icon-maskable-512.png",
+    "apple-touch-icon.png",
+    "academy-catalog.json",
+    "stand-aside-exercise.json",
+    "plan-score-btc.json",
+    "barlow-400.woff2",
+    "barlow-500.woff2",
+    "barlow-700.woff2",
+    "barlow-condensed-400.woff2",
+    "barlow-condensed-600.woff2",
+})
+_ACCESS_COOKIE_NAME = "pt_sbx_access"
 
 SANDBOX_SW_JS = (
     "/* Usability Sandbox: unregister any stale service worker */\n"
@@ -682,11 +719,56 @@ SANDBOX_SW_JS = (
 )
 
 
+def _is_disallowed_asset_name(name: str) -> bool:
+    if not name or name.startswith(".") or "/" in name or "\\" in name or ".." in name or "%" in name or "\x00" in name:
+        return True
+    if name.startswith(_STATIC_EXCLUDED_PREFIXES) or name.endswith(_STATIC_EXCLUDED_SUFFIXES):
+        return True
+    return Path(name).suffix.lower() not in _STATIC_TYPES
+
+
+def build_public_asset_allowlist(root: Path = ROOT) -> dict[str, frozenset[str]]:
+    """Build exact allowlists of public client assets referenced by protrader_mobile.html."""
+    html = (root / "protrader_mobile.html").read_text("utf-8")
+    static_names = set(_EXTRA_PUBLIC_STATIC)
+    vendor_names: set[str] = set()
+    for folder, fname in _ASSET_REF_RE.findall(html):
+        if _is_disallowed_asset_name(fname):
+            continue
+        if folder == "static":
+            static_names.add(fname)
+        else:
+            vendor_names.add(fname)
+    return {
+        "static": frozenset(n for n in static_names if not _is_disallowed_asset_name(n)),
+        "vendor": frozenset(n for n in vendor_names if not _is_disallowed_asset_name(n)),
+    }
+
+
+def _safe_asset_path(base_dir: Path, name: str, allowlist: frozenset[str]) -> tuple[Path | None, int]:
+    """Return (resolved_path, 200) or (None, 403/404). Blocks traversal, dotfiles, and symlinks."""
+    if not name or name.startswith(".") or "/" in name or "\\" in name or ".." in name or "%" in name or "\x00" in name:
+        return None, 403
+    if name not in allowlist:
+        return None, 404
+    base_resolved = base_dir.resolve()
+    candidate = base_dir / name
+    if candidate.is_symlink():
+        return None, 404
+    try:
+        resolved = candidate.resolve(strict=True)
+    except (FileNotFoundError, OSError):
+        return None, 404
+    if resolved.parent != base_resolved or not resolved.is_file():
+        return None, 404
+    return resolved, 200
+
+
 def render_sandbox_html(source: str) -> str:
     html = _EXTERNAL_LINK_RE.sub("", source)
     html = _HTML_TAG_RE.sub('<html data-usability-sandbox="1"', html, count=1)
-    css_tag = '<link rel="stylesheet" href="/static/usability-sandbox.css?v=sbx1"/>\n'
-    js_tag = '<script src="/static/usability-sandbox.js?v=sbx1"></script>\n'
+    css_tag = '<link rel="stylesheet" href="/static/usability-sandbox.css?v=sbx2"/>\n'
+    js_tag = '<script src="/static/usability-sandbox.js?v=sbx2"></script>\n'
     if "</head>" in html:
         html = html.replace("</head>", css_tag + "</head>", 1)
     if "</body>" in html:
@@ -898,6 +980,10 @@ class UsabilitySandboxASGI:
         general_rpm: int = 120,
         ai_rpm: int = 20,
         ai_rph: int = 100,
+        access_token: str | None = None,
+        static_root: Path | None = None,
+        vendor_root: Path | None = None,
+        asset_allowlist: dict[str, frozenset[str]] | None = None,
     ) -> None:
         self.inner = inner_app
         self.expires_at = expires_at if expires_at is not None else parse_expires_at()
@@ -905,6 +991,16 @@ class UsabilitySandboxASGI:
         self.general_rpm = general_rpm
         self.ai_rpm = ai_rpm
         self.ai_rph = ai_rph
+        self._access_token = (access_token or "").strip()
+        self._cookie_secret = secrets.token_bytes(32)
+        self._cookie_sig = (
+            hmac.new(self._cookie_secret, self._access_token.encode("utf-8"), hashlib.sha256).hexdigest()
+            if self._access_token
+            else ""
+        )
+        self._static_root = Path(static_root) if static_root is not None else (ROOT / "static")
+        self._vendor_root = Path(vendor_root) if vendor_root is not None else (ROOT / "vendor")
+        self._assets = asset_allowlist if asset_allowlist is not None else build_public_asset_allowlist(ROOT)
         self._limiter = SlidingRateLimiter()
         self._html_cache: str | None = None
         self._html_mtime: int = -1
@@ -921,7 +1017,28 @@ class UsabilitySandboxASGI:
         return time.time() >= self.expires_at
 
     def _expires_iso(self) -> str:
-        return datetime.fromtimestamp(self.expires_at, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+        dt = datetime.fromtimestamp(self.expires_at, tz=timezone.utc).replace(microsecond=0)
+        return dt.isoformat().replace("+00:00", "Z")
+
+    def _cookie_valid(self, hdrs: dict[str, str]) -> bool:
+        if not self._access_token:
+            return True
+        raw_cookie = hdrs.get("cookie", "")
+        if not raw_cookie:
+            return False
+        parsed = SimpleCookie()
+        try:
+            parsed.load(raw_cookie)
+        except Exception:
+            return False
+        morsel = parsed.get(_ACCESS_COOKIE_NAME)
+        if not morsel or not morsel.value:
+            return False
+        return hmac.compare_digest(morsel.value, self._cookie_sig)
+
+    def _is_https(self, scope: dict[str, Any], hdrs: dict[str, str]) -> bool:
+        proto = hdrs.get("x-forwarded-proto", "").split(",", 1)[0].strip().lower()
+        return scope.get("scheme") == "https" or proto == "https"
 
     async def _forward_with_headers(self, scope: dict[str, Any], receive: Any, send: Any, *, no_store: bool) -> None:
         async def send_wrapped(message: dict[str, Any]) -> None:
@@ -981,6 +1098,7 @@ class UsabilitySandboxASGI:
                 "persistent": False,
                 "brokersDisabled": True,
                 "websocketsDisabled": True,
+                "accessGateEnabled": bool(self._access_token),
                 "aiMode": "simulated-fixture",
                 "marketDataMode": "simulated",
                 "rateLimits": {
@@ -1060,13 +1178,71 @@ class UsabilitySandboxASGI:
                 return
 
         # 6. Hard-deny broker, execution, APEX, auth, admin, outbound, legacy routes.
-        if ".." in path or _is_blocked_path(path):
+        if ".." in path or "\\" in path or "\x00" in path or _is_blocked_path(path):
             await _send_json(send, 403, {
                 "detail": "This endpoint is disabled in the Guest Usability Beta Sandbox.",
                 "sandboxBlocked": True,
                 "path": path,
             })
             return
+
+        # 6b. Lightweight time-limited tester access gate (no sign-up, fresh-browser compatible).
+        if self._access_token:
+            hdrs = _header_map(scope)
+            if method in ("GET", "HEAD") and path in ("/", "/mobile", "/app") and "access" in query:
+                supplied = (query.get("access", [""])[0] or "").strip()
+                if supplied and hmac.compare_digest(supplied, self._access_token):
+                    max_age = max(60, int(self.expires_at - now_f))
+                    cookie_parts = [
+                        f"{_ACCESS_COOKIE_NAME}={self._cookie_sig}",
+                        "HttpOnly",
+                        "SameSite=Lax",
+                        "Path=/",
+                        f"Max-Age={max_age}",
+                    ]
+                    if self._is_https(scope, hdrs):
+                        cookie_parts.append("Secure")
+                    headers = list(BASE_SECURITY_HEADERS) + [
+                        (b"location", b"/"),
+                        (b"set-cookie", "; ".join(cookie_parts).encode("ascii")),
+                        (b"cache-control", b"no-store, private"),
+                        (b"content-length", b"0"),
+                    ]
+                    await send({"type": "http.response.start", "status": 302, "headers": headers})
+                    await send({"type": "http.response.body", "body": b""})
+                    return
+                ok_auth, retry_auth = self._limiter.check_and_record(f"authfail:{ip}", 10, 60.0)
+                if not ok_auth:
+                    await _send_json(
+                        send,
+                        429,
+                        {"detail": "Too many invalid tester access attempts. Wait a minute before retrying."},
+                        extra_headers=[(b"retry-after", str(retry_auth).encode("ascii"))],
+                    )
+                    return
+                await _send_json(send, 401, {"detail": "Invalid temporary tester access link."})
+                return
+
+            if not self._cookie_valid(hdrs):
+                if path.startswith(("/api/", "/static/", "/vendor/")):
+                    await _send_json(send, 401, {"detail": "Valid temporary tester access link required."})
+                else:
+                    body = (
+                        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+                        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                        "<title>PROTrader Usability Preview — Access Link Required</title>"
+                        "<style>body{font-family:system-ui,sans-serif;background:#0b1018;color:#e2e8f0;"
+                        "display:grid;place-items:center;min-height:100vh;margin:0;padding:24px}"
+                        "main{max-width:460px;background:#111827;border:1px solid #1f2937;"
+                        "border-radius:12px;padding:24px}</style></head><body><main>"
+                        "<h1>Temporary Preview Link Required</h1>"
+                        "<p>This PROTrader Guest Usability Beta sandbox requires the full temporary "
+                        "tester access link provided for this review.</p>"
+                        "<p>No sign-up or personal account is needed. Contact Joel if your link expired.</p>"
+                        "</main></body></html>"
+                    ).encode("utf-8")
+                    await _send_bytes(send, 401, body, "text/html; charset=utf-8")
+                return
 
         # 7. Allowlisted read-only GET endpoints.
         if method in ("GET", "HEAD"):
@@ -1183,7 +1359,23 @@ class UsabilitySandboxASGI:
                 await self._forward_with_headers(scope, receive, send, no_store=(path.startswith("/api/") or path == "/privacy"))
                 return
             if path.startswith("/static/") or path.startswith("/vendor/"):
-                await self._forward_with_headers(scope, receive, send, no_store=False)
+                folder = "static" if path.startswith("/static/") else "vendor"
+                raw_name = path[len(folder) + 2:]
+                base_dir = self._static_root if folder == "static" else self._vendor_root
+                resolved, code = _safe_asset_path(base_dir, raw_name, self._assets[folder])
+                if resolved is None:
+                    await _send_json(send, code, {"detail": "Asset unavailable in Guest Usability Beta Sandbox."})
+                    return
+                ctype = _STATIC_TYPES.get(resolved.suffix.lower(), "application/octet-stream")
+                data = resolved.read_bytes()
+                await _send_bytes(
+                    send,
+                    200,
+                    data,
+                    ctype,
+                    extra_headers=[(b"cache-control", b"private, max-age=300")],
+                    no_store=False,
+                )
                 return
 
         # 8. Allowlisted POST endpoints (AI fixtures only — zero broker/DB mutations).
@@ -1296,13 +1488,15 @@ def create_sandbox_app(
     state_dir: Path | None = None,
     expires_at: float | None = None,
     ttl_hours: float = 72.0,
+    access_token: str | None = None,
 ) -> UsabilitySandboxASGI:
     """Configure clean isolated env, import dashboard, and wrap it."""
+    token = (access_token if access_token is not None else os.getenv("SANDBOX_ACCESS_TOKEN", "")).strip()
     configure_sandbox_environment(state_dir)
     import dashboard  # noqa: E402 — must import AFTER env scrub
 
     exp = expires_at if expires_at is not None else parse_expires_at(default_ttl_hours=ttl_hours)
-    return UsabilitySandboxASGI(dashboard.app, expires_at=exp)
+    return UsabilitySandboxASGI(dashboard.app, expires_at=exp, access_token=token or None)
 
 
 def main() -> None:
@@ -1310,12 +1504,15 @@ def main() -> None:
     parser.add_argument("--host", default=os.getenv("HOST", "0.0.0.0"))
     parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "8088")))
     parser.add_argument("--ttl-hours", type=float, default=float(os.getenv("SANDBOX_TTL_HOURS", "72")))
+    parser.add_argument("--expires-at", default=os.getenv("SANDBOX_EXPIRES_AT", ""), help="Absolute ISO-8601 UTC or epoch expiry")
+    parser.add_argument("--access-token", default="", help="Optional tester access token (prefer SANDBOX_ACCESS_TOKEN env var)")
     parser.add_argument("--state-dir", type=Path, default=None)
     args = parser.parse_args()
 
+    token = (args.access_token or os.getenv("SANDBOX_ACCESS_TOKEN", "")).strip()
     state_dir = configure_sandbox_environment(args.state_dir)
-    exp = parse_expires_at(default_ttl_hours=args.ttl_hours)
-    sandbox_app = create_sandbox_app(state_dir=state_dir, expires_at=exp)
+    exp = parse_expires_at(args.expires_at or None, default_ttl_hours=args.ttl_hours)
+    sandbox_app = create_sandbox_app(state_dir=state_dir, expires_at=exp, access_token=token or None)
 
     import uvicorn
 
@@ -1323,6 +1520,7 @@ def main() -> None:
         f"[PROTrader Usability Sandbox] build={sandbox_app.build_sha} "
         f"url=http://{args.host}:{args.port}/ "
         f"expires={sandbox_app._expires_iso()} "
+        f"access_gate={'on' if token else 'off'} "
         f"state_dir={state_dir}",
         flush=True,
     )

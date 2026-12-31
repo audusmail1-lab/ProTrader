@@ -63,8 +63,15 @@ def _wait_health(base_url: str, timeout_s: float = 20.0) -> dict:
 def main() -> int:
     port = _free_port()
     base_url = f"http://127.0.0.1:{port}"
+    test_token = "sbx-pw-gate-token"
     proc = subprocess.Popen(
-        [sys.executable, "-m", "usability_sandbox", "--host", "127.0.0.1", "--port", str(port), "--ttl-hours", "72"],
+        [
+            sys.executable, "-m", "usability_sandbox",
+            "--host", "127.0.0.1",
+            "--port", str(port),
+            "--expires-at", "2027-01-03T04:22:19Z",
+            "--access-token", test_token,
+        ],
         cwd=str(ROOT),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -95,12 +102,13 @@ def main() -> int:
             page1.on("pageerror", lambda err: page_errors.append(str(err)))
             page1.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
 
-            page1.goto(base_url + "/", wait_until="domcontentloaded")
+            page1.goto(base_url + "/?access=" + test_token, wait_until="domcontentloaded")
             page1.wait_for_function(
                 "() => typeof CH !== 'undefined' && CH.ready && typeof OT !== 'undefined' && S.candles && S.candles.length >= 30 && document.getElementById('wsBadge')?.textContent === 'SIMULATED'",
                 timeout=30000,
             )
             page1.wait_for_timeout(1200)
+            record("security", "tester access link strips ?access= from URL bar", page1.evaluate("() => !location.search.includes('access=')"), page1.url)
 
             # Fresh-browser server-enforced security probes
             sec_probe = page1.evaluate("""async () => {
@@ -178,7 +186,12 @@ def main() -> int:
             page1.locator(".rtab[data-tab='check']").click()
             page1.wait_for_timeout(600)
             aria_text = page1.locator("#checkPane").inner_text()
-            record("journey1", "ARIA checklist renders in Analysis tab", len(aria_text.strip()) > 40, f"chars={len(aria_text)}")
+            record(
+                "journey1",
+                "ARIA checklist renders Simulated sandbox history (no Deriv history)",
+                len(aria_text.strip()) > 40 and "Simulated sandbox history" in aria_text and "Deriv history" not in aria_text,
+                f"chars={len(aria_text)}",
+            )
             page1.screenshot(path=str(SHOTS_DIR / "journey1-aria-checklist.png"))
 
             # Exercise ARIA AI chat fixture via UI / fetch check
@@ -250,15 +263,20 @@ def main() -> int:
               TK.auto = true;
               OT.sizeToRisk(true);
               OT.render();
+              // Force repeated source rerenders and confirm ticket labels stay SIMULATED
+              OT.render();
+              OT.render();
               if (typeof CH !== 'undefined' && CH.ready) CH.refreshLevels();
               const summary = document.getElementById('otSummary')?.innerText || '';
+              const connTxt = document.getElementById('otConn')?.textContent || '';
+              const modeTxt = document.getElementById('otModeTxt')?.textContent || '';
               const vol = TK.volume;
               const sl = TK.sl;
               const tp = TK.tp;
               await OT.submit(true);
               const status = document.getElementById('otStatus')?.innerText || '';
               return {
-                last, sl, tp, vol,
+                last, sl, tp, vol, connTxt, modeTxt,
                 summary: summary.replace(/\\s+/g, ' ').slice(0, 140),
                 status,
                 positions: TR.positions.length,
@@ -272,8 +290,8 @@ def main() -> int:
             page1.wait_for_timeout(500)
             record(
                 "journey1",
-                "Trade ticket calculates risk/SL/TP, #otSubmit visible, and blocks order execution",
-                ticket["vol"] > 0 and ticket["positions"] == 0 and ticket["orders"] == 0 and ticket["submitVisible"] is True and "disabled in this Guest Usability Beta" in ticket["status"],
+                "Trade ticket renders SIMULATED across rerenders and blocks order execution",
+                ticket["vol"] > 0 and ticket["connTxt"] == "SIMULATED" and "simulated bid/ask" in ticket["modeTxt"].lower() and ticket["positions"] == 0 and ticket["orders"] == 0 and ticket["submitVisible"] is True and "disabled in this Guest Usability Beta" in ticket["status"],
                 json.dumps(ticket),
             )
             page1.screenshot(path=str(SHOTS_DIR / "journey1-ticket-planning.png"))
@@ -286,7 +304,7 @@ def main() -> int:
             page2 = ctx2.new_page()
             mob_errors: list[str] = []
             page2.on("pageerror", lambda err: mob_errors.append(str(err)))
-            page2.goto(base_url + "/", wait_until="domcontentloaded")
+            page2.goto(base_url + "/?access=" + test_token, wait_until="domcontentloaded")
             page2.wait_for_function(
                 "() => typeof CH !== 'undefined' && CH.ready && S.candles && S.candles.length >= 30 && document.getElementById('wsBadge')?.textContent === 'SIMULATED'",
                 timeout=30000,
@@ -342,7 +360,7 @@ def main() -> int:
             page3 = ctx3.new_page()
             kb_errors: list[str] = []
             page3.on("pageerror", lambda err: kb_errors.append(str(err)))
-            page3.goto(base_url + "/", wait_until="domcontentloaded")
+            page3.goto(base_url + "/?access=" + test_token, wait_until="domcontentloaded")
             page3.wait_for_function("() => typeof CH !== 'undefined' && CH.ready && S.candles && S.candles.length >= 30", timeout=30000)
             page3.wait_for_timeout(800)
 

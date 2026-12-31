@@ -8728,7 +8728,7 @@ function renderARIA() {
         <div style="height:100%;border-radius:2px;width:${gates.available?gates.percentage:0}%;background:${scoreColor};transition:width .5s"></div>
       </div>
     </div>
-    <p class="chk-score-meta">${model.dataStatus.source?checkEscape(model.dataStatus.source)+' history · ':''}${checkEscape(model.dataStatus.message)}. Checklist completion, not the probability of a winning trade.</p>
+    <p class="chk-score-meta">${(typeof document!=='undefined'&&document.documentElement?.dataset?.usabilitySandbox==='1')?'Simulated sandbox history · ':(model.dataStatus.source?checkEscape(model.dataStatus.source)+' history · ':'')}${checkEscape(model.dataStatus.message)}. Checklist completion, not the probability of a winning trade.</p>
     <div style="display:flex;flex-direction:column;gap:0">
       ${gates.gates.map(g => `
         <div class="gate-row">
@@ -9078,7 +9078,7 @@ function renderCheck(precomputed) {
     ${oraBanner}
     <section class="chk-reading"><span class="chk-score-label">Current reading</span><h2 id="chkReading" tabindex="-1">${title}</h2><p class="chk-reason">${checkEscape(reason)}</p>${blocked?'<p class="chk-alert">A high match does not override this strategy restriction.</p>':''}</section>
     <section class="chk-score-card" data-available="${available}" style="--pct:${available?gates.percentage:0}" aria-label="ARIA checklist match"><div class="chk-score-top"><span class="chk-score-value">${available?gates.percentage+'<small>%</small>':'—'}</span><div><b>ARIA checklist match</b><div class="chk-score-count">${pass} of ${gates.total} conditions met${unknown.length?' · '+unknown.length+' unavailable':''}</div></div></div><div class="chk-bar" aria-hidden="true">${gates.gates.map(g=>`<i class="${g.pass===null?'u':g.pass?'':'f'}"></i>`).join('')}</div><p class="chk-score-meta">Checklist completion, not the probability of a winning trade.</p></section>
-    <p class="chk-score-meta">${checkEscape(data.source?data.source+' history · ':'')}${checkEscape(data.message)}<br>Chart candle opened ${stamp} · local time</p>
+    <p class="chk-score-meta">${(typeof document!=='undefined'&&document.documentElement?.dataset?.usabilitySandbox==='1')?'Simulated sandbox history · ':(data.source?checkEscape(data.source)+' history · ':'')}${checkEscape(data.message)}<br>Chart candle opened ${stamp} · local time</p>
     <section class="chk-concerns" aria-label="Key concerns"><h3>Key concerns</h3>${concerns.length?concerns.slice(0,2).map(g=>`<p><strong>${checkEscape(term(g))}</strong><span>${checkEscape(g.detail.replace(/^[✓✗]\s*/,''))}</span></p>`).join(''):'<p>No checklist failures. These related price checks do not establish an independent trading edge.</p>'}</section>
     <section class="chk-list"><button class="chk-moretog" id="chkMoreToggle" aria-controls="chkMore" aria-expanded="${CHECK_UI.expanded}" onclick="toggleMoreChecks()">${CHECK_UI.expanded?'Hide all 10 checks ▴':'See all 10 checks ▾'}</button><div class="chk-more ${CHECK_UI.expanded?'open':''}" id="chkMore">${gates.gates.map(row).join('')}<p class="chk-score-meta">Each condition has equal weight. Several use related price inputs; agreement is not ten independent confirmations.</p><button id="chkAria" class="chk-score-explain" onclick="setRTab('aria',null)">ARIA method and context →</button></div></section>
     <div class="chk-actions"><button id="chkOracle" class="chk-score-explain" onclick="openOracleFromCheck()">Ask Oracle for another view →</button><button id="chkJournal" class="chk-score-explain" onclick="openLearningJournal()">Journal · Review my idea</button></div>
@@ -16933,8 +16933,11 @@ const OT = {
     set('otSpread', q.ok ? (q.hasSpread
       ? (s.isForex ? (q.spread / s.pip).toFixed(1) + ' pips' : q.spread.toFixed(s.dp))
       : 'n/a') : '—');
+    const _sbx = typeof document !== 'undefined' && document.documentElement?.dataset?.usabilitySandbox === '1';
     const spEl = el('otSpread');
-    if (spEl) spEl.title = q.hasSpread ? 'Live bid/ask from the Deriv feed' : 'This feed publishes last price only — no bid/ask book';
+    if (spEl) spEl.title = _sbx
+      ? (q.hasSpread ? 'Simulated bid/ask spread (Guest Paper Sandbox)' : 'Simulated price — no bid/ask book')
+      : (q.hasSpread ? 'Live bid/ask from the Deriv feed' : 'This feed publishes last price only — no bid/ask book');
 
     const open = otMarketOpen(id);
     const mkt = el('otMarket');
@@ -16945,8 +16948,14 @@ const OT = {
     const conn = el('otConn');
     if (conn) {
       const live = q.ok && !q.stale;
-      conn.textContent = live ? `${q.src} live` : q.ok ? 'Feed stale' : 'No feed';
-      conn.className = 'ot-pill' + (live ? ' ok' : ' bad');
+      if (_sbx) {
+        conn.textContent = live ? 'SIMULATED' : 'SIMULATED (STALE)';
+        conn.className = 'ot-pill sbx';
+        conn.title = 'Simulated market data · Guest Paper Sandbox';
+      } else {
+        conn.textContent = live ? `${q.src} live` : q.ok ? 'Feed stale' : 'No feed';
+        conn.className = 'ot-pill' + (live ? ' ok' : ' bad');
+      }
     }
 
     set('otSellPx', q.ok ? otFmtPx(id, q.bid) : '—');
@@ -17182,7 +17191,9 @@ const OT = {
       : `Orders go to ${CTR.acctName()} after cTrader checks them and you tap Send. The size comes from your stop.`;
     else if (modeTxt) modeTxt.textContent = (LIVE && LIVE.routing())
       ? 'Orders go to your MT5 account through the bridge.'
-      : 'Paper trading. Fills use live bid/ask; no real orders are sent.';
+      : (typeof document !== 'undefined' && document.documentElement?.dataset?.usabilitySandbox === '1')
+        ? 'Paper planning only — simulated bid/ask prices; order submission is disabled.'
+        : 'Paper trading. Fills use live bid/ask; no real orders are sent.';
   },
 
   /* The ticket's own levels belong on the chart only while the trader can see
@@ -21286,7 +21297,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v193-usability-sandbox-hooks';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v194-usability-sandbox-labels';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
@@ -22025,10 +22036,10 @@ const FAV = {
   },
 };
 FAV.load();
-buildPairList=function(filter=''){const el=safeEl('pairList');if(!el)return;if(typeof ensureAllQuotes==='function'&&S.wsConnected&&!_allQuotesWanted&&!(typeof OT!=='undefined'&&OT._quotesDeferred)&&marketListVisible())ensureAllQuotes();const f=String(filter).toLowerCase();let h='';FAV.groups().forEach(g=>{const items=g.items.filter(p=>!f||p.label.toLowerCase().includes(f)||p.sym.toLowerCase().includes(f)||p.id.toLowerCase().includes(f)||g.g.toLowerCase().includes(f));if(!items.length)return;h+=`<div class="group-lbl ${g.fav?'fav':''}">${g.fav?'★ ':''}${g.g}</div>`;items.forEach(p=>{const pp=pairPrices[p.id]||{},age=pp.ts?Date.now()-pp.ts:Infinity,stale=age>NEXUS.staleMs&&performance.now()>10000,px=(pp.ts&&Number.isFinite(pp.price))?pp.price.toFixed(p.dp):'—',chg=normalizeChg(p.id,Number.isFinite(pp.chg)?pp.chg:0),chgStr=pp.ts?formatPct(p.id,chg,2):'<span class="pq-none">No quote</span>',srcCls=stale?'sim':(pp.src==='Deriv'?'deriv':pp.live?'live':'sim');h+=`<div class="pair-row ${p.id===S.sym?'active':''}" data-id="${g.fav?'fav:':''}${p.id}" onclick="selectPair('${p.id}')" title="${pp.src||'Waiting'} ${pp.ts?('· '+Math.round(age/1000)+'s ago'):''}"><div><div class="pname">${pairIcon(p)}${p.label}</div><div class="psym">${p.sym!==p.label?p.sym:''} ${stale&&pp.ts?'<span class="feed-status stale">STALE</span>':''}</div></div><div style="text-align:right"><div class="pprice">${px}</div><div class="pchg ${pp.ts?chgDir(p.id,chg):'flat'}">${chgStr} <span class="ws-indicator ${srcCls}" style="display:inline-block"></span></div></div>${FAV.star(p.id)}</div>`})});patchRows(el,h||'<div style="padding:16px;color:var(--tx-3);font-size:12px">No instruments found.</div>')};
+buildPairList=function(filter=''){const el=safeEl('pairList');if(!el)return;const _sbxP=typeof document!=='undefined'&&document.documentElement?.dataset?.usabilitySandbox==='1';if(typeof ensureAllQuotes==='function'&&S.wsConnected&&!_allQuotesWanted&&!(typeof OT!=='undefined'&&OT._quotesDeferred)&&marketListVisible())ensureAllQuotes();const f=String(filter).toLowerCase();let h='';FAV.groups().forEach(g=>{const items=g.items.filter(p=>!f||p.label.toLowerCase().includes(f)||p.sym.toLowerCase().includes(f)||p.id.toLowerCase().includes(f)||g.g.toLowerCase().includes(f));if(!items.length)return;h+=`<div class="group-lbl ${g.fav?'fav':''}">${g.fav?'★ ':''}${g.g}</div>`;items.forEach(p=>{const pp=pairPrices[p.id]||{},age=pp.ts?Date.now()-pp.ts:Infinity,stale=age>NEXUS.staleMs&&performance.now()>10000,px=(pp.ts&&Number.isFinite(pp.price))?pp.price.toFixed(p.dp):'—',chg=normalizeChg(p.id,Number.isFinite(pp.chg)?pp.chg:0),chgStr=pp.ts?formatPct(p.id,chg,2):'<span class="pq-none">No quote</span>',srcCls=_sbxP?'sim':(stale?'sim':(pp.src==='Deriv'?'deriv':pp.live?'live':'sim')),srcLbl=_sbxP?'Simulated':(pp.src||'Waiting');h+=`<div class="pair-row ${p.id===S.sym?'active':''}" data-id="${g.fav?'fav:':''}${p.id}" onclick="selectPair('${p.id}')" title="${srcLbl} ${pp.ts?('· '+Math.round(age/1000)+'s ago'):''}"><div><div class="pname">${pairIcon(p)}${p.label}</div><div class="psym">${p.sym!==p.label?p.sym:''} ${stale&&pp.ts?'<span class="feed-status stale">STALE</span>':''}</div></div><div style="text-align:right"><div class="pprice">${px}</div><div class="pchg ${pp.ts?chgDir(p.id,chg):'flat'}">${chgStr} <span class="ws-indicator ${srcCls}" style="display:inline-block"></span></div></div>${FAV.star(p.id)}</div>`})});patchRows(el,h||'<div style="padding:16px;color:var(--tx-3);font-size:12px">No instruments found.</div>')};
 buildTickerData=function(){tickerItems=[];TICKER_IDS.forEach(id=>{const p=PAIR_MAP[id],pp=pairPrices[id];if(!p||!pp||!pp.ts||!Number.isFinite(pp.price))return;tickerItems.push({id,name:p.label,price:pp.price.toFixed(p.dp),chg:normalizeChg(id,pp.chg||0)})});renderTicker()};
 
-const _initOriginal=init;init=function(){loadQuoteCache();_initOriginal();const chip=safeEl('symChip');if(chip)chip.title='Click to switch instruments. Vol 50 (1s) now uses 1HZ50V live Deriv ticks.';const wsBadge=safeEl('wsBadge');if(wsBadge)wsBadge.insertAdjacentHTML('afterend','<span class="feed-status" id="feedHealth">RT</span>');setInterval(()=>{if(document.hidden)return;updateFeedBadge();updateTimestamp();if(!isMobile()){const fh=safeEl('feedHealth'),q=pairPrices[S.sym];if(fh){const age=q?.ts?Date.now()-q.ts:Infinity;fh.className='feed-status '+(age>NEXUS.staleMs?'stale':'');fh.textContent=age>NEXUS.staleMs?'STALE GUARD':'RT'}}},1000)};
+const _initOriginal=init;init=function(){loadQuoteCache();_initOriginal();const _sbxI=typeof document!=='undefined'&&document.documentElement?.dataset?.usabilitySandbox==='1';const chip=safeEl('symChip');if(chip)chip.title=_sbxI?'Click to switch instruments (Simulated sandbox data).':'Click to switch instruments. Vol 50 (1s) now uses 1HZ50V live Deriv ticks.';const wsBadge=safeEl('wsBadge');if(wsBadge)wsBadge.insertAdjacentHTML('afterend','<span class="feed-status" id="feedHealth">RT</span>');setInterval(()=>{if(document.hidden)return;updateFeedBadge();updateTimestamp();if(!isMobile()){const fh=safeEl('feedHealth'),q=pairPrices[S.sym];if(fh){const age=q?.ts?Date.now()-q.ts:Infinity;fh.className='feed-status '+(age>NEXUS.staleMs?'stale':'');fh.textContent=age>NEXUS.staleMs?'STALE GUARD':'RT'}}},1000)};
 
 /* ════════════════════════════════════════════════════════════
    BOT FEED PRIORITY  (applied last — outranks the NEXUS patch)

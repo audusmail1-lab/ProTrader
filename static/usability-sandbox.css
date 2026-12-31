@@ -93,6 +93,19 @@ html[data-usability-sandbox="1"][data-theme="light"] #wsBadge {
   border-color: #d97706 !important;
 }
 
+/* Source-rendered simulated quote pill inside the Trade ticket. */
+.ot-pill.sbx {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.5);
+}
+
+[data-theme="light"] .ot-pill.sbx {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #d97706;
+}
+
 /* Hide out-of-scope live / admin / community controls cleanly. */
 html[data-usability-sandbox="1"] #wsGoApex,
 html[data-usability-sandbox="1"] #wsGoProp,

@@ -260,28 +260,6 @@
     if (depNote) {
       depNote.textContent = 'No production account, credentials, or order execution exist in this preview environment.';
     }
-
-    // Relabel the ticket's "DERIV LIVE" quote source pill and notice to clearly say SIMULATED.
-    function relabelTicket() {
-      const modeTxt = document.getElementById('otModeTxt');
-      if (modeTxt && /live bid\/ask/i.test(modeTxt.textContent || '')) {
-        modeTxt.textContent = 'Paper planning only — simulated bid/ask prices; order submission is disabled.';
-      }
-      const tradePane = document.getElementById('tradePane');
-      if (tradePane) {
-        tradePane.querySelectorAll('span, div, b, small').forEach(el => {
-          if (el.children.length === 0 && (el.textContent || '').trim().toUpperCase() === 'DERIV LIVE') {
-            el.textContent = 'SIMULATED';
-            el.title = 'Simulated market data · Guest Paper Sandbox';
-            el.style.color = '#fbbf24';
-            el.style.borderColor = 'rgba(245, 158, 11, 0.5)';
-            el.style.background = 'rgba(245, 158, 11, 0.16)';
-          }
-        });
-      }
-    }
-    relabelTicket();
-    setInterval(relabelTicket, 800);
   }
 
   // Ensure Esc closes modals consistently during keyboard testing.
