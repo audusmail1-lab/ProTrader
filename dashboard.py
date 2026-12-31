@@ -1648,7 +1648,16 @@ def quotes(tickers: str = "") -> list:
                 if price is None:
                     raise ValueError("no price")
                 price = float(price)
-                change = round((price - float(prev)) / float(prev) * 100, 3) if prev else 0.0
+                # fast_info can hand back NaN/inf for a thinly-traded or newly
+                # listed ticker; `if prev` treats NaN as truthy (it's non-zero),
+                # so an unguarded NaN price or prev would silently round-trip
+                # into a response that claims "ok": true with a null price.
+                if not math.isfinite(price):
+                    raise ValueError("no price")
+                prev = float(prev) if prev is not None else None
+                if prev is not None and not math.isfinite(prev):
+                    prev = None
+                change = round((price - prev) / prev * 100, 3) if prev else 0.0
                 row = {"ticker": label, "price": round(price, 5),
                        "change_pct": change, "ok": True}
             except Exception as e:
