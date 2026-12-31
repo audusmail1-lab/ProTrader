@@ -326,7 +326,7 @@
           const pack=await abortable(evidence(),signal),context=await abortable(discussion(pack,purpose),signal);if(seq!==generation||signal.aborted)throw Error('Connection cancelled.');sessionEvidence=pack;
           const session=await abortable(json('/api/oracle/conversation/session',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal}),signal);
           if(seq!==generation||signal.aborted)throw Error('Connection cancelled.');
-          if(session.transport==='http'&&session.provider==='Gemini'){
+          if(session.transport==='http'&&(session.provider==='Gemini'||(session.provider==='Simulated Fixture'&&root.document?.documentElement?.dataset?.usabilitySandbox==='1'))){
             const convId=String(session.conversation_id||'');
             if(!/^conv_[A-Za-z0-9]{1,128}$/.test(convId))throw Error('The Gemini Oracle session did not return a valid conversation ID.');
             let active=true,latestPack=pack,latestContext=context;

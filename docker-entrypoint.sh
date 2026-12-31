@@ -23,7 +23,7 @@ fi
 export PROTRADER_INTERNAL_URL="http://127.0.0.1:${PORT:-8000}"
 
 # Start bundled PROTrader APEX engine on private loopback 127.0.0.1:4177 (persisting to /var/data)
-if [ -f /app/apex/server/dist/index.js ] && command -v node >/dev/null 2>&1; then
+if [ "${PROTRADER_USABILITY_SANDBOX:-0}" != "1" ] && [ -f /app/apex/server/dist/index.js ] && command -v node >/dev/null 2>&1; then
   # run.mjs starts the same engine with our repairs (apex/fixes)
   APEX_START=/app/apex/run.mjs; [ -f "$APEX_START" ] || APEX_START=/app/apex/server/dist/index.js
   (

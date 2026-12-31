@@ -1282,16 +1282,22 @@ class MockProvider(AIProvider):
             parts, delay = s["parts"], float(s.get("delay", 0))
         else:
             parts = self._auto(contents)
+        final_parts = []
         for p in parts:
             if "functionCall" in p:
+                final_parts.append(p)
                 yield {"type": "call", "call": p["functionCall"]}
             elif p.get("text"):
-                for i in range(0, len(p["text"]), 24):
+                txt = p["text"]
+                if os.getenv("PROTRADER_USABILITY_SANDBOX") == "1" and "Simulated ARIA AI Fixture" not in txt:
+                    txt = "**[Simulated ARIA AI Fixture — No Live AI Key]**\n\n" + txt
+                final_parts.append({**p, "text": txt})
+                for i in range(0, len(txt), 24):
                     if delay:
                         time.sleep(delay)
-                    yield {"type": "text", "text": p["text"][i:i + 24]}
+                    yield {"type": "text", "text": txt[i:i + 24]}
         yield {"type": "done", "interaction_id": "mock_int_" + os.urandom(4).hex(),
-               "content": {"role": "model", "parts": parts}, "finish": "STOP", "usage": {"totalTokenCount": 0}}
+               "content": {"role": "model", "parts": final_parts}, "finish": "STOP", "usage": {"totalTokenCount": 0}}
 
     @staticmethod
     def _auto(contents: list) -> list:

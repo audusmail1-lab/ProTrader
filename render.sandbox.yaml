@@ -1,0 +1,28 @@
+# Optional $0/month Render Free Web Service blueprint for the Guest Usability Beta Sandbox.
+# DO NOT modify production render.yaml.
+#
+# Notes:
+#   - Uses `plan: free` ($0/month, sleeps after ~15 min idle, ~30s cold wake).
+#   - No persistent disk (disposable temp state only).
+#   - Zero API keys, broker secrets, or production credentials.
+#   - Auto-expires after SANDBOX_TTL_HOURS (default 72 hours) with HTTP 410 Gone.
+#   - Requires Joel's explicit approval before deploying.
+services:
+  - type: web
+    name: protrader-usability-sandbox
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: sandbox/appwalk-usability-beta
+    autoDeploy: false
+    healthCheckPath: /api/health
+    dockerCommand: python3 -m usability_sandbox --host 0.0.0.0 --port 8000 --ttl-hours 72
+    envVars:
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: PROTRADER_USABILITY_SANDBOX
+        value: "1"
+      - key: PROTRADER_LOCAL_PREVIEW
+        value: "1"
+      - key: SANDBOX_TTL_HOURS
+        value: "72"
