@@ -76,6 +76,18 @@ const JOEL_LEDGER_DNA_RULES = [
         reinforcements: 655,
         active: true,
     },
+    {
+        id: 'research-v203-two-way-quant-core',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        source: 'RESEARCH_LAB',
+        scope: 'GLOBAL',
+        title: 'v203 Two-Way Quant Core + U4 DD Scaling + M1a Throttle',
+        rule: 'Forensic NEXT_OPEN audit (entry+exit spread + swap) verified Two-Way CTA 20/10 (Long+Short) on CORE6+3FX (5/5 yrs+, +107.1R, PF 1.56, t=+2.58) and CORE6 IBS<0.25 (>EMA50, NO FX) + CTA BOTH (+138.9R, PF 1.42, t=+3.19, 5/5 yrs+). Added U4 0.5x risk scaling when DD > 6.0R, M1a equity-curve pause throttle on synthetics, real-account protection (synthetics Paper-only), and Paper-Shadow telemetry for U1e 1H session breakouts (XAU/BTC/GBP) & JD25 Post-Jump Fade.',
+        confidence: 99,
+        reinforcements: 951,
+        active: true,
+    },
 ];
 const DEFAULT_DOCTRINE_RULES = [
     ...JOEL_LEDGER_DNA_RULES,
@@ -212,7 +224,7 @@ export class ApexCortexBrain {
                 fs.mkdirSync(dir, { recursive: true });
             }
             const payload = {
-                version: 8,
+                version: 9,
                 generation: this.generation,
                 lastUpdated: this.lastUpdated,
                 lastOptimizedAt: this.lastOptimizedAt,

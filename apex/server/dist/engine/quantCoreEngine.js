@@ -1,10 +1,30 @@
-import { INSTITUTIONAL_CORE_SYMBOLS, SYNTHETIC_SYMBOLS } from './derivFeed.js';
+import { INSTITUTIONAL_CORE_SYMBOLS, QUANT_CORE_ALL_SYMBOLS, SYNTHETIC_SYMBOLS, } from './derivFeed.js';
 import { computeOpenUnbreakevenedRiskDollars } from './convictionSizer.js';
 import { getContractMultiplier } from './riskFirewall.js';
-export const IBS_CORE_SYMBOLS = ['US100', 'US500', 'XAU/USD', 'XAG/USD'];
-export const CTA_CORE_SYMBOLS = ['BTC/USD', 'ETH/USD', 'XAU/USD', 'XAG/USD', 'US100'];
-export const QUANT_CORE_VERSION = 'v200-institutional-quant-core';
-export { INSTITUTIONAL_CORE_SYMBOLS };
+import { computeEmaSeries } from './smcEngine.js';
+// v203: IBS strictly on CORE6 real markets (NO FX — Yahoo/rollover daily FX IBS snapback artifact blocked!)
+export const IBS_CORE_SYMBOLS = [
+    'US100',
+    'US500',
+    'XAU/USD',
+    'XAG/USD',
+    'BTC/USD',
+    'ETH/USD',
+];
+// v203: Two-Way CTA 20/10 (Long + Short) across CORE6 + 3 FX = 9 real markets (5/5 yrs+, t=+2.58)
+export const CTA_CORE_SYMBOLS = [
+    'BTC/USD',
+    'ETH/USD',
+    'XAU/USD',
+    'XAG/USD',
+    'US100',
+    'US500',
+    'EUR/USD',
+    'GBP/USD',
+    'USD/JPY',
+];
+export const QUANT_CORE_VERSION = 'v203-two-way-quant-core';
+export { INSTITUTIONAL_CORE_SYMBOLS, QUANT_CORE_ALL_SYMBOLS };
 export function getSymbolDecimals(symbol) {
     if (symbol.includes('JPY') || symbol === 'BOOM1000' || symbol === 'XAG/USD')
         return 3;
@@ -66,14 +86,19 @@ export function computeDailyMetrics(symbol, dailyCandles = []) {
                 lastClose: closed.length ? roundP(closed[closed.length - 1].close, symbol) : null,
                 sma200: null,
                 aboveSma200: false,
+                ema50: null,
+                aboveEma50: false,
                 ibs: null,
                 high20: null,
+                low20: null,
                 low10: null,
+                high10: null,
                 atr14: null,
                 atr20: null,
                 ibsEligible,
                 ctaEligible,
                 activeSignal: 'NONE',
+                signalDirection: 'NEUTRAL',
                 riskPctIfTriggered: 0,
                 statusLabel: 'WARMING UP',
                 detail: `Loading 1D history (${closed.length}/25 bars minimum).`,
@@ -93,36 +118,53 @@ export function computeDailyMetrics(symbol, dailyCandles = []) {
     const smaSlice = closes.slice(-smaLen);
     const sma200 = smaSlice.reduce((a, b) => a + b, 0) / smaSlice.length;
     const aboveSma200 = last.close > sma200;
+    const ema50Series = computeEmaSeries(closes, 50);
+    const ema50 = ema50Series[ema50Series.length - 1] ?? last.close;
+    const aboveEma50 = last.close > ema50;
     const range = last.high - last.low;
     const ibs = range > 0 ? Number(((last.close - last.low) / range).toFixed(3)) : 0.5;
-    const prior20 = closes.slice(-21, -1);
-    const high20 = prior20.length > 0 ? Math.max(...prior20) : last.close;
-    const prior10 = closes.slice(-11, -1);
-    const low10 = prior10.length > 0 ? Math.min(...prior10) : last.close;
-    const ctaSignal = ctaEligible && last.close > high20;
-    const ibsSignal = ibsEligible && ibs <= 0.25;
+    const prior20Bars = closed.slice(-21, -1);
+    const high20 = prior20Bars.length > 0 ? Math.max(...prior20Bars.map((b) => b.high)) : last.close;
+    const low20 = prior20Bars.length > 0 ? Math.min(...prior20Bars.map((b) => b.low)) : last.close;
+    const prior10Bars = closed.slice(-11, -1);
+    const low10 = prior10Bars.length > 0 ? Math.min(...prior10Bars.map((b) => b.low)) : last.close;
+    const high10 = prior10Bars.length > 0 ? Math.max(...prior10Bars.map((b) => b.high)) : last.close;
+    // v203: Two-Way Donchian 20/10 Breakout (Long + Short) & EMA50-gated CORE6 IBS
+    const ctaLong = ctaEligible && last.close > high20;
+    const ctaShort = ctaEligible && last.close < low20;
+    const ctaSignal = ctaLong || ctaShort;
+    const ibsSignal = ibsEligible && ibs <= 0.25 && aboveEma50;
     const activeSignal = ctaSignal
         ? 'QUANT_CTA'
         : ibsSignal
             ? 'QUANT_IBS'
             : 'NONE';
-    const riskPctIfTriggered = ctaSignal
-        ? 1.0
-        : ibsSignal
-            ? aboveSma200
-                ? 1.0
-                : 0.5
-            : 0;
+    const signalDirection = ctaLong
+        ? 'BUY'
+        : ctaShort
+            ? 'SELL'
+            : ibsSignal
+                ? 'BUY'
+                : 'NEUTRAL';
+    const riskPctIfTriggered = ctaSignal ? 1.0 : ibsSignal ? 1.0 : 0;
     const lastClosedDayUtc = new Date(last.time * 1000).toISOString().slice(0, 10);
     let statusLabel = 'WATCHING';
-    let detail = `IBS ${ibs.toFixed(2)} · ${aboveSma200 ? 'BULL' : 'BEAR'} vs SMA${smaLen}`;
-    if (ctaSignal) {
-        statusLabel = 'CTA READY';
+    let detail = `IBS ${ibs.toFixed(2)} · ${aboveEma50 ? '>EMA50' : '<EMA50'} · ${aboveSma200 ? 'BULL' : 'BEAR'} vs SMA${smaLen}`;
+    if (ctaLong) {
+        statusLabel = 'CTA LONG READY';
         detail = `Closed ${roundP(last.close, symbol)} > 20d High ${roundP(high20, symbol)} (1.00% risk)`;
     }
+    else if (ctaShort) {
+        statusLabel = 'CTA SHORT READY';
+        detail = `Closed ${roundP(last.close, symbol)} < 20d Low ${roundP(low20, symbol)} (1.00% risk)`;
+    }
     else if (ibsSignal) {
-        statusLabel = aboveSma200 ? 'IBS READY' : 'IBS BEAR';
-        detail = `IBS ${ibs.toFixed(2)} ≤ 0.25 (${aboveSma200 ? 'Bull 1.00%' : 'Bear Snapback 0.50%'})`;
+        statusLabel = 'IBS READY';
+        detail = `IBS ${ibs.toFixed(2)} ≤ 0.25 & >EMA50 (1.00% risk)`;
+    }
+    else if (ibsEligible && ibs <= 0.25 && !aboveEma50) {
+        statusLabel = 'IBS GATED (<EMA50)';
+        detail = `IBS ${ibs.toFixed(2)} ≤ 0.25 skipped — close ${roundP(last.close, symbol)} < EMA50 ${roundP(ema50, symbol)}`;
     }
     return {
         closedBars: closed,
@@ -135,14 +177,19 @@ export function computeDailyMetrics(symbol, dailyCandles = []) {
             lastClose: roundP(last.close, symbol),
             sma200: roundP(sma200, symbol),
             aboveSma200,
+            ema50: roundP(ema50, symbol),
+            aboveEma50,
             ibs,
             high20: roundP(high20, symbol),
+            low20: roundP(low20, symbol),
             low10: roundP(low10, symbol),
+            high10: roundP(high10, symbol),
             atr14: roundP(atr14, symbol),
             atr20: roundP(atr20, symbol),
             ibsEligible,
             ctaEligible,
             activeSignal,
+            signalDirection,
             riskPctIfTriggered,
             statusLabel,
             detail,
@@ -154,14 +201,14 @@ export function computeDailyMetrics(symbol, dailyCandles = []) {
  * strictly on closed 1D bars across the 6 real institutional markets.
  */
 export function evaluateQuantCoreEntry(params) {
-    const { symbol, dailyCandles, portfolio, openPositions, riskConfig, liveEntryPrice } = params;
+    const { symbol, dailyCandles, portfolio, openPositions, riskConfig, liveEntryPrice, portfolioDrawdownR } = params;
     const metrics = computeDailyMetrics(symbol, dailyCandles);
-    if (!INSTITUTIONAL_CORE_SYMBOLS.includes(symbol)) {
+    if (!QUANT_CORE_ALL_SYMBOLS.includes(symbol)) {
         return {
             signal: 'NONE',
             plan: null,
             metrics,
-            reason: `${symbol} is outside the 6-market Institutional Quant Core mandate.`,
+            reason: `${symbol} is outside the 9-market v203 Two-Way Quant Core mandate.`,
         };
     }
     const { status, lastClosed } = metrics;
@@ -173,6 +220,8 @@ export function evaluateQuantCoreEntry(params) {
             reason: status.detail,
         };
     }
+    const direction = status.signalDirection === 'SELL' ? 'SELL' : 'BUY';
+    const isBuy = direction === 'BUY';
     if (status.activeSignal === 'QUANT_IBS' &&
         typeof liveEntryPrice === 'number' &&
         Number.isFinite(liveEntryPrice) &&
@@ -186,6 +235,7 @@ export function evaluateQuantCoreEntry(params) {
         };
     }
     if (status.activeSignal === 'QUANT_CTA' &&
+        isBuy &&
         typeof liveEntryPrice === 'number' &&
         Number.isFinite(liveEntryPrice) &&
         status.low10 !== null &&
@@ -194,7 +244,21 @@ export function evaluateQuantCoreEntry(params) {
             signal: 'NONE',
             plan: null,
             metrics,
-            reason: 'CTA catch-up skipped — live price already fell below 10-day low.',
+            reason: 'CTA LONG catch-up skipped — live price already fell below 10-day low.',
+        };
+    }
+    if (status.activeSignal === 'QUANT_CTA' &&
+        !isBuy &&
+        typeof liveEntryPrice === 'number' &&
+        Number.isFinite(liveEntryPrice) &&
+        status.high10 !== null &&
+        status.high10 !== undefined &&
+        liveEntryPrice > status.high10) {
+        return {
+            signal: 'NONE',
+            plan: null,
+            metrics,
+            reason: 'CTA SHORT catch-up skipped — live price already climbed above 10-day high.',
         };
     }
     const entry = typeof liveEntryPrice === 'number' && Number.isFinite(liveEntryPrice) && liveEntryPrice > 0
@@ -205,16 +269,18 @@ export function evaluateQuantCoreEntry(params) {
     const slDist = isCta
         ? Math.max(atr * 3.0, entry * 0.01)
         : Math.max(atr * 2.0, entry * 0.005);
-    const stopLoss = roundP(entry - slDist, symbol);
-    const actualRiskDist = Math.max(entry - stopLoss, entry * 0.001);
+    const stopLoss = roundP(isBuy ? entry - slDist : entry + slDist, symbol);
+    const actualRiskDist = Math.max(Math.abs(entry - stopLoss), entry * 0.001);
     const tpMultiple = isCta ? 10.0 : 3.0;
-    const takeProfit = roundP(entry + actualRiskDist * tpMultiple, symbol);
+    const takeProfit = roundP(isBuy ? entry + actualRiskDist * tpMultiple : entry - actualRiskDist * tpMultiple, symbol);
     const maxOpenPct = riskConfig.maxOpenPortfolioRiskPct ?? 5.0;
     const safeEquity = Math.max(100, portfolio.equity);
     const openRiskDollars = computeOpenUnbreakevenedRiskDollars(openPositions);
     const maxOpenDollars = safeEquity * (maxOpenPct / 100);
     const remainingDollars = Math.max(0, maxOpenDollars - openRiskDollars);
-    const riskPct = status.riskPctIfTriggered;
+    // U4 Adaptive Drawdown Volatility Scaling: halve risk when portfolio DD > 6.0R
+    const ddScaled = (portfolioDrawdownR ?? 0) > 6.0;
+    const riskPct = Number((status.riskPctIfTriggered * (ddScaled ? 0.5 : 1.0)).toFixed(2));
     const desiredRiskDollars = Number((safeEquity * (riskPct / 100)).toFixed(2));
     const cappedRiskDollars = portfolio.killSwitchEngaged || remainingDollars <= 0
         ? 0
@@ -227,14 +293,25 @@ export function evaluateQuantCoreEntry(params) {
         : Number(Math.max(0.01, Math.min(maxLotCap, rawLots)).toFixed(2));
     const actualRiskDollars = cappedRiskDollars <= 0 ? 0 : Number((lotSize * actualRiskDist * multiplier).toFixed(2));
     const setupName = isCta
-        ? 'APEX Quant Core · Daily CTA 20/10 Trend'
-        : status.aboveSma200
-            ? 'APEX Quant Core · Daily IBS<0.25 Pullback'
-            : 'APEX Quant Core · Daily IBS<0.25 Bear Snapback (0.5%)';
+        ? `APEX Quant Core v203 · Daily CTA 20/10 ${isBuy ? 'Long' : 'Short'}`
+        : 'APEX Quant Core v203 · Daily IBS<0.25 (>EMA50)';
+    const basePillars = isCta
+        ? [
+            `5-Yr Two-Way CTA 20/10 ${isBuy ? 'Long' : 'Short'} (5/5 yrs+, t=+2.58)`,
+            'Chandelier 3.0× ATR Iron Stop',
+            isBuy ? '10-Day Low Trend Exit' : '10-Day High Trend Exit',
+        ]
+        : [
+            '5-Yr IBS<0.25 + >EMA50 Filter (CORE6, no FX)',
+            '2.0× ATR Iron Stop · Prev High / IBS≥0.75 Exit',
+        ];
+    if (ddScaled) {
+        basePillars.push(`U4 DD Volatility Scaling 0.5× (DD ${portfolioDrawdownR?.toFixed(1)}R > 6.0R)`);
+    }
     const plan = {
         id: `qc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         symbol,
-        direction: 'BUY',
+        direction,
         setupName,
         entryType: 'MARKET',
         entryPrice: roundP(entry, symbol),
@@ -250,19 +327,17 @@ export function evaluateQuantCoreEntry(params) {
         riskDollars: actualRiskDollars,
         convictionTier: riskPct >= 1.0 ? 'HIGH_A_PLUS' : 'STANDARD_A',
         convictionRiskPct: riskPct,
-        convictionPillars: isCta
-            ? ['5-Yr CTA 20/10 Breakout (PF 2.18)', 'Chandelier 3.0× ATR Iron Stop', '10-Day Low Trend Exit']
-            : [
-                '5-Yr IBS<0.25 Pullback (70% WR, t=+4.82)',
-                status.aboveSma200 ? 'Bull Regime (>SMA200 · 1.00%)' : 'Bear Regime (<SMA200 · 0.50%)',
-                '2.0× ATR Iron Stop · Prev High / IBS≥0.75 Exit',
-            ],
+        convictionPillars: basePillars,
         strategyEngine: status.activeSignal,
         rationale: isCta
-            ? `Closed 1D ${symbol} (${entry}) broke above 20-day high (${status.high20}). Risk ${riskPct.toFixed(2)}% with 3.0× ATR Chandelier Iron Stop.`
-            : `Closed 1D ${symbol} IBS=${status.ibs?.toFixed(2)} ≤ 0.25 (${status.aboveSma200 ? 'Bull > SMA200' : 'Bear < SMA200'}). Risk ${riskPct.toFixed(2)}% with 2.0× ATR Iron Stop.`,
+            ? isBuy
+                ? `Closed 1D ${symbol} (${entry}) broke above 20-day high (${status.high20}). Risk ${riskPct.toFixed(2)}%${ddScaled ? ' [DD scaled 0.5×]' : ''} with 3.0× ATR Chandelier Iron Stop.`
+                : `Closed 1D ${symbol} (${entry}) broke below 20-day low (${status.low20}). Risk ${riskPct.toFixed(2)}%${ddScaled ? ' [DD scaled 0.5×]' : ''} with 3.0× ATR Chandelier Iron Stop.`
+            : `Closed 1D ${symbol} IBS=${status.ibs?.toFixed(2)} ≤ 0.25 & >EMA50 (${status.ema50}). Risk ${riskPct.toFixed(2)}%${ddScaled ? ' [DD scaled 0.5×]' : ''} with 2.0× ATR Iron Stop.`,
         triggers: isCta
-            ? [`Exit on 1D close < 10d low (${status.low10})`, 'Trail daily via Chandelier 3.0× ATR']
+            ? isBuy
+                ? [`Exit on 1D close < 10d low (${status.low10})`, 'Trail daily via Chandelier 3.0× ATR']
+                : [`Exit on 1D close > 10d high (${status.high10})`, 'Trail daily downward via Chandelier 3.0× ATR']
             : ['Exit on 1D close > prior day high', 'Exit on 1D IBS ≥ 0.75 or 10-day max hold'],
     };
     return {
@@ -332,7 +407,37 @@ export function evaluateQuantCoreDailyExitAndTrail(pos, dailyCandles) {
             reason: `Holding IBS (day ${nextDaysHeld}/10, IBS ${status.ibs?.toFixed(2) ?? 'n/a'})`,
         };
     }
-    // QUANT_CTA exit & monotonic Chandelier trail
+    // QUANT_CTA exit & monotonic Chandelier trail (two-way: BUY + SELL)
+    if (pos.direction === 'SELL') {
+        if (status.high10 !== null && status.high10 !== undefined && lastClosed.close > status.high10) {
+            return {
+                action: 'EXIT',
+                exitPrice: roundP(lastClosed.close, pos.symbol),
+                daysHeld: nextDaysHeld,
+                dailyEpoch: lastClosed.time,
+                reason: `CTA Short Exit: 1D close ${roundP(lastClosed.close, pos.symbol)} > 10d high ${status.high10}`,
+            };
+        }
+        const atr20Short = status.atr20 ?? 0;
+        if (atr20Short > 0) {
+            const candidateSl = roundP(lastClosed.close + atr20Short * 3.0, pos.symbol);
+            if (candidateSl < pos.stopLoss) {
+                return {
+                    action: 'TRAIL_SL',
+                    newStopLoss: candidateSl,
+                    daysHeld: nextDaysHeld,
+                    dailyEpoch: lastClosed.time,
+                    reason: `Chandelier 3.0× ATR Short Daily Trail → ${candidateSl} (day ${nextDaysHeld})`,
+                };
+            }
+        }
+        return {
+            action: 'HOLD',
+            daysHeld: nextDaysHeld,
+            dailyEpoch: lastClosed.time,
+            reason: `Holding CTA Short (day ${nextDaysHeld}, 10d high ${status.high10 ?? 'n/a'})`,
+        };
+    }
     if (status.low10 !== null && lastClosed.close < status.low10) {
         return {
             action: 'EXIT',
@@ -367,20 +472,20 @@ export function buildQuantCoreSnapshot(params) {
     const safeEq = Math.max(100, params.equity);
     const openRiskDollars = computeOpenUnbreakevenedRiskDollars(params.openPositions);
     const openPortfolioRiskPct = Number(((openRiskDollars / safeEq) * 100).toFixed(2));
-    const symbols = INSTITUTIONAL_CORE_SYMBOLS.map((sym) => computeDailyMetrics(sym, params.dailyCandlesBySymbol.get(sym) ?? []).status);
+    const symbols = QUANT_CORE_ALL_SYMBOLS.map((sym) => computeDailyMetrics(sym, params.dailyCandlesBySymbol.get(sym) ?? []).status);
     const readyCount = symbols.filter((s) => s.activeSignal !== 'NONE').length;
     const loadedCount = symbols.filter((s) => s.dailyBarsLoaded >= 25).length;
     return {
         active: params.active,
         version: QUANT_CORE_VERSION,
-        coreSymbols: [...INSTITUTIONAL_CORE_SYMBOLS],
+        coreSymbols: [...QUANT_CORE_ALL_SYMBOLS],
         retiredSyntheticsCount: SYNTHETIC_SYMBOLS.length,
         openPortfolioRiskPct,
         maxOpenPortfolioRiskPct: maxOpenPct,
         symbols,
         summary: params.active
-            ? `${loadedCount}/${INSTITUTIONAL_CORE_SYMBOLS.length} real markets synced · ${readyCount} signal(s) ready · Open risk ${openPortfolioRiskPct.toFixed(1)}% / ${maxOpenPct.toFixed(1)}% · ${SYNTHETIC_SYMBOLS.length} PRNG synthetics retired.`
-            : 'Quant Core standby (Replay / Intraday mode).',
+            ? `${loadedCount}/${QUANT_CORE_ALL_SYMBOLS.length} real markets synced (CORE6+3FX Two-Way CTA + CORE6 IBS>EMA50) · ${readyCount} signal(s) ready · Open risk ${openPortfolioRiskPct.toFixed(1)}% / ${maxOpenPct.toFixed(1)}%.`
+            : `Quant Core v203 active (hybrid) · ${loadedCount}/${QUANT_CORE_ALL_SYMBOLS.length} real markets synced · ${readyCount} signal(s) ready.`,
     };
 }
 //# sourceMappingURL=quantCoreEngine.js.map

@@ -1,4 +1,4 @@
-import { computeAtr14, getTypicalSpread } from './smcEngine.js';
+import { aggregateTo1H, computeAtr14, computeEmaSeries, getTypicalSpread, } from './smcEngine.js';
 import { computeSessionVwapAndProfile } from './regimeEngines.js';
 import { getContractMultiplier } from './riskFirewall.js';
 /**
@@ -8,6 +8,9 @@ import { getContractMultiplier } from './riskFirewall.js';
  * Pruned after 90d stress test: R_50 (-31.7R), 1HZ100V (-20.1R), R_100 (-9.2R).
  */
 export const PROVEN_SWEEP_SYMBOLS = ['1HZ50V'];
+// v203 Paper-Watch candidate sleeves (strictly gated off live broker accounts until t >= 2.0 forward live)
+export const PAPER_WATCH_JUMP_SYMBOLS = ['JD25'];
+export const SESSION_BREAKOUT_SHADOW_SYMBOLS = ['XAU/USD', 'BTC/USD', 'GBP/USD'];
 function getPriceDecimals(symbol) {
     if (symbol.includes('JPY') || symbol === 'BOOM1000' || symbol === 'XAG/USD')
         return 3;
@@ -415,5 +418,211 @@ export function buildSweepReclaimTradePlan(symbol, candles, tech, portfolio, ris
         ],
     };
     return { plan, snapshot };
+}
+/**
+ * M1a Equity-Curve Feedback Throttle (zero-lookahead):
+ * Walks closed journal entries for the given symbol chronologically.
+ * Pauses trading when rolling 20-trade Net R < -4.0R; resumes when rolling 15-trade Net R > +2.0R.
+ * Halved 1HZ50V Jun-Sep collapse drawdown (-86.8R -> -42.1R, DD 88.2R -> 46.8R).
+ */
+export function computeSyntheticEquityThrottle(journalEntries, symbol) {
+    const closed = journalEntries
+        .filter((e) => e.symbol === symbol && typeof e.rMultiple === 'number' && Number.isFinite(e.rMultiple))
+        .slice()
+        .sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0));
+    let paused = false;
+    let rolling20NetR = 0;
+    let rolling15NetR = 0;
+    for (let i = 0; i < closed.length; i++) {
+        const window20 = closed.slice(Math.max(0, i - 19), i + 1);
+        const window15 = closed.slice(Math.max(0, i - 14), i + 1);
+        rolling20NetR = window20.reduce((sum, e) => sum + (e.rMultiple ?? 0), 0);
+        rolling15NetR = window15.reduce((sum, e) => sum + (e.rMultiple ?? 0), 0);
+        if (!paused && window20.length >= 20 && rolling20NetR < -4.0) {
+            paused = true;
+        }
+        else if (paused && window15.length >= 15 && rolling15NetR > 2.0) {
+            paused = false;
+        }
+    }
+    rolling20NetR = Number(rolling20NetR.toFixed(2));
+    rolling15NetR = Number(rolling15NetR.toFixed(2));
+    return {
+        paused,
+        rolling20NetR,
+        rolling15NetR,
+        sampleCount: closed.length,
+        reason: paused
+            ? `M1a paused: rolling 20-trade ${rolling20NetR}R < -4.0R (awaiting 15-trade > +2.0R, now ${rolling15NetR}R)`
+            : `Active (${closed.length} closed trades, rolling20 ${rolling20NetR >= 0 ? '+' : ''}${rolling20NetR}R)`,
+    };
+}
+/**
+ * U4 Portfolio Drawdown Helper (R units) for adaptive 0.5x risk scaling when DD > 6.0R.
+ */
+export function computePortfolioDrawdownR(journalEntries) {
+    const closed = journalEntries
+        .filter((e) => typeof e.rMultiple === 'number' && Number.isFinite(e.rMultiple))
+        .slice()
+        .sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0));
+    let cumR = 0;
+    let peakR = 0;
+    for (const e of closed) {
+        cumR += e.rMultiple ?? 0;
+        if (cumR > peakR)
+            peakR = cumR;
+    }
+    return Number(Math.max(0, peakR - cumR).toFixed(2));
+}
+/**
+ * Builds a Paper-Watch Pure Fixed 2.0R Post-Jump Fade plan on JD25.
+ * 11-month JD25 test (32,000 bars): Fade +43.9R (PF 1.12, DD 14.0R) vs Chase -79.0R (t=-2.42).
+ * Strictly Paper-Watch only (gated off live broker accounts until t >= 2.0 live).
+ */
+export function buildPostJumpFadeTradePlan(symbol, candles, tech, portfolio, riskConfig) {
+    if (!PAPER_WATCH_JUMP_SYMBOLS.includes(symbol))
+        return null;
+    const closed = getClosedBars(candles);
+    if (closed.length < 25)
+        return null;
+    const last = closed[closed.length - 1];
+    const atrBefore = Math.max(computeAtr14(closed.slice(-21, -1)), 1e-6);
+    const rng = last.high - last.low;
+    const body = Math.abs(last.close - last.open);
+    if (rng < atrBefore * 2.2 && body < atrBefore * 1.8)
+        return null;
+    const jumpUp = last.close > last.open;
+    const direction = jumpUp ? 'SELL' : 'BUY';
+    const isBuy = direction === 'BUY';
+    const dec = getPriceDecimals(symbol);
+    const entryPrice = roundPx(last.close, dec);
+    const riskDist = atrBefore * 1.5;
+    const spread = getTypicalSpread(symbol);
+    if (riskDist <= 0 || spread / riskDist > 0.14)
+        return null;
+    const stopLoss = roundPx(isBuy ? entryPrice - riskDist : entryPrice + riskDist, dec);
+    const target2R = roundPx(isBuy ? entryPrice + riskDist * 2.0 : entryPrice - riskDist * 2.0, dec);
+    const atrMultipleSl = Number((riskDist / Math.max(tech.atr14 || atrBefore, 1e-6)).toFixed(2));
+    const mult = getContractMultiplier(symbol);
+    const safeEq = Math.max(portfolio.equity, 100);
+    const riskPct = Math.max(0.1, Math.min(riskConfig.riskPerTradePct || 0.5, 0.5));
+    const lotSize = Math.max(0.01, Number(((safeEq * (riskPct / 100)) / Math.max(riskDist * mult, 1e-6)).toFixed(2)));
+    const riskDollars = Number((lotSize * riskDist * mult).toFixed(2));
+    const snapshot = analyzeMarketMechanics(symbol, candles, tech);
+    const plan = {
+        id: `plan-jf-${Date.now()}-${symbol}`,
+        symbol,
+        direction,
+        setupName: 'Market Mechanics · JD25 Post-Jump Fade (Pure 2.0R)',
+        entryType: 'MARKET',
+        entryPrice,
+        stopLoss,
+        takeProfit1: target2R,
+        takeProfit2: target2R,
+        takeProfit3: target2R,
+        invalidationPrice: stopLoss,
+        riskReward1: 2.0,
+        riskReward2: 2.0,
+        atrMultipleSl,
+        lotSize,
+        riskDollars,
+        strategyEngine: 'SWEEP_RECLAIM',
+        rationale: `Post-jump spike detected on ${symbol} (range ${(rng / atrBefore).toFixed(2)}× ATR, body ${(body / atrBefore).toFixed(2)}× ATR) — fading ${jumpUp ? 'up-jump' : 'down-jump'} with Pure Fixed 2.0R target.`,
+        triggers: [
+            `Jump candle range ≥ 2.2× ATR or body ≥ 1.8× ATR (pre-jump ATR)`,
+            `SL ${stopLoss} (1.5× pre-jump ATR)`,
+            `Pure Fixed +2.0R target ${target2R} (Paper-Watch sleeve)`,
+        ],
+    };
+    return { plan, snapshot };
+}
+/**
+ * U1e Paper-Shadow Detector: 1H Trend-Aligned Session Breakout Continuation (EOD 20:00 UTC).
+ * 24-month NEXT_OPEN + 1.5x both-spreads audit: XAU/USD +45.8R (PF 1.35), BTC/USD +45.7R (PF 1.20),
+ * GBP/USD +37.0R (PF 1.21) — all positive in both 2025 IS & 2026 OOS.
+ */
+export function evaluateSessionBreakout1hShadow(symbol, candles15m, dailyCandles) {
+    if (!SESSION_BREAKOUT_SHADOW_SYMBOLS.includes(symbol))
+        return null;
+    const closed15 = getClosedBars(candles15m);
+    const bars1h = aggregateTo1H(closed15);
+    if (bars1h.length < 25 || dailyCandles.length < 22)
+        return null;
+    const last = bars1h[bars1h.length - 1];
+    const dt = new Date(last.time * 1000);
+    const hour = dt.getUTCHours();
+    if (hour < 7 || hour > 17)
+        return null;
+    const day = dt.toISOString().slice(0, 10);
+    const asianBars = bars1h.filter((b) => {
+        const bd = new Date(b.time * 1000);
+        return bd.toISOString().slice(0, 10) === day && bd.getUTCHours() >= 0 && bd.getUTCHours() <= 6;
+    });
+    const closedDaily = dailyCandles
+        .filter((d) => d.isClosed && new Date(d.time * 1000).toISOString().slice(0, 10) < day)
+        .sort((a, b) => a.time - b.time);
+    if (closedDaily.length < 21)
+        return null;
+    const prevDay = closedDaily[closedDaily.length - 1];
+    const ema20 = computeEmaSeries(closedDaily.map((d) => d.close), 20);
+    const eNow = ema20[ema20.length - 1];
+    const ePrev = ema20[ema20.length - 2];
+    const trendDir = prevDay.close > eNow && eNow >= ePrev
+        ? 'BUY'
+        : prevDay.close < eNow && eNow <= ePrev
+            ? 'SELL'
+            : 'NEUTRAL';
+    if (trendDir === 'NEUTRAL')
+        return null;
+    const rng = Math.max(last.high - last.low, 1e-6);
+    const bodyRatio = Math.abs(last.close - last.open) / rng;
+    if (bodyRatio < 0.5)
+        return null;
+    const ibs = (last.close - last.low) / rng;
+    const atr = Math.max(computeAtr14(bars1h.slice(-26)), 1e-6);
+    const spread = getTypicalSpread(symbol);
+    if (spread / (atr * 1.2) > 0.14)
+        return null;
+    const levels = [];
+    if (asianBars.length >= 3) {
+        levels.push({
+            label: 'Asian Range',
+            hi: Math.max(...asianBars.map((b) => b.high)),
+            lo: Math.min(...asianBars.map((b) => b.low)),
+        });
+    }
+    levels.push({ label: 'PDH/PDL', hi: prevDay.high, lo: prevDay.low });
+    const dec = getPriceDecimals(symbol);
+    for (const lv of levels) {
+        if (trendDir === 'BUY' &&
+            last.close > lv.hi &&
+            last.open <= lv.hi + atr * 0.5 &&
+            ibs >= 0.65) {
+            const stopLoss = roundPx(last.close - atr * 1.2, dec);
+            return {
+                triggered: true,
+                direction: 'BUY',
+                levelLabel: `${lv.label} High`,
+                entryPrice: roundPx(last.close, dec),
+                stopLoss,
+                rationale: `U1e Shadow BUY: ${symbol} 1H closed above ${lv.label} High (${roundPx(lv.hi, dec)}) aligned with 1D EMA20 uptrend (body ${(bodyRatio * 100).toFixed(0)}%, IBS ${ibs.toFixed(2)}, SL ${stopLoss}, EOD 20:00 UTC).`,
+            };
+        }
+        if (trendDir === 'SELL' &&
+            last.close < lv.lo &&
+            last.open >= lv.lo - atr * 0.5 &&
+            ibs <= 0.35) {
+            const stopLoss = roundPx(last.close + atr * 1.2, dec);
+            return {
+                triggered: true,
+                direction: 'SELL',
+                levelLabel: `${lv.label} Low`,
+                entryPrice: roundPx(last.close, dec),
+                stopLoss,
+                rationale: `U1e Shadow SELL: ${symbol} 1H closed below ${lv.label} Low (${roundPx(lv.lo, dec)}) aligned with 1D EMA20 downtrend (body ${(bodyRatio * 100).toFixed(0)}%, IBS ${ibs.toFixed(2)}, SL ${stopLoss}, EOD 20:00 UTC).`,
+            };
+        }
+    }
+    return null;
 }
 //# sourceMappingURL=marketMechanicsEngine.js.map

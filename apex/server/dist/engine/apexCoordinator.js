@@ -16,9 +16,9 @@ import { MultiAgentTradingDesk } from '../agents/tradingDesk.js';
 import { computeConvictionSizing, countRecentConsecutiveLosses, evaluateWinnerPyramidOpportunity, } from './convictionSizer.js';
 import { ExternalToolsHub } from './externalTools.js';
 import { generateMultiSymbolUniverse, generateScenarioSeries, SCENARIO_PRESETS, } from './replayEngine.js';
-import { ALL_SYMBOLS, DerivLiveFeed, INSTITUTIONAL_CORE_SYMBOLS, isSyntheticSymbol, REGULAR_SYMBOLS, SYNTHETIC_SYMBOLS, } from './derivFeed.js';
+import { ALL_SYMBOLS, DerivLiveFeed, INSTITUTIONAL_CORE_SYMBOLS, isSyntheticSymbol, QUANT_CORE_ALL_SYMBOLS, REGULAR_SYMBOLS, SYNTHETIC_SYMBOLS, } from './derivFeed.js';
 import { buildQuantCoreSnapshot, evaluateQuantCoreDailyExitAndTrail, evaluateQuantCoreEntry, getClosedDailyBars, getSymbolDecimals, } from './quantCoreEngine.js';
-import { buildSweepReclaimTradePlan, PROVEN_SWEEP_SYMBOLS, } from './marketMechanicsEngine.js';
+import { buildPostJumpFadeTradePlan, buildSweepReclaimTradePlan, computePortfolioDrawdownR, computeSyntheticEquityThrottle, evaluateSessionBreakout1hShadow, PAPER_WATCH_JUMP_SYMBOLS, PROVEN_SWEEP_SYMBOLS, SESSION_BREAKOUT_SHADOW_SYMBOLS, } from './marketMechanicsEngine.js';
 import { evaluateMarketRegime } from './marketRouter.js';
 import { buildLookAheadSignal } from './lookaheadEngine.js';
 import { CTraderBridgeClient } from './ctraderBridge.js';
@@ -88,13 +88,14 @@ export class ApexCoordinator extends EventEmitter {
         if (persisted?.journalEntries && persisted.journalEntries.length > 0) {
             this.journal.hydrate(persisted.journalEntries);
         }
-        // Migrate pre-v175 (v<4), pre-v200.4 (v<6), & pre-v202 Hybrid Market Mechanics (v<8) persisted settings
+        // Migrate pre-v175 (v<4), pre-v200.4 (v<6), pre-v202 (v<8), & pre-v203 Two-Way Quant Core (v<9) persisted settings
         const isPreV175 = !persisted || (persisted.version ?? 0) < 4;
         const isPreV2004 = !persisted || (persisted.version ?? 0) < 6;
-        const isPreV202 = !persisted || (persisted.version ?? 0) < 8;
+        const isPreV203 = !persisted || (persisted.version ?? 0) < 9;
         const hybridRoster = [
-            ...INSTITUTIONAL_CORE_SYMBOLS,
+            ...QUANT_CORE_ALL_SYMBOLS,
             ...PROVEN_SWEEP_SYMBOLS,
+            ...PAPER_WATCH_JUMP_SYMBOLS,
         ];
         const migratedTrailingAtr = isPreV175
             ? Math.max(2.4, persisted?.preferences?.trailingAtrMultiple ?? 2.4)
@@ -126,7 +127,7 @@ export class ApexCoordinator extends EventEmitter {
             ...(persisted?.preferences?.maxOpenPortfolioRiskPct !== undefined
                 ? { maxOpenPortfolioRiskPct: persisted.preferences.maxOpenPortfolioRiskPct }
                 : { maxOpenPortfolioRiskPct: 5.0 }),
-            ...(persisted?.preferences?.quantCoreMode !== undefined && !isPreV202
+            ...(persisted?.preferences?.quantCoreMode !== undefined && !isPreV203
                 ? { quantCoreMode: persisted.preferences.quantCoreMode }
                 : { quantCoreMode: false }),
         });
@@ -148,9 +149,9 @@ export class ApexCoordinator extends EventEmitter {
                 trailingAtrMultiple: migratedTrailingAtr,
             }, this.journal.getEntries());
         }
-        if (isPreV202 && persisted && !options?.disableEnvLoad) {
-            // v202 Hybrid Market Mechanics migration:
-            // 6 Real Markets (1D Quant Core IBS+CTA) + 90d stress-tested 15m Sweep Reclaim winners (1HZ50V)
+        if (isPreV203 && persisted && !options?.disableEnvLoad) {
+            // v203 Hybrid Two-Way Quant Core migration:
+            // 9 Real Markets (CORE6+3FX Two-Way CTA 20/10 + CORE6 IBS>EMA50) + Paper-Watch Synthetics (1HZ50V w/ M1a throttle, JD25)
             this.brain.updatePreferences({
                 quantCoreMode: false,
                 maxOpenPortfolioRiskPct: 5.0,
@@ -167,17 +168,17 @@ export class ApexCoordinator extends EventEmitter {
                 tradingDayUtc: persisted.portfolio?.tradingDayUtc,
             });
         }
-        if (persisted?.preferences?.autopilotAllSymbols !== undefined && !isPreV202) {
+        if (persisted?.preferences?.autopilotAllSymbols !== undefined && !isPreV203) {
             this.autopilotAllSymbols = persisted.preferences.autopilotAllSymbols;
         }
         if (this.execution.getRiskConfig().quantCoreMode) {
-            // Strict Daily Quant Core mode (opt-in): strictly 6 real markets
-            this.enabledSymbols = new Set(INSTITUTIONAL_CORE_SYMBOLS);
+            // Strict Daily Quant Core mode (opt-in): 9 real markets (CORE6 + 3 FX)
+            this.enabledSymbols = new Set(QUANT_CORE_ALL_SYMBOLS);
             if (isSyntheticSymbol(this.activeSymbol)) {
                 this.activeSymbol = 'XAU/USD';
             }
         }
-        else if (!isPreV202 && persisted?.preferences?.enabledSymbols?.length) {
+        else if (!isPreV203 && persisted?.preferences?.enabledSymbols?.length) {
             const merged = new Set(persisted.preferences.enabledSymbols.filter((s) => ALL_SYMBOLS.includes(s)));
             this.enabledSymbols = merged.size > 0 ? merged : new Set(hybridRoster);
         }
@@ -308,15 +309,23 @@ export class ApexCoordinator extends EventEmitter {
                     this.persistRuntimeState();
                 }
                 this.scheduleBroadcast();
-                // v202 Hybrid Market Mechanics on exact 15m closed candles:
-                // - Proven 90d stress-tested Sweep Reclaim Trap (+ Fixed 2.0R + 5m Stage-1 Risk-Cut) runs live on PROVEN_SWEEP_SYMBOLS (1HZ50V).
-                // - Legacy bleeding 15m ARIA auto-entries (-33.45R OOS) stay telemetry-only in live DERIV_LIVE;
-                //   6 real markets execute strictly via additive 1D Quant Core (IBS + CTA).
+                // v203 Hybrid Market Mechanics & Paper-Shadow telemetry on exact 15m closed candles:
+                // - Paper-Watch synthetics (1HZ50V Sweep Reclaim w/ M1a throttle, JD25 Post-Jump Fade Pure 2.0R) are Paper-only.
+                // - U1e 1H Trend-Aligned Session Breakout shadow runs on completed 1H boundaries for XAU/USD, BTC/USD, GBP/USD.
                 if (closedSnapshot && !this.execution.getRiskConfig().quantCoreMode) {
                     const shouldHunt = (this.autopilotAllSymbols && this.enabledSymbols.has(sym)) || sym === this.activeSymbol;
                     if (shouldHunt) {
-                        if (PROVEN_SWEEP_SYMBOLS.includes(sym)) {
+                        if (PROVEN_SWEEP_SYMBOLS.includes(sym) || PAPER_WATCH_JUMP_SYMBOLS.includes(sym)) {
                             void this.evaluateMarketMechanics15mClose(sym, closedSnapshot);
+                        }
+                        const lastClosed15 = closedSnapshot[closedSnapshot.length - 1];
+                        if (lastClosed15 &&
+                            SESSION_BREAKOUT_SHADOW_SYMBOLS.includes(sym) &&
+                            (lastClosed15.time + 900) % 3600 === 0) {
+                            const sh = evaluateSessionBreakout1hShadow(sym, closedSnapshot, this.liveDailyCandlesBySymbol.get(sym) ?? []);
+                            if (sh?.triggered) {
+                                this.pushActivity(sym, 'DESK_VERDICT', `SHADOW U1e 1H Session Breakout: ${sh.direction} ${sym}`, sh.rationale);
+                            }
                         }
                         void this.evaluateSymbolDesk(sym, false, false, true, closedSnapshot);
                     }
@@ -484,7 +493,7 @@ export class ApexCoordinator extends EventEmitter {
                     return;
                 }
                 const nowSec = Math.floor(Date.now() / 1000);
-                for (const sym of INSTITUTIONAL_CORE_SYMBOLS) {
+                for (const sym of QUANT_CORE_ALL_SYMBOLS) {
                     const raw1d = this.liveDailyCandlesBySymbol.get(sym);
                     if (!raw1d || raw1d.length < 25)
                         continue;
@@ -522,7 +531,7 @@ export class ApexCoordinator extends EventEmitter {
     async runNightlyEvolution(trigger = 'MANUAL') {
         const report = await runNightlyWalkForwardEvolution({
             currentConfig: this.execution.getRiskConfig(),
-            symbols: [...INSTITUTIONAL_CORE_SYMBOLS],
+            symbols: [...QUANT_CORE_ALL_SYMBOLS],
             useLiveDerivHistory: !this.disableNetworkServices,
             trigger,
         });
@@ -602,15 +611,30 @@ export class ApexCoordinator extends EventEmitter {
         });
     }
     async evaluateMarketMechanics15mClose(symbol, candles15m) {
-        if (!PROVEN_SWEEP_SYMBOLS.includes(symbol))
+        const isSweepSym = PROVEN_SWEEP_SYMBOLS.includes(symbol);
+        const isJumpSym = PAPER_WATCH_JUMP_SYMBOLS.includes(symbol);
+        if (!isSweepSym && !isJumpSym)
             return false;
         if (this.execution.getRiskConfig().quantCoreMode)
             return false;
         if (candles15m.length < 30)
             return false;
+        // v203 Real-Account Safety Guard: synthetics are Paper-Watch only — live broker capital runs strictly proven t>=2.0 real markets!
+        if (isSyntheticSymbol(symbol) && this.execution.getPortfolio().activeAccountKind !== 'paper') {
+            this.pushActivity(symbol, 'DESK_VERDICT', `Synthetic Paper-Watch Only (${symbol})`, 'Blocked on live broker account — v203 restricts real capital to proven 1D Quant Core (t ≥ 2.0).');
+            return false;
+        }
+        // v203 M1a Equity-Curve Feedback Throttle (pause when rolling 20tr < -4.0R; resume 15tr > +2.0R)
+        const throttle = computeSyntheticEquityThrottle(this.journal.getEntries(), symbol);
+        if (throttle.paused) {
+            this.pushActivity(symbol, 'FIREWALL_BLOCK', `M1a Equity Throttle Paused (${symbol})`, throttle.reason);
+            return false;
+        }
         this.execution.ensureUtcDayFresh();
         const { technical, aria, sentinel, oracle } = this.analyzeSymbol(symbol, candles15m);
-        const built = buildSweepReclaimTradePlan(symbol, candles15m, technical, this.execution.getPortfolio(), this.execution.getRiskConfig());
+        const built = isJumpSym
+            ? buildPostJumpFadeTradePlan(symbol, candles15m, technical, this.execution.getPortfolio(), this.execution.getRiskConfig())
+            : buildSweepReclaimTradePlan(symbol, candles15m, technical, this.execution.getPortfolio(), this.execution.getRiskConfig());
         if (!built)
             return false;
         const { plan, snapshot: mech } = built;
@@ -673,7 +697,7 @@ export class ApexCoordinator extends EventEmitter {
         return false;
     }
     async evaluateQuantCoreDailyClose(symbol, dailyCandles, liveEntryPrice) {
-        if (!INSTITUTIONAL_CORE_SYMBOLS.includes(symbol))
+        if (!QUANT_CORE_ALL_SYMBOLS.includes(symbol))
             return;
         const closedBars = getClosedDailyBars(dailyCandles);
         const lastClosed = closedBars[closedBars.length - 1];
@@ -714,7 +738,8 @@ export class ApexCoordinator extends EventEmitter {
         const lastRetry = this.lastQuantCoreRetryAtBySymbol.get(symbol) ?? 0;
         if (Date.now() - lastRetry < 4 * 60_000)
             return;
-        // 3. Evaluate Pillar 2 (CTA 20/10) -> Pillar 1 (IBS < 0.25)
+        // 3. Evaluate Pillar 2 (Two-Way CTA 20/10) -> Pillar 1 (CORE6 IBS < 0.25 > EMA50) w/ U4 DD Scaling
+        const portfolioDrawdownR = computePortfolioDrawdownR(this.journal.getEntries());
         const entryEval = evaluateQuantCoreEntry({
             symbol,
             dailyCandles: closedBars,
@@ -722,6 +747,7 @@ export class ApexCoordinator extends EventEmitter {
             openPositions: this.execution.getPositions(),
             riskConfig: this.execution.getRiskConfig(),
             liveEntryPrice,
+            portfolioDrawdownR,
         });
         if (entryEval.signal === 'NONE' || !entryEval.plan) {
             this.lastActedDailyBarBySymbol.set(symbol, lastClosed.time);

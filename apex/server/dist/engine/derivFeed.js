@@ -18,6 +18,11 @@ export const INSTITUTIONAL_CORE_SYMBOLS = [
     'BTC/USD',
     'ETH/USD',
 ];
+export const FX_CTA_SYMBOLS = ['EUR/USD', 'GBP/USD', 'USD/JPY'];
+export const QUANT_CORE_ALL_SYMBOLS = [
+    ...INSTITUTIONAL_CORE_SYMBOLS,
+    ...FX_CTA_SYMBOLS,
+];
 export const SYNTHETIC_SYMBOLS = [
     '1HZ50V',
     'R_100',
@@ -334,8 +339,8 @@ export class DerivLiveFeed {
             subscribe: 1,
             req_id: this.reqSeq++,
         }));
-        // Institutional Daily (1D) stream for APEX Quant Core v200 (IBS + CTA on 6 Real Markets)
-        if (INSTITUTIONAL_CORE_SYMBOLS.includes(symbol)) {
+        // Institutional Daily (1D) stream for APEX Quant Core v203 (Two-Way CTA 20/10 on CORE6+3FX + CORE6 IBS>EMA50)
+        if (QUANT_CORE_ALL_SYMBOLS.includes(symbol)) {
             ws.send(JSON.stringify({
                 ticks_history: derivSym,
                 adjust_start_time: 1,
