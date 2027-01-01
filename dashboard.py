@@ -731,17 +731,17 @@ def chart_data(ticker: str,
         epochs = [int(pd.Timestamp(i).timestamp()) if hasattr(i, "timestamp") else 0 for i in idx]
         def col(c): return [round(float(v), 4) for v in df[c]]
 
-        # Stochastic %K / %D (14-period) — use full history for accuracy
-        low14   = full["Low"].rolling(14).min().tail(candles)
-        high14  = full["High"].rolling(14).max().tail(candles)
-        denom   = (high14 - low14).replace(0, float("nan"))
-        stoch_k = ((df["Close"].values - low14.values) / denom.values * 100).round(2)
-        stoch_d_series = (
-            full["Close"].rolling(14).apply(
-                lambda x: (x[-1] - x.min()) / (x.max() - x.min()) * 100
-                          if x.max() != x.min() else 50, raw=True
-            ).rolling(3).mean().tail(candles)
-        )
+        # Stochastic %K / %D (14-period, full history for accuracy). %D must
+        # be %K's own 3-period SMA — the standard definition, and the one
+        # traders read %K/%D crossovers against — not an independent
+        # oscillator computed from Close's rolling range, which tracks a
+        # different number entirely or anti-correlate with %K.
+        low14_full   = full["Low"].rolling(14).min()
+        high14_full  = full["High"].rolling(14).max()
+        denom_full   = (high14_full - low14_full).replace(0, float("nan"))
+        stoch_k_full = (full["Close"] - low14_full) / denom_full * 100
+        stoch_k = stoch_k_full.tail(candles).round(2)
+        stoch_d_series = stoch_k_full.rolling(3).mean().tail(candles)
 
         # ADX series (compute on full history for accuracy, tail for display)
         _adx_full, _, _ = _calc_adx(full)   # scalar for latest bar
