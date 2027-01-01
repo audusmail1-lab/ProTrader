@@ -1,4 +1,5 @@
 """Journal store: closed paper trades and notes are kept per user, validated and deduplicated."""
+import json
 import sqlite3
 from types import SimpleNamespace
 
@@ -121,3 +122,28 @@ def test_export_and_delete_for_account_deletion(env):
     assert len(out["paper"]) == 1 and out["notes"]["day:2026-12-01"] == {"text": "x"}
     assert journal_store.delete_user_data(1) == 2
     assert env.c.get("/api/journal/data", headers=H()).json() == {"paper": [], "notes": {}, "count": 0}
+
+
+def test_mentor_cohort_no_stop_alert_looks_at_the_10_most_recent_trades_by_time(env):
+    # `fills` (paper) and `imported_fills` (a broker-statement import) are each
+    # sorted by close_time within their own query, then concatenated. A student
+    # with both has all 10 of *today's* stopped paper trades, plus an older
+    # imported statement with no stops at all on any fill.
+    with journal_store._db() as db:
+        for i in range(10):
+            body = fill(i, sl0=3770.5, closeTime=2_000_000_000_000 + i)
+            db.execute("INSERT INTO fills(uid, k, close_time, body) VALUES (?,?,?,?)",
+                       ("s1", f"k{i}", body["closeTime"], json.dumps(body)))
+        for i in range(10):
+            body = fill(100 + i, sl0=None, closeTime=1_000_000_000_000 + i)
+            db.execute(
+                "INSERT INTO imported_fills(uid, acct_slug, acct_label, k, close_time, body) VALUES (?,?,?,?,?,?)",
+                ("s1", "mt4", "MT4", f"ik{i}", body["closeTime"], json.dumps(body)))
+    with journal_store._db() as db:
+        summary = journal_store._compute_cohort_summary(db, "s1")
+    # The student's real last 10 closed trades (the paper fills) all carried a
+    # stop — concatenating the lists without a time merge let the older,
+    # stop-less import dominate the `[-10:]` slice and wrongly fire the alert.
+    assert "No-stop trade" not in summary["alerts"]
+    assert summary["trades"] == 20
+    assert summary["lastTradeAt"] == 2_000_000_000_009

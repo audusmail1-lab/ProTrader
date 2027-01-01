@@ -732,14 +732,20 @@ def _compute_cohort_summary(db: sqlite3.Connection, student_uid: str) -> dict[st
         "SELECT body FROM fills WHERE uid=? ORDER BY close_time", (student_uid,))]
     imp = [json.loads(x["body"]) for x in db.execute(
         "SELECT body FROM imported_fills WHERE uid=? ORDER BY close_time", (student_uid,))]
-    all_t = fills + imp
+    # `fills` and `imp` are each sorted by close_time within their own query,
+    # but concatenating them does not interleave the two by time — a student
+    # with both paper fills and an imported statement would have the tail of
+    # `all_t` dominated by whichever list comes second, not their most recent
+    # trades overall. Sort once here so every "most recent N" slice below is
+    # correct regardless of which source a trade came from.
+    all_t = sorted(fills + imp, key=lambda t: int(t.get("closeTime") or 0))
     total_pnl = round(sum(float(t.get("pnl") or 0) for t in all_t), 2)
     wins = sum(1 for t in all_t if float(t.get("pnl") or 0) > 0)
     losses = sum(1 for t in all_t if float(t.get("pnl") or 0) < 0)
     n = len(all_t)
     last_ts = max((int(t.get("closeTime") or 0) for t in all_t), default=0)
     now_ms = int(time.time() * 1000)
-    recent_3 = sorted(all_t, key=lambda t: int(t.get("closeTime") or 0))[-3:]
+    recent_3 = all_t[-3:]
     alerts = []
     if len(recent_3) == 3 and all(float(t.get("pnl") or 0) < 0 for t in recent_3):
         alerts.append("3 losses in a row")
