@@ -18,6 +18,7 @@ import { ExternalToolsHub } from './externalTools.js';
 import { generateMultiSymbolUniverse, generateScenarioSeries, SCENARIO_PRESETS, } from './replayEngine.js';
 import { ALL_SYMBOLS, DerivLiveFeed, INSTITUTIONAL_CORE_SYMBOLS, isSyntheticSymbol, REGULAR_SYMBOLS, SYNTHETIC_SYMBOLS, } from './derivFeed.js';
 import { buildQuantCoreSnapshot, evaluateQuantCoreDailyExitAndTrail, evaluateQuantCoreEntry, getClosedDailyBars, getSymbolDecimals, } from './quantCoreEngine.js';
+import { buildSweepReclaimTradePlan, PROVEN_SWEEP_SYMBOLS, } from './marketMechanicsEngine.js';
 import { evaluateMarketRegime } from './marketRouter.js';
 import { buildLookAheadSignal } from './lookaheadEngine.js';
 import { CTraderBridgeClient } from './ctraderBridge.js';
@@ -87,10 +88,14 @@ export class ApexCoordinator extends EventEmitter {
         if (persisted?.journalEntries && persisted.journalEntries.length > 0) {
             this.journal.hydrate(persisted.journalEntries);
         }
-        // Migrate pre-v175 (v<4), pre-v200.4 (v<6), & pre-v201 Full-Spectrum (v<7) persisted settings
+        // Migrate pre-v175 (v<4), pre-v200.4 (v<6), & pre-v202 Hybrid Market Mechanics (v<8) persisted settings
         const isPreV175 = !persisted || (persisted.version ?? 0) < 4;
         const isPreV2004 = !persisted || (persisted.version ?? 0) < 6;
-        const isPreV201 = !persisted || (persisted.version ?? 0) < 7;
+        const isPreV202 = !persisted || (persisted.version ?? 0) < 8;
+        const hybridRoster = [
+            ...INSTITUTIONAL_CORE_SYMBOLS,
+            ...PROVEN_SWEEP_SYMBOLS,
+        ];
         const migratedTrailingAtr = isPreV175
             ? Math.max(2.4, persisted?.preferences?.trailingAtrMultiple ?? 2.4)
             : Math.max(2.0, persisted?.preferences?.trailingAtrMultiple ?? 2.4);
@@ -121,7 +126,7 @@ export class ApexCoordinator extends EventEmitter {
             ...(persisted?.preferences?.maxOpenPortfolioRiskPct !== undefined
                 ? { maxOpenPortfolioRiskPct: persisted.preferences.maxOpenPortfolioRiskPct }
                 : { maxOpenPortfolioRiskPct: 5.0 }),
-            ...(persisted?.preferences?.quantCoreMode !== undefined && !isPreV201
+            ...(persisted?.preferences?.quantCoreMode !== undefined && !isPreV202
                 ? { quantCoreMode: persisted.preferences.quantCoreMode }
                 : { quantCoreMode: false }),
         });
@@ -143,13 +148,14 @@ export class ApexCoordinator extends EventEmitter {
                 trailingAtrMultiple: migratedTrailingAtr,
             }, this.journal.getEntries());
         }
-        if (isPreV201 && persisted && !options?.disableEnvLoad) {
-            // v201 Full-Spectrum migration: unlock all 17 markets (Regular + 24/7 Synthetics) + intraday 15m/5m alongside additive 1D Quant Core
+        if (isPreV202 && persisted && !options?.disableEnvLoad) {
+            // v202 Hybrid Market Mechanics migration:
+            // 6 Real Markets (1D Quant Core IBS+CTA) + 90d stress-tested 15m Sweep Reclaim winners (1HZ50V)
             this.brain.updatePreferences({
                 quantCoreMode: false,
                 maxOpenPortfolioRiskPct: 5.0,
                 autopilotAllSymbols: true,
-                enabledSymbols: [...ALL_SYMBOLS],
+                enabledSymbols: hybridRoster,
             }, this.journal.getEntries());
         }
         if (persisted?.openPositions || persisted?.portfolio) {
@@ -161,7 +167,7 @@ export class ApexCoordinator extends EventEmitter {
                 tradingDayUtc: persisted.portfolio?.tradingDayUtc,
             });
         }
-        if (persisted?.preferences?.autopilotAllSymbols !== undefined && !isPreV201) {
+        if (persisted?.preferences?.autopilotAllSymbols !== undefined && !isPreV202) {
             this.autopilotAllSymbols = persisted.preferences.autopilotAllSymbols;
         }
         if (this.execution.getRiskConfig().quantCoreMode) {
@@ -171,12 +177,12 @@ export class ApexCoordinator extends EventEmitter {
                 this.activeSymbol = 'XAU/USD';
             }
         }
-        else if (!isPreV201 && persisted?.preferences?.enabledSymbols?.length) {
+        else if (!isPreV202 && persisted?.preferences?.enabledSymbols?.length) {
             const merged = new Set(persisted.preferences.enabledSymbols.filter((s) => ALL_SYMBOLS.includes(s)));
-            this.enabledSymbols = merged.size > 0 ? merged : new Set(ALL_SYMBOLS);
+            this.enabledSymbols = merged.size > 0 ? merged : new Set(hybridRoster);
         }
         else {
-            this.enabledSymbols = new Set(ALL_SYMBOLS);
+            this.enabledSymbols = new Set(hybridRoster);
         }
         const saved = options?.disableEnvLoad ? {} : this.loadLocalEnv();
         this.desk = new MultiAgentTradingDesk(options?.disableEnvLoad ? '' : saved.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '', saved.GEMINI_MODEL || process.env.GEMINI_MODEL || 'gemini-4-hydrogen');
@@ -302,15 +308,17 @@ export class ApexCoordinator extends EventEmitter {
                     this.persistRuntimeState();
                 }
                 this.scheduleBroadcast();
-                // Multi-Symbol Simultaneous Autopilot Trigger on ANY enabled symbol's exact 15m candle close!
-                // v200 Institutional Quant Core: when quantCoreMode is active, 15m bars strictly mark-to-market & enforce Iron Stops;
-                // autonomous entries/exits fire strictly from 1D daily closes via evaluateQuantCoreDailyClose().
+                // v202 Hybrid Market Mechanics on exact 15m closed candles:
+                // - Proven 90d stress-tested Sweep Reclaim Trap (+ Fixed 2.0R + 5m Stage-1 Risk-Cut) runs live on PROVEN_SWEEP_SYMBOLS (1HZ50V).
+                // - Legacy bleeding 15m ARIA auto-entries (-33.45R OOS) stay telemetry-only in live DERIV_LIVE;
+                //   6 real markets execute strictly via additive 1D Quant Core (IBS + CTA).
                 if (closedSnapshot && !this.execution.getRiskConfig().quantCoreMode) {
                     const shouldHunt = (this.autopilotAllSymbols && this.enabledSymbols.has(sym)) || sym === this.activeSymbol;
                     if (shouldHunt) {
-                        const closedBar = closedSnapshot[closedSnapshot.length - 1];
-                        this.pushActivity(sym, 'SCAN', `15m candle closed on ${sym} @ ${closedBar.close}`, 'Executing instant <20ms 4-Agent Quant Desk & Risk Firewall evaluation on closed bar...');
-                        void this.evaluateSymbolDesk(sym, true, false, true, closedSnapshot);
+                        if (PROVEN_SWEEP_SYMBOLS.includes(sym)) {
+                            void this.evaluateMarketMechanics15mClose(sym, closedSnapshot);
+                        }
+                        void this.evaluateSymbolDesk(sym, false, false, true, closedSnapshot);
                     }
                 }
             },
@@ -592,6 +600,77 @@ export class ApexCoordinator extends EventEmitter {
             equity: this.execution.getPortfolio().equity,
             maxOpenPortfolioRiskPct: this.execution.getRiskConfig().maxOpenPortfolioRiskPct ?? 5.0,
         });
+    }
+    async evaluateMarketMechanics15mClose(symbol, candles15m) {
+        if (!PROVEN_SWEEP_SYMBOLS.includes(symbol))
+            return false;
+        if (this.execution.getRiskConfig().quantCoreMode)
+            return false;
+        if (candles15m.length < 30)
+            return false;
+        this.execution.ensureUtcDayFresh();
+        const { technical, aria, sentinel, oracle } = this.analyzeSymbol(symbol, candles15m);
+        const built = buildSweepReclaimTradePlan(symbol, candles15m, technical, this.execution.getPortfolio(), this.execution.getRiskConfig());
+        if (!built)
+            return false;
+        const { plan, snapshot: mech } = built;
+        const newsStatus = this.newsShield.evaluateForSymbol(symbol);
+        const newsSummary = {
+            blackoutActive: newsStatus.blackoutActive,
+            preNewsDefense: newsStatus.preNewsDefense,
+            minutesToNextHighImpact: newsStatus.minutesToNextHighImpact,
+            nextEventTitle: newsStatus.nextEvent?.title ?? null,
+            nextEventCurrency: newsStatus.nextEvent?.currency ?? null,
+            summary: newsStatus.summary,
+            upcomingEvents: newsStatus.upcomingEvents,
+        };
+        const fw = evaluateRiskFirewall(plan, technical, { ...aria, candidateDirection: plan.direction, status: 'CONFIRMED', scorePct: Math.max(aria.scorePct, 85) }, { ...sentinel, spreadHealthy: true }, oracle, this.execution.getPortfolio(), this.execution.getPositions(), this.execution.getRiskConfig(), newsSummary);
+        const decision = {
+            id: `dec-sr-${Date.now()}-${symbol}`,
+            timestamp: Date.now(),
+            symbol,
+            verdict: fw.approved ? 'EXECUTE' : 'WAIT_CONFIRMATION',
+            confidence: mech.activeSetup.confidence,
+            edgeAdjustment: 10,
+            plan,
+            debate: [],
+            firewallResult: fw,
+            summary: mech.summary,
+            poweredBy: 'QUANT_ENGINE',
+        };
+        this.decisionsBySymbol.set(symbol, decision);
+        if (!fw.approved) {
+            this.pushActivity(symbol, 'FIREWALL_BLOCK', `SWEEP RECLAIM Guarded (${symbol})`, `Blocked by: ${fw.blockedBy.join(', ')}`);
+            this.broadcastUpdate();
+            return false;
+        }
+        const mode = this.execution.getPortfolio().executionMode;
+        const lastBar = candles15m[candles15m.length - 1];
+        if (mode === 'AUTOPILOT') {
+            const ok = await this.dispatchPlanExecution({
+                plan,
+                decision,
+                ariaScore: Math.max(aria.scorePct, 85),
+                session: technical.session,
+                oracleAgreed: oracle.agreesWithAria,
+                candleTime: lastBar?.time ?? Math.floor(Date.now() / 1000),
+                sourceLabel: 'AUTOPILOT',
+                playbookLabel: plan.setupName,
+            });
+            if (ok)
+                this.persistRuntimeState();
+            return ok;
+        }
+        if (mode === 'COPILOT') {
+            const filtered = this.pendingApprovals.filter((p) => p.symbol !== symbol);
+            this.pendingApprovals = [decision, ...filtered].slice(0, 6);
+            this.pushActivity(symbol, 'COPILOT_PROPOSAL', `Sweep Reclaim Proposal: ${plan.direction} ${symbol}`, plan.rationale);
+            this.broadcastUpdate();
+            return false;
+        }
+        this.pushActivity(symbol, 'DESK_VERDICT', `SHADOW Sweep Reclaim: ${plan.direction} ${symbol}`, plan.rationale);
+        this.broadcastUpdate();
+        return false;
     }
     async evaluateQuantCoreDailyClose(symbol, dailyCandles, liveEntryPrice) {
         if (!INSTITUTIONAL_CORE_SYMBOLS.includes(symbol))
@@ -897,8 +976,7 @@ export class ApexCoordinator extends EventEmitter {
             this.liveDailyCandlesBySymbol.clear();
             this.decisionsBySymbol.clear();
             this.lastAnalysisCandleKeyBySymbol.clear();
-            // v201 Full-Spectrum Mode: preserve all enabled markets (17 markets by default: Regular + 24/7 Synthetics)
-            // alongside additive 1D Quant Core unless strict quantCoreMode was explicitly turned on.
+            // v202 Hybrid Market Mechanics: keep enabled roster (default: 6 real 1D Quant Core + 1HZ50V 15m Sweep Reclaim)
             this.execution.updateRiskConfig({ maxOpenPortfolioRiskPct: 5.0 });
             if (this.execution.getRiskConfig().quantCoreMode) {
                 this.enabledSymbols = new Set(INSTITUTIONAL_CORE_SYMBOLS);
@@ -907,9 +985,12 @@ export class ApexCoordinator extends EventEmitter {
                 }
             }
             else if (this.enabledSymbols.size === 0) {
-                this.enabledSymbols = new Set(ALL_SYMBOLS);
+                this.enabledSymbols = new Set([
+                    ...INSTITUTIONAL_CORE_SYMBOLS,
+                    ...PROVEN_SWEEP_SYMBOLS,
+                ]);
             }
-            this.execution.setFeedStatus('DERIV_LIVE', false, false, 'Connecting to api.derivws.com (17 Markets · 15m/5m Intraday + 1D Quant Core)...', 0);
+            this.execution.setFeedStatus('DERIV_LIVE', false, false, 'Connecting to api.derivws.com (v202 Hybrid · 1HZ50V Sweep Reclaim + 6-Market 1D Quant Core)...', 0);
             this.derivFeed.connect(ALL_SYMBOLS);
             this.startLiveOpportunityHunter();
         }

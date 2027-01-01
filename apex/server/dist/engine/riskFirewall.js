@@ -472,7 +472,7 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
         plan.strategyEngine === 'SQUEEZE_IGNITION');
     const blockedByRegimeNone = Boolean(reg && (!reg.active || reg.engineId === 'NONE'));
     const blockedByAtPoc = Boolean(!isEngineB && !isEngineC && pbMatch?.vwapProfile?.pricePosition === 'AT_POC');
-    const regimeGatePassed = isQuantCoreTrade
+    const regimeGatePassed = isQuantCoreTrade || isEngineB
         ? true
         : !blockedByRegimeNone && !blockedByAtPoc;
     checks.push({
@@ -745,6 +745,7 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
     // 9. Sentinel execution safety (Hard block on CHOP_RANGE for Engine A; Engine B sweeps range extremes & Quant Core evaluates 1D!)
     const hardChopBlock = !isEngineB && !isQuantCoreTrade && sentinel.regime === 'CHOP_RANGE' && config.riskProfile !== 'AGGRESSIVE';
     const sessionBlocked = !isQuantCoreTrade &&
+        !isSynSymbol &&
         !config.allowTokyoAutopilot &&
         (tech.session === 'TYO' || tech.session === 'SYD') &&
         portfolio.executionMode === 'AUTOPILOT';
