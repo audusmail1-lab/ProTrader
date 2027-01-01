@@ -54,21 +54,34 @@ def main():
                 g.wait_for_timeout(1500); g.evaluate(BITCOIN); g.wait_for_timeout(700)
                 return g
 
+            def slim(g, name):
+                s = g.evaluate("""() => { const b = s => document.querySelector(s).getBoundingClientRect(), c = b('.center'), d = b('#dtBar'), w = b('.chart-wrap'), t = b('.bstrip-tabs'), a = b('#wsSummary'), st = getComputedStyle(document.getElementById('dtBar')), cut = e => e.scrollWidth - e.clientWidth;
+                  const r = document.createRange(); r.selectNodeContents(document.getElementById('wsDockBtn')); const seen = [...document.querySelectorAll('#wsSummary>*')].filter(e => e.offsetWidth).map(e => e.getBoundingClientRect());
+                  return {top: b('.topbar').height - parseFloat(getComputedStyle(document.querySelector('.topbar')).paddingTop), tools: b('.chart-toolbar').height, menu: b('#wsBar').width, button: b('#wsTogWatch').width, draw: [d.left - c.left - 1, w.left - d.right, d.top - w.top, st.borderTopWidth + st.borderRightWidth, st.boxShadow],
+                    row: [t.top - a.top, t.height - a.height, t.height], cut: [cut(document.querySelector('.bstrip-tabs')), cut(document.getElementById('wsSummary'))], inside: Math.min(...seen.map(r => r.left)) >= a.left - 1 && Math.max(...seen.map(r => r.right)) <= a.right + 1, end: c.right - 1 - r.getBoundingClientRect().right}; }""")
+                assert s["top"] == 48 and s["menu"] == 52 and s["button"] >= 44, (name, s)
+                assert s["tools"] <= 39 or s["tools"] >= 60, (name, "the row of timeframes", s)        # one row of 39; two when the boxes either side leave no room
+                assert s["draw"] == [0, 0, 0, "0px0px", "none"], (name, "the drawing tools", s["draw"])
+                assert s["row"][:2] == [0, 0] and s["row"][2] <= 45, (name, "one row under the chart", s["row"])
+                assert max(s["cut"]) <= 1 and s["inside"] and abs(s["end"] - 12) <= 1.5, (name, "cut off under the chart", s)
+
             def measure(g, name, tall):
-                """one gap, 8 pixels, round and between the boxes, with either side panel open or closed; one inner margin, 12 pixels"""
+                """one gap, 4 pixels, round and between the boxes, with either side panel open or closed; one inner margin, 12 pixels; the
+                drawing tools flat against the chart; one row under it, with nothing cut (Jan 2027: the chart gets the room)"""
                 if g.evaluate("matchMedia('(max-width:820px)').matches"): return
-                was = g.evaluate("({...WS.st})")
+                was = g.evaluate("({...WS.st})"); g.evaluate("(() => { const px = S.candles.at(-1).close; TR.positions.push({id: 'row', symbol: 'cryBTCUSD', label: 'BTC/USD', side: 'buy', vol: 1, volume: 1, entry: px + 2345.67, sl: null, tp: null, openedAt: Date.now(), margin: 1}); OT.render(); WS.summary(); })()")     # an open trade: the longest the row gets
                 for left, right in ((False, True), (True, True), (True, False), (False, False)):
                     g.evaluate("([l, r]) => { WS._narrowPrefer = l && !r ? 'watch' : 'analysis'; WS.st.watch = l; WS.st.analysis = r; WS.apply(); }", [left, right]); g.wait_for_timeout(250)
                     boxes = g.evaluate("['#wsBar', '#sidebar', '.center', '#rightPanel'].map(s => document.querySelector(s)).filter(e => e.offsetWidth > 2 && getComputedStyle(e).visibility !== 'hidden').map(e => { const r = e.getBoundingClientRect(); return [r.left, r.right, r.bottom]; })")
                     edges = [0] + [x for l, r, _ in boxes for x in (l, r)] + [g.evaluate("innerWidth")]
-                    assert [round(edges[i + 1] - edges[i], 1) for i in range(0, len(edges), 2)] == [8] * (len(boxes) + 1), (name, left, right, edges)
-                    assert {round(tall - b, 1) for _, _, b in boxes} == {8}, (name, left, right, boxes, tall)
+                    assert [round(edges[i + 1] - edges[i], 1) for i in range(0, len(edges), 2)] == [4] * (len(boxes) + 1), (name, left, right, edges)
+                    assert {round(tall - b, 1) for _, _, b in boxes} == {4}, (name, left, right, boxes, tall)
+                    slim(g, (name, left, right))
                 starts = g.evaluate("""() => { const c = document.querySelector('.center').getBoundingClientRect().left + 1, w = document.querySelector('.chart-wrap').getBoundingClientRect().left;
                   const x = s => { const r = document.createRange(), e = [...document.querySelectorAll(s)].find(e => e.offsetWidth); r.selectNodeContents(e); return r.getBoundingClientRect().left; };
-                  return {pill: document.querySelector('.chart-toolbar .tf-btn').getBoundingClientRect().left - c, name: x('.ohlc-bar') - w, account: x('.ws-summary>*') - c, tab: x('.bstrip-tabs .bstab') - c}; }""")
+                  return {pill: document.querySelector('.chart-toolbar .tf-btn').getBoundingClientRect().left - c, name: x('.ohlc-bar') - w, tab: x('.bstrip-tabs .bstab') - c}; }""")
                 assert all(abs(v - 12) <= 1 for v in starts.values()), (name, starts)
-                g.evaluate("s => { Object.assign(WS.st, s); WS.apply(); }", was); g.wait_for_timeout(200)
+                g.evaluate("s => { TR.positions = TR.positions.filter(p => p.id !== 'row'); OT.render(); WS.summary(); Object.assign(WS.st, s); WS.apply(); }", was); g.wait_for_timeout(200)
 
             def check(g, name, clock, tall):
                 s = g.evaluate(STATE)

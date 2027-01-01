@@ -198,6 +198,30 @@ def scenario_weekend(pg, log):
     })()""")
     assert wk['candles'] > 0 and wk['marketClosed'] and wk['bannerVisible'] and 'Market Closed' in wk['bannerText'], wk
     assert wk['marketOpen'] is False and wk['ariaAvailable'] is True, wk
+    # The day's change of a shut market is that of its last trading day, counted from that day's own open. It was once counted from
+    # the fixed start-up prices: on 1 Jan 2027 gold read +7.11% and EUR/USD -2.96%.
+    DAY = """(() => { const id = S.sym, st = DAY.st[id], px = S.candles.at(-1).close, p = pairPrices[id];
+      return {px, price: p.price, open: st.open, shut: st.shut, age: Math.floor(Date.now() / 864e5) - st.epoch / 86400, chg: p.chg, text: document.getElementById('liveChg').textContent, cls: document.getElementById('liveChg').className,
+        want: formatPct(id, (px - st.open) / st.open * 100), high: +document.getElementById('topH').textContent, low: +document.getElementById('topL').textContent, hi: st.high, lo: st.low, seed: SEEDS[id]}; })()"""
+    pg.wait_for_function("DAY.st.frxEURUSD && document.getElementById('liveChg').textContent !== '\u2014'", timeout=20000); pg.wait_for_timeout(400)
+    for sym in ('frxEURUSD', 'frxXAUUSD'):
+        if sym != 'frxEURUSD':
+            pg.evaluate("id => selectPair(id)", sym); pg.wait_for_function("id => S.sym === id && S.candleProvenance && S.candleProvenance.marketClosed && S.candles.length && DAY.st[id] && Number.isFinite(pairPrices[id].chg)", arg=sym, timeout=30000); pg.wait_for_timeout(500)
+        d = pg.evaluate(DAY)
+        assert d['shut'] is True and d['age'] == 1 and d['price'] == d['px'], (sym, d)
+        assert abs(d['chg'] - (d['px'] - d['open']) / d['open'] * 100) < 1e-9 and d['text'] == d['want'], (sym, d)
+        assert abs(d['high'] - max(d['hi'], d['px'])) < 0.006 and abs(d['low'] - min(d['lo'], d['px'])) < 0.006, (sym, d)
+        print(f"ok  shut {sym}: {d['text']} on its last trading day, from that day's open {d['open']:.5f}")
+    # until that open is known the change is a dash, neutral, in the top bar and in the list: never a number made up from a start-up price
+    dash = pg.evaluate("""(() => { const keep = fetchDayStats, id = 'frxGBPUSD'; fetchDayStats = () => {}; delete pairPrices[id]; delete DAY.st[id]; SEEDS[id] = 1.5;
+      putQuote(id, 1.2, null, 'Deriv', false); const was = S.sym; S.sym = id; updateTopbar(); const e = document.getElementById('liveChg'), out = {chg: pairPrices[id].chg, text: e.textContent, cls: e.className};
+      _putQuoteOriginal(id, 1.2, null, 'Deriv', false); out.fn = formatPct(id, null); S.sym = was; updateTopbar(); fetchDayStats = keep; return out; })()""")
+    assert dash['chg'] is None and dash['text'] == '\u2014' and dash['fn'] == '\u2014' and 'up' not in dash['cls'].split() and 'dn' not in dash['cls'].split(), dash
+    # it trades again: the old day's open is dropped and today's is asked for, once
+    again = pg.evaluate("""(() => { const keep = _fetchDayStatsNow, id = 'frxXAUUSD', asked = []; _fetchDayStatsNow = x => asked.push(x); DAY.asked[id] = 0; const px = pairPrices[id].price;
+      putQuote(id, px * 1.001, null, 'Deriv', true); putQuote(id, px * 1.002, null, 'Deriv', true); _fetchDayStatsNow = keep; return {asked, chg: pairPrices[id].chg, shut: pairPrices[id].shut}; })()""")
+    assert again['asked'] == ['frxXAUUSD'] and abs(again['chg']) < 0.2 and again['shut'] is False, again
+    print('ok  no change shown until the open is known; a market that reopens asks for its new day')
     # an idle OPEN market with a position is still picked up by the ten-second pass (once per pass)
     pg.wait_for_function("derivFresh('R_75', 90000)", timeout=20000)
     r75 = lambda rows: [r for r in rows if r['type'] == 'ticks' and r['sym'] == 'R_75']

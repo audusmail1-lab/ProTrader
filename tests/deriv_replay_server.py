@@ -79,6 +79,11 @@ async def handler(ws):
                     cds.append({"epoch":start+i*g,"open":o,"high":h,"low":l,"close":c})
                 if end_s=="latest" and d.get("subscribe"): cds[-1]["close"]=px; cds[-1]["high"]=max(cds[-1]["high"],px); cds[-1]["low"]=min(cds[-1]["low"],px)
                 if g==86400: cds[-1].update({"open":px*0.99,"high":px*1.012,"low":px*0.985})
+                if g==86400 and shut(sym) and end_s=="latest":
+                    # as Deriv answers for a shut market: with adjust_start_time the last trading day (yesterday here) and the one before;
+                    # without it only what is left of the day before, cut at the asked start: another open and another close
+                    day=now//86400*86400; last={"epoch":day-86400,"open":px*0.99,"high":px*1.012,"low":px*0.985,"close":px}
+                    cds=[{"epoch":day-2*86400,"open":px*0.97,"high":px*0.995,"low":px*0.96,"close":px*0.99},last][-n:] if d.get("adjust_start_time") else [{"epoch":now-2*86400,"open":px*0.95,"high":px*0.995,"low":px*0.94,"close":px*0.99}]
                 rep={"msg_type":"candles","echo_req":d,"candles":cds}
                 if "req_id" in d: rep["req_id"]=d["req_id"]
                 if d.get("subscribe"):

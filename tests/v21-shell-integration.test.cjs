@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v192-stand-aside-exercise', () => {
-  assert.match(html, /const SHELL_BUILD = 'v192-stand-aside-exercise';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v192-stand-aside-exercise';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v193-slim-layout', () => {
+  assert.match(html, /const SHELL_BUILD = 'v193-slim-layout';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v193-slim-layout';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
