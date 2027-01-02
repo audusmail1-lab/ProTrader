@@ -4908,8 +4908,12 @@ function updateTopbar() {
    TECHNICAL INDICATORS
 ════════════════════════════════════════════════════════════ */
 function calcEMA(arr, p) {
-  const k = 2 / (p + 1); let e = arr[0];
-  return arr.map(v => { e = v * k + e * (1 - k); return e; });
+  const k = 2 / (p + 1); let e = null;
+  return arr.map(v => {
+    if (!Number.isFinite(v)) return e; // one bad/missing close: hold, don't poison every bar after it
+    e = e === null ? v : v * k + e * (1 - k);
+    return e;
+  });
 }
 function calcSMA(arr, p) {
   const n = arr.length, out = new Array(n);
@@ -21294,7 +21298,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v193-slim-layout';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v194-ema-nan-fix';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },
