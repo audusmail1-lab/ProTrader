@@ -609,6 +609,51 @@ def check_mt5_direct_quick_mode(page):
         })()""")
 
 
+def check_direct_stacks_sells_and_rejects_oversized_without_closing_existing(page):
+    """Quick Direct on Paper stacks multiple SELLs at 1:500, rejects an oversized lot cleanly on free margin without closing earlier SELLs, and switches Paper leverage tier in Settings."""
+    fresh(page)
+    run(page, """(() => {
+      localStorage.removeItem('protrader.paper.lev.v1');
+      setPaperLevTier(500);
+      localStorage.removeItem(QX.KEY);
+      QX.load();
+      QX.setOn(true);
+      QX._last = 0;
+      QX.st.setup.lots = 1;
+      QX.save();
+      QX.render();
+    })()""")
+    assert run(page, "getPaperLevTier() === 500 && otSpec('frxEURUSD').leverage === 500")
+    page.click("#qxSell")
+    page.wait_for_function("TR.positions.length === 1", timeout=5000)
+
+    run(page, "QX._last = 0; QX.st.setup.lots = 5; QX.save(); QX.render();")
+    page.click("#qxSell")
+    page.wait_for_function("TR.positions.length === 2", timeout=5000)
+    vols = run(page, "TR.positions.map(p => p.volume).sort((a,b)=>a-b)")
+    assert vols == [1, 5], f"expected [1, 5] stacked SELLs, got {vols}"
+
+    # Oversized 60 lots requires > free margin at 1:500 ($10k balance): must reject cleanly and NOT close existing SELLs
+    run(page, "QX._last = 0; QX.st.setup.lots = 60; QX.save(); QX.render();")
+    err = run(page, "QX.check('sell').err || ''")
+    assert "Not enough free margin" in err, err
+    assert "Free" in run(page, "document.getElementById('qxMeta').textContent")
+    page.click("#qxSell")
+    page.wait_for_timeout(300)
+    vols_after = run(page, "TR.positions.map(p => p.volume).sort((a,b)=>a-b)")
+    assert vols_after == [1, 5], f"existing SELLs must remain open after oversized reject, got {vols_after}"
+
+    # Switch Paper leverage tier to 1:1000 via Quick Settings and save
+    run(page, "QX.openSetup()")
+    page.wait_for_selector("dialog.qx-dialog[open]")
+    page.click('dialog.qx-dialog [data-plev="1000"]')
+    assert "1:1000" in page.text_content("#qxsLevNote")
+    page.click('[data-qx="save"]')
+    page.wait_for_timeout(150)
+    assert run(page, "getPaperLevTier() === 1000 && otSpec('frxEURUSD').leverage === 1000")
+    run(page, "setPaperLevTier(500); localStorage.removeItem(QX.KEY); QX.load(); QX.render();")
+
+
 def main():
     httpd = serve()
     port = httpd.server_address[1]
@@ -638,6 +683,7 @@ def main():
                 ("MT5 and cTrader live Quick approval + one-tap", check_live_routes_stay_locked),
                 ("MT5 Direct Quick mode: inline lots, SL off, maxLots cap", check_mt5_direct_quick_mode),
                 ("Direct's own switches do what they say", check_directs_own_switches_do_what_they_say),
+                ("Direct stacks SELLs and rejects oversized lot on free margin", check_direct_stacks_sells_and_rejects_oversized_without_closing_existing),
                 ("Quick label, drag persistence, and Min lot", check_quick_label_drag_and_min_lot),
                 ("risk % sizes to a wide stop", check_risk_percent_sizes_to_a_wide_stop),
                 ("indicator and pattern scanner choices persist", check_indicator_and_pattern_persistence),

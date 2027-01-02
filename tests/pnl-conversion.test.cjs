@@ -10,8 +10,10 @@ const source = html.slice(html.indexOf('const otBook = {};'), html.indexOf('func
 function setup(pairPrices) {
   const context = vm.createContext({
     PAIR_MAP: { frxUSDJPY: { market: 'forex', label: 'USD/JPY' }, frxGBPJPY: { market: 'forex', label: 'GBP/JPY' } },
-    CLASS_SPECS: { forex: { contractSize: 100000, minLot: 0.01, maxLot: 100, lotStep: 0.01, leverage: 100, minStopPts: 20 } },
+    CLASS_SPECS: { forex: { contractSize: 100000, minLot: 0.01, maxLot: 100, lotStep: 0.01, leverage: 500, minStopPts: 20 } },
     SPEC_OVERRIDE: {},
+    PAPER_LEV_TIERS: { 500: { forex: 500 } },
+    getPaperLevTier: () => 500,
     LIVE: { routing: () => false },
     NEXUS: { staleMs: 12000 },
     pairPrices,

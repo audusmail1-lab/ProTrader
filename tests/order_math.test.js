@@ -19,11 +19,11 @@ function fresh() {
   return m;
 }
 
-test('otSpec: forex majors get 100k contracts, 100:1 leverage, 1/10 pip pip-size at 5dp', () => {
+test('otSpec: forex majors get 100k contracts, 500:1 default leverage, 1/10 pip pip-size at 5dp', () => {
   const m = fresh();
   const spec = m.otSpec('frxEURUSD');
   assert.equal(spec.contractSize, 100000);
-  assert.equal(spec.leverage, 100);
+  assert.equal(spec.leverage, 500);
   assert.equal(spec.dp, 5);
   assert.equal(spec.pip, 0.0001);
   assert.equal(spec.isForex, true);
@@ -40,7 +40,7 @@ test('otSpec: SPEC_OVERRIDE wins over the market-class default (silver trades 5,
   const m = fresh();
   const spec = m.otSpec('frxXAGUSD');
   assert.equal(spec.contractSize, 5000);   // metal default is 100
-  assert.equal(spec.leverage, 30);         // metal default is 50
+  assert.equal(spec.leverage, 200);        // metal default is 500
 });
 
 test('otConv: USD-quoted pairs need no conversion', () => {
@@ -96,7 +96,35 @@ test('otPnl: refuses to compute on a non-finite entry/exit (returns null, not Na
 test('otMarginFor: volume * contract size * price * conversion / leverage', () => {
   const m = fresh();
   const margin = m.otMarginFor('frxEURUSD', 1, 1.1000);
-  assert.ok(Math.abs(margin - 1100) < 1e-9);   // 1 * 100000 * 1.1000 / 100
+  assert.ok(Math.abs(margin - 220) < 1e-9);   // 1 * 100000 * 1.1000 / 500
+});
+
+test('Paper leverage tiers: 1:100, 1:500 (default), and 1:1000 update otSpec and otMarginFor', () => {
+  const m = fresh();
+  assert.equal(m.getPaperLevTier(), 500);
+  assert.equal(m.otSpec('frxEURUSD').leverage, 500);
+  assert.equal(m.otSpec('frxXAUUSD').leverage, 500);
+  assert.equal(m.otSpec('frxXAGUSD').leverage, 200);
+  assert.equal(m.otSpec('cryBTCUSD').leverage, 100);
+  assert.equal(m.otSpec('frxNAS100').leverage, 200);
+
+  m.setPaperLevTier(100);
+  assert.equal(m.getPaperLevTier(), 100);
+  assert.equal(m.otSpec('frxEURUSD').leverage, 100);
+  assert.equal(m.otSpec('frxXAUUSD').leverage, 50);
+  assert.equal(m.otSpec('frxXAGUSD').leverage, 30);
+  assert.equal(m.otSpec('cryBTCUSD').leverage, 5);
+  assert.equal(m.otSpec('frxNAS100').leverage, 20);
+  assert.ok(Math.abs(m.otMarginFor('frxEURUSD', 1, 1.1000) - 1100) < 1e-9);
+
+  m.setPaperLevTier(1000);
+  assert.equal(m.getPaperLevTier(), 1000);
+  assert.equal(m.otSpec('frxEURUSD').leverage, 1000);
+  assert.equal(m.otSpec('frxXAUUSD').leverage, 1000);
+  assert.equal(m.otSpec('frxXAGUSD').leverage, 500);
+  assert.equal(m.otSpec('cryBTCUSD').leverage, 200);
+  assert.equal(m.otSpec('frxNAS100').leverage, 500);
+  assert.ok(Math.abs(m.otMarginFor('frxEURUSD', 1, 1.1000) - 110) < 1e-9);
 });
 
 test('otMarginFor: null price or missing conversion rate yields null, never NaN', () => {

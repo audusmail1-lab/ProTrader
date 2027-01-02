@@ -18,9 +18,9 @@ function section(a, b) {
   return html.slice(i, j);
 }
 
-test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v193-slim-layout', () => {
-  assert.match(html, /const SHELL_BUILD = 'v193-slim-layout';/);
-  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v193-slim-layout';/);
+test('Build tags, scripts, sw.js cache, and landing.html copy are synced to v194-paper-leverage-margin', () => {
+  assert.match(html, /const SHELL_BUILD = 'v194-paper-leverage-margin';/);
+  assert.match(sw, /const CACHE_VERSION = 'protrader-shell-v194-paper-leverage-margin';/);
   for (const asset of [
     '/static/candle-store.js?v=v100-20261214',
     '/static/alert-engine.js?v=v124-20261216',
@@ -514,4 +514,18 @@ test('Breathwork Reset fuses Liquid Horizon canvas + Living Petals SVG with 3 pr
   for (const tok of ['#dxBreath', '.dxb-wave', '.dxb-petal-1', '.dxb-petal-2', '[data-theme=light] #dxBreath', '[data-theme=forest] #dxBreath', '#dxBreath.done']) {
     assert.ok(dayCss.includes(tok), `day-v1.css missing ${tok}`);
   }
+});
+
+test('Paper leverage tiers default to 1:500 and Quick Direct enforces free-margin pre-check', () => {
+  assert.match(html, /const PAPER_LEV_KEY = 'protrader\.paper\.lev\.v1';/);
+  assert.match(html, /const PAPER_LEV_TIERS = \{/);
+  assert.match(html, /function getPaperLevTier\(\)/);
+  assert.match(html, /function setPaperLevTier\(tier\)/);
+  assert.match(html, /data-plev="100"/);
+  assert.match(html, /data-plev="500"/);
+  assert.match(html, /data-plev="1000"/);
+  const qxCheck = section('  check(side) {', '  async trade(side) {');
+  assert.match(qxCheck, /const checkPaperMargin = pl =>/);
+  assert.match(qxCheck, /return checkPaperMargin\(this\.plan\(side\)\);/);
+  assert.match(qxCheck, /Not enough free margin: needs/);
 });

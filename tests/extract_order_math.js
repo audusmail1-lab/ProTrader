@@ -44,7 +44,7 @@ globalThis.__orderMath = {
   otSpec, otFmtPx, otMoney, otMoneyAuto, otQuote, otMarketOpen, otClosedNote,
   otMinDist, otConv, otPnl, otPipValue, otMarginFor, otAccount,
   PAIR_MAP, pairPrices, otBook, otInfo, otDigits, TR, TK, S,
-  CLASS_SPECS, SPEC_OVERRIDE,
+  CLASS_SPECS, SPEC_OVERRIDE, PAPER_LEV_TIERS, getPaperLevTier, setPaperLevTier,
 };
 `;
 

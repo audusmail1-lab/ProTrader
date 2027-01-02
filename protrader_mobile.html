@@ -14268,16 +14268,36 @@ const TRADE_STORE_KEY = 'protrader.trade.v2';
    match your broker's contract specifications. Tick and pip size derive
    from each instrument's own quoted precision. */
 const CLASS_SPECS = {
-  forex:  { contractSize: 100000, minLot: 0.01, maxLot: 100, lotStep: 0.01, leverage: 100, minStopPts: 20 },
-  metal:  { contractSize: 100,    minLot: 0.01, maxLot: 50,  lotStep: 0.01, leverage: 50,  minStopPts: 30 },
-  crypto: { contractSize: 1,      minLot: 0.01, maxLot: 20,  lotStep: 0.01, leverage: 5,   minStopPts: 100 },
-  index:  { contractSize: 1,      minLot: 0.01, maxLot: 100, lotStep: 0.01, leverage: 20,  minStopPts: 50 },
-  syn:    { contractSize: 1,      minLot: 0.01, maxLot: 50,  lotStep: 0.01, leverage: 100, minStopPts: 20 },
-  basket: { contractSize: 1,      minLot: 0.01, maxLot: 50,  lotStep: 0.01, leverage: 100, minStopPts: 20 },
+  forex:  { contractSize: 100000, minLot: 0.01, maxLot: 100, lotStep: 0.01, leverage: 500, minStopPts: 20 },
+  metal:  { contractSize: 100,    minLot: 0.01, maxLot: 50,  lotStep: 0.01, leverage: 500, minStopPts: 30 },
+  crypto: { contractSize: 1,      minLot: 0.01, maxLot: 20,  lotStep: 0.01, leverage: 100, minStopPts: 100 },
+  index:  { contractSize: 1,      minLot: 0.01, maxLot: 100, lotStep: 0.01, leverage: 200, minStopPts: 50 },
+  syn:    { contractSize: 1,      minLot: 0.01, maxLot: 50,  lotStep: 0.01, leverage: 500, minStopPts: 20 },
+  basket: { contractSize: 1,      minLot: 0.01, maxLot: 50,  lotStep: 0.01, leverage: 500, minStopPts: 20 },
 };
 const SPEC_OVERRIDE = {
-  frxXAGUSD: { contractSize: 5000, leverage: 30 },   // silver trades in 5,000 oz lots
+  frxXAGUSD: { contractSize: 5000, leverage: 200 },   // silver trades in 5,000 oz lots
 };
+const PAPER_LEV_KEY = 'protrader.paper.lev.v1';
+const PAPER_LEV_TIERS = {
+  100:  { forex: 100,  metal: 50,   crypto: 5,   index: 20,  syn: 100,  basket: 100,  frxXAGUSD: 30  },
+  500:  { forex: 500,  metal: 500,  crypto: 100, index: 200, syn: 500,  basket: 500,  frxXAGUSD: 200 },
+  1000: { forex: 1000, metal: 1000, crypto: 200, index: 500, syn: 1000, basket: 1000, frxXAGUSD: 500 },
+};
+let _paperLevTier = (() => {
+  try {
+    const v = Number(typeof localStorage !== 'undefined' && localStorage.getItem(PAPER_LEV_KEY));
+    return PAPER_LEV_TIERS[v] ? v : 500;
+  } catch (_) { return 500; }
+})();
+function getPaperLevTier() { return PAPER_LEV_TIERS[_paperLevTier] ? _paperLevTier : 500; }
+function setPaperLevTier(tier) {
+  const t = Number(tier);
+  if (!PAPER_LEV_TIERS[t]) return getPaperLevTier();
+  _paperLevTier = t;
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(PAPER_LEV_KEY, String(t)); } catch (_) {}
+  return t;
+}
 
 const TR = {
   acct: { id: 'PAPER-001', currency: 'USD' },   // balance lives on S.balance
@@ -14438,7 +14458,9 @@ function otSpec(id) {
   // the terminal itself — the paper defaults above do not apply there.
   const live = (LIVE && LIVE.routing()) ? LIVE.specLimits(id) : null;
   const ctr = (!live && typeof CTR !== 'undefined' && CTR.routing && CTR.routing() && typeof CTR.symLimits === 'function') ? CTR.symLimits(id) : null;
-  return Object.assign({}, base, SPEC_OVERRIDE[id] || {}, live || ctr || {}, {
+  const tierMap = PAPER_LEV_TIERS[getPaperLevTier()];
+  const paperLev = (!live && !ctr && tierMap) ? (tierMap[id] || tierMap[p.market || 'syn']) : null;
+  return Object.assign({}, base, SPEC_OVERRIDE[id] || {}, paperLev ? { leverage: paperLev } : {}, live || ctr || {}, {
     dp, tick, pip,
     isForex: p.market === 'forex',
     market: p.market || 'syn',
@@ -18108,10 +18130,19 @@ const QX = {
     if (!this.active()) return { err: 'Quick Execution is off.' };
     const r = this.route();
     const rb = this.routeBlock(); if (rb) return { err: rb };
+    const checkPaperMargin = pl => {
+      if (!r.paper || !pl || pl.err) return pl;
+      const need = otMarginFor(pl.id, pl.lots, pl.entry);
+      const acct = otAccount();
+      if (need == null) return { err: 'No conversion rate for this pair, so margin cannot be checked.' };
+      if (acct.unpriced > 0) return { err: 'An open trade has no live price, so free margin is unknown.' };
+      if (need > acct.free) return { err: `Not enough free margin: needs ${otMoney(need)}, free ${otMoney(acct.free)}.` };
+      return pl;
+    };
     if (this.isDirect()) {
       const s = this.st.setup;
       if (s.dayUsdOn && this.day().loss >= +s.dayUsd - 0.005) return { err: `Your own daily loss cap (${otMoney(+s.dayUsd)}) is reached. Change it in Quick Settings.` };
-      return this.plan(side);
+      return checkPaperMargin(this.plan(side));
     }
     const d = this.day(), lk = this.lock(d);
     if (lk) return { err: lk.text, lock: lk };
@@ -18125,14 +18156,7 @@ const QX = {
     if (pl.lossAtStop > d.room + 0.01) {
       return { err: `Only ${otMoney(Math.max(0, d.room))} of today's ${otMoney(this.limits().dailyCap)} cap is left once every open trade's stop is counted. This trade can lose ${otMoney(pl.lossAtStop)}. Close a trade, or stop for today.` };
     }
-    const need = r.paper ? otMarginFor(pl.id, pl.lots, pl.entry) : null;
-    if (r.paper) {
-      const acct = otAccount();
-      if (need == null) return { err: 'No conversion rate for this pair, so margin cannot be checked.' };
-      if (acct.unpriced > 0) return { err: 'An open trade has no live price, so free margin is unknown.' };
-      if (need > acct.free) return { err: `Not enough free margin: needs ${otMoney(need)}, free ${otMoney(acct.free)}.` };
-    }
-    return pl;
+    return checkPaperMargin(pl);
   },
 
   async trade(side) {
@@ -18341,6 +18365,16 @@ const QX = {
     if (direct) {
       chips.push(`<span class="qx-chip">${s.slOn ? `SL ${otMoney(+s.slMoney, 0)}` : s.safeOn && r.kind !== 'mt5' ? `Safety stop ${s.safePct}%` : 'No SL · set yourself'}</span>`);
       if (s.dayUsdOn) chips.push(`<span class="qx-chip${d.loss >= +s.dayUsd * 0.75 ? ' warn' : ''}">Today ${d.loss >= 0.5 ? '−' : ''}${otMoney(d.loss, 0)} / ${otMoney(+s.dayUsd, 0)}</span>`);
+      if (r.paper && typeof otAccount === 'function') {
+        const acct = otAccount();
+        const needM = pl && !pl.err ? otMarginFor(pl.id, pl.lots, pl.entry) : null;
+        if (acct && !acct.unpriced) {
+          const overM = needM != null && needM > acct.free;
+          const tightM = needM != null && !overM && acct.free > 0 && needM >= acct.free * 0.75;
+          const lev = getPaperLevTier();
+          chips.push(`<span class="qx-chip${overM ? ' lock' : tightM ? ' warn' : ''}" title="Paper leverage 1:${lev} (this market 1:${sp.leverage})${needM != null ? ' · Est. margin ' + otMoney(needM) : ''}">${overM ? `Need ${otMoney(needM, 0)} · ` : ''}Free ${otMoney(Math.max(0, acct.free), 0)} · 1:${lev}</span>`);
+        }
+      }
     } else {
       chips.push(`<span class="qx-chip${pl && pl.tight ? ' warn' : ''}" title="Emergency stop: placed where a trade loses your max loss. Protection against spikes, not a trading stop.">E-stop ${otMoney(pl && !pl.err ? pl.lossAtStop : L.maxLoss, 0)}${pl && !pl.err && pl.atr ? '<span class="qx-long"> · ' + (pl.dist / pl.atr).toFixed(1) + '× ATR</span>' : ''}</span>`);
       chips.push(`<span class="qx-chip${d.loss >= L.dailyCap * 0.75 ? ' warn' : ''}" title="Today's loss, closed and open, against your daily cap">Today ${d.loss >= 0.5 ? '−' : ''}${otMoney(d.loss, 0)} / ${otMoney(L.dailyCap, 0)}<span class="qx-long"> cap</span></span>`);
@@ -18412,6 +18446,14 @@ const QX = {
         <h3>Take profit <span style="font-weight:400;color:var(--tx-3)">(optional)</span></h3>
         <div class="qx-row"><label><input type="checkbox" id="qxsTpOn" ${s.tpOn ? 'checked' : ''} style="width:18px;height:18px"> Close automatically at a profit of</label><label>$ <input type="number" id="qxsTp" min="1" step="1" inputmode="decimal" value="${s.tpMoney}" ${s.tpOn ? '' : 'disabled'}></label></div>
       </fieldset>
+      <div class="qx-sec"><h3>Paper leverage</h3>
+        <div class="qx-row"><span class="qx-seg" role="group" aria-label="Paper leverage tier">
+          <button type="button" data-plev="100" aria-pressed="${getPaperLevTier() === 100}">1:100 Standard</button>
+          <button type="button" data-plev="500" aria-pressed="${getPaperLevTier() === 500}">1:500 High</button>
+          <button type="button" data-plev="1000" aria-pressed="${getPaperLevTier() === 1000}">1:1000 Max</button>
+        </span></div>
+        <small id="qxsLevNote">Paper account margin tier (cTrader &amp; MT5 use your broker's own leverage).</small>
+      </div>
       <div class="qx-sec"><h3>Accounts</h3>
         <div class="qx-acct">
           <div class="${r.paper ? 'on' : ''}"><b>Paper (demo)</b><span>One-tap enabled${r.paper ? ' · selected' : ''}</span></div>
@@ -18435,7 +18477,7 @@ const QX = {
     const dlg = WS.dialog(first ? 'Set up Quick Execution' : 'Quick Execution', body);
     dlg.classList.add('qx-dialog');
     const $ = sel => dlg.querySelector(sel);
-    let qmode = s.mode || 'protected', size = s.size;
+    let qmode = s.mode || 'protected', size = s.size, paperLev = getPaperLevTier();
     const read = () => ({ mode: qmode, size: qmode === 'direct' ? 'lots' : size,
       lots: parseFloat($('#qxsLots').value), riskPct: parseFloat($('#qxsRisk').value),
       maxLossPct: parseFloat($('#qxsMax').value), dailyCapPct: parseFloat($('#qxsCap').value),
@@ -18462,30 +18504,44 @@ const QX = {
     };
     const preview = () => {
       const v = read(), e = this.problems(v), Lm = this.limits(v);
-      dlg.querySelector('[data-qx-money="trade"]').textContent = Number.isFinite(v.maxLossPct) ? `= ${otMoney(Lm.maxLoss)} now` : '';
-      dlg.querySelector('[data-qx-money="day"]').textContent = Number.isFinite(v.dailyCapPct) ? `= ${otMoney(Lm.dailyCap)} today` : '';
-      Object.entries(map).forEach(([k, sel]) => { const node = $(sel); if (node) node.setAttribute('aria-invalid', String(!!e[k])); });
-      const pv = $('#qxsPreview');
-      const firstErr = Object.values(e)[0];
-      if (firstErr) { pv.className = 'qx-preview bad'; pv.textContent = firstErr; return e; }
-      const keep = this.st.setup; this.st.setup = v;
-      const b = this.plan('buy');
-      this.st.setup = keep;
-      if (b.err) { pv.className = 'qx-preview bad'; pv.textContent = `On ${otSpec(S.sym).label} now: ${b.err}`; return e; }
-      if (v.mode === 'direct') {
+      const prevTier = _paperLevTier;
+      try {
+        _paperLevTier = paperLev;
+        const levNote = $('#qxsLevNote');
+        if (levNote) levNote.textContent = `Paper account margin tier — on ${otSpec(S.sym).label} now: 1:${otSpec(S.sym).leverage}. (cTrader & MT5 use your broker's own leverage.)`;
+        dlg.querySelector('[data-qx-money="trade"]').textContent = Number.isFinite(v.maxLossPct) ? `= ${otMoney(Lm.maxLoss)} now` : '';
+        dlg.querySelector('[data-qx-money="day"]').textContent = Number.isFinite(v.dailyCapPct) ? `= ${otMoney(Lm.dailyCap)} today` : '';
+        Object.entries(map).forEach(([k, sel]) => { const node = $(sel); if (node) node.setAttribute('aria-invalid', String(!!e[k])); });
+        const pv = $('#qxsPreview');
+        const firstErr = Object.values(e)[0];
+        if (firstErr) { pv.className = 'qx-preview bad'; pv.textContent = firstErr; return e; }
+        const keep = this.st.setup; this.st.setup = v;
+        const b = this.plan('buy');
+        this.st.setup = keep;
+        if (b.err) { pv.className = 'qx-preview bad'; pv.textContent = `On ${otSpec(S.sym).label} now: ${b.err}`; return e; }
+        if (v.mode === 'direct') {
+          const marginInfo = r.paper ? (() => {
+            const needM = otMarginFor(b.id, b.lots, b.entry);
+            const acct = otAccount();
+            return needM != null && acct && !acct.unpriced ? ` Est. margin ${otMoney(needM)} (free ${otMoney(acct.free)}).` : '';
+          })() : '';
+          pv.className = 'qx-preview';
+          pv.innerHTML = `<b>MT5 Direct</b> on <b>${checkEscape(b.label)}</b>: <b>${b.lots} lots</b> (max ${v.maxLots} lot cap). `
+            + (v.slOn ? `Emergency SL at ~${otMoney(b.lossAtStop)}. ` : v.safeOn ? `Safety stop at ${v.safePct}% of the account, added after the fill. ` : 'No automatic SL — manage or drag SL/TP on chart. ')
+            + (v.dayUsdOn ? `Daily cap: ${otMoney(v.dayUsd)}. ` : 'No daily cap. ')
+            + (v.tpOn ? `TP at +${otMoney(v.tpMoney)}.` : '')
+            + marginInfo;
+          return e;
+        }
+        const atrTxt = b.atr ? ` (${(b.dist / b.atr).toFixed(1)}× the chart's ATR)` : '';
         pv.className = 'qx-preview';
-        pv.innerHTML = `<b>MT5 Direct</b> on <b>${checkEscape(b.label)}</b>: <b>${b.lots} lots</b> (max ${v.maxLots} lot cap). `
-          + (v.slOn ? `Emergency SL at ~${otMoney(b.lossAtStop)}. ` : v.safeOn ? `Safety stop at ${v.safePct}% of the account, added after the fill. ` : 'No automatic SL — manage or drag SL/TP on chart. ')
-          + (v.dayUsdOn ? `Daily cap: ${otMoney(v.dayUsd)}. ` : 'No daily cap. ')
-          + (v.tpOn ? `TP at +${otMoney(v.tpMoney)}.` : '');
+        pv.innerHTML = `On <b>${checkEscape(b.label)}</b> now: <b>${b.lots} lots</b>. Emergency stop ${otFmtPx(S.sym, b.dist)} away${atrTxt}, losing at most <b>${otMoney(b.lossAtStop)}</b>. `
+          + `${v.tpOn ? `Take profit at +${otMoney(v.tpMoney)}. ` : 'No take profit: you close. '}Up to ${Math.max(1, Math.floor(Lm.dailyCap / Lm.maxLoss + 1e-9))} max-loss trade${Math.floor(Lm.dailyCap / Lm.maxLoss + 1e-9) === 1 ? '' : 's'} fit in your daily cap.`
+          + (b.tight ? ' <span style="color:var(--amber-lt)">This stop is close for the chart: a smaller lot gives it more room.</span>' : '');
         return e;
+      } finally {
+        _paperLevTier = prevTier;
       }
-      const atrTxt = b.atr ? ` (${(b.dist / b.atr).toFixed(1)}× the chart's ATR)` : '';
-      pv.className = 'qx-preview';
-      pv.innerHTML = `On <b>${checkEscape(b.label)}</b> now: <b>${b.lots} lots</b>. Emergency stop ${otFmtPx(S.sym, b.dist)} away${atrTxt}, losing at most <b>${otMoney(b.lossAtStop)}</b>. `
-        + `${v.tpOn ? `Take profit at +${otMoney(v.tpMoney)}. ` : 'No take profit: you close. '}Up to ${Math.max(1, Math.floor(Lm.dailyCap / Lm.maxLoss + 1e-9))} max-loss trade${Math.floor(Lm.dailyCap / Lm.maxLoss + 1e-9) === 1 ? '' : 's'} fit in your daily cap.`
-        + (b.tight ? ' <span style="color:var(--amber-lt)">This stop is close for the chart: a smaller lot gives it more room.</span>' : '');
-      return e;
     };
     dlg.querySelectorAll('[data-qmode]').forEach(btn => btn.addEventListener('click', () => {
       qmode = btn.dataset.qmode;
@@ -18495,6 +18551,13 @@ const QX = {
     dlg.querySelectorAll('[data-size]').forEach(btn => btn.addEventListener('click', () => {
       size = btn.dataset.size;
       syncMode();
+      preview();
+    }));
+    dlg.querySelectorAll('[data-plev]').forEach(btn => btn.addEventListener('click', () => {
+      const t = Number(btn.dataset.plev);
+      if (!PAPER_LEV_TIERS[t]) return;
+      paperLev = t;
+      dlg.querySelectorAll('[data-plev]').forEach(x => x.setAttribute('aria-pressed', String(Number(x.dataset.plev) === paperLev)));
       preview();
     }));
     $('#qxsTpOn').addEventListener('change', () => { $('#qxsTp').disabled = !$('#qxsTpOn').checked; preview(); });
@@ -18522,8 +18585,10 @@ const QX = {
       const clean = this.clean(read());
       if (!clean) { err.textContent = 'Check the highlighted fields.'; return; }
       const turnOn = first || !this.st.on;
+      setPaperLevTier(paperLev);
       this.st.setup = clean; this.st.ack = true; this.st.ackLive = !!($('#qxsAckLive') && $('#qxsAckLive').checked); this.save();
       dlg.close();
+      if (typeof OT !== 'undefined' && typeof OT.render === 'function') OT.render();
       if (turnOn) this.setOn(true); else { this.render(); showToast('Quick Execution settings saved.', 2400); }
     };
     return dlg;
@@ -21294,7 +21359,7 @@ setInterval(() => { if (document.hidden) return; const sh = document.getElementB
    Desktop never enters forest: the theme is set only while the phone media
    query matches, and every rule is scoped to it.
 ════════════════════════════════════════════════════════════ */
-const SHELL_BUILD = 'v193-slim-layout';   // keep in step with CACHE_VERSION in static/sw.js
+const SHELL_BUILD = 'v194-paper-leverage-margin';   // keep in step with CACHE_VERSION in static/sw.js
 const MOB = {
   booted: false, filter: 'all', _marks: [], _pairCat: 'all',
   TF_LABEL: { '1m': ['1M', '1 minute'], '5m': ['5M', '5 minutes'], '15m': ['15M', '15 minutes'], '1h': ['1H', '1 hour'], '4h': ['4H', '4 hours'], '1d': ['1D', '1 day'], '1w': ['1W', '1 week'] },

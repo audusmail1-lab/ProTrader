@@ -26,7 +26,7 @@ function setup(over={}){
     pairPrices:{}, S:{balance:10000,riskPct:1}, console, window:{addEventListener(){}},
   },over));
   const positions=JSON.stringify(over.positions||[]);
-  vm.runInContext(`${source};TR.positions=${positions};globalThis.X={otSpec,otConv,otPnl,otPipValue,otMarginFor,otAccount,riskLots};`,context);
+  vm.runInContext(`${source};TR.positions=${positions};globalThis.X={otSpec,otConv,otPnl,otPipValue,otMarginFor,otAccount,riskLots,getPaperLevTier,setPaperLevTier};`,context);
   return context.X;
 }
 const fresh=px=>({price:px,ts:Date.now()});
@@ -42,7 +42,7 @@ test('otSpec: pip size follows decimal places, metal override applies, index ccy
   assert.equal(X.otSpec('frxUSDJPY').pip, 0.01);        // 3dp JPY cross
   assert.equal(X.otSpec('frxUSDMXN').pip, 0.001);       // 4dp MXN/PLN
   const xag=X.otSpec('frxXAGUSD');
-  assert.equal(xag.contractSize, 5000); assert.equal(xag.leverage, 30);   // silver override
+  assert.equal(xag.contractSize, 5000); assert.equal(xag.leverage, 200);   // silver override at default 1:500 tier
   assert.equal(X.otSpec('frxXAUUSD').contractSize, 100);                  // unoverridden metal default
   assert.equal(X.otSpec('OTC_FTSE').isForex, false);
 });
@@ -74,11 +74,18 @@ test('otPipValue and otMarginFor scale with volume, contract size and conversion
   assert.equal(X.otPipValue('frxEURUSD', 2), spot.pip*2*spot.contractSize*1);
   const conv=1/154.20;
   assert.ok(Math.abs(X.otPipValue('frxUSDJPY', 1) - X.otSpec('frxUSDJPY').pip*1*100000*conv) < 1e-9);
-  assert.equal(X.otMarginFor('frxEURUSD', 1, 1.10), (1*100000*1.10*1)/100);     // forex 100:1 leverage
-  assert.equal(X.otMarginFor('frxXAGUSD', 1, 33.20), (1*5000*33.20*1)/30);      // silver 5000oz lot, 30:1
+  assert.equal(X.otMarginFor('frxEURUSD', 1, 1.10), (1*100000*1.10*1)/500);     // forex 500:1 default leverage
+  assert.equal(X.otMarginFor('frxXAGUSD', 1, 33.20), (1*5000*33.20*1)/200);     // silver 5000oz lot, 200:1 at 1:500 tier
   const noRate=setup({pairPrices:{}});
   assert.equal(noRate.otMarginFor('frxUSDJPY', 1, 154), null);
   assert.equal(noRate.otPipValue('frxUSDJPY', 1), null);
+
+  X.setPaperLevTier(100);
+  assert.equal(X.getPaperLevTier(), 100);
+  assert.equal(X.otMarginFor('frxEURUSD', 1, 1.10), (1*100000*1.10*1)/100);
+  X.setPaperLevTier(1000);
+  assert.equal(X.getPaperLevTier(), 1000);
+  assert.equal(X.otMarginFor('frxEURUSD', 1, 1.10), (1*100000*1.10*1)/1000);
 });
 
 test('otAccount: equity follows unrealized P&L, free margin nets used, level is null with nothing open, unpriced flags a gap', () => {
