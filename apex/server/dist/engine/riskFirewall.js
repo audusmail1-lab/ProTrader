@@ -4,8 +4,8 @@ const SYMBOL_CLUSTER = {
     'EUR/USD': { id: 'USD_CLUSTER', label: 'USD Forex Cluster' },
     'GBP/USD': { id: 'USD_CLUSTER', label: 'USD Forex Cluster' },
     'USD/JPY': { id: 'USD_CLUSTER', label: 'USD Forex Cluster' },
-    US100: { id: 'USD_CLUSTER', label: 'USD Macro / Tech Index' },
-    US500: { id: 'USD_CLUSTER', label: 'USD Macro / Equity Index' },
+    US100: { id: 'INDICES', label: 'Equity Indices (US100/US500)' },
+    US500: { id: 'INDICES', label: 'Equity Indices (US100/US500)' },
     'XAU/USD': { id: 'METALS', label: 'Precious Metals (Gold)' },
     'XAG/USD': { id: 'METALS', label: 'Precious Metals (Silver)' },
     'BTC/USD': { id: 'CRYPTO', label: 'Crypto Liquidity' },
@@ -19,9 +19,20 @@ const SYMBOL_CLUSTER = {
     BOOM1000: { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
     JD25: { id: 'SYNTHETICS', label: 'Deriv Synthetics (24/7)' },
 };
+export function isV204SleeveEngine(engine) {
+    return (engine === 'V204_ORB_GAO' ||
+        engine === 'V204_XAU_DON_4H' ||
+        engine === 'V204_H4_PB_C1' ||
+        engine === 'V204_CRYPTO_DON_4H' ||
+        engine === 'V204_IVOL_NYBAR');
+}
+export function getSymbolClusterId(symbol) {
+    return SYMBOL_CLUSTER[symbol]?.id ?? 'USD_CLUSTER';
+}
 export function computeClusterExposure(positions, equity, maxClusterRiskPct) {
     const groups = [
         { cluster: 'USD_CLUSTER', label: 'USD Forex Cluster' },
+        { cluster: 'INDICES', label: 'Equity Indices (US100/US500)' },
         { cluster: 'METALS', label: 'Precious Metals (Gold)' },
         { cluster: 'CRYPTO', label: 'Crypto Liquidity' },
         { cluster: 'SYNTHETICS', label: 'Deriv Synthetics' },
@@ -359,7 +370,10 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
         actual: portfolio.killSwitchEngaged ? `ENGAGED (${portfolio.killSwitchReason})` : 'ARMED / CLEAR',
         limit: 'Not Engaged',
     });
-    const isQuantCoreTrade = plan.strategyEngine === 'QUANT_IBS' || plan.strategyEngine === 'QUANT_CTA';
+    const isV204Trade = isV204SleeveEngine(plan.strategyEngine);
+    const isQuantCoreTrade = plan.strategyEngine === 'QUANT_IBS' ||
+        plan.strategyEngine === 'QUANT_CTA' ||
+        isV204Trade;
     // 0B. Institutional Real-Market Mandate (v200: blocks PRNG Deriv Synthetics when quantCoreMode is active!)
     if (config.quantCoreMode) {
         const isSyntheticBlocked = isSyntheticSymbol(plan.symbol);
@@ -435,20 +449,33 @@ export function evaluateRiskFirewall(plan, tech, aria, sentinel, oracle, portfol
             ? '0.6–8.0× 1D ATR (H2 spread cap ≤ 14%)'
             : '0.6–3.0× ATR · Spread < 38% ATR',
     });
-    // 5B. Portfolio Correlation Cluster Risk Guard (prevents stacked hidden USD double-risk!)
+    // 5B. Portfolio Correlation Cluster Risk Guard (prevents stacked hidden USD/INDICES/CRYPTO double-risk!)
     const clusters = computeClusterExposure(openPositions, portfolio.equity, config.maxClusterRiskPct || 1.35);
     const symClusterId = SYMBOL_CLUSTER[plan.symbol]?.id;
     const clusterItem = clusters.find((c) => c.cluster === symClusterId);
     const projectedClusterPct = Number(((clusterItem?.riskPct ?? 0) + (plan.riskDollars / Math.max(portfolio.equity, 100)) * 100).toFixed(2));
     const clusterCap = clusterItem?.maxRiskPct ?? (config.maxClusterRiskPct || 1.35);
-    const effectiveClusterCap = isQuantCoreTrade ? Math.max(clusterCap, 3.0) : clusterCap;
-    const clusterOk = projectedClusterPct <= effectiveClusterCap + 0.05;
+    const v204SameSleeveClusterBusy = isV204Trade &&
+        openPositions.some((p) => {
+            if (p.status !== 'OPEN' || p.strategyEngine !== plan.strategyEngine)
+                return false;
+            const beLocked = p.direction === 'SELL' ? p.stopLoss <= p.entryPrice : p.stopLoss >= p.entryPrice;
+            return !beLocked && SYMBOL_CLUSTER[p.symbol]?.id === symClusterId;
+        });
+    const effectiveClusterCap = isV204Trade
+        ? clusterCap
+        : isQuantCoreTrade
+            ? Math.max(clusterCap, 3.0)
+            : clusterCap;
+    const clusterOk = !v204SameSleeveClusterBusy && projectedClusterPct <= effectiveClusterCap + 0.05;
     checks.push({
         rule: 'Correlation Cluster Risk Cap',
         passed: clusterOk,
         severity: 'HARD_RAIL',
-        actual: `${clusterItem?.label ?? 'Cluster'}: ${projectedClusterPct}% projected`,
-        limit: `≤ ${effectiveClusterCap}% net open risk`,
+        actual: v204SameSleeveClusterBusy
+            ? `BLOCKED (1.0× ${symClusterId} cap: ${plan.strategyEngine} already open)`
+            : `${clusterItem?.label ?? 'Cluster'}: ${projectedClusterPct}% projected`,
+        limit: isV204Trade ? `1.0× sleeve/cluster & ≤ ${effectiveClusterCap}%` : `≤ ${effectiveClusterCap}% net open risk`,
     });
     // 5C. Live Macro News Blackout Shield
     const newsBlocked = Boolean(config.newsBlackoutEnabled && newsShield?.blackoutActive);

@@ -1,6 +1,6 @@
 import { analyzeSmc } from './smcEngine.js';
 import { evaluateAriaChecklist, evaluateOracle, evaluateSentinel } from './protraderTools.js';
-import { DEFAULT_RISK_CONFIG, getContractMultiplier, RISK_PROFILES, } from './riskFirewall.js';
+import { DEFAULT_RISK_CONFIG, getContractMultiplier, isV204SleeveEngine, RISK_PROFILES, } from './riskFirewall.js';
 import { evaluateWinnerPyramidOpportunity, } from './convictionSizer.js';
 import { JournalLearner } from './journalLearner.js';
 import { MultiAgentTradingDesk } from '../agents/tradingDesk.js';
@@ -842,9 +842,12 @@ export class ExecutionEngine {
         for (const pos of this.positions) {
             if (pos.symbol !== symbol || pos.status !== 'OPEN' || pos.tp1Hit)
                 continue;
-            // v200: Never choke multi-day Quant Core positions with 5m intraday risk cuts
-            if (pos.strategyEngine === 'QUANT_IBS' || pos.strategyEngine === 'QUANT_CTA')
+            // v200/v204: Never choke multi-day Quant Core or V204 alpha sleeve positions with 5m intraday risk cuts
+            if (pos.strategyEngine === 'QUANT_IBS' ||
+                pos.strategyEngine === 'QUANT_CTA' ||
+                isV204SleeveEngine(pos.strategyEngine)) {
                 continue;
+            }
             // v200 Bug Fix: Never evaluate pre-entry 5m bars closing at or before the entry 15m candle
             if (closed5mBar.time < pos.openedAt + 900)
                 continue;
@@ -985,6 +988,69 @@ export class ExecutionEngine {
         this.saveCurrentToLedger();
         this.recomputePortfolio();
         return { closedEntry: entry, trailedPosition: null };
+    }
+    closeV204Position(positionId, exitPrice, exitEpoch, reason) {
+        const idx = this.positions.findIndex((p) => p.id === positionId);
+        if (idx === -1)
+            return null;
+        const pos = this.positions[idx];
+        const activeLedger = this.accounts.get(this.activeAccountId);
+        const isBrokerPos = Boolean(pos.brokerPositionId && activeLedger?.brokerAuthorized);
+        if (isBrokerPos && pos.brokerPositionId) {
+            if (!this.closingPositionIds.has(pos.id)) {
+                this.closingPositionIds.add(pos.id);
+                this.pendingBrokerActions.push({
+                    kind: 'FULL_CLOSE',
+                    symbol: pos.symbol,
+                    positionId: pos.id,
+                    brokerPositionId: pos.brokerPositionId,
+                    reason,
+                    actionId: `v204ex-${pos.brokerPositionId}-${exitEpoch}`,
+                });
+            }
+            this.saveCurrentToLedger();
+            return null;
+        }
+        const mult = getContractMultiplier(pos.symbol);
+        const move = pos.direction === 'SELL' ? pos.entryPrice - exitPrice : exitPrice - pos.entryPrice;
+        const legPnl = move * pos.remainingSize * mult;
+        const totalPnl = Number((pos.realizedPnl + legPnl).toFixed(2));
+        const rMult = Number((totalPnl / Math.max(pos.riskDollars, 1)).toFixed(2));
+        this.portfolio.balance = Number((this.portfolio.balance + legPnl).toFixed(2));
+        this.portfolio.todayPnl = Number((this.portfolio.todayPnl + legPnl).toFixed(2));
+        this.positions.splice(idx, 1);
+        const outcome = Math.abs(rMult) <= 0.08 ? 'BREAKEVEN' : totalPnl > 0 ? 'WIN' : 'LOSS';
+        const entry = {
+            id: `jrn-v204-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            accountId: this.activeAccountId,
+            timestamp: pos.openedAt,
+            closedAt: exitEpoch,
+            symbol: pos.symbol,
+            action: 'EXECUTED',
+            direction: pos.direction,
+            setupName: pos.setupName,
+            session: pos.sessionAtEntry,
+            ariaScore: pos.ariaScoreAtEntry,
+            oracleAgreed: pos.oracleAgreedAtEntry,
+            sentinelRegime: 'PULLBACK_IN_TREND',
+            entryPrice: pos.entryPrice,
+            exitPrice,
+            stopLoss: pos.originalStopLoss,
+            takeProfit: pos.takeProfit2,
+            lotSize: pos.lotSize,
+            riskDollars: pos.riskDollars,
+            pnlDollars: totalPnl,
+            rMultiple: rMult,
+            mae: pos.mae,
+            mfe: pos.mfe,
+            outcome,
+            notes: `${reason} (${rMult >= 0 ? '+' : ''}${rMult}R / $${totalPnl}).`,
+            lessons: [`APEX v204 ${pos.strategyEngine} exited cleanly via deterministic rule.`],
+        };
+        this.journal.addEntry(entry);
+        this.saveCurrentToLedger();
+        this.recomputePortfolio();
+        return entry;
     }
     /**
      * Mark-to-market all open positions on a candle update, triggering TP1 (50% partial + BE or Fixed 2.0R full exit),
@@ -1295,7 +1361,9 @@ export class ExecutionEngine {
                 closedEntries.push(entry);
                 continue;
             }
-            const isQuantCorePos = pos.strategyEngine === 'QUANT_IBS' || pos.strategyEngine === 'QUANT_CTA';
+            const isQuantCorePos = pos.strategyEngine === 'QUANT_IBS' ||
+                pos.strategyEngine === 'QUANT_CTA' ||
+                isV204SleeveEngine(pos.strategyEngine);
             // Step 1A: Non-Choking Friday Stage-1 Risk-Cut Shield (v180-friday-super-fusion; skipped for Daily Quant Core)
             // Safety net on closed 15m bars (primary fires on closed 5m bars via processClosed5mRiskCut):
             // At >= +0.85R MFE before TP1, slides SL monotonically to -0.35R WITHOUT locking BE or trailing!

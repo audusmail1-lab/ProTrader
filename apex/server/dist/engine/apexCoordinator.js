@@ -18,6 +18,8 @@ import { ExternalToolsHub } from './externalTools.js';
 import { generateMultiSymbolUniverse, generateScenarioSeries, SCENARIO_PRESETS, } from './replayEngine.js';
 import { ALL_SYMBOLS, DerivLiveFeed, INSTITUTIONAL_CORE_SYMBOLS, isSyntheticSymbol, QUANT_CORE_ALL_SYMBOLS, REGULAR_SYMBOLS, SYNTHETIC_SYMBOLS, } from './derivFeed.js';
 import { buildQuantCoreSnapshot, evaluateQuantCoreDailyExitAndTrail, evaluateQuantCoreEntry, getClosedDailyBars, getSymbolDecimals, } from './quantCoreEngine.js';
+import { isV204SleeveEngine } from './riskFirewall.js';
+import { evaluateV204PositionExit, evaluateV204SleevesOn15mClose, V204_SLEEVE_SYMBOLS, V204TelemetryMonitor, } from './v204AlphaSleeves.js';
 import { buildPostJumpFadeTradePlan, buildSweepReclaimTradePlan, computePortfolioDrawdownR, computeSyntheticEquityThrottle, evaluateSessionBreakout1hShadow, PAPER_WATCH_JUMP_SYMBOLS, PROVEN_SWEEP_SYMBOLS, SESSION_BREAKOUT_SHADOW_SYMBOLS, } from './marketMechanicsEngine.js';
 import { evaluateMarketRegime } from './marketRouter.js';
 import { buildLookAheadSignal } from './lookaheadEngine.js';
@@ -25,6 +27,8 @@ import { CTraderBridgeClient } from './ctraderBridge.js';
 export class ApexCoordinator extends EventEmitter {
     journal;
     brain;
+    v204Telemetry = new V204TelemetryMonitor();
+    lastV204BarBySymbol = new Map();
     newsShield;
     macroIntel;
     externalTools;
@@ -309,6 +313,11 @@ export class ApexCoordinator extends EventEmitter {
                     this.persistRuntimeState();
                 }
                 this.scheduleBroadcast();
+                // v204 Multi-Sleeve Quant Core (ORB_GAO, XAU_DON_4H, H4_PB_C1, CRYPTO_DON_4H, IVOL_NYBAR cTrader-only)
+                // Runs strictly on closed 15m boundaries in BOTH Hybrid and Quant Core modes!
+                if (closedSnapshot && V204_SLEEVE_SYMBOLS.includes(sym)) {
+                    void this.evaluateV204Sleeves15mClose(sym, closedSnapshot);
+                }
                 // v203 Hybrid Market Mechanics & Paper-Shadow telemetry on exact 15m closed candles:
                 // - Paper-Watch synthetics (1HZ50V Sweep Reclaim w/ M1a throttle, JD25 Post-Jump Fade Pure 2.0R) are Paper-only.
                 // - U1e 1H Trend-Aligned Session Breakout shadow runs on completed 1H boundaries for XAU/USD, BTC/USD, GBP/USD.
@@ -602,13 +611,126 @@ export class ApexCoordinator extends EventEmitter {
         });
     }
     computeQuantCoreSnapshot() {
-        return buildQuantCoreSnapshot({
+        const snap = buildQuantCoreSnapshot({
             active: this.feedSource === 'DERIV_LIVE' || Boolean(this.execution.getRiskConfig().quantCoreMode),
             dailyCandlesBySymbol: this.liveDailyCandlesBySymbol,
             openPositions: this.execution.getPositions(),
             equity: this.execution.getPortfolio().equity,
             maxOpenPortfolioRiskPct: this.execution.getRiskConfig().maxOpenPortfolioRiskPct ?? 5.0,
         });
+        return {
+            ...snap,
+            v204Telemetry: this.v204Telemetry.getSnapshot(),
+        };
+    }
+    async evaluateV204Sleeves15mClose(symbol, closed15m) {
+        if (!V204_SLEEVE_SYMBOLS.includes(symbol) || closed15m.length < 4)
+            return false;
+        const lastClosed = closed15m[closed15m.length - 1];
+        if (!lastClosed?.isClosed)
+            return false;
+        this.execution.ensureUtcDayFresh();
+        // 1. Manage any open V204_* position on this symbol first
+        const openV204 = this.execution
+            .getPositions()
+            .find((p) => p.symbol === symbol && p.status === 'OPEN' && isV204SleeveEngine(p.strategyEngine));
+        if (openV204) {
+            const ex = evaluateV204PositionExit(openV204, closed15m);
+            if (ex.action === 'EXIT') {
+                const closedEntry = this.execution.closeV204Position(openV204.id, ex.exitPrice, lastClosed.time + 900, ex.reason);
+                if (closedEntry) {
+                    this.v204Telemetry.recordClose(openV204.strategyEngine ?? 'V204', closedEntry.rMultiple ?? 0);
+                    this.brain.learnFromClosedTrade(closedEntry, this.journal.getEntries());
+                    this.pushActivity(symbol, 'TRADE_CLOSED', `V204 EXIT ${openV204.strategyEngine} ${symbol} ${closedEntry.outcome} (${closedEntry.rMultiple}R)`, ex.reason);
+                    this.runAutoOptimizeIfEnabled();
+                }
+                await this.flushBrokerSyncActions();
+                this.persistRuntimeState();
+            }
+            return false;
+        }
+        // 2. Idempotency guard per closed 15m bar
+        if ((this.lastV204BarBySymbol.get(symbol) ?? 0) >= lastClosed.time)
+            return false;
+        this.lastV204BarBySymbol.set(symbol, lastClosed.time);
+        const { technical, aria, sentinel, oracle } = this.analyzeSymbol(symbol);
+        const portfolio = this.execution.getPortfolio();
+        const accountFeedKind = portfolio.activeAccountKind === 'ctrader_live' || portfolio.activeAccountKind === 'ctrader_demo'
+            ? 'ctrader'
+            : 'paper';
+        const ddR = computePortfolioDrawdownR(this.journal.getEntries());
+        const ev = evaluateV204SleevesOn15mClose({
+            symbol,
+            closed15m,
+            dailyCandles: this.liveDailyCandlesBySymbol.get(symbol) ?? [],
+            spread: technical.spread,
+            portfolio,
+            openPositions: this.execution.getPositions(),
+            riskConfig: this.execution.getRiskConfig(),
+            accountFeedKind,
+            portfolioDrawdownR: ddR,
+        });
+        if (!ev.triggered || !ev.plan)
+            return false;
+        const plan = ev.plan;
+        const newsStatus = this.newsShield.evaluateForSymbol(symbol);
+        const newsSummary = {
+            blackoutActive: newsStatus.blackoutActive,
+            preNewsDefense: newsStatus.preNewsDefense,
+            minutesToNextHighImpact: newsStatus.minutesToNextHighImpact,
+            nextEventTitle: newsStatus.nextEvent?.title ?? null,
+            nextEventCurrency: newsStatus.nextEvent?.currency ?? null,
+            summary: newsStatus.summary,
+            upcomingEvents: newsStatus.upcomingEvents,
+        };
+        const fw = evaluateRiskFirewall(plan, { ...technical, price: plan.entryPrice }, { ...aria, candidateDirection: plan.direction, status: 'CONFIRMED', scorePct: 90, passedCount: 9 }, { ...sentinel, regime: 'PULLBACK_IN_TREND', threatLevel: 'LOW', spreadHealthy: true }, { ...oracle, agreesWithAria: true, convictionScore: 90 }, portfolio, this.execution.getPositions(), this.execution.getRiskConfig(), newsSummary);
+        const decision = {
+            id: `dec-v204-${Date.now()}-${symbol}`,
+            timestamp: Date.now(),
+            symbol,
+            verdict: fw.approved ? 'EXECUTE' : 'WAIT_CONFIRMATION',
+            confidence: 90,
+            edgeAdjustment: 10,
+            plan,
+            debate: [],
+            firewallResult: fw,
+            summary: plan.rationale,
+            poweredBy: 'QUANT_ENGINE',
+        };
+        this.decisionsBySymbol.set(symbol, decision);
+        if (!fw.approved) {
+            this.pushActivity(symbol, 'FIREWALL_BLOCK', `V204 ${plan.strategyEngine} Guarded (${symbol})`, `Blocked by: ${fw.blockedBy.join(', ')}`);
+            this.broadcastUpdate();
+            return false;
+        }
+        const mode = portfolio.executionMode;
+        if (mode === 'AUTOPILOT') {
+            const ok = await this.dispatchPlanExecution({
+                plan,
+                decision,
+                ariaScore: 90,
+                session: technical.session,
+                oracleAgreed: true,
+                candleTime: lastClosed.time,
+                sourceLabel: 'AUTOPILOT',
+                playbookLabel: plan.setupName,
+            });
+            if (ok) {
+                const opened = this.execution.getPositions().find((p) => p.symbol === symbol && p.status === 'OPEN');
+                this.v204Telemetry.recordFill({
+                    expectedEntry: plan.entryPrice,
+                    actualFill: opened?.entryPrice ?? plan.entryPrice,
+                    direction: plan.direction,
+                    riskDist: Math.max(Math.abs(plan.entryPrice - plan.stopLoss), 1e-6),
+                    spread: technical.spread,
+                });
+                this.persistRuntimeState();
+            }
+            return ok;
+        }
+        this.pushActivity(symbol, mode === 'COPILOT' ? 'COPILOT_PROPOSAL' : 'DESK_VERDICT', `V204 ${mode}: ${plan.strategyEngine} ${plan.direction} ${symbol}`, plan.rationale);
+        this.broadcastUpdate();
+        return false;
     }
     async evaluateMarketMechanics15mClose(symbol, candles15m) {
         const isSweepSym = PROVEN_SWEEP_SYMBOLS.includes(symbol);
