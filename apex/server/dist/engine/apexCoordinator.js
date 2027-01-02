@@ -229,7 +229,8 @@ export class ApexCoordinator extends EventEmitter {
                     // Capture exact closed-bar snapshot BEFORE pushing the new forming candle!
                     closedSnapshot = list.map((c) => ({ ...c }));
                     list.push(candle);
-                    if (list.length > 220)
+                    const maxKeep15m = V204_SLEEVE_SYMBOLS.includes(sym) ? 850 : 220;
+                    if (list.length > maxKeep15m)
                         list.shift();
                 }
                 if (this.execution.ensureUtcDayFresh()) {
@@ -243,8 +244,8 @@ export class ApexCoordinator extends EventEmitter {
                         ? prevPos.stopLoss >= prevPos.entryPrice
                         : prevPos.stopLoss <= prevPos.entryPrice
                     : false;
-                const liveAtr = computeAtr14(list);
-                const techSnap = closedSnapshot ? analyzeSmc(sym, closedSnapshot) : undefined;
+                const liveAtr = computeAtr14(list.slice(-220));
+                const techSnap = closedSnapshot ? analyzeSmc(sym, closedSnapshot.slice(-220)) : undefined;
                 const symPolicy = this.brain.getSymbolPolicy(sym, this.journal.getEntries(), this.execution.getRiskConfig().minAriaScore);
                 const closedTrades = this.execution.processMarketCandle(sym, candle, liveAtr, techSnap, Boolean(closedSnapshot), symPolicy);
                 void this.flushBrokerSyncActions();
@@ -325,18 +326,18 @@ export class ApexCoordinator extends EventEmitter {
                     const shouldHunt = (this.autopilotAllSymbols && this.enabledSymbols.has(sym)) || sym === this.activeSymbol;
                     if (shouldHunt) {
                         if (PROVEN_SWEEP_SYMBOLS.includes(sym) || PAPER_WATCH_JUMP_SYMBOLS.includes(sym)) {
-                            void this.evaluateMarketMechanics15mClose(sym, closedSnapshot);
+                            void this.evaluateMarketMechanics15mClose(sym, closedSnapshot.slice(-220));
                         }
                         const lastClosed15 = closedSnapshot[closedSnapshot.length - 1];
                         if (lastClosed15 &&
                             SESSION_BREAKOUT_SHADOW_SYMBOLS.includes(sym) &&
                             (lastClosed15.time + 900) % 3600 === 0) {
-                            const sh = evaluateSessionBreakout1hShadow(sym, closedSnapshot, this.liveDailyCandlesBySymbol.get(sym) ?? []);
+                            const sh = evaluateSessionBreakout1hShadow(sym, closedSnapshot.slice(-220), this.liveDailyCandlesBySymbol.get(sym) ?? []);
                             if (sh?.triggered) {
                                 this.pushActivity(sym, 'DESK_VERDICT', `SHADOW U1e 1H Session Breakout: ${sh.direction} ${sym}`, sh.rationale);
                             }
                         }
-                        void this.evaluateSymbolDesk(sym, false, false, true, closedSnapshot);
+                        void this.evaluateSymbolDesk(sym, false, false, true, closedSnapshot.slice(-220));
                     }
                 }
             },

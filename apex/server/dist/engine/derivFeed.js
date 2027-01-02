@@ -317,11 +317,12 @@ export class DerivLiveFeed {
         const derivSym = SYMBOL_TO_DERIV[symbol];
         if (!derivSym)
             return;
-        // Primary 15m institutional stream
+        // Primary 15m institutional stream (v204.1: 800 bars on V204 4H-sleeve symbols so 4H Donchian 40/20 arms on boot!)
+        const isV204Sym = symbol === 'US100' || symbol === 'XAU/USD' || symbol === 'BTC/USD' || symbol === 'ETH/USD';
         ws.send(JSON.stringify({
             ticks_history: derivSym,
             adjust_start_time: 1,
-            count: 140,
+            count: isV204Sym ? 800 : 140,
             end: 'latest',
             granularity: 900, // 15m
             style: 'candles',
